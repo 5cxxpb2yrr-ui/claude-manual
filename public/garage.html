@@ -1072,8 +1072,9 @@
 				<template x-if="currentTab === 'inventory'"><div class="space-y-3" data-garage-tab="inventory">
 					<div class="flex items-center justify-between gap-2">
 						<div><h2 class="text-lg font-black text-white">Inventory Command Center</h2><p class="text-[10px] text-zinc-400">All vehicles · local stock and project demand</p></div>
-						<div class="flex gap-1.5"><button type="button" @click="inventoryView='shopping';inventoryForecastHorizon=20;inventoryShoppingMessage=''" class="shrink-0 px-2 py-2 rounded-lg border border-amber-500/40 text-amber-300 text-xs font-bold">Shopping</button><button type="button" @click="openNewPartModal()" class="shrink-0 px-3 py-2 rounded-lg bg-amber-500 text-zinc-950 text-xs font-black">+ Part</button></div>
+						<div class="flex gap-1.5"><button type="button" @click="inventoryView='shopping';inventoryShoppingMessage=''" class="shrink-0 px-2 py-2 rounded-lg border border-amber-500/40 text-amber-300 text-xs font-bold">Shopping</button><button type="button" @click="openNewPartModal()" class="shrink-0 px-3 py-2 rounded-lg bg-amber-500 text-zinc-950 text-xs font-black">+ Part</button></div>
 					</div>
+					<template x-if="inventoryCommandNext"><button type="button" @click="inventoryView=inventoryCommandNext.view" class="glass-panel w-full text-left px-3 py-2 flex justify-between items-center gap-2"><div class="min-w-0"><p class="text-[9px] font-bold uppercase text-amber-400">Next best action</p><p class="text-xs font-semibold text-white" x-text="inventoryCommandNext.title"></p><p class="text-[10px] text-zinc-400" x-text="inventoryCommandNext.detail"></p></div><span class="text-amber-300">→</span></button></template>
 					<div class="grid grid-cols-3 gap-1.5">
 						<template x-for="tile in inventoryCommandTiles" :key="tile.id">
 							<button type="button" @click="inventoryView=tile.view" :aria-pressed="inventoryView===tile.view" class="min-w-0 text-left rounded-xl border px-2 py-2 space-y-1" :class="[tile.tone,inventoryView===tile.view?'ring-1 ring-amber-400':'']">
@@ -1085,9 +1086,12 @@
 					</div>
 					<details class="garage-section glass-panel px-3 py-1"><summary class="text-sm font-bold text-white">Inventory management</summary><div class="space-y-1"><button type="button" @click="inventoryView='storage';storageDraft=null;storageError=''" class="glass-panel w-full text-left px-3 py-2 flex justify-between text-xs font-bold text-amber-300"><span>Storage locations & reorder</span><span>→</span></button><button type="button" @click="inventoryView='reconcile';reconcileDraft=null;reconcileError=''" class="glass-panel w-full text-left px-3 py-2 flex justify-between text-xs font-bold text-amber-300"><span>Inventory integrity & physical counts</span><span>→</span></button><button type="button" @click="inventoryView='prices'" class="glass-panel w-full text-left px-3 py-2 flex justify-between text-xs font-bold text-amber-300"><span>Price & supplier intelligence</span><span>→</span></button>
 </div></details>
-<template x-if="inventoryCommandNext"><button type="button" @click="inventoryView=inventoryCommandNext.view" class="glass-panel w-full text-left px-3 py-2 flex justify-between items-center gap-2"><div class="min-w-0"><p class="text-[9px] font-bold uppercase text-amber-400">Next best action</p><p class="text-xs font-semibold text-white" x-text="inventoryCommandNext.title"></p><p class="text-[10px] text-zinc-400" x-text="inventoryCommandNext.detail"></p></div><span class="text-amber-300">→</span></button></template>
+
 					<div class="glass-panel p-3 space-y-3">
-						<div class="flex items-center justify-between gap-2"><h3 class="text-sm text-white font-bold" x-text="inventoryViewTitle"></h3><button type="button" x-show="inventoryView!=='stock'" @click="inventoryView='stock'" class="text-xs text-amber-300">Stock →</button><button type="button" x-show="inventoryView==='stock'" @click="inventoryView='history'" class="text-xs text-amber-300">History →</button></div>
+						<div class="flex items-center justify-between gap-2"><h3 class="text-sm text-white font-bold" x-text="inventoryViewTitle"></h3><button type="button" x-show="inventoryView==='stock'" @click="inventoryView='history'" class="text-xs text-amber-300">History →</button></div>
+						<div class="grid grid-cols-3 gap-1.5" role="group" aria-label="Forecast horizon" x-show="['soon','review','shopping'].includes(inventoryView)">
+								<template x-for="days in [20,90,365]" :key="days"><button type="button" @click="inventoryForecastHorizon=days;inventoryShoppingMessage=''" :aria-pressed="inventoryForecastHorizon===days" class="rounded-lg border py-2 text-xs font-bold" :class="inventoryForecastHorizon===days?'border-amber-400 text-amber-300 bg-amber-500/10':'border-zinc-800 text-zinc-400'" x-text="days+' days'"></button></template>
+							</div>
 						<div x-show="inventoryView==='stock'||inventoryView==='value'" class="space-y-2">
 							<input x-model="inventorySearch" placeholder="Search parts, numbers, vendors…" class="w-full bg-zinc-950 rounded-lg border border-zinc-800 p-2 text-sm text-white">
 							<div class="grid grid-cols-2 gap-2">
@@ -1144,9 +1148,7 @@
 						</div>
 					</div></div>
 						<div x-show="inventoryView==='soon'||inventoryView==='review'" class="space-y-3"><button type="button" @click="inventoryView='shopping';inventoryShoppingMessage=''" class="w-full rounded-lg border border-amber-500/40 text-amber-300 text-xs font-bold py-2">Consolidate into shopping list →</button>
-							<div class="grid grid-cols-3 gap-1.5" role="group" aria-label="Maintenance forecast horizon">
-								<template x-for="days in [20,90,365]" :key="days"><button type="button" @click="inventoryForecastHorizon=days" :aria-pressed="inventoryForecastHorizon===days" class="rounded-lg border py-2 text-xs font-bold" :class="inventoryForecastHorizon===days?'border-amber-400 text-amber-300 bg-amber-500/10':'border-zinc-800 text-zinc-400'" x-text="days+' days'"></button></template>
-							</div>
+							
 							<p class="text-[10px] text-zinc-400">Active projects plus next scheduled service within the selected window. Read-only allocations, not actual reservations. Dashboard tiles always use 20 days.</p>
 							<template x-for="item in (inventoryView==='review'?inventoryForecast(inventoryForecastHorizon).shortages:inventoryForecast(inventoryForecastHorizon).rows)" :key="item.key">
 								<div class="rounded-lg border p-2 space-y-2" :class="item.shortage?'border-amber-500/40 bg-amber-500/5':'border-zinc-800 bg-zinc-950'">
@@ -1164,9 +1166,7 @@
 							<template x-if="inventoryForecast(inventoryForecastHorizon).reviews.length"><details class="rounded-lg border border-zinc-800 p-2"><summary class="text-xs font-bold text-amber-300 cursor-pointer">Needs confirmation · <span x-text="inventoryForecast(inventoryForecastHorizon).reviews.length"></span></summary><template x-for="item in inventoryForecast(inventoryForecastHorizon).reviews" :key="item.key"><div class="border-t border-zinc-800 py-2 mt-1"><p class="text-xs font-semibold text-white" x-text="item.name"></p><p class="text-[10px] text-zinc-400" x-text="item.source+' · '+item.reason"></p></div></template></details></template>
 						</div>
 						<div x-show="inventoryView==='shopping'" class="space-y-3">
-							<div class="grid grid-cols-3 gap-1.5" role="group" aria-label="Shopping forecast horizon">
-								<template x-for="days in [20,90,365]" :key="days"><button type="button" @click="inventoryForecastHorizon=days;inventoryShoppingMessage=''" :aria-pressed="inventoryForecastHorizon===days" class="rounded-lg border py-2 text-xs font-bold" :class="inventoryForecastHorizon===days?'border-amber-400 text-amber-300 bg-amber-500/10':'border-zinc-800 text-zinc-400'" x-text="days+' days'"></button></template>
-							</div>
+							
 							<div class="grid grid-cols-2 gap-2">
 								<div class="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2"><div class="font-mono text-xl font-black text-amber-300" x-text="inventoryShoppingList.items.length"></div><div class="text-[10px] text-zinc-400">Purchase lines</div></div>
 								<div class="rounded-lg border border-zinc-700 bg-zinc-950 p-2"><div class="font-mono text-xl font-black text-white" x-text="inventoryShoppingList.reviews.length"></div><div class="text-[10px] text-zinc-400">Needs confirmation</div></div>
@@ -1221,9 +1221,10 @@
 <template x-if="inventoryView==='prices'"><div class="space-y-3">
 <p class="text-[10px] text-zinc-400">Historical received purchase lines only. Prices are not current quotes or landed costs. Confirm fitment, shipping and tax before buying.</p>
 <div class="grid grid-cols-2 gap-2"><div class="rounded-lg border border-zinc-800 p-2"><p class="text-xl font-mono text-white" x-text="inventoryPriceReport.observations"></p><p class="text-xs text-zinc-400">Price observations</p></div><div class="rounded-lg border border-zinc-800 p-2"><p class="text-xl font-mono text-white" x-text="inventoryPriceReport.suppliers.length"></p><p class="text-xs text-zinc-400">Suppliers</p></div></div>
-<h4 class="text-xs font-bold text-amber-300">Current purchasing needs</h4>
+<details class="rounded-lg border border-zinc-800 p-2 space-y-2"><summary class="text-xs font-bold text-amber-300 cursor-pointer">Historical price comparisons for shopping needs · <span x-text="inventoryPriceReport.recommendations.length"></span></summary><button type="button" @click="inventoryView='shopping';inventoryShoppingMessage=''" class="text-xs font-bold text-amber-300">Open shopping list →</button>
 <template x-for="r in inventoryPriceReport.recommendations" :key="r.key"><div class="rounded-lg border border-zinc-800 p-2 space-y-1"><div class="flex justify-between gap-2 text-xs"><strong x-text="r.item.name"></strong><span class="text-amber-300" x-text="r.item.quantity+' '+r.item.unit"></span></div><p class="text-xs text-zinc-400" x-text="r.supplier?'Historical comparison: '+r.supplier.name+' · '+inventoryMoney(r.supplier.latest.price)+' / '+r.item.unit+' · '+r.supplier.latest.date:'No recent exact comparable price; request quote.'"></p><p class="text-xs text-emerald-300" x-show="r.estimatedSavings>0" x-text="'Historical difference: '+inventoryMoney(r.estimatedSavings)+' (not guaranteed savings)'"></p><button type="button" @click="openVendorDraft(r.item)" class="text-xs text-amber-300 font-bold">Review purchase →</button></div></template>
 <p x-show="!inventoryPriceReport.recommendations.length" class="text-xs text-zinc-400">No uncovered quantified demand.</p>
+</details>
 <h4 class="text-xs font-bold text-amber-300">Price history</h4><input x-model="priceSearch" placeholder="Search part or supplier…" class="w-full bg-zinc-950 rounded-lg border border-zinc-800 p-2 text-sm text-white">
 <template x-for="p in inventoryPriceRows" :key="p.key"><details class="rounded-lg border border-zinc-800 p-2"><summary class="cursor-pointer text-xs flex justify-between gap-2"><span x-text="p.name+' · '+p.unit"></span><strong class="text-emerald-300" x-text="p.latest?inventoryMoney(p.latest.price):'Undated'"></strong></summary><p class="text-[10px] text-zinc-400 mt-2" x-text="p.fitment+' · '+(p.partNumber||'No part number')"></p><div class="grid grid-cols-3 gap-1 text-xs mt-2"><div>Low <strong x-text="inventoryMoney(p.low)"></strong></div><div>Avg <strong x-text="inventoryMoney(p.average)"></strong></div><div>High <strong x-text="inventoryMoney(p.high)"></strong></div></div><template x-for="(o,i) in p.observations" :key="i"><div class="flex justify-between text-xs border-t border-zinc-800 mt-1 pt-1"><span x-text="o.supplier+' · '+(o.date||'Undated')"></span><span x-text="inventoryMoney(o.price)+' × '+o.quantity"></span></div></template></details></template>
 <p x-show="!inventoryPriceRows.length" class="text-xs text-zinc-400">No matching received purchase history.</p>

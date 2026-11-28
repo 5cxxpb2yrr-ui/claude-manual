@@ -56,20 +56,13 @@ test("Subaru schedule uses the audited factory intervals", () => {
   );
 });
 
-test("schedule procedure references resolve to Knowledge Base entries", () => {
-  const linked = schedules.filter((item) => item.knowledgeBaseId);
-  assert.equal(linked.length, 15);
-  for (const item of linked) {
-    assert.ok(
-      knowledgeBaseIds.has(item.knowledgeBaseId),
-      `${item.id} points to missing Knowledge Base procedure ${item.knowledgeBaseId}`,
-    );
-  }
-  assert.ok(
-    schedules.filter((item) => item.vehicleId === "subaru-crosstrek")
-      .every((item) => item.knowledgeBaseId),
-    "Every Subaru scheduled item must open its matching procedure",
-  );
+test("all maintenance schedules retain titles and vehicle identity for current manual search", () => {
+  assert.equal(schedules.length,18);
+  assert.equal(knowledgeBaseIds.size,0);
+  assert.ok(schedules.every(item=>item.vehicleId&&item.serviceName&&!item.knowledgeBaseId));
+  assert.match(garage,/manualSearchLink\(q,vehicleId=this.activeVehicleId\)/);
+  assert.match(garage,/manualLibrary\.vehicles\[vehicleId\]\?\.idx/);
+  assert.match(garage,/params\.set\("vehicle",String\(vehicle\)\)/);
 });
 
 test("predictive maintenance filters schedules by vehicle and exposes the procedure action", () => {
@@ -79,7 +72,7 @@ test("predictive maintenance filters schedules by vehicle and exposes the proced
   );
   assert.match(
     garage,
-    /openKnowledgeBaseProcedure\(nextScheduledMaintenance\.knowledgeBaseId\)/,
+    /openManualSearch\(nextScheduledMaintenance\.serviceName\)/,
   );
-  assert.match(garage, /openKnowledgeBaseProcedure\(id\)/);
+  assert.match(garage, /openManualSearch\(q\)\{window.open\(this.manualSearchLink\(q\)/);
 });

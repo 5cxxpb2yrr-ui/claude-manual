@@ -66,16 +66,6 @@
 				transform: translateY(-1px);
 				box-shadow: 0 6px 20px 0 rgba(245, 158, 11, 0.5);
 			}
-			.kb-badge {
-				display: inline-block;
-				background: linear-gradient(135deg, #f59e0b, #d97706);
-				color: #09090b;
-				font-weight: 800;
-				font-size: 0.7rem;
-				letter-spacing: 0.05em;
-				padding: 0.2rem 0.6rem;
-				border-radius: 6px;
-			}
 			/* Printing Rules for Service Expense Reports */
 			@media print {
 				body {
@@ -390,7 +380,7 @@
 							<template x-if="nextScheduledMaintenance">
 							<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
 								<div class="min-w-0"><span class="inline-flex text-[9px] font-bold uppercase px-2 py-1 rounded border" :class="getStatusBadgeClass(nextScheduledMaintenance.status)" x-text="nextScheduledMaintenance.status"></span><h4 class="text-base font-bold text-white mt-2" x-text="nextScheduledMaintenance.serviceName"></h4><p class="text-xs text-zinc-400 mt-1" x-text="nextScheduledMaintenance.remainingMiles.toLocaleString() + ' miles remaining • estimated ' + nextScheduledMaintenance.nextDueDate"></p><p class="text-[10px] text-zinc-500 mt-1" x-text="nextScheduledMaintenance.confidence + ' confidence · ' + (nextScheduledMaintenance.hasHistory ? (nextScheduledMaintenance.basis === 'mileage' ? 'mileage-based' : 'time-based') : 'service history unconfirmed')"></p></div>
-								<div class="text-right"><div class="text-xl font-black font-mono text-amber-300" x-text="nextScheduledMaintenance.nextDueMileage.toLocaleString()"></div><div class="text-[9px] uppercase text-zinc-500">Due at miles</div><button x-show="nextScheduledMaintenance.knowledgeBaseId" @click="openKnowledgeBaseProcedure(nextScheduledMaintenance.knowledgeBaseId)" class="mt-2 text-[10px] font-bold text-amber-400 hover:text-amber-300">View procedure →</button></div>
+								<div class="text-right"><div class="text-xl font-black font-mono text-amber-300" x-text="nextScheduledMaintenance.nextDueMileage.toLocaleString()"></div><div class="text-[9px] uppercase text-zinc-500">Due at miles</div><button @click="openManualSearch(nextScheduledMaintenance.serviceName)" class="mt-2 text-[10px] font-bold text-amber-400 hover:text-amber-300">Search factory manual →</button></div>
 							</div>
 						</template>
 						<template x-if="!nextScheduledMaintenance">
@@ -686,7 +676,7 @@
 					</div>
 					<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
 						<template x-for="item in maintenancePlannerItems" :key="item.id">
-							<div class="glass-panel p-5 space-y-4">
+							<div :data-garage-search-target="'schedule:'+item.id" :class="garageSearchFocus==='schedule:'+item.id?'ring-1 ring-amber-400':''" class="glass-panel p-5 space-y-4">
 								<div class="flex justify-between gap-3"><div><span class="text-[10px] uppercase font-bold px-2 py-0.5 rounded border" :class="getStatusBadgeClass(item.status)" x-text="item.status"></span><h3 class="text-base font-bold text-white mt-2" x-text="item.serviceName"></h3><p class="text-xs text-zinc-400" x-text="(item.remainingMiles < 0 ? Math.abs(item.remainingMiles).toLocaleString() + ' mi overdue' : item.remainingMiles.toLocaleString() + ' mi remaining') + ' • due ' + item.nextDueDate"></p></div><div class="text-right text-xs text-zinc-400" x-text="item.confidence + ' confidence'"></div></div>
 								<div x-show="item.plan" class="bg-zinc-950 rounded-xl p-3 border border-purple-500/20"><div class="flex justify-between"><span class="text-[10px] uppercase font-bold text-purple-400">Plan</span><span class="text-[10px] text-zinc-400" x-text="item.plan?.status || 'Not Planned'"></span></div><div class="mt-2 text-xs text-white" x-text="(item.plan?.completion ?? 0) + '% complete'"></div><div class="h-1.5 bg-zinc-800 rounded-full mt-2 overflow-hidden"><div class="h-full bg-purple-500" :style="`width:${item.plan?.completion ?? 0}%`"></div></div></div>
 								<div class="flex gap-2 flex-wrap"><button x-show="!item.plan" @click="openMaintenancePlanner(item)" class="px-3 py-1.5 rounded-lg bg-amber-500 text-zinc-950 text-xs font-bold">Plan Service</button><button x-show="!item.plan?.projectId" @click="createProjectFromMaintenanceItem(item)" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">＋ Create Project</button><button x-show="item.plan?.status === 'Planned'" @click="startMaintenancePlan(item.plan)" class="px-3 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold">Start Service</button><button x-show="['Parts Reserved','In Progress','Paused'].includes(item.plan?.status)" @click="openCompleteMaintenance(item.plan)" class="px-3 py-1.5 rounded-lg bg-emerald-500 text-zinc-950 text-xs font-bold">Complete</button><button x-show="item.plan?.status !== 'Completed'" @click="cancelMaintenancePlan(item.plan)" class="px-3 py-1.5 rounded-lg border border-zinc-700 text-zinc-300 text-xs font-bold">Cancel</button></div>
@@ -699,7 +689,7 @@
 							<span class="text-xs font-mono text-zinc-400" x-text="archivedMaintenanceForActiveVehicle.length + ' saved'"></span>
 						</div>
 						<template x-for="item in archivedMaintenanceForActiveVehicle" :key="item.id">
-							<div class="bg-zinc-950 border border-zinc-800 rounded-xl p-3 flex items-center justify-between gap-3">
+							<div :data-garage-search-target="'archive:'+item.id" class="bg-zinc-950 border border-zinc-800 rounded-xl p-3 flex items-center justify-between gap-3">
 								<div class="min-w-0"><b class="text-white text-sm" x-text="item.serviceName"></b><p class="text-[11px] text-zinc-500 mt-1" x-text="'Due at ' + Number(item.nextDueMileageAtArchive||0).toLocaleString() + ' mi • ' + (item.lastPerformedMileageAtArchive ? 'Last matched record ' + Number(item.lastPerformedMileageAtArchive).toLocaleString() + ' mi' : 'No matching service record')"></p></div>
 								<button @click="unarchiveMaintenanceItem(item.id)" class="shrink-0 px-3 py-2 rounded-lg border border-amber-500/40 text-amber-300 text-xs font-bold">Restore</button>
 							</div>
@@ -707,7 +697,7 @@
 					</div>
 					<div class="glass-panel p-5 space-y-3" x-show="activeMaintenancePlans.length">
 						<h3 class="font-bold text-white">Active Maintenance Plans</h3>
-						<template x-for="plan in activeMaintenancePlans" :key="plan.id"><div class="bg-zinc-950 border border-zinc-800 rounded-xl p-3"><div class="flex justify-between"><div><b class="text-white text-sm" x-text="plan.title"></b><div class="text-[11px] text-zinc-500" x-text="plan.status + ' • ' + plan.priority"></div></div><span class="text-xs text-purple-400 font-bold" x-text="plan.completion + '%' "></span></div><div class="flex gap-2 mt-2"><template x-for="(task,idx) in plan.tasks" :key="idx"><button @click="toggleMaintenanceTask(plan,idx)" class="text-[10px] px-2 py-1 rounded border" :class="task.done ? 'border-emerald-500/30 text-emerald-400' : 'border-zinc-700 text-zinc-400'" x-text="(task.done ? '✓ ' : '○ ') + task.name"></button></template></div></div></template>
+						<template x-for="plan in activeMaintenancePlans" :key="plan.id"><div :data-garage-search-target="'plan:'+plan.id" class="bg-zinc-950 border border-zinc-800 rounded-xl p-3"><div class="flex justify-between"><div><b class="text-white text-sm" x-text="plan.title"></b><div class="text-[11px] text-zinc-500" x-text="plan.status + ' • ' + plan.priority"></div></div><span class="text-xs text-purple-400 font-bold" x-text="plan.completion + '%' "></span></div><div class="flex gap-2 mt-2"><template x-for="(task,idx) in plan.tasks" :key="idx"><button @click="toggleMaintenanceTask(plan,idx)" class="text-[10px] px-2 py-1 rounded border" :class="task.done ? 'border-emerald-500/30 text-emerald-400' : 'border-zinc-700 text-zinc-400'" x-text="(task.done ? '✓ ' : '○ ') + task.name"></button></template></div></div></template>
 					</div>
 				</div></template>
 
@@ -1268,7 +1258,7 @@
 								<button type="button" @click="vendorDraft.lines.push(newVendorLine())" class="text-xs text-amber-300 font-bold">+ Item</button>
 								<button type="button" @click="saveVendorDraft()" :disabled="vendorBusy" class="w-full rounded-lg bg-amber-500 text-zinc-950 font-bold text-xs py-2">Record order (no stock added)</button>
 							</div></template>
-							<template x-for="order in vendorOrders" :key="order.id"><details class="border border-zinc-800 rounded-lg p-2"><summary class="cursor-pointer flex justify-between text-xs gap-2"><span class="text-white font-bold" x-text="order.vendor+' · '+order.orderNumber"></span><span class="text-amber-300" x-text="order.status"></span></summary><div class="space-y-2 mt-2"><button type="button" x-show="order.receiptSource" @click="downloadVendorReceipt(order)" class="text-xs text-amber-300" x-text="'Open receipt: '+(order.receiptSource?.name||'')"></button><template x-if="order.receiptTotals"><div class="text-xs border-t border-zinc-800 pt-2 space-y-1"><p class="text-zinc-400">Extracted receipt amounts (as printed)</p><template x-for="key in ['subtotal','shipping','discount','tax','total']" :key="key"><div class="flex justify-between"><span x-text="key"></span><span x-text="order.receiptTotals[key]==null?'Not extracted':inventoryMoney(order.receiptTotals[key])"></span></div></template><p class="text-[10px] text-zinc-400">Separate from stock unit cost.</p></div></template><template x-for="line in order.lines" :key="line.id"><div class="text-xs flex justify-between gap-2"><span x-text="line.description"></span><span class="text-zinc-400" x-text="line.receivedQuantity+'/'+line.quantity+' received'"></span></div></template><button type="button" x-show="['Ordered','Partially received'].includes(order.status)&&vendorReceiveId!==order.id" @click="openVendorReceive(order)" class="w-full rounded-lg border border-emerald-500/40 text-emerald-300 text-xs font-bold py-2">Receive items</button><template x-if="vendorReceiveId===order.id"><div class="space-y-2"><p class="text-[10px] text-amber-300">Enter only quantities physically received and checked.</p><template x-for="line in order.lines" :key="line.id"><label class="flex justify-between items-center gap-2 text-xs"><span x-text="line.description"></span><input type="number" min="0" step="any" :max="line.quantity-line.receivedQuantity" x-model="vendorReceiveAmounts[line.id]" class="w-24 bg-zinc-950 border border-zinc-800 rounded p-2 text-xs"></label></template><button type="button" @click="confirmVendorReceive(order)" :disabled="vendorBusy" class="w-full bg-emerald-500 text-zinc-950 rounded-lg py-2 text-xs font-bold">Confirm received & update stock</button><button type="button" @click="vendorReceiveId=null" :disabled="vendorBusy" class="text-xs text-zinc-400">Cancel</button></div></template></div></details></template>
+							<template x-for="order in vendorOrders" :key="order.id"><details :data-garage-search-target="'order:'+order.id" :class="garageSearchFocus==='order:'+order.id?'border-amber-400':'border-zinc-800'" class="border rounded-lg p-2"><summary class="cursor-pointer flex justify-between text-xs gap-2"><span class="text-white font-bold" x-text="order.vendor+' · '+order.orderNumber"></span><span class="text-amber-300" x-text="order.status"></span></summary><div class="space-y-2 mt-2"><button type="button" x-show="order.receiptSource" @click="downloadVendorReceipt(order)" class="text-xs text-amber-300" x-text="'Open receipt: '+(order.receiptSource?.name||'')"></button><template x-if="order.receiptTotals"><div class="text-xs border-t border-zinc-800 pt-2 space-y-1"><p class="text-zinc-400">Extracted receipt amounts (as printed)</p><template x-for="key in ['subtotal','shipping','discount','tax','total']" :key="key"><div class="flex justify-between"><span x-text="key"></span><span x-text="order.receiptTotals[key]==null?'Not extracted':inventoryMoney(order.receiptTotals[key])"></span></div></template><p class="text-[10px] text-zinc-400">Separate from stock unit cost.</p></div></template><template x-for="line in order.lines" :key="line.id"><div class="text-xs flex justify-between gap-2"><span x-text="line.description"></span><span class="text-zinc-400" x-text="line.receivedQuantity+'/'+line.quantity+' received'"></span></div></template><button type="button" x-show="['Ordered','Partially received'].includes(order.status)&&vendorReceiveId!==order.id" @click="openVendorReceive(order)" class="w-full rounded-lg border border-emerald-500/40 text-emerald-300 text-xs font-bold py-2">Receive items</button><template x-if="vendorReceiveId===order.id"><div class="space-y-2"><p class="text-[10px] text-amber-300">Enter only quantities physically received and checked.</p><template x-for="line in order.lines" :key="line.id"><label class="flex justify-between items-center gap-2 text-xs"><span x-text="line.description"></span><input type="number" min="0" step="any" :max="line.quantity-line.receivedQuantity" x-model="vendorReceiveAmounts[line.id]" class="w-24 bg-zinc-950 border border-zinc-800 rounded p-2 text-xs"></label></template><button type="button" @click="confirmVendorReceive(order)" :disabled="vendorBusy" class="w-full bg-emerald-500 text-zinc-950 rounded-lg py-2 text-xs font-bold">Confirm received & update stock</button><button type="button" @click="vendorReceiveId=null" :disabled="vendorBusy" class="text-xs text-zinc-400">Cancel</button></div></template></div></details></template>
 							<h4 class="text-xs font-bold text-zinc-400">Existing project orders</h4>
 							<template x-for="entry in inventoryOpenOrders" :key="entry.key"><button type="button" @click="currentTab='projects';openProjectDetail(entry.project)" class="w-full text-left border border-zinc-800 rounded-lg p-2"><div class="flex justify-between text-xs gap-2"><span class="font-bold text-white" x-text="entry.order.vendor||'Supplier'"></span><span class="text-amber-300" x-text="entry.order.status"></span></div><p class="text-[10px] text-zinc-400" x-text="entry.project.title+' · '+(entry.order.lines||[]).length+' lines · '+inventoryMoney(projectPurchaseOrderTotal(entry.order))"></p><p class="text-[10px] text-zinc-400" x-text="entry.order.expectedDate?'Expected '+entry.order.expectedDate:'No expected date'"></p></button></template>
 							<p x-show="!inventoryOpenOrders.length" class="text-xs text-zinc-400">No open purchase orders.</p>
@@ -1629,90 +1619,6 @@
 					</div>
 				</div></template>
 
-				<!-- 11. MAINTENANCE KNOWLEDGE BASE TAB -->
-				<template x-if="currentTab === 'kb'"><div class="space-y-4" data-garage-tab="kb">
-					<div class="mb-2">
-						<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-							<div>
-								<h2 class="text-lg font-bold text-white mb-1">Maintenance Knowledge Base</h2>
-								<p class="text-xs text-zinc-400">Vehicle-specific DIY procedures, factory steps, torque specs, and fluid capacities</p>
-							</div>
-							<div class="flex flex-wrap items-center gap-2">
-								<button type="button" @click="expandAllKnowledgeBaseCards()" class="px-3 py-2 rounded-lg border border-zinc-700 bg-zinc-950 text-[10px] font-bold text-zinc-300 hover:border-amber-500/50">Expand all</button>
-								<button type="button" @click="collapseAllKnowledgeBaseCards()" class="px-3 py-2 rounded-lg border border-zinc-700 bg-zinc-950 text-[10px] font-bold text-zinc-300 hover:border-amber-500/50">Collapse all</button>
-								<span class="kb-badge" x-text="activeVehicleKnowledgeBase.length + ' PROCEDURES'"></span>
-							</div>
-						</div>
-					</div>
-
-					<input
-						type="search"
-						x-model="kbSearchQuery"
-						placeholder="Search this vehicle's procedures, fluids, or torque specs..."
-						aria-label="Search maintenance procedures"
-						class="w-full bg-zinc-900 border border-zinc-800 rounded-2xl px-4 py-3 text-base text-white focus:outline-none focus:border-amber-500 transition"
-					/>
-
-					<template x-if="filteredKnowledgeBase.length === 0">
-						<div class="glass-panel p-5 text-sm text-zinc-400">No procedures match that search.</div>
-					</template>
-
-					<div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-						<template x-for="item in filteredKnowledgeBase" :key="item.id">
-							<article class="glass-panel overflow-hidden">
-								<button
-									type="button"
-									class="w-full p-4 sm:p-5 text-left flex items-start gap-3 hover:bg-zinc-900/40 transition"
-									@click="toggleKnowledgeBaseCard(item.id)"
-									:aria-expanded="isKnowledgeBaseExpanded(item.id)"
-								>
-									<div class="flex-1 min-w-0 space-y-2">
-										<div class="flex flex-wrap items-center gap-2">
-											<span class="kb-badge" x-text="item.vehicle"></span>
-											<span class="text-[10px] uppercase tracking-widest text-zinc-500" x-text="item.category"></span>
-										</div>
-										<h3 class="text-base sm:text-lg font-bold text-white" x-text="item.title"></h3>
-										<div class="flex flex-col gap-1">
-											<p class="text-[11px] text-zinc-400" x-text="item.engine"></p>
-											<p class="text-xs text-amber-400 font-semibold" x-text="'Service interval: ' + item.interval"></p>
-										</div>
-									</div>
-									<span class="shrink-0 inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-[11px] font-bold text-amber-400">
-										<span x-text="isKnowledgeBaseExpanded(item.id) ? 'Hide details' : 'View details'"></span>
-										<span class="text-base leading-none" x-text="isKnowledgeBaseExpanded(item.id) ? '−' : '+'"></span>
-									</span>
-								</button>
-								<div x-show="isKnowledgeBaseExpanded(item.id)" x-transition class="px-4 pb-4 sm:px-5 sm:pb-5 space-y-4 border-t border-zinc-800">
-									<div class="rounded-xl bg-zinc-950/80 border border-zinc-800 p-3 space-y-2">
-										<h4 class="text-[10px] uppercase tracking-widest font-bold text-amber-400">Specifications</h4>
-										<ul class="space-y-1.5 text-xs text-zinc-200">
-											<template x-for="(spec, index) in item.specs" :key="item.id + '-spec-' + index">
-												<li class="flex gap-2"><span class="text-amber-400">•</span><span x-text="spec"></span></li>
-											</template>
-										</ul>
-									</div>
-									<div>
-										<h4 class="text-[10px] uppercase tracking-widest font-bold text-zinc-400 mb-2">Step-by-step procedure</h4>
-										<ol class="list-decimal list-outside ml-5 space-y-2 text-xs sm:text-sm text-zinc-200">
-											<template x-for="(step, index) in item.steps" :key="item.id + '-step-' + index">
-												<li class="pl-1 leading-relaxed" x-text="step"></li>
-											</template>
-										</ol>
-									</div>
-									<div class="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3">
-										<h4 class="text-[10px] uppercase tracking-widest font-bold text-amber-400 mb-1">Safety & verification</h4>
-										<p class="text-xs leading-relaxed text-zinc-300" x-text="item.caution"></p>
-									</div>
-									<div class="flex flex-col sm:flex-row gap-2 pt-1">
-										<a :href="manualLink(item.sourcePath)" target="_blank" rel="noopener" class="flex-1 text-center rounded-xl border border-zinc-700 bg-zinc-900 hover:border-amber-500/50 text-zinc-200 py-3 text-xs font-semibold transition" x-text="'Factory manual: ' + item.sourceLabel"></a>
-										<button class="btn-primary flex-1 py-3 text-xs font-bold" @click="initServiceFromKB(item.id)">Log Service Record</button>
-									</div>
-								</div>
-							</article>
-						</template>
-					</div>
-				</div></template>
-
 				<!-- 12. VEHICLE SPECS & GARAGE TAB -->
 				<template x-if="currentTab === 'profile'"><div class="space-y-4" data-garage-tab="profile">
 					<div class="flex flex-wrap items-center justify-between gap-2">
@@ -1797,6 +1703,7 @@
 							</div>
 						</template>
 
+						<template x-if="activeVehicle.id==='subaru-crosstrek'"><details class="garage-section rounded-xl border border-zinc-800 px-3 py-2"><summary class="text-xs font-bold text-amber-300">Recorded rear differential identification</summary><p class="text-xs text-zinc-300">Previously recorded label: serial 571852, I.D. 43; R152 / VB1BAA (38300AC380), as identified from Subaru TSB 03-87-21. Verify the installed unit and applicable factory procedure before service.</p><button type="button" @click="openManualSearch('rear differential gear oil')" class="text-xs text-amber-300 py-2">Search factory manual →</button></details></template>
 						<template x-for="g in commonSpecGroups" :key="g.title">
 							<details class="garage-section rounded-xl border border-zinc-800 px-3 py-1" data-spec-category>
                                 <summary><span class="text-xs font-bold text-amber-400" x-text="g.title"></span><span class="ml-auto text-[10px] text-zinc-500" x-text="g.items.filter(it=>String(specVal(it)).trim()).length+' / '+g.items.length"></span></summary>
@@ -1881,59 +1788,21 @@
 
 			<!-- ================= MODALS & OVERLAYS ================= -->
 
-			<!-- 1. SMART GARAGE SEARCH MODAL (⌘K) -->
-			<div
-				x-show="modals.smartSearch"
-				class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-start justify-center pt-20 p-4"
-				x-transition.opacity
-			>
-				<div
-					class="w-full max-w-xl bg-zinc-900 border border-amber-500/30 rounded-2xl p-5 shadow-2xl space-y-4"
-					@click.away="modals.smartSearch = false"
-				>
-					<div class="relative">
-						<input
-							type="text"
-							x-model="smartQuery"
-							placeholder="Search vehicles, repairs, projects, parts, receipts, maintenance, knowledge base..."
-							class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-amber-500 font-semibold"
-							x-init="$watch('modals.smartSearch', value => value && $nextTick(() => $el.focus()))"
-						/>
-					</div>
-
-					<div class="max-h-80 overflow-y-auto space-y-2 text-xs">
-						<template
-							x-for="res in smartSearchResults"
-							:key="res.id"
-						>
-							<div
-								@click="handleSmartSearchResult(res)"
-								class="p-3 bg-zinc-950 border border-zinc-800 rounded-xl hover:border-amber-500/50 cursor-pointer flex justify-between items-center"
-							>
-								<div>
-									<span
-										class="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 uppercase"
-										x-text="res.type"
-									></span>
-									<h4
-										class="font-bold text-white mt-1"
-										x-text="res.title"
-									></h4>
-									<p
-										class="text-[11px] text-zinc-400"
-										x-text="res.subtitle"
-									></p>
-								</div>
-								<span class="text-amber-400 font-bold"
-									>Open →</span
-								>
-							</div>
-						</template>
-					</div>
-				</div>
-			</div>
-
-			<!-- 2. REPAIR WORKSPACE 2.0 MODAL (3-PANEL DESKTOP LAYOUT) -->
+			<!-- 1. UNIVERSAL GARAGE SEARCH -->
+ <template x-if="modals.smartSearch"><div role="dialog" aria-modal="true" aria-label="Garage search" class="fixed inset-0 z-50 bg-black/80 flex items-start justify-center p-3 pt-8" @click.self="modals.smartSearch=false" @keydown.escape.window="modals.smartSearch=false">
+ <div class="w-full max-w-xl max-h-[85dvh] overflow-y-auto bg-zinc-900 border border-amber-500/30 rounded-2xl p-3 space-y-3">
+ <div class="flex justify-between items-center"><h2 class="text-base font-bold text-white">Universal search</h2><button type="button" @click="modals.smartSearch=false" class="garage-close" aria-label="Close search">✕</button></div>
+ <input type="search" aria-label="Search Garage" x-model.debounce.150ms="smartQuery" @input="garageSearchCategory='All';garageSearchExpanded={}" x-init="$nextTick(()=>$el.focus())" placeholder="Parts, projects, tools, receipts, service…" class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-3 text-sm text-white">
+ <p class="text-[10px] text-zinc-400">Search both vehicles and shared garage records. Use filters such as vehicle:scion, type:tool, status:ordered.</p>
+ <template x-if="smartQuery.trim()"><div class="space-y-3">
+ <div role="group" aria-label="Result categories" class="flex flex-wrap gap-1"><button type="button" @click="garageSearchCategory='All'" :aria-pressed="garageSearchCategory==='All'" class="border border-zinc-700 rounded-full px-2 py-1 text-xs" :class="garageSearchCategory==='All'?'text-amber-300 border-amber-400':'text-zinc-300'" x-text="'All ('+smartSearchResults.length+')'"></button><template x-for="g in garageSearchGroups" :key="g.name"><button type="button" @click="garageSearchCategory=g.name" :aria-pressed="garageSearchCategory===g.name" class="border border-zinc-700 rounded-full px-2 py-1 text-xs" :class="garageSearchCategory===g.name?'text-amber-300 border-amber-400':'text-zinc-300'" x-text="g.name+' ('+g.rows.length+')'"></button></template></div>
+ <template x-for="g in garageVisibleSearchGroups" :key="g.name"><section :aria-label="g.name" class="space-y-1"><div class="flex justify-between items-center"><h3 class="text-xs font-bold text-amber-300" x-text="g.name+' · '+g.rows.length"></h3><button type="button" x-show="g.rows.length>3&&garageSearchCategory==='All'" @click="garageSearchExpanded={...garageSearchExpanded,[g.name]:!garageSearchExpanded[g.name]}" class="text-xs text-zinc-300 py-1" x-text="garageSearchExpanded[g.name]?'Show less':'Show all '+g.rows.length"></button></div>
+ <template x-for="res in garageSearchGroupRows(g)" :key="res.id"><button type="button" @click="handleSmartSearchResult(res)" class="w-full min-h-[44px] text-left p-2 rounded-lg border border-zinc-800 bg-zinc-950 flex items-center justify-between gap-2"><span class="min-w-0"><span class="block text-sm font-semibold break-words text-white" x-text="res.title"></span><span class="block text-[10px] text-zinc-400 break-words" x-text="res.type+' · '+res.subtitle"></span></span><span class="text-amber-300" aria-hidden="true">→</span></button></template></section></template>
+ <p x-show="!smartSearchResults.length" class="text-xs text-zinc-400">No matching local records. Try a different term or search the factory manuals.</p></div></template>
+ <section aria-label="Factory manuals" class="border border-amber-500/30 rounded-lg p-3 space-y-2"><h3 class="text-sm font-bold text-amber-300">Factory manuals</h3><p class="text-[10px] text-zinc-400">Search the full manual index separately. No duplicate manual library is loaded in Garage.</p><label class="text-xs text-zinc-300">Manual vehicle<select x-model="garageSearchVehicle" class="w-full bg-zinc-950 border border-zinc-800 rounded p-2 text-sm"><option value="all">All vehicles</option><template x-for="v in vehicles.filter(v=>manualLibrary.vehicles[v.id])" :key="v.id"><option :value="v.id" x-text="v.name"></option></template></select></label><a :href="manualSearchLink(garageManualQuery,garageSearchVehicle)" class="block rounded-lg border border-amber-500/40 py-2 text-center text-xs font-bold text-amber-300">Search factory manuals →</a></section>
+ </div></div></template>
+ 
+ <!-- 2. REPAIR WORKSPACE 2.0 MODAL (3-PANEL DESKTOP LAYOUT) -->
 			<div
 				x-show="modals.repairDetail"
 				class="garage-detail-overlay fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Service record" x-cloak
@@ -2058,12 +1927,12 @@
 										<template x-for="reference in (selectedRepair.procedureReferences||[])" :key="reference.id">
 											<div class="rounded-lg border border-amber-500/20 bg-amber-500/5 p-2">
 												<p class="font-semibold text-amber-200" x-text="reference.title"></p>
-												<p class="text-[10px] text-zinc-500" x-text="procedureReferenceLabel(reference)"></p>
+												<p class="text-[10px] text-zinc-500" x-text="procedureReferenceLabel(reference)"></p><p x-show="legacyProcedure(reference)" class="text-xs text-amber-300">Historical reference — verify against current factory manual before use.</p>
 												<div x-show="procedureHasQuickSpecs(reference)" class="mt-2 rounded-lg bg-zinc-950/80 border border-zinc-800 p-2">
-													<p class="text-[10px] uppercase tracking-widest font-bold text-amber-400 mb-1">Quick specs</p>
+													<p class="text-[10px] uppercase tracking-widest font-bold text-amber-400 mb-1" x-text="legacyProcedure(reference)?'Historical saved specifications (unverified)':'Quick specs'"></p>
 													<ul class="space-y-1 text-[11px] text-zinc-200"><template x-for="(spec,index) in procedureQuickSpecs(reference)" :key="reference.id+'-record-spec-'+index"><li class="flex gap-2"><span class="text-amber-400">•</span><span x-text="spec"></span></li></template></ul>
 												</div>
-												<a :href="projectProcedureUrl(reference)" target="_blank" rel="noopener" class="inline-block mt-2 text-amber-400 underline">Open factory manual ↗</a>
+												<a :href="projectProcedureUrl(reference,repairRecordVehicle(selectedRepair)?.id)" target="_blank" rel="noopener" class="inline-block mt-2 text-amber-400 underline" x-text="legacyProcedure(reference)?'Search current factory manual ↗':'Open factory manual ↗'"></a>
 											</div>
 										</template>
 									</div>
@@ -2757,27 +2626,17 @@
 					</details>
 					</section>
  <section data-project-view="manual" x-show="projectDetailView==='manual'" class="space-y-3">
+ <a :href="manualSearchLink(selectedProject.title,selectedProject.vehicleId)" class="mn-project-link">Search factory manuals for this project →</a>
  <a :href="manualProjectLink(selectedProject)" class="mn-project-link">Browse vehicle manuals →</a>
+ <p class="text-xs text-zinc-400">Use manual search and the Repair Workspace to find and attach source documents. Saved references below remain part of the project record.</p>
  <div class="border-t border-zinc-800 pt-3 space-y-2">
 						<template x-if="(selectedProject.procedures||[]).length">
 							<div class="space-y-2">
 								<h4 class="text-sm font-bold text-white">Attached repair procedures</h4>
-								<template x-for="procedure in (selectedProject.procedures||[])" :key="procedure.id"><div class="flex items-center justify-between gap-2 border border-emerald-500/20 rounded-lg p-3 bg-emerald-500/[0.04]"><div class="min-w-0 flex-1"><p class="text-emerald-300 font-semibold" x-text="procedure.title"></p><p class="text-zinc-500 text-xs" x-text="procedure.sourceLabel"></p><div x-show="procedureHasQuickSpecs(procedure)" class="mt-2 rounded-lg bg-zinc-950/80 border border-zinc-800 p-2"><p class="text-[10px] uppercase tracking-widest font-bold text-amber-400 mb-1">Quick specs</p><ul class="space-y-1 text-[11px] text-zinc-200"><template x-for="(spec,index) in procedureQuickSpecs(procedure)" :key="procedure.id+'-project-spec-'+index"><li class="flex gap-2"><span class="text-amber-400">•</span><span x-text="spec"></span></li></template></ul></div><a :href="projectProcedureUrl(procedure)" target="_blank" rel="noopener" class="inline-block mt-2 text-amber-400 underline">Open manual source ↗</a></div><button @click="detachProjectProcedure(selectedProject,procedure.id)" class="shrink-0 text-rose-400 px-2 py-2">Detach</button></div></template>
+								<template x-for="procedure in (selectedProject.procedures||[])" :key="procedure.id"><div class="flex items-center justify-between gap-2 border border-emerald-500/20 rounded-lg p-3 bg-emerald-500/[0.04]"><div class="min-w-0 flex-1"><p class="text-emerald-300 font-semibold" x-text="procedure.title"></p><p class="text-zinc-500 text-xs" x-text="procedure.sourceLabel"></p><p x-show="legacyProcedure(procedure)" class="text-xs text-amber-300">Historical reference — verify against current factory manual before use.</p><div x-show="procedureHasQuickSpecs(procedure)" class="mt-2 rounded-lg bg-zinc-950/80 border border-zinc-800 p-2"><p class="text-[10px] uppercase tracking-widest font-bold text-amber-400 mb-1" x-text="legacyProcedure(procedure)?'Historical saved specifications (unverified)':'Quick specs'"></p><ul class="space-y-1 text-[11px] text-zinc-200"><template x-for="(spec,index) in procedureQuickSpecs(procedure)" :key="procedure.id+'-project-spec-'+index"><li class="flex gap-2"><span class="text-amber-400">•</span><span x-text="spec"></span></li></template></ul></div><a :href="projectProcedureUrl(procedure,selectedProject.vehicleId)" target="_blank" rel="noopener" class="inline-block mt-2 text-amber-400 underline" x-text="legacyProcedure(procedure)?'Search current factory manual ↗':'Open manual source ↗'"></a></div><button @click="detachProjectProcedure(selectedProject,procedure.id)" class="shrink-0 text-rose-400 px-2 py-2">Detach</button></div></template>
 							</div>
 						</template>
-						<div class="border-t border-zinc-800 pt-3 space-y-2">
-							<details class="rounded-xl border border-zinc-800 bg-zinc-950/70 overflow-hidden">
-								<summary class="flex items-center justify-between gap-3 p-3 cursor-pointer list-none">
-									<span class="min-w-0"><strong class="block text-sm text-white">Factory manual procedures</strong><span class="block text-xs text-zinc-500 mt-1">Choose from this vehicle's curated Maintenance Knowledge Base</span></span>
-									<span class="shrink-0 text-xs text-amber-300" x-text="knowledgeBaseForProject(selectedProject).length + ' available'"></span>
-								</summary>
-								<div class="px-3 pb-3 space-y-2 border-t border-zinc-800">
-									<p class="text-xs text-zinc-500 pt-2">Attach only verified procedures already curated for this vehicle. Source references are preserved; no generic repair steps are invented.</p>
-									<template x-if="!knowledgeBaseForProject(selectedProject).length"><p class="text-amber-300 text-sm">No curated procedures are available for this vehicle yet.</p></template>
-									<template x-for="procedure in knowledgeBaseForProject(selectedProject)" :key="procedure.id"><label class="flex items-start gap-3 rounded-lg bg-black/40 border border-zinc-800 p-3 cursor-pointer"><input type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-amber-400" :checked="projectHasProcedure(selectedProject,procedure.id)" @change="$event.target.checked ? attachProjectProcedure(selectedProject,procedure.id) : detachProjectProcedure(selectedProject,procedure.id)"><span class="min-w-0 flex-1"><span class="block text-sm font-semibold text-zinc-100" x-text="procedure.title"></span><span class="block text-xs text-zinc-500 mt-1" x-text="procedure.sourceLabel"></span></span><span class="text-[10px] text-zinc-500" x-text="projectHasProcedure(selectedProject,procedure.id) ? 'Attached' : 'Add'"></span></label></template>
-								</div>
-							</details>
-						</div>
+
 					</div>
 					</section>
  <section data-project-view="parts" x-show="projectDetailView==='parts'" class="space-y-3">
@@ -3079,15 +2938,14 @@
 					repairCartLinks: [],
 					guidedPhaseIndex:0,guidedSaving:false,guidedError:"",guidedDraft:{},guidedServiceBusy:false,maintenanceMutationBusy:false,readinessSaving:false,readinessError:"",pendingRepairProjectDraft: null, repairIntent:"", repairPlan:null, repairPlanBusy:false, repairPlanError:"",repairPlanRun:0,
 					sortOrder: 'desc',
-					smartQuery: '',
+					smartQuery: '', garageSearchCategory:'All', garageSearchExpanded:{}, garageSearchVehicle:'all', garageSearchFocus:null,
 					timelineSearch: '',
 					timelineCategoryFilter: 'all',
 					timelineVehicleFilter: 'all',
 					timelineCostFilter: 'all',
 					attachmentSearch: '',
 					attachmentCategoryFilter: 'all',
-					kbSearchQuery: '', repairHistoryQuery:'',
-					kbExpandedIds: [],
+					repairHistoryQuery:'',
 					advisorQuery: '',
 					tempMileage: 0,
 					showLightbox: false,
@@ -3114,7 +2972,6 @@
 						{ id: 'attachments', label: 'Receipts', icon: '📎' },
 						{ id: 'advisor', label: 'AI Advisor', icon: '🤖' },
 						{ id: 'reports', label: 'Reports', icon: '📑' },
-						{ id: 'kb', label: 'Knowledge Base', icon: '📚' },
 						{ id: 'profile', label: 'Specs', icon: '🚘' },
 						{ id: 'database', label: 'Database', icon: '🛡️' },
 						{ id: 'maintenance', label: 'Maintenance', icon: '🔧' }
@@ -3133,7 +2990,7 @@
 						return this.navTabs.filter(t => !this.primaryTabIds.includes(t.id));
 					},
 					get groupedMoreTabs(){
- const groups=[{name:"Service",ids:["maintenance","predictive"]},{name:"History",ids:["timeline","repairs","attachments"]},{name:"Reference",ids:["kb","profile","advisor"]},{name:"Reports & data",ids:["analytics","reports","database"]}];
+ const groups=[{name:"Service",ids:["maintenance","predictive"]},{name:"History",ids:["timeline","repairs","attachments"]},{name:"Reference",ids:["profile","advisor"]},{name:"Reports & data",ids:["analytics","reports","database"]}];
  return groups.map(g=>({name:g.name,tabs:g.ids.map(id=>this.moreNavTabs.find(t=>t.id===id)).filter(Boolean)}));
  },
  openCaptureDestination(kind){
@@ -3178,28 +3035,28 @@
 
 					schedules: [
 						// Scion xB schedule. Keep these entries isolated from the Subaru schedule below.
-						{ id: 'oil', vehicleId: 'scion-xb', serviceName: 'Synthetic Oil & Filter Change', intervalMiles: 5000, intervalDays: 180, terms: ['oil', 'oil filter', 'synthetic oil'], knowledgeBaseId: 'kb-scion-oil-filter' },
-						{ id: 'tires', vehicleId: 'scion-xb', serviceName: 'Tire Rotation & Brake Inspection', intervalMiles: 7500, intervalDays: 180, terms: ['tire', 'brake inspection', 'rotation'], knowledgeBaseId: 'kb-scion-tire-rotation' },
+						{ id: 'oil', vehicleId: 'scion-xb', serviceName: 'Synthetic Oil & Filter Change', intervalMiles: 5000, intervalDays: 180, terms: ['oil', 'oil filter', 'synthetic oil'] },
+						{ id: 'tires', vehicleId: 'scion-xb', serviceName: 'Tire Rotation & Brake Inspection', intervalMiles: 7500, intervalDays: 180, terms: ['tire', 'brake inspection', 'rotation'] },
 						{ id: 'air_filter', vehicleId: 'scion-xb', serviceName: 'Engine Air Filter Replacement', intervalMiles: 15000, intervalDays: 365, terms: ['engine air filter', 'air filter'] },
 						{ id: 'cabin_filter', vehicleId: 'scion-xb', serviceName: 'Cabin Air Filter Replacement', intervalMiles: 15000, intervalDays: 365, terms: ['cabin filter', 'cabin air filter'] },
-						{ id: 'spark_plugs', vehicleId: 'scion-xb', serviceName: 'Spark Plug Replacement', intervalMiles: 30000, intervalDays: 1095, terms: ['spark plug', 'spark plugs'], knowledgeBaseId: 'kb-scion-spark-plugs' },
+						{ id: 'spark_plugs', vehicleId: 'scion-xb', serviceName: 'Spark Plug Replacement', intervalMiles: 30000, intervalDays: 1095, terms: ['spark plug', 'spark plugs'] },
 						{ id: 'trans_fluid', vehicleId: 'scion-xb', serviceName: 'Transmission Fluid Flush', intervalMiles: 45000, intervalDays: 1095, terms: ['transmission fluid', 'transmission flush'] },
 
 						// 2019 Crosstrek schedule: intervals follow the 2019 U.S. Warranty & Maintenance Booklet
 						// and the owner-manual tire-rotation guidance. Where owner-facing recommendations
 						// conflict with the booklet, the earlier interval is used for planning.
-						{ id: 'subaru_oil', vehicleId: 'subaru-crosstrek', serviceName: 'Engine Oil & Filter Replacement', intervalMiles: 6000, intervalDays: 183, terms: ['synthetic oil', 'engine oil', 'oil filter'], knowledgeBaseId: 'kb-subaru-oil-filter' },
-						{ id: 'subaru_tires', vehicleId: 'subaru-crosstrek', serviceName: 'Tire Rotation & Inspection', intervalMiles: 7500, intervalDays: 365, terms: ['tire rotation', 'tire inspection', 'rotation'], knowledgeBaseId: 'kb-subaru-tire-rotation' },
-						{ id: 'subaru_cabin_filter', vehicleId: 'subaru-crosstrek', serviceName: 'Cabin A/C Filter Replacement', intervalMiles: 12000, intervalDays: 365, terms: ['cabin filter', 'cabin air filter', 'cabin a/c filter'], knowledgeBaseId: 'kb-subaru-cabin-filter' },
-						{ id: 'subaru_annual_inspection', vehicleId: 'subaru-crosstrek', serviceName: 'Annual Brake, Axle & Chassis Inspection', intervalMiles: 12000, intervalDays: 365, terms: ['annual brake', 'brake axle chassis inspection'], knowledgeBaseId: 'kb-subaru-annual-brake-chassis-inspection' },
-						{ id: 'subaru_30k_inspection', vehicleId: 'subaru-crosstrek', serviceName: '30,000-Mile Drive Belt, Fuel, Cooling & Wheel-Bearing Inspection', intervalMiles: 30000, intervalDays: 913, terms: ['30,000-mile inspection', '30k inspection'], knowledgeBaseId: 'kb-subaru-30k-inspection' },
-						{ id: 'subaru_brake_fluid', vehicleId: 'subaru-crosstrek', serviceName: 'Brake Fluid Replacement', intervalMiles: 30000, intervalDays: 913, terms: ['brake fluid replacement', 'brake fluid'], knowledgeBaseId: 'kb-subaru-brake-fluid' },
-						{ id: 'subaru_air_filter', vehicleId: 'subaru-crosstrek', serviceName: 'Engine Air Cleaner Element Replacement', intervalMiles: 30000, intervalDays: 913, terms: ['engine air filter', 'air cleaner element'], knowledgeBaseId: 'kb-subaru-air-cleaner' },
-						{ id: 'subaru_fuel_filter', vehicleId: 'subaru-crosstrek', serviceName: 'Fuel Filter Replacement', intervalMiles: 45000, intervalDays: 1096, terms: ['fuel filter replacement', 'fuel filter'], knowledgeBaseId: 'kb-subaru-fuel-filter' },
-						{ id: 'subaru_spark_plugs', vehicleId: 'subaru-crosstrek', serviceName: 'Spark Plug Replacement', intervalMiles: 60000, intervalDays: 1826, terms: ['spark plug replacement', 'spark plugs'], knowledgeBaseId: 'kb-subaru-spark-plugs' },
-						{ id: 'subaru_cvt_inspection', vehicleId: 'subaru-crosstrek', serviceName: 'TR580 CVT Fluid Inspection', intervalMiles: 30000, intervalDays: 913, terms: ['cvt fluid inspection', 'tr580 cvt'], knowledgeBaseId: 'kb-subaru-cvt-fluid' },
-						{ id: 'subaru_front_diff_inspection', vehicleId: 'subaru-crosstrek', serviceName: 'Front Differential Gear Oil Inspection', intervalMiles: 30000, intervalDays: 913, terms: ['front differential gear oil', 'front differential inspection'], knowledgeBaseId: 'kb-subaru-front-differential' },
-						{ id: 'subaru_rear_diff_inspection', vehicleId: 'subaru-crosstrek', serviceName: 'Rear Differential Gear Oil Inspection', intervalMiles: 30000, intervalDays: 913, terms: ['rear differential gear oil', 'rear differential inspection'], knowledgeBaseId: 'kb-subaru-rear-differential' }
+						{ id: 'subaru_oil', vehicleId: 'subaru-crosstrek', serviceName: 'Engine Oil & Filter Replacement', intervalMiles: 6000, intervalDays: 183, terms: ['synthetic oil', 'engine oil', 'oil filter'] },
+						{ id: 'subaru_tires', vehicleId: 'subaru-crosstrek', serviceName: 'Tire Rotation & Inspection', intervalMiles: 7500, intervalDays: 365, terms: ['tire rotation', 'tire inspection', 'rotation'] },
+						{ id: 'subaru_cabin_filter', vehicleId: 'subaru-crosstrek', serviceName: 'Cabin A/C Filter Replacement', intervalMiles: 12000, intervalDays: 365, terms: ['cabin filter', 'cabin air filter', 'cabin a/c filter'] },
+						{ id: 'subaru_annual_inspection', vehicleId: 'subaru-crosstrek', serviceName: 'Annual Brake, Axle & Chassis Inspection', intervalMiles: 12000, intervalDays: 365, terms: ['annual brake', 'brake axle chassis inspection'] },
+						{ id: 'subaru_30k_inspection', vehicleId: 'subaru-crosstrek', serviceName: '30,000-Mile Drive Belt, Fuel, Cooling & Wheel-Bearing Inspection', intervalMiles: 30000, intervalDays: 913, terms: ['30,000-mile inspection', '30k inspection'] },
+						{ id: 'subaru_brake_fluid', vehicleId: 'subaru-crosstrek', serviceName: 'Brake Fluid Replacement', intervalMiles: 30000, intervalDays: 913, terms: ['brake fluid replacement', 'brake fluid'] },
+						{ id: 'subaru_air_filter', vehicleId: 'subaru-crosstrek', serviceName: 'Engine Air Cleaner Element Replacement', intervalMiles: 30000, intervalDays: 913, terms: ['engine air filter', 'air cleaner element'] },
+						{ id: 'subaru_fuel_filter', vehicleId: 'subaru-crosstrek', serviceName: 'Fuel Filter Replacement', intervalMiles: 45000, intervalDays: 1096, terms: ['fuel filter replacement', 'fuel filter'] },
+						{ id: 'subaru_spark_plugs', vehicleId: 'subaru-crosstrek', serviceName: 'Spark Plug Replacement', intervalMiles: 60000, intervalDays: 1826, terms: ['spark plug replacement', 'spark plugs'] },
+						{ id: 'subaru_cvt_inspection', vehicleId: 'subaru-crosstrek', serviceName: 'TR580 CVT Fluid Inspection', intervalMiles: 30000, intervalDays: 913, terms: ['cvt fluid inspection', 'tr580 cvt'] },
+						{ id: 'subaru_front_diff_inspection', vehicleId: 'subaru-crosstrek', serviceName: 'Front Differential Gear Oil Inspection', intervalMiles: 30000, intervalDays: 913, terms: ['front differential gear oil', 'front differential inspection'] },
+						{ id: 'subaru_rear_diff_inspection', vehicleId: 'subaru-crosstrek', serviceName: 'Rear Differential Gear Oil Inspection', intervalMiles: 30000, intervalDays: 913, terms: ['rear differential gear oil', 'rear differential inspection'] }
 					],
 
 					logs: [
@@ -3221,208 +3078,6 @@
 					inventory: [
 						{ id: 301, partNumber: '90915-YZZF2', description: 'Toyota OEM Oil Filter', vendor: 'Toyota Direct', quantity: 4, unitCost: 6.50, purchaseDate: '2026-01-10', vehicleCompatibility: '2006 Scion xB' },
 						{ id: 302, partNumber: '15208AA15A', description: 'Subaru OEM Oil Filter', vendor: 'Subaru Parts Direct', quantity: 1, unitCost: 8.20, purchaseDate: '2026-02-05', vehicleCompatibility: '2019 Subaru Crosstrek' }
-					],
-
-					knowledgeBase: [
-						{
-							id: 'kb-scion-oil-filter', vehicle: '2006 Scion xB', category: 'Engine & Lubrication',
-							engine: '1.5L 1NZ-FE I4', title: 'Engine Oil & Filter Replacement',
-							interval: 'Follow the factory maintenance schedule; shorten the interval for severe service.',
-							specs: ['Vehicle profile oil: 5W-30 synthetic', 'Vehicle profile capacity: 3.9 US qt — treat as a starting reference and verify on the dipstick', 'Drain plug: 37.5 N·m (28 ft-lb), new gasket', 'Oil filter: 17.2 N·m (13 ft-lb), or 3/4 turn after gasket contact when a torque wrench cannot be used', 'Filter tool: Toyota SST 09228-06501'],
-							steps: ['Park on level ground, apply the parking brake, and warm the engine.', 'Remove the oil filler cap and position a suitable drain pan beneath the oil pan.', 'Remove the drain plug and allow the used oil to drain completely.', 'Remove the oil filter using SST 09228-06501.', 'Clean the filter mounting surface. Apply clean engine oil to the new filter gasket.', 'Install the filter. Tighten to 17.2 N·m (13 ft-lb) when using a torque wrench; otherwise tighten 3/4 turn after gasket contact.', 'Install the drain plug with a new gasket and tighten to 37.5 N·m (28 ft-lb).', 'Add the specified engine oil gradually. Start the engine briefly, check for leaks, shut it off, wait, and verify the dipstick level. Top up as needed.'],
-							caution: 'Wear gloves and avoid prolonged skin contact with used oil. Dispose of used oil and the filter at an approved collection facility. The indexed capacity is presented in an image; verify the final fill level with the dipstick.',
-							sourceLabel: 'Scion Service Manual · Oil Filter: Service and Repair · page 6674', sourcePath: '/v/1/0/6674'
-						},
-						{
-							id: 'kb-subaru-oil-filter', vehicle: '2019 Subaru Crosstrek Limited', category: 'Engine & Lubrication',
-							engine: '2.0L FB20D H4 (non-hybrid)', title: 'Engine Oil & Filter Replacement',
-							interval: 'Replace engine oil and filter every 6 months or 6,000 miles (9,600 km), whichever comes first. Under the booklet’s listed severe conditions, change every 3 months or 3,000 miles (4,800 km).',
-							specs: ['Oil-and-filter replacement capacity: 4.4 L (4.7 US qt)', 'Oil drain plug: 41.7 N·m (30.8 ft-lb), new gasket', 'Engine oil: use the API / ILSAC specification and SAE viscosity shown in the factory lubricant chart', 'Oil filter: 68 mm black = 14 N·m (10.3 ft-lb); 67.4 mm blue = 12 N·m (8.9 ft-lb)'],
-							steps: ['Park on level ground, apply the parking brake, and warm the engine.', 'Remove the oil filler cap and place a drain pan beneath the engine.', 'Loosen the drain plug and drain the engine oil completely.', 'Install the drain plug with a new gasket and tighten to 41.7 N·m (30.8 ft-lb).', 'Clean the oil filter mounting surface.', 'Apply a thin coat of clean engine oil to the new filter seal.', 'Install the filter by hand. For the 68 mm black filter, tighten approximately one turn after seal contact or to 14 N·m (10.3 ft-lb) with a torque wrench. For the 67.4 mm blue filter, tighten approximately 7/8 turn after seal contact or to 12 N·m (8.9 ft-lb). Confirm which filter is fitted before tightening.', 'Add oil gradually, staying below the F mark until the level is checked.', 'Start the engine briefly and inspect for leaks. Shut it off, wait, check the dipstick, and top up to the F mark as required.'],
-							caution: 'Do not overtighten the oil filter. Filter torque depends on the filter diameter / color. The factory lubricant chart uses an image for the SAE viscosity range; confirm the correct viscosity for ambient temperature and oil specification before service.',
-							sourceLabel: 'Subaru Service Manual · Engine Oil: Replacement · page 22980', sourcePath: '/v/0/0/22980'
-						},
-						{
-							id: 'kb-scion-tire-rotation', vehicle: '2006 Scion xB', category: 'Tires & Wheels',
-							engine: '1.5L 1NZ-FE I4', title: 'Tire Rotation & Inspection',
-							interval: 'Every 5,000 miles or 6 months, whichever comes first, per the factory maintenance schedule.',
-							specs: ['Wheel lug nut torque: 103 N·m (76 ft-lb)', 'Inspect for damage and uneven tire wear during rotation', 'Use the rotation pattern appropriate for the installed tire type and wheel configuration'],
-							steps: ['Park on a firm, level surface and secure the vehicle.', 'Before lifting, check tire pressures and inspect each tire for cuts, damage, and uneven wear.', 'Loosen wheel nuts slightly, then raise and support the vehicle only at the specified jacking/support points.', 'Rotate the tires using the correct pattern for the installed tires; do not reverse directional tires or mix incompatible tire sizes/positions.', 'Reinstall the wheels and hand-start all wheel nuts.', 'Lower the vehicle enough to prevent wheel rotation and tighten the nuts evenly in a crossing sequence.', 'Torque all wheel nuts to 103 N·m (76 ft-lb). Recheck tire pressure and inspect for abnormal wear.'],
-							caution: 'Never work under a vehicle supported only by a jack. The factory schedule specifies rotation and inspection but the indexed page does not show a single universal rotation pattern; confirm tire directionality and fitment before moving wheels.',
-							sourceLabel: 'Scion Service Manual · 5,000-mile maintenance schedule · page 1668; wheel torque · page 6748', sourcePath: '/v/1/0/1668'
-						},
-						{
-							id: 'kb-scion-spark-plugs', vehicle: '2006 Scion xB', category: 'Engine & Ignition',
-							engine: '1.5L 1NZ-FE I4', title: 'Spark Plug Inspection & Service',
-							interval: 'Inspect according to the factory maintenance schedule; the indexed procedure does not state a replacement interval.',
-							specs: ['Spark plug: DENSO K16R-U or NGK BKR5EYA', 'Electrode gap: 0.7–0.8 mm (0.028–0.031 in)', 'Spark plug torque: 18 N·m (13 ft-lb)', 'Socket: 16 mm'],
-							steps: ['Allow the engine to cool and switch the ignition off.', 'Remove the ignition coils to access the four spark plugs.', 'Use a 16 mm spark plug socket to remove the plugs.', 'Inspect the threads and insulators for damage. Replace any damaged plug.', 'Inspect the electrodes and check the gap. The factory specification is 0.7–0.8 mm (0.028–0.031 in).', 'If cleaning is appropriate, use a spark plug cleaner; the factory procedure specifies 588 kPa (85 psi) maximum and 20 seconds or less for cleaning.', 'Install the plugs and torque to 18 N·m (13 ft-lb).', 'Reinstall the ignition coils.'],
-							caution: 'Work only on a cool engine. Do not force a plug into the cylinder head; start each plug by hand to avoid cross-threading. Replace plugs with damaged threads or insulators.',
-							sourceLabel: 'Scion Service Manual · Spark Plug: Testing and Inspection · page 6892; specifications · page 6893', sourcePath: '/v/1/0/6892'
-						},
-						{
-							id: 'kb-scion-coolant-service', vehicle: '2006 Scion xB', category: 'Cooling System',
-							engine: '1.5L 1NZ-FE I4', title: 'Engine Coolant Replacement & Bleed Check',
-							interval: 'Use the factory maintenance schedule for the applicable coolant replacement interval; the indexed repair procedure does not state the interval.',
-							specs: ['Coolant: Toyota Super Long Life Coolant (SLLC), or the specified equivalent long-life hybrid organic-acid coolant', 'Total capacity: manual transmission 4.4 L (4.7 US qt); automatic transmission 4.3 L (4.5 US qt)', 'Radiator drain plug torque shown in procedure: 13 N·m (9.4 ft-lb)', 'Cooling-system pressure test: 137 kPa (19.9 psi)'],
-							steps: ['Let the engine and radiator cool completely. Never remove a hot radiator cap.', 'Place a suitable drain container under the radiator. Open the radiator drain plug, remove the radiator cap, and open the cylinder-block drain cock.', 'Close the drain points and refill the radiator with Toyota Super Long Life Coolant (SLLC). Tighten the radiator drain plug to the specified 13 N·m (9.4 ft-lb).', 'Fill the coolant reservoir to the FULL line with the same coolant.', 'With the radiator cap secured, warm the engine at 2,000–2,500 rpm until the cooling fan operates. Follow the factory procedure for heater/A/C settings.', 'While warming, carefully compress the radiator hoses several times to help release trapped air. Keep hands clear of the fan and use protective gloves.', 'Shut the engine off and allow it to cool completely. Recheck the radiator and reservoir levels; top up as needed.', 'Pressure-test the cooling system at 137 kPa (19.9 psi) and inspect for leaks.'],
-							caution: 'Hot coolant is pressurized and can cause severe burns. Do not open the radiator cap while hot. Never substitute plain water for coolant. Dispose of used coolant according to local regulations. Capacity varies by transmission.',
-							sourceLabel: 'Scion Service Manual · Coolant: Testing and Inspection · page 6870; capacity · page 6871; coolant type · page 6872', sourcePath: '/v/1/0/6870'
-						},
-						{
-							id: 'kb-scion-drive-belt-inspection', vehicle: '2006 Scion xB', category: 'Engine & Accessories',
-							engine: '1.5L 1NZ-FE I4', title: 'Drive Belt Inspection & Tension Check',
-							interval: 'First inspect at 60,000 miles or 72 months; inspect every 15,000 miles or 18 months thereafter, whichever comes first, per the 2006 Scion Scheduled Maintenance Guide.',
-							specs: ['Factory procedure uses a belt tension gauge or a deflection check', 'Deflection check pressing force: 98 N (22 lb)', 'After installing a new belt, run the engine for approximately 5 minutes and recheck tension'],
-							steps: ['With the engine off, inspect both accessory belts for cracking, fraying, glazing, contamination, and damaged ribs.', 'Check that each belt is seated correctly in every pulley groove.', 'Use a belt tension gauge to measure tension, or use the factory deflection method with a 98 N (22 lb) pressing force at the specified measurement point.', 'Compare the measurement with the correct new-belt or used-belt specification in the factory manual. The numeric tension/deflection table is embedded as an image in the source page and is not reproduced here.', 'If a belt has been removed or replaced, confirm correct pulley routing and seating.', 'After installing a new belt, run the engine for approximately 5 minutes, shut it off, and recheck tension.'],
-							caution: 'Do not guess the belt tension target: the source table is image-based. Use the factory chart for the correct belt condition and measurement point. Keep hands, clothing, and tools clear of moving belts and pulleys.',
-							sourceLabel: 'Scion Service Manual · Drive Belt: Testing and Inspection · page 6879; Service and Repair · page 6880', sourcePath: '/v/1/0/6879'
-						},
-						{
-							id: 'kb-scion-engine-air-filter', vehicle: '2006 Scion xB', category: 'Engine & Lubrication',
-							engine: '1.5L 1NZ-FE I4', title: 'Engine Air Filter Inspection & Replacement',
-							interval: 'Replace every 30,000 miles or 36 months, whichever comes first, per the 2006 Scion Scheduled Maintenance Guide. Inspect sooner in dusty or severe operating conditions.',
-							specs: ['Inspect the element for excessive dirt, damage, or oil contamination', 'No torque specification is required for the filter element itself'],
-							steps: ['Switch the engine off and allow the engine compartment to cool.', 'Open the air-cleaner housing using its retaining clips or fasteners.', 'Remove the air-cleaner filter element without allowing dirt to fall into the clean side of the intake.', 'Inspect the element for excessive dirt, damage, or oil contamination. Replace it if damaged or excessively dirty.', 'If the factory procedure permits cleaning and the element is reusable, clean it only by the specified method. Otherwise install a new element.', 'Seat the element correctly in the housing and confirm its perimeter is properly sealed.', 'Reinstall and secure the housing cover. Confirm the intake duct and housing connections are fully seated.'],
-							caution: 'Do not allow dirt to enter the clean side of the intake while the element is removed. The 30,000-mile / 36-month interval comes from the 2006 Scion owner maintenance guide; the indexed service-manual maintenance procedure is page 1732. Verify the replacement element by VIN and production date.',
-							sourceLabel: 'Scion Service Manual · Maintenance / Service and Repair / Engine · page 1732; 2006 Scion Scheduled Maintenance Guide · 30,000 miles / 36 months', sourcePath: '/v/1/0/1732'
-						},
-						{
-							id: 'kb-scion-valve-clearance', vehicle: '2006 Scion xB', category: 'Engine & Mechanical',
-							engine: '1.5L 1NZ-FE I4', title: 'Valve Clearance Inspection',
-							interval: 'Inspect at 60,000 miles or 72 months, whichever comes first, and at subsequent 60,000-mile / 72-month intervals, per the 2006 Scion Scheduled Maintenance Guide.',
-							specs: ['Inspect with the engine completely cold', 'Intake valve clearance: 0.15–0.25 mm (0.006–0.010 in.)', 'Exhaust valve clearance: 0.25–0.35 mm (0.010–0.014 in.)'],
-							steps: ['Allow the engine to become completely cold before measuring valve clearance.', 'Disconnect the negative battery cable and remove the engine undercover and cylinder-head cover components required by the factory procedure.', 'Set No. 1 cylinder to top dead center on the compression stroke, aligning the crankshaft timing notch and confirming the camshaft timing marks.', 'Use a feeler gauge to measure the specified valve clearances between each camshaft and valve lifter.', 'Rotate the crankshaft one complete revolution as directed by the factory sequence and measure the remaining valves.', 'Record every measurement outside the specified range. Valve adjustment requires the separate factory adjustment procedure and correctly selected replacement lifters; do not improvise shim or lifter sizes.', 'Reassemble removed components using the factory procedure and specifications, then reconnect the battery.'],
-							caution: 'Valve-clearance measurement must be performed on a cold engine. This entry covers inspection only; adjustment requires additional disassembly and the factory lifter-selection procedure. If timing marks, valve positions, or reassembly specifications are uncertain, stop and use the complete factory procedure.',
-							sourceLabel: '2006 Scion Scheduled Maintenance Guide · 60,000 miles / 72 months; Scion Service Manual · Maintenance / Tune-up and Engine Performance Checks / Valve Clearance · page 1620; inspection procedure · page 1799; clearance specifications · page 6381',
-							sourcePath: '/v/1/0/1799'
-						},
-						{
-							id: 'kb-scion-manual-trans-fluid', vehicle: '2006 Scion xB', category: 'Drivetrain',
-							engine: '1.5L 1NZ-FE I4 · manual transaxle only', title: 'Manual Transaxle Oil Level Inspection',
-							interval: 'Condition-based inspection; follow the factory maintenance schedule and inspect for leaks or abnormal transmission noise.',
-							specs: ['Oil grade: API GL-4 or GL-5', 'Viscosity: SAE 75W-90', 'Standard capacity: 1.9 L (2.0 US qt)', 'Filler plug torque: 39 N·m (29 ft-lb)', 'Oil level: 0–5 mm (0–0.20 in) below the bottom edge of the filler opening'],
-							steps: ['Confirm the vehicle has the manual transaxle; this procedure does not apply to the automatic transmission.', 'Park on a level surface and secure the vehicle.', 'Remove the transaxle filler plug and gasket.', 'Check that the oil level is 0–5 mm (0–0.20 in) below the bottom lip of the filler opening.', 'If low, inspect for leaks and correct the cause. Add API GL-4 or GL-5 SAE 75W-90 gear oil to the specified level.', 'Install a new gasket and the filler plug. Tighten to 39 N·m (29 ft-lb).', 'Drive the vehicle, then recheck the level and inspect for leakage.'],
-							caution: 'This is a level inspection/top-up procedure, not a complete drain-and-refill procedure. Do not overfill or underfill. The 1.9 L figure is the stated standard capacity, not a guaranteed refill quantity.',
-							sourceLabel: 'Scion Service Manual · Transmission Oil Service · page 2404', sourcePath: '/v/1/0/2404'
-						},
-						{
-							id: 'kb-subaru-tire-rotation', vehicle: '2019 Subaru Crosstrek Limited', category: 'Tires & Wheels',
-							engine: '2.0L FB20D H4 (non-hybrid)', title: 'Tire Inspection & Rotation',
-							interval: 'The owner manual recommends rotation every 7,500 miles (12,000 km); Subaru of America’s 2019 maintenance recommendations list tire rotation and inspection every 12 months or 12,000 miles (19,000 km). Follow the earlier applicable interval.',
-							specs: ['Inspect for damage, nails, stones, abnormal wear, and tread depth', 'Replace tires when tread-wear indicators become visible (1.6 mm / 0.063 in)', 'After rotation, adjust tire pressures and tighten wheel nuts to the vehicle specification'],
-							steps: ['Park on a firm, level surface and secure the vehicle.', 'Inspect each tire for cuts, punctures, embedded objects, sidewall damage, and uneven wear.', 'Check tread depth and look for the built-in wear indicators. Replace a tire if the indicators are visible.', 'Raise and support the vehicle at the specified lifting points. Never work beneath a vehicle supported only by a jack.', 'Rotate the tires in the factory-specified order for this vehicle and tire setup. Confirm directional or asymmetric tire requirements before moving any wheel.', 'Reinstall wheels and hand-start the wheel nuts. Tighten in the specified sequence and to the torque shown in the owner manual under Flat Tires.', 'Set all four tire pressures to the door-jamb placard values and recheck after rotation.'],
-							caution: 'The owner-manual 7,500-mile interval is earlier than the 12-month / 12,000-mile maintenance recommendation in Subaru’s 2019 schedule. Do not use a generic rotation pattern or guessed lug torque; check the vehicle-specific rotation diagram and wheel-nut torque in the linked manual.',
-							sourceLabel: 'Subaru Crosstrek Owner Manual · Tire care / rotation guidance', sourcePath: 'https://www.sucross.com/tire_care_maintenance_and_safety_practices-718.html'
-						},
-						{
-							id: 'kb-subaru-air-cleaner', vehicle: '2019 Subaru Crosstrek Limited', category: 'Engine & Intake',
-							engine: '2.0L FB20D H4 (non-hybrid)', title: 'Engine Air Cleaner Element Replacement',
-							interval: 'Subaru of America’s 2019 owner-facing recommendations: every 36 months or 45,000 miles (72,000 km). The 2019 Warranty & Maintenance Booklet schedule table instead marks replacement at 30 months / 30,000 miles. Confirm the applicable schedule for this vehicle; inspect more often in extremely dusty conditions.',
-							specs: ['Use the Subaru genuine air cleaner element specified for the engine type', 'Owner-facing 2019 recommendation: 36 months / 45,000 miles (72,000 km)', '2019 Warranty & Maintenance Booklet table: replacement marks at 30-month / 30,000-mile intervals (printed page 28)', 'Extremely dusty operating conditions require more frequent inspection'],
-							steps: ['Switch the ignition off and allow the engine compartment to cool.', 'Locate the air cleaner case and release its retaining clips or fasteners.', 'Lift the case cover carefully without pulling or damaging the intake duct or sensor wiring.', 'Remove the air cleaner element and inspect the case for leaves, dust, or debris.', 'Clean loose debris from the case without allowing dirt to enter the clean-air outlet.', 'Install the correct Subaru air cleaner element in the original orientation, making sure its sealing edge is seated evenly.', 'Reinstall the case cover and secure all clips or fasteners. Check that the intake duct is fully connected.'],
-							caution: 'Subaru’s owner-facing 2019 recommendation (36 months / 45,000 miles) conflicts with the 2019 Warranty & Maintenance Booklet table (30 months / 30,000 miles). Use the schedule applicable to this vehicle and inspect more often in extremely dusty conditions. The service manual requires the correct genuine element; do not force the case or duct if it does not reseat cleanly.',
-							sourceLabel: 'Subaru Crosstrek Service Manual · Intake (Induction) / Air Cleaner Element', sourcePath: 'https://www.sucross.com/intake_induction_h4do_-2816.html'
-						},
-						{
-							id: 'kb-subaru-cabin-filter', vehicle: '2019 Subaru Crosstrek Limited', category: 'HVAC & Cabin',
-							engine: '2.0L FB20D H4 (non-hybrid)', title: 'Cabin A/C Filter Replacement',
-							interval: 'Every 12 months or 12,000 miles (19,200 km), whichever comes first; replace more often in extremely dusty conditions.',
-							specs: ['Factory maintenance schedule: 12 months / 12,000 miles', 'Use a filter listed for the 2019 Crosstrek HVAC configuration', 'Observe the airflow direction marked on the replacement filter'],
-							steps: ['Switch the ignition off and empty the glove box.', 'Open the glove box and carefully release its damper and side stops so the glove box can lower.', 'Release the cabin-filter access cover behind the glove box.', 'Slide the filter tray out and note the installed filter orientation and airflow marking.', 'Remove the old filter and clean loose debris from the tray without pushing debris into the HVAC housing.', 'Install the replacement filter in the same orientation, matching the airflow arrow to the housing marking.', 'Reinstall the filter cover, glove-box stops, and damper. Open and close the glove box to confirm normal operation.'],
-							caution: 'The periodic-maintenance manual refers the detailed removal and installation sequence to the A/C section. Do not force glove-box retainers or filter-tray tabs; verify the exact filter orientation and fit before closing the housing.',
-							sourceLabel: 'Subaru Crosstrek Service Manual · Periodic Maintenance / A/C Filter; HVAC section', sourcePath: 'https://www.sucross.com/hvac_system_heater_ventilator_and_a_c_-2584.html'
-						},
-						{
-							id: 'kb-subaru-coolant', vehicle: '2019 Subaru Crosstrek Limited', category: 'Cooling System',
-							engine: '2.0L FB20D H4 (non-hybrid)', title: 'Engine Coolant Replacement & Bleeding',
-							interval: 'First replacement after 11 years or 137,500 miles; then every 6 years or 75,000 miles. Inspect the cooling system at the factory schedule intervals.',
-							specs: ['Coolant: Subaru Super Coolant', 'Add Subaru genuine cooling-system conditioner when replacing coolant', 'The factory procedure requires repeated fill / warm-up / cool-down checks to remove air', 'Do not use plain water instead of coolant'],
-							steps: ['Turn the ignition off and allow the engine to cool completely. Raise and safely support the vehicle.', 'Remove the under cover and place a suitable drain container beneath the cooling-system drain.', 'Remove the drain plug and radiator cap to drain the coolant. Install the drain plug using new O-rings, then reinstall the under cover.', 'For CVT models, keep the select lever in P or N during the filling procedure and do not shift it.', 'Pour Subaru genuine cooling-system conditioner through the filler neck, then fill the radiator with Subaru Super Coolant to the filler-neck position.', 'Fill the coolant reservoir to the FULL mark. Close the radiator cap and start the engine; race the engine 5–6 times at 3,000 rpm or less, completing this sequence within 40 seconds, then stop the engine.', 'Wait one minute with the ignition off, reopen the radiator cap, and top up if the level has dropped. Repeat the warm-up and top-up sequence as specified.', 'Secure the radiator and reservoir caps. Set the heater to maximum hot, blower to LO, and A/C off. Run the engine at 3,000 rpm or less until the radiator fan starts and stops.', 'Stop the engine and allow the coolant temperature to fall to 30°C (86°F) or less. Recheck the radiator and reservoir levels and top up as required.', 'If a flowing or gurgling sound remains from the heater core, repeat the factory bleeding sequence. Check for leaks after the system is fully cool.'],
-							caution: 'Hot coolant can cause severe burns. Never open the radiator cap while hot. Use Subaru Super Coolant and the specified cooling-system conditioner; the manual warns against substituting water. Dispose of coolant responsibly. This is a detailed bleeding procedure—if you cannot safely raise the vehicle or control coolant temperature, use a qualified shop.',
-							sourceLabel: 'Subaru Crosstrek Service Manual · Engine Coolant / Replacement; Maintenance Schedule', sourcePath: 'https://www.sucross.com/replacement-1519.html'
-						},
-						{
-							id: 'kb-subaru-annual-brake-chassis-inspection', vehicle: '2019 Subaru Crosstrek Limited', category: 'Brakes & Chassis',
-							engine: '2.0L FB20D H4 · TR580 CVT', title: 'Annual Brake, Axle & Chassis Inspection',
-							interval: 'Every 12 months or 12,000 miles (19,000 km), whichever comes first, per Subaru of America’s 2019 maintenance recommendations.',
-							specs: ['Inspect brake lines, parking brake and service-brake operation', 'Inspect disc brake pads and discs, axle boots and joints, steering and suspension', 'The schedule’s clutch-operation item does not apply to this CVT-only Limited configuration', 'No pad/disc wear limits or fastener torque values are supplied here; use the VIN-specific 2019 service procedure'],
-							steps: ['Park on level ground, switch the ignition off and allow the brakes to cool.', 'Check visible brake pipes and flexible hoses for corrosion, kinks, abrasion, cracking, wetness or leakage.', 'Check the parking brake and service brake for normal operation; investigate warning lamps, abnormal pedal feel, pulling, noise or vibration.', 'Through the wheel openings, inspect pad material and rotor surfaces for uneven wear, deep scoring, cracking, heavy corrosion or signs of overheating.', 'Inspect accessible axle boots for splits, loose clamps and grease leakage.', 'Inspect steering and suspension components for damaged rubber boots/bushings, leaks, looseness or impact damage.', 'Record defects and arrange repair using the exact 2019 service-manual measurements and torque specifications before returning an unsafe vehicle to service.'],
-							caution: 'This card is a scheduled visual/functional inspection, not a brake overhaul. Do not work under a vehicle supported only by a jack, and do not dismantle brake or suspension joints without the model-specific procedure. Any brake-fluid leak, structural corrosion, severe rotor damage or abnormal brake operation requires prompt professional diagnosis.',
-							sourceLabel: 'Subaru of America · 2019 Maintenance Recommendations (12 months / 12,000 miles); Subaru Crosstrek Service Manual · Brake / Suspension sections',
-							sourcePath: 'https://contactus.subaru.com/knowledgebase/article/1001832/en-us'
-						},
-						{
-							id: 'kb-subaru-brake-fluid', vehicle: '2019 Subaru Crosstrek Limited', category: 'Brakes & Chassis',
-							engine: '2.0L FB20D H4 · TR580 CVT', title: 'Brake Fluid Replacement',
-							interval: 'Every 30 months or 30,000 miles (48,000 km), whichever comes first, per the 2019 U.S. Warranty & Maintenance Booklet.',
-							specs: ['Crosstrek service-manual mirror lists FMVSS No. 116 DOT 3 or DOT 4 brake fluid; confirm the correct fluid against the vehicle reservoir cap and VIN-specific 2019 information before service', 'The mirrored procedure estimates approximately 500 mL (16.9 US fl oz) for the entire brake system; this is an estimate, not a guaranteed purchase/fill quantity', 'Use new fluid only; do not mix brands or grades', 'No bleeder torque is stated in this card because 2019 Limited applicability was not independently confirmed'],
-							steps: ['Confirm the correct fluid specification for this exact vehicle before opening the hydraulic system.', 'Protect painted surfaces and keep dirt out of the reservoir. Use a clean, dedicated brake-fluid container and fresh unopened fluid.', 'Safely lift and support the vehicle and remove the wheels only if equipped to do so.', 'Drain the reservoir as directed by the service procedure, replenish with new specified fluid, and bleed each caliper using the factory sequence.', 'Keep the reservoir above MIN throughout the process; never allow it to run dry or introduce air.', 'Continue until fresh fluid is visible at each bleeder, then set the reservoir level and inspect all connections for leaks.', 'With the vehicle safely stationary, verify a firm, consistent brake pedal and correct braking operation before road use. If pedal feel is abnormal, do not drive the vehicle.'],
-							caution: 'Brake hydraulics are safety-critical. The service-manual mirror is not confirmed as the exact 2019 GT revision. If the reservoir runs dry, air enters the ABS/VDC hydraulic unit, or the pedal is not firm, stop and use a qualified Subaru-capable shop; additional diagnostic bleeding may be required. Brake fluid damages paint—wash spills away immediately with water.',
-							sourceLabel: 'Subaru of America · 2019 Maintenance Recommendations; Crosstrek Service Manual mirror · Brake Fluid / Replacement and Air Bleeding',
-							sourcePath: 'https://www.sucross.com/replacement-1063.html'
-						},
-						{
-							id: 'kb-subaru-30k-inspection', vehicle: '2019 Subaru Crosstrek Limited', category: 'Engine & Chassis',
-							engine: '2.0L FB20D H4 · TR580 CVT', title: '30,000-Mile Drive Belt, Fuel, Cooling & Wheel-Bearing Inspection',
-							interval: 'Every 30 months or 30,000 miles (48,000 km), whichever comes first, per the 2019 U.S. Warranty & Maintenance Booklet.',
-							specs: ['Inspect drive belts; fuel systems, lines and connections; cooling-system hoses and connections; and wheel bearings', 'This is an inspection interval, not an instruction to replace these components automatically', 'No belt tension value, wheel-bearing play limit or fastener torque is supplied because the exact 2019 specifications were not verified'],
-							steps: ['With the engine off and cool, inspect the accessory drive belt for cracks, fraying, missing ribs, glazing, contamination and incorrect seating.', 'Inspect visible fuel lines and connections for abrasion, corrosion, damage, looseness or any sign of fuel leakage. Do not disconnect or open the pressurized fuel system.', 'Inspect radiator and coolant hoses and connections for swelling, cracking, hardening, chafing, seepage or loose clamps.', 'Check for wheel-bearing noise, roughness or looseness using the factory inspection method; do not assume a generic play limit.', 'Record any abnormality and use the VIN-specific Subaru procedure for measurements, diagnosis and repair.'],
-							caution: 'Never inspect a moving belt with hands or tools near pulleys. Do not open the fuel system or remove cooling-system caps while hot. Wheel-bearing measurement and repair require correct lifting/support and model-specific specifications.',
-							sourceLabel: 'Subaru of America · 2019 Maintenance Recommendations (24 months / 30,000 miles); Crosstrek Service Manual · H4DO V-belt section',
-							sourcePath: 'https://contactus.subaru.com/knowledgebase/article/1001832/en-us'
-						},
-						{
-							id: 'kb-subaru-fuel-filter', vehicle: '2019 Subaru Crosstrek Limited', category: 'Fuel System',
-							engine: '2.0L FB20D H4 · TR580 CVT', title: 'Fuel Filter Replacement — Scheduled Service',
-							interval: 'Subaru of America’s 2019 owner-facing recommendations: every 36 months or 45,000 miles (72,000 km). The 2019 Warranty & Maintenance Booklet schedule table instead marks replacement at 72 months / 72,000 miles. Confirm the applicable schedule for this vehicle before setting the due date.',
-							specs: ['Owner-facing 2019 recommendation: 36 months / 45,000 miles (72,000 km)', '2019 Warranty & Maintenance Booklet table: replacement mark at 72 months / 72,000 miles (printed page 28)', 'The exact 2019 filter assembly, service access, pressure-relief procedure, seals and torque values were not verified', 'Do not use a generic external-filter procedure or assume the filter is separately serviceable'],
-							steps: ['Use this card as a maintenance reminder only.', 'Before parts are ordered or the fuel system is opened, identify the correct fuel-filter/strainer service procedure and part for the vehicle VIN in the 2019 Subaru service information.', 'Have a qualified technician depressurize the fuel system and follow the specified fire-safety, sealing and leak-check procedure.', 'After service, verify there is no fuel leakage before operating the vehicle.'],
-							caution: 'The owner-facing 2019 recommendation (36 months / 45,000 miles) conflicts with the 2019 Warranty & Maintenance Booklet table (72 months / 72,000 miles). Confirm the applicable schedule for this vehicle. Fuel-system work involves flammable, pressurized fuel; no DIY removal/installation sequence is provided because the exact 2019 Limited procedure and torque specifications were not verified.',
-							sourceLabel: 'Subaru of America · 2019 Maintenance Recommendations (36 months / 45,000 miles)',
-							sourcePath: 'https://contactus.subaru.com/knowledgebase/article/1001832/en-us'
-						},
-						{
-							id: 'kb-subaru-spark-plugs', vehicle: '2019 Subaru Crosstrek Limited', category: 'Engine & Ignition',
-							engine: '2.0L FB20D H4 (non-hybrid)', title: 'Spark Plug Replacement',
-							interval: 'Schedule discrepancy: Subaru of America’s 2019 owner-facing recommendations list 72 months (approximately 70,000–90,000 miles); the 2019 Warranty & Maintenance Booklet schedule table marks replacement at 60 months / 60,000 miles and again at 120 months / 120,000 miles (printed page 28). Confirm the applicable VIN-specific schedule before setting the due date.',
-							specs: ['Factory plug: NGK SILZKAR7B11', 'Spark plug gap: 1.0–1.1 mm (0.039–0.043 in); replace the plug if outside specification', 'Spark plug tightening torque: 17.5 N·m (12.9 ft-lb)', 'Ignition coil tightening torque: 8.5 N·m (6.3 ft-lb)', 'Four spark plugs are required'],
-							steps: ['Allow the engine to cool completely and switch the ignition off.', 'Disconnect the battery ground cable before accessing the ignition coils.', 'RH side: remove the air cleaner case. LH side: access the coil after disconnecting the battery ground cable; follow the factory side-specific access instructions.', 'Disconnect each ignition-coil connector. The factory procedure releases the connector lock by pressing its spring and sliding it with a clip remover.', 'Remove the ignition coil, then remove the spark plug with a spark-plug socket.', 'Inspect the plug terminal, insulator, gasket and electrodes. Look for cracks, damage, abnormal deposits or overheating.', 'If cleaning is appropriate, use a nylon brush only. Subaru says not to use a plug cleaner or metal brush. Check the gap with a gap gauge; replace the plug if the gap is outside 1.0–1.1 mm.', 'Install the specified NGK SILZKAR7B11 plug and tighten to 17.5 N·m (12.9 ft-lb).', 'Reinstall each ignition coil and tighten its mounting fastener to 8.5 N·m (6.3 ft-lb). Reconnect the coil connectors and reinstall the RH air cleaner case.'],
-							caution: 'The 2019 Warranty & Maintenance Booklet schedule table (printed page 28) marks spark-plug replacement at 60,000 miles / 60 months and again at 120,000 miles / 120,000 miles. Subaru of America’s 2019 owner-facing recommendations instead list 72 months (about 70,000–90,000 miles) for the first replacement. Do not silently choose one interval; confirm the applicable schedule for this vehicle. Work only on a cool engine. Do not force plugs into the aluminum cylinder head or adjust a fine-wire electrode by prying on the center electrode.',
-							sourceLabel: 'Subaru Service Manual · IGNITION(H4DO) Spark Plug · Specification 2695, Inspection 2702, Removal 2703, Installation 2704; Schedule 3417; Subaru of America 2019 schedule',
-							sourcePath: 'https://www.sucross.com/ignition_h4do_-2692.html'
-						},
-						{
-							id: 'kb-subaru-cvt-fluid', vehicle: '2019 Subaru Crosstrek Limited', category: 'Drivetrain',
-							engine: '2.0L FB20D H4 · TR580 CVT', title: 'TR580 CVT Fluid Inspection & Service',
-							interval: 'Normal schedule: inspect every 30 months or 30,000 miles (48,000 km). Severe service: replace every 40,000 km (24,855 miles).',
-							specs: ['Specified fluid: SUBARU CVT FLUID LINEARTRONIC II; Subaru warns that using another fluid can cause malfunction', 'Total system capacity: 11.68–12.18 L (12.3–12.9 US qt); this is not the drain-and-refill quantity', 'CVTF level-setting temperature: 35–45°C (95–113°F), read with Subaru Select Monitor', 'Drain plug: 31 N·m (22.9 ft-lb), new gasket', 'Filler plug: 50 N·m (36.9 ft-lb), new gasket'],
-							steps: ['At each scheduled inspection, check the transmission case, cooler connections and lines for CVTF leakage.', 'If replacement is required by severe-use conditions or diagnosis, raise the vehicle level and remove the CVTF drain plug. Inspect the drained fluid for metal particles, burnt/thick varnish appearance, cloudiness or bubbles.', 'Install the drain plug with a new gasket and tighten to 31 N·m (22.9 ft-lb).', 'Remove the filler plug and add only SUBARU CVT FLUID LINEARTRONIC II to the lower section of the filler opening. Temporarily install the filler plug.', 'With the engine idling, use Subaru Select Monitor to bring CVTF temperature to 35–45°C (95–113°F).', 'With the engine idling, move the select lever P → R → N → D, then D → N → R → P to circulate fluid.', 'With the engine still running and the select lever in P, follow the factory level-adjustment procedure. The correct level is at the lower section of the filler opening; check for leakage.', 'Install the filler plug with a new gasket and tighten to 50 N·m (36.9 ft-lb).'],
-							caution: 'This is not a conventional dipstick check or a generic drain-and-fill. Correct level setting requires the specified temperature window, Subaru Select Monitor and the engine idling while the vehicle is raised. CVTF is hot after operation; avoid burns and keep spilled fluid off the exhaust. Use a Subaru-capable shop if the correct scan tool and safe lifting equipment are unavailable.',
-							sourceLabel: 'Subaru of America · 2019 Maintenance Recommendations; Crosstrek Service Manual · TR580 CVTF Specification 1366, Adjustment 1306, Condition Check 1307, Inspection 1308, Replacement 1309',
-							sourcePath: 'https://www.sucross.com/continuously_variable_transmission_tr580_-1284.html'
-						},
-						{
-							id: 'kb-subaru-front-differential', vehicle: '2019 Subaru Crosstrek Limited', category: 'Drivetrain',
-							engine: '2.0L FB20D H4 · TR580 CVT', title: 'Front Differential Gear Oil Inspection & Service',
-							interval: 'Normal schedule: inspect every 30 months or 30,000 miles (48,000 km). Severe service: replace every 15 months or 24,000 km (15,000 miles).',
-							specs: ['Specified lubricant: SUBARU GEAR OIL EXTRA MT or equivalent; the owner manual also lists API GL-5 75W-90 as an alternative', 'Front differential capacity: 1.14–1.24 L (1.2–1.3 US qt)', 'Front differential is separate from the TR580 CVT fluid circuit', 'Drain plug: T70 Torx, 70 N·m (51.6 ft-lb), new gasket', 'Overflow/check plug and filler plug: each 50 N·m (36.9 ft-lb), new gaskets'],
-							steps: ['Inspect the front differential housing and seals for leakage or damage at the scheduled interval.', 'If service is required, let the gear oil cool and raise the vehicle level using approved lifting points and supports.', 'Remove the T70 drain plug and drain the differential gear oil. Install the drain plug with a new gasket and tighten to 70 N·m (51.6 ft-lb).', 'Remove the filler plug and overflow drain plug. Fill through the filler opening with the specified gear oil until oil flows from the overflow opening.', 'When the flow narrows to a thin stream, install the overflow plug with a new gasket and tighten to 50 N·m (36.9 ft-lb).', 'Install the filler plug with a new gasket and tighten to 50 N·m (36.9 ft-lb). Check for leakage.'],
-							caution: 'Do not confuse the front differential gear oil with the CVTF; they are separate fluids and use different service points. Keep the vehicle level during the overflow-level procedure. Differential oil is hot after driving, and spilled oil on the exhaust can smoke or ignite.',
-							sourceLabel: 'Subaru of America · 2019 Maintenance Recommendations; Crosstrek Service Manual · TR580 Differential Gear Oil Specification 1366, Adjustment 1321, Replacement 1322, Inspection 1323',
-							sourcePath: 'https://www.sucross.com/replacement-1322.html'
-						},
-						{
-							id: 'kb-subaru-rear-differential', vehicle: '2019 Subaru Crosstrek Limited', category: 'Drivetrain',
-							engine: '2.0L FB20D H4 · AWD · CVT', title: 'Rear Differential Gear Oil Inspection & Service',
-							interval: 'Normal schedule: inspect every 30 months or 30,000 miles (48,000 km). Severe service: replace every 15 months or 24,000 km (15,000 miles).',
-							specs: ['Vehicle identification confirmed from the rear-differential white label: serial 571852, I.D. 43; Subaru TSB 03-87-21 maps I.D. 43 to R152 differential model VB1BAA, part 38300AC380', 'R152 corresponds to the VA1-type service procedure in the Crosstrek service manual; use the VA1-type plug sealing and torque specifications', 'For this identified VA1/R152 unit: drain plug 50 N·m (36.9 ft-lb) and filler plug 50 N·m (36.9 ft-lb); install a new gasket at each plug', 'Rear differential oil capacity: approximately 0.8 L (0.8 US qt); fill to the bottom of the filler opening and avoid overfilling', 'Subaru TSB 03-87-21 specifies Subaru High Performance 75W-90 gear oil for R152 differential service; confirm current VIN-specific Subaru fluid/parts guidance before service'],
-							steps: ['Inspect the rear differential case, seals and plugs for leakage or damage at the scheduled interval.', 'For a fluid-condition check, follow the factory inspection procedure; replace the oil if it is contaminated, deteriorated or cloudy.', 'The white differential label identifies serial 571852 and I.D. 43. Subaru TSB 03-87-21 lists I.D. 43 as R152 / VB1BAA. The separate cast/stamped mark X96 is not the identification number used by that bulletin.', 'If replacement is required, raise and support the vehicle level. Differential oil can be hot; avoid burns and keep spilled oil off the exhaust.', 'Remove the drain and filler plugs, drain the oil, and install each plug with a new gasket. Tighten both VA1/R152 plugs to 50 N·m (36.9 ft-lb).', 'Refill with the specified R152 gear oil to the bottom of the filler opening. Carefully control the level; avoid overfilling or underfilling.', 'Check for leaks after installation. Use the current VIN-specific Subaru service information and proper lifting/support equipment.'],
-							caution: 'Identification is now confirmed by the white label: I.D. 43 maps to R152 in Subaru TSB 03-87-21. The matching Crosstrek service-manual VA1-type procedure specifies new plug gaskets and 50 N·m for both drain and filler plugs. Do not use the T-type 49 N·m / liquid-gasket procedure. Subaru describes its service bulletins as professional-technician information; safe lifting and correct fluid-level setup are essential.',
-							sourceLabel: 'Crosstrek Service Manual · Differential Gear Oil Replacement 1628 and Inspection 1627 (VA1-type); Subaru TSB 03-87-21 · R152 I.D. 43 / VB1BAA / 38300AC380 / High Performance 75W-90; 2018–2023 Crosstrek Owner Manual · Specifications 12-6',
-							sourcePath: 'https://www.sucross.com/replacement-1628.html'
-						}
-
 					],
 
 					advisorChat: [
@@ -3855,7 +3510,7 @@
 					manualProjectLink(project) { const v=this.vehicles.find(item=>String(item.id)===String(project?.vehicleId)); const info=v&&this.manualLibrary.vehicles[v.id]; return info?this.manualLink('/veh/'+info.idx+'/rep'):this.manualLink('/'); },
 					repairCartManualLink(cart) { return this.manualLibrary.base+'/manuals.html'+this.manualBackParam()+(String(cart?.route||'').startsWith('#')?cart.route:'#'+String(cart?.route||'/')); },
 					repairCartsForProject(project) { return this.repairCartLinks.filter(cart=>String(cart.projectId)===String(project?.id)); },
-					guidedRepairRoute(entry) { const route=String(entry?.route||entry?.sourcePath||'').replace(/^#/,''); return /^\/v\/\d+\/\d+\/\d+$/.test(route)?'#'+route:''; },
+					guidedRepairRoute(entry) { if(this.legacyProcedure(entry))return "";const route=String(entry?.route||entry?.sourcePath||'').replace(/^#/,''); return /^\/v\/\d+\/\d+\/\d+$/.test(route)?'#'+route:''; },
 					guidedRepairEntries(project) {
 						const entries=new Map(),info=this.manualLibrary.vehicles[project?.vehicleId];
 						if(!info)return [];
@@ -4204,13 +3859,14 @@
 					refreshRepairCartLinks() { try { const saved=JSON.parse(localStorage.getItem('lifeos.repair.carts.v1')||'{}'); this.repairCartLinks=Object.entries(saved).map(([cartKey,cart])=>({...cart,cartKey})).filter(cart=>cart&&cart.projectId); } catch { this.repairCartLinks=[]; } },
 					publishRepairProjectIndex() { try { localStorage.setItem('lifeos.repair.projects.v1',JSON.stringify((this.projects||[]).map(project=>({id:project.id,vehicleId:project.vehicleId,title:project.title,status:project.status,category:project.category,createdAt:project.createdAt,updatedAt:project.updatedAt})))); } catch(error) { console.warn('Repair project index could not be published',error); } },
 
-					openManualSearch(q) {
-						const t = String(q || '').trim();
-						const back = this.manualBackParam();
-						const vehicle = this.manualInfo?.idx;
-						const vehicleParam = Number.isInteger(vehicle) ? (back ? '&' : '?') + 'vehicle=' + encodeURIComponent(vehicle) : '';
-						window.open(this.manualLibrary.base + '/manuals.html' + back + vehicleParam + '#/search' + (t ? '/' + encodeURIComponent(t) : ''), '_blank', 'noopener');
-					},
+					manualSearchLink(q,vehicleId=this.activeVehicleId) {
+ const t=String(q||"").trim(),params=new URLSearchParams(),vehicle=this.manualLibrary.vehicles[vehicleId]?.idx;
+ if(vehicleId==="all")params.set("vehicle","-1");else if(Number.isInteger(vehicle))params.set("vehicle",String(vehicle));
+ if(/^https?:$/.test(location.protocol))params.set("back",location.origin+location.pathname);
+ const query=params.toString();
+ return this.manualLibrary.base+"/manuals.html"+(query?"?"+query:"")+"#/search"+(t?"/"+encodeURIComponent(t):"");
+ },
+ openManualSearch(q){window.open(this.manualSearchLink(q),"_blank","noopener");},
 
 					get consumableStockChoices(){
  const d=this.consumableDraft;if(!d)return [];
@@ -4682,7 +4338,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 							let status='Green'; if(dueByMileage||dueByDate)status='Red'; else if(dueSoonMileage||dueSoonDate)status='Orange'; else if(remainingMiles<=1500||remainingDaysByDate<=90)status='Yellow';
 							const useMileage=dueByMileage||(!dueByDate&&daysToMileage<=remainingDaysByDate);
 							const projectedDate=useMileage&&remainingMiles>0?new Date(today.getTime()+daysToMileage*86400000):nextDueByDate;
-							return {id:sch.id,serviceName:sch.serviceName,knowledgeBaseId:sch.knowledgeBaseId||null,intervalMiles:sch.intervalMiles,intervalDays:sch.intervalDays,lastPerformedMileage:hasHistory?Number(lastLog.mileage):null,lastPerformedDate:hasHistory?lastLog.date:null,nextDueMileage,remainingMiles,remainingDays:Math.min(daysToMileage||Infinity,remainingDaysByDate),remainingDaysByDate,urgencyScore,status,nextDueDate:projectedDate.toLocaleDateString(),dueDateISO:projectedDate.toISOString().split('T')[0],dailyMiles:Math.round(dailyMiles*10)/10,confidence:hasHistory?(matched.length>=2?'High':'Medium'):'Low',basis:useMileage?'mileage':'time',hasHistory,matchedCount:matched.length};
+							return {id:sch.id,serviceName:sch.serviceName,intervalMiles:sch.intervalMiles,intervalDays:sch.intervalDays,lastPerformedMileage:hasHistory?Number(lastLog.mileage):null,lastPerformedDate:hasHistory?lastLog.date:null,nextDueMileage,remainingMiles,remainingDays:Math.min(daysToMileage||Infinity,remainingDaysByDate),remainingDaysByDate,urgencyScore,status,nextDueDate:projectedDate.toLocaleDateString(),dueDateISO:projectedDate.toISOString().split('T')[0],dailyMiles:Math.round(dailyMiles*10)/10,confidence:hasHistory?(matched.length>=2?'High':'Medium'):'Low',basis:useMileage?'mileage':'time',hasHistory,matchedCount:matched.length};
 						});
 						return (includeArchived ? computed : computed.filter(item => !this.isMaintenanceArchived(vehicle.id, item.id))).sort((a,b)=>b.urgencyScore-a.urgencyScore);
 					},
@@ -4859,89 +4515,73 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 						return allAtts;
 					},
 
-					toggleKnowledgeBaseCard(id) {
-						if (this.kbExpandedIds.includes(id)) this.kbExpandedIds = this.kbExpandedIds.filter(value => value !== id);
-						else this.kbExpandedIds = [...this.kbExpandedIds, id];
-					},
-					openKnowledgeBaseProcedure(id) {
-						if (!id || !this.activeVehicleKnowledgeBase.some(item => item.id === id)) return;
-						this.kbSearchQuery = '';
-						this.kbExpandedIds = [...new Set([...this.kbExpandedIds, id])];
-						this.currentTab = 'kb';
-					},
-					isKnowledgeBaseExpanded(id) {
-						return this.kbExpandedIds.includes(id);
-					},
-					expandAllKnowledgeBaseCards() {
-						this.kbExpandedIds = this.filteredKnowledgeBase.map(item => item.id);
-					},
-					collapseAllKnowledgeBaseCards() {
-						this.kbExpandedIds = [];
-					},
-
-					get activeVehicleKnowledgeBase() {
-						const vehicleName = String(this.activeVehicle?.name || '').trim().toLowerCase();
-						if (!vehicleName) return [];
-						return this.knowledgeBase.filter(k => {
-							const procedureVehicle = String(k.vehicle || '').trim().toLowerCase();
-							return procedureVehicle === vehicleName || procedureVehicle.startsWith(vehicleName + ' ');
-						});
-					},
-					get filteredKnowledgeBase() {
-						const q = String(this.kbSearchQuery || '').trim().toLowerCase();
-						const procedures = this.activeVehicleKnowledgeBase;
-						if (!q) return procedures;
-						return procedures.filter(k => [
-							k.title, k.engine, k.category, k.interval, k.sourceLabel,
-							...(k.steps || []), ...(k.specs || []), k.caution
-						].filter(Boolean).join(' ').toLowerCase().includes(q));
-					},
-
-					get smartSearchResults() {
-						if (!this.smartQuery.trim()) return [];
-						const raw = this.smartQuery.trim().toLowerCase();
-						const tokens = raw.split(/\s+/);
-						const filters = { type:null, vehicle:null, year:null, status:null, category:null, costOp:null, cost:null, mileageOp:null, mileage:null };
-						const terms = [];
-						tokens.forEach(token => {
-							if (token.startsWith('type:')) filters.type=token.slice(5);
-							else if (token.startsWith('vehicle:')) filters.vehicle=token.slice(8);
-							else if (/^year:\d{4}$/.test(token)) filters.year=token.slice(5);
-							else if (token.startsWith('status:')) filters.status=token.slice(7);
-							else if (token.startsWith('category:')) filters.category=token.slice(9);
-							else if (/^cost:[<>]=?[\d.]+$/.test(token)) { const m=token.match(/^cost:([<>]=?)([\d.]+)/); filters.costOp=m[1]; filters.cost=Number(m[2]); }
-							else if (/^mileage:[<>]=?[\d]+$/.test(token)) { const m=token.match(/^mileage:([<>]=?)(\d+)/); filters.mileageOp=m[1]; filters.mileage=Number(m[2]); }
-							else terms.push(token);
-						});
-						const matches = text => terms.every(t => text.toLowerCase().includes(t));
-						const num = (v,op,t) => !op || (op==='>'?v>t:op==='>='?v>=t:op==='<'?v<t:v<=t);
-						const results=[];
-						const add=(item,type,title,subtitle,text,score=0)=>{
-							if(filters.type && !type.toLowerCase().includes(filters.type)) return;
-							if(filters.status && !String(item.status||'').toLowerCase().includes(filters.status)) return;
-							if(filters.category && !String(item.category||'').toLowerCase().includes(filters.category)) return;
-							if(matches(text)) results.push({id:`${type}-${item.id}`,type,title,subtitle,data:item,score});
-						};
-						this.vehicles.forEach(v=>{
-							if(filters.vehicle && !v.name.toLowerCase().includes(filters.vehicle)) return;
-							add(v,'Vehicle',v.name,`${Number(v.odometer||0).toLocaleString()} mi • ${v.engine||'Vehicle'}`,`${v.name} ${v.engine||''} ${v.vin||''} ${v.make||''} ${v.model||''}`,4);
-						});
-						this.logs.forEach(l=>{
-							const cost=Number(l.cost||0), mileage=Number(l.mileage||0); if(filters.vehicle && !(l.vehicle||'').toLowerCase().includes(filters.vehicle)) return; if(filters.year && !(l.date||'').startsWith(filters.year)) return; if(!num(cost,filters.costOp,filters.cost)||!num(mileage,filters.mileageOp,filters.mileage)) return;
-							add(l,'Service Log',l.serviceType||'Service',`${l.vehicle} • ${mileage.toLocaleString()} mi • $${cost.toFixed(2)}`,window.MotorNoteHistory.searchText(l),5);
-						});
-						this.projects.forEach(x=>{if(filters.vehicle && !(x.vehicleId && String(x.vehicleId).toLowerCase().includes(filters.vehicle))) return; add(x,'Project',x.title||'Project',`$${Number(x.budget||0).toFixed(2)} budget • ${x.status||'Planned'}`,`${x.title||''} ${x.category||''} ${x.status||''} ${x.priority||''}`,3);});
-						this.inventory.forEach(x=>{if(filters.vehicle && !(x.vehicleCompatibility||'').toLowerCase().includes(filters.vehicle)) return; add(x,'Part Inventory',x.description||'Part',`Part #: ${x.partNumber||'—'} • Qty: ${x.quantity||0}`,`${x.description||''} ${x.partNumber||''} ${x.vendor||''} ${x.vehicleCompatibility||''}`,3);});
-						this.knowledgeBase.forEach(x=>add(x,'Knowledge Base',x.title||'Knowledge',`${x.vehicle||''} • ${x.interval||''}`,`${x.title||''} ${x.vehicle||''} ${(x.steps||[]).join(' ')}`,2));
-						this.filteredAttachments.forEach(x=>add(x,'Attachment',x.name||'Attachment',`${x.vehicle||''} • ${x.logService||''}`,`${x.name||''} ${x.vendor||''} ${x.vehicle||''} ${x.logService||''}`,2));
-						this.predictiveItems.forEach(x=>{
-							if(filters.vehicle && !(x.vehicleName||this.activeVehicle?.name||'').toLowerCase().includes(filters.vehicle)) return;
-							if(filters.status && !String(x.status||'').toLowerCase().includes(filters.status)) return;
-							add(x,'Maintenance',x.serviceName||'Maintenance',`${x.status} • ${x.remainingMiles<0?Math.abs(x.remainingMiles).toLocaleString()+' mi overdue':Math.max(0,x.remainingMiles).toLocaleString()+' mi remaining'}`,`${x.serviceName||''} ${x.status||''} ${x.nextDueDate||''}`,6);
-						});
-						return results.sort((a,b)=>b.score-a.score).slice(0,10);
-					},
-
+ get smartSearchResults(){return this.searchGarageRecords(this.smartQuery);},
+ searchGarageRecords(query){
+ const raw=String(query||"").trim();if(!raw)return [];
+ const lower=v=>String(v??"").toLowerCase(),normal=v=>lower(v).replace(/[^a-z0-9]+/g,""),same=(a,b)=>a!=null&&b!=null&&String(a)===String(b),list=v=>Array.isArray(v)?v:[],text=(...values)=>values.flat(Infinity).filter(v=>typeof v==="string"||typeof v==="number").join(" ");
+ const filters={},terms=[];
+ for(const token of raw.toLowerCase().match(/(?:[^\s"]+|"[^"]*")+/g)||[]){
+ const match=token.match(/^(type|vehicle|year|status|category):(.+)$/);
+ const numeric=token.match(/^(cost|mileage):([<>]=?)(\d+(?:\.\d+)?)$/);
+ if(match)filters[match[1]]=match[2].replace(/^"|"$/g,"");
+ else if(numeric)filters[numeric[1]]={op:numeric[2],value:Number(numeric[3])};
+ else terms.push(token.replace(/^"|"$/g,""));
+ }
+ const vehicleName=id=>list(this.vehicles).find(v=>same(v.id,id))?.name||"";
+ const vehicleText=(id,name)=>text(id,name,vehicleName(id));
+ const fieldMatches=(hay,term)=>lower(hay).includes(term)||(normal(term).length>=3&&normal(hay).includes(normal(term)));
+ const numberMatches=(value,filter)=>{if(!filter)return true;if(value==null||value===""||!Number.isFinite(Number(value)))return false;const n=Number(value),t=filter.value;return filter.op===">"?n>t:filter.op===">="?n>=t:filter.op==="<"?n<t:n<=t;};
+ const rows=[];
+ function add(group,type,item,title,subtitle,fields,meta={}){
+ const searchText=text(title,subtitle,fields,meta.vehicle,meta.status,meta.category,meta.date);
+ if(filters.type&&!fieldMatches(text(group,type),filters.type)||filters.vehicle&&!fieldMatches(meta.vehicle,filters.vehicle)||filters.year&&!String(meta.date||"").startsWith(filters.year)||filters.status&&!fieldMatches(meta.status,filters.status)||filters.category&&!fieldMatches(meta.category,filters.category)||!numberMatches(meta.cost,filters.cost)||!numberMatches(meta.mileage,filters.mileage))return;
+ if(!terms.every(t=>fieldMatches(searchText,t)))return;
+ const phrase=terms.join(" "),t=lower(title),score=phrase?(t===phrase?100:t.startsWith(phrase)?70:t.includes(phrase)?50:terms.filter(w=>fieldMatches(title,w)).length*10):0;
+ rows.push({id:group+":"+type+":"+String(meta.key??item.id),group,type,title:String(title||type),subtitle:String(subtitle||""),data:item,score,target:meta.target||{},date:String(meta.date||"")});
+ }
+ const vehicles=list(this.vehicles),projects=list(this.projects),logs=list(this.logs),stock=list(this.inventory);
+ const projectFields=p=>text(p.title,p.category,p.description,p.notes,p.status,p.priority,list(p.tasks).map(t=>text(t.name,t.notes)),list(p.partRequirements).map(t=>text(t.description,t.partNumber,t.status)),list(p.procedures).map(t=>text(t.title,t.sourceLabel)));
+ const orderFields=o=>text(o.vendor,o.orderNumber,o.status,o.orderedDate,o.expectedDate,o.receiptSource?.name,list(o.lines).map(l=>text(l.description,l.partNumber,l.barcode,l.unit,l.vehicleCompatibility)));
+ const orderVehicles=o=>list(o.lines).map(l=>l.vehicleCompatibility).join(" ");
+ for(const v of vehicles)add("Vehicles","Vehicle",v,v.name,text(v.engine,v.odometer!=null?v.odometer+" mi":""),text(v.vin,v.make,v.model,v.year,v.engine),{vehicle:vehicleText(v.id,v.name),mileage:v.odometer,date:v.year?String(v.year):"",target:{vehicleId:v.id}});
+ for(const l of logs){const vehicle=vehicles.find(v=>this.isLogForVehicle(l,v));add("Service history","Service Log",l,l.serviceType||"Service",text(l.vehicle,l.date,l.mileage!=null?l.mileage+" mi":"",l.cost!=null?"$"+l.cost:""),window.MotorNoteHistory.searchText(l),{vehicle:vehicleText(vehicle?.id,l.vehicle),category:l.category,date:l.date,cost:l.cost,mileage:l.mileage,target:{vehicleId:vehicle?.id,logId:l.id}});}
+ for(const p of projects){
+ const vehicle=vehicleText(p.vehicleId),target={vehicleId:p.vehicleId,projectId:p.id};
+ add("Projects","Project",p,p.title,text(vehicleName(p.vehicleId),p.status),projectFields(p),{vehicle,status:p.status,category:p.category,date:p.dueDate||p.createdAt,cost:p.actualCost,target});
+ for(const o of list(p.purchaseOrders))add("Purchasing","Project Order",o,text(o.vendor||"Supplier",o.orderNumber),text(p.title,o.status),orderFields(o),{key:p.id+":"+o.id,vehicle,status:o.status,date:o.orderedDate,cost:o.total,target:{...target,projectView:"parts"}});
+ for(const [i,a] of list(p.attachments).entries())add("Documents & receipts","Project Attachment",a,a.name||a.description||"Attachment",text(p.title,vehicleName(p.vehicleId)),text(a.description,a.vendor,a.category,a.date),{key:p.id+":"+(a.id??i),vehicle,category:a.category,date:a.date||p.createdAt,cost:a.amount,target:{...target,projectView:"records"}});
+ }
+ for(const p of stock)add("Inventory","Part Inventory",p,p.description||p.partNumber,text(p.partNumber,p.quantity!=null?p.quantity+" "+(p.unit||"each")+" on hand":"",p.storageLocation),text(p.vendor,p.barcode,p.barcodes,p.notes,p.vehicleCompatibility,p.unit),{vehicle:p.vehicleCompatibility,category:p.category,date:p.purchaseDate,cost:p.unitCost,target:{stockId:p.id}});
+ for(const t of list(this.toolInventory))add("Tools","Tool",t,t.name,text(t.specialToolNumber,t.storageLocation,t.ownership),text(t.notes,t.lender,t.custody?.holder,t.calibrationDue,t.activity?.map(x=>x.reason)),{status:t.custody?.status||t.ownership,target:{toolId:t.id}});
+ for(const o of list(this.vendorOrders)){
+ add("Purchasing","Vendor Order",o,text(o.vendor||"Supplier",o.orderNumber),text(o.status,o.expectedDate),orderFields(o),{vehicle:orderVehicles(o),status:o.status,date:o.orderedDate,cost:o.receiptTotals?.total,target:{orderId:o.id}});
+ if(o.receiptSource)add("Documents & receipts","Vendor Receipt",o,o.receiptSource.name||"Receipt",text(o.vendor,o.orderNumber),orderFields(o),{vehicle:orderVehicles(o),date:o.orderedDate,cost:o.receiptTotals?.total,target:{orderId:o.id}});
+ }
+ for(const l of logs)for(const [i,a] of list(l.attachments).entries()){
+ const vehicle=vehicles.find(v=>this.isLogForVehicle(l,v));
+ add("Documents & receipts","Attachment",a,a.name||"Attachment",text(l.serviceType,l.vehicle),text(a.vendor,a.category,a.description),{key:l.id+":"+(a.id??i),vehicle:vehicleText(vehicle?.id,l.vehicle),category:a.category,date:a.date||l.date,cost:a.amount,target:{vehicleId:vehicle?.id,logId:l.id}});
+ }
+ for(const v of vehicles)for(const p of list(this.predictiveForVehicle(v))){
+ add("Maintenance","Maintenance",p,p.serviceName,text(v.name,p.status,p.nextDueDate),text(p.serviceName,p.basis,p.confidence),{key:v.id+":"+p.id,vehicle:vehicleText(v.id,v.name),status:p.status,date:p.dueDateISO,mileage:p.nextDueMileage,target:{vehicleId:v.id,scheduleId:p.id}});
+ }
+ for(const p of [...list(this.maintenancePlans),...list(this.archivedMaintenance)]){
+ const archived=list(this.archivedMaintenance).includes(p);
+ // Cancelled plans are not displayed by the existing Maintenance screen.
+ if(!archived&&p.status==="Cancelled")continue;
+ add("Maintenance","Maintenance Plan",p,p.title||p.serviceName,text(vehicleName(p.vehicleId),archived?"Archived":p.status),text(p.notes,p.priority,list(p.tasks).map(t=>t.name),list(p.parts).map(t=>text(t.description,t.partNumber))),{key:(archived?"archive:":"plan:")+p.id,vehicle:vehicleText(p.vehicleId),status:archived?"Archived":p.status,date:p.targetDate,cost:p.actualCost,mileage:p.targetMileage,target:{vehicleId:p.vehicleId,planId:p.id,archived}});
+ }
+ let reports=[];try{reports=window.MotorNoteConsumables.readVehicles(vehicles);}catch{}
+ for(const p of reports.filter(p=>p.status==="open"))add("Consumables","Consumable",p,p.name,text(p.scope==="garage"?"Garage":vehicleName(p.vehicleId),p.level),text(p.unit,p.level,p.status,p.scope),{vehicle:vehicleText(p.vehicleId),status:text(p.status,p.level),date:p.updatedAt,target:{consumableId:p.id}});
+ return rows.sort((a,b)=>b.score-a.score||b.date.localeCompare(a.date)||a.title.localeCompare(b.title)||a.id.localeCompare(b.id));
+ },
+ get garageSearchGroups(){
+ const groups=["Vehicles","Projects","Maintenance","Service history","Inventory","Tools","Purchasing","Consumables","Documents & receipts"];
+ const rows=this.smartSearchResults;
+ return groups.map(name=>({name,rows:rows.filter(r=>r.group===name)})).filter(g=>g.rows.length);
+ },
+ get garageVisibleSearchGroups(){return this.garageSearchGroups.filter(g=>this.garageSearchCategory==="All"||g.name===this.garageSearchCategory);},
+ garageSearchGroupRows(group){return this.garageSearchCategory!=="All"||this.garageSearchExpanded[group.name]?group.rows:group.rows.slice(0,3);},
+ get garageManualQuery(){return (String(this.smartQuery||"").trim().match(/(?:[^\s"]+|"[^"]*")+/g)||[]).filter(t=>! /^(type|vehicle|year|status|category|cost|mileage):/i.test(t)).map(t=>t.replace(/^"|"$/g,"")).join(" ");},
 
 					async initApp() {
 				const deepLink=new URLSearchParams(location.search),requestedVehicle=deepLink.get('vehicleId'),requestedProject=deepLink.get('projectId'),requestedRepair=deepLink.get('repairId'),requestedRepairDraft=deepLink.get('repairDraft'),createProject=deepLink.get('newProject')==='1';
@@ -5307,14 +4947,12 @@ projectCompletion(project) { const tasks=project?.tasks||[]; return tasks.length
 					projectHealth(project) { if(!project || ['Completed','Cancelled'].includes(project.status))return {label:project?.status||'Inactive',tone:'text-zinc-400',kind:'inactive'}; const tasks=Array.isArray(project.tasks)?project.tasks:[]; const blocked=tasks.find(task=>!task.done&&!this.projectTaskDependenciesMet(project,task)); const today=new Date(); const todayKey=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-'); const due=String(project.dueDate||'').slice(0,10); if(blocked)return {label:'Blocked',tone:'text-amber-300',kind:'blocked'}; if(due&&due<todayKey)return {label:'Overdue',tone:'text-rose-400',kind:'overdue'}; if(due){const dueDate=new Date(due+'T00:00:00');const days=Math.round((dueDate-new Date(todayKey+'T00:00:00'))/86400000);if(days<=7)return {label:'Due soon',tone:'text-amber-300',kind:'due-soon'};} return {label:'On track',tone:'text-emerald-400',kind:'on-track'}; },
 					projectNextAction(project) { if(!project || ['Completed','Cancelled'].includes(project.status))return ''; const tasks=Array.isArray(project.tasks)?project.tasks:[]; const ready=tasks.find(task=>!task.done&&this.projectTaskDependenciesMet(project,task)); if(ready)return ready.name||'Complete next task'; const blocked=tasks.find(task=>!task.done); if(blocked){const dependency=(blocked.dependencies||[]).map(id=>tasks.find(task=>String(task.id)===String(id)&&!task.done)).find(Boolean);return dependency?'Unblock: '+(dependency.name||'prerequisite task'):'Resolve blocked task';} return tasks.length?'Verify project completion':'Add the first task'; },
 					projectOverBudget(project) { const budget=Number(project?.budget)||0; return budget>0&&this.projectActualCost(project)>budget; },
-					knowledgeBaseForProject(project) { const v=this.vehicles.find(x=>String(x.id)===String(project?.vehicleId)); return v ? this.knowledgeBase.filter(k=>k.vehicle===v.name || (v.id==='subaru-crosstrek' && k.vehicle==='2019 Subaru Crosstrek Limited')) : []; },
-					projectHasProcedure(project,id) { return (project?.procedures||[]).some(p=>p.id===id); },
-					projectProcedureUrl(procedure) { const path=procedure?.sourcePath||''; return path.startsWith('http') ? path : this.manualLink(path); },
+					legacyProcedure(reference){return String(reference?.id||"").startsWith("kb-");},
+ projectProcedureUrl(procedure,vehicleId=this.activeVehicleId) { if(this.legacyProcedure(procedure))return this.manualSearchLink(procedure?.title,vehicleId);const path=procedure?.sourcePath||"";return path.startsWith("http")?path:this.manualLink(path); },
 					procedureReferenceLabel(reference) { return reference?.sourceLabel || 'Factory service manual'; },
-					procedureQuickSpecs(reference) { const snapshot=Array.isArray(reference?.specs)?reference.specs:[]; if(snapshot.length)return snapshot; return this.knowledgeBase.find(item=>item.id===reference?.id)?.specs||[]; },
+					procedureQuickSpecs(reference) { return Array.isArray(reference?.specs)?reference.specs:[]; },
 					procedureHasQuickSpecs(reference) { return this.procedureQuickSpecs(reference).length>0; },
 					
-					async attachProjectProcedure(project,id) { const kb=this.knowledgeBase.find(k=>k.id===id); if(!kb||this.projectHasProcedure(project,id))return; if(!this.knowledgeBaseForProject(project).some(k=>k.id===id))return; project.procedures.push({id:kb.id,title:kb.title,category:kb.category,engine:kb.engine,interval:kb.interval,specs:[...(kb.specs||[])],sourceLabel:kb.sourceLabel,sourcePath:kb.sourcePath,attachedAt:new Date().toISOString()}); await this.saveToStorage(); },
 					async detachProjectProcedure(project,id) { project.procedures=(project.procedures||[]).filter(p=>p.id!==id); await this.saveToStorage(); },
 					async addProjectTask(project) { const name=this.projectTaskDraft.trim(); if(!name||!project)return; project.tasks.push({id:'task-'+Date.now(),name,done:false,dependencies:[],plannedHours:0,hourlyRate:0}); this.projectTaskDraft=''; project.completion=this.projectCompletion(project); this.syncProjectMaintenancePlan(project); await this.saveToStorage(); },
 					projectTaskName(project,id) { return (project?.tasks||[]).find(task=>String(task.id)===String(id))?.name || 'Missing task'; },
@@ -5662,28 +5300,26 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
 
 					escapeHTML(text){return String(text).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));},
 					healthForVehicle(vehicleId){const v=this.vehicles.find(x=>x.id===vehicleId);return v?this.healthForVehicleDetailed(v).overallHealth:0;},
-					runGarageSearch(query){const old=this.smartQuery;this.smartQuery=query;const r=this.smartSearchResults;this.smartQuery=old;return r;},
+					runGarageSearch(query){return this.searchGarageRecords(query).slice(0,10);},
 
-					handleSmartSearchResult(res) {
-						this.modals.smartSearch = false;
-						if (res.type === 'Service Log') {
-							this.openRepairDetail(res.data);
-						} else if (res.type === 'Part Inventory') {
-							this.currentTab = 'inventory';
-						} else if (res.type === 'Project') {
-							this.openProjectDetail(res.data);
-						} else if (res.type === 'Vehicle') {
-							this.switchVehicle(res.data.id); this.currentTab = 'profile';
-						} else if (res.type === 'Maintenance') {
-							this.currentTab = 'predictive';
-						} else if (res.type === 'Knowledge Base') {
-							this.currentTab = 'kb';
-						} else if (res.type === 'Attachment') {
-							this.currentTab = 'attachments';
-						}
-					},
-
-					openEditVehicleModal() {
+ handleSmartSearchResult(res){
+ const t=res.target||{};this.modals.smartSearch=false;
+ if(t.vehicleId!=null){const v=this.vehicles.find(v=>String(v.id)===String(t.vehicleId));if(v)this.switchVehicle(v.id);}
+ if(t.logId!=null){const l=this.logs.find(l=>String(l.id)===String(t.logId));if(l)this.openRepairDetail(l);return;}
+ if(t.projectId!=null){const p=this.projects.find(p=>String(p.id)===String(t.projectId));if(p){this.currentTab="projects";this.openProjectDetail(p);if(t.projectView)this.projectDetailView=t.projectView;}return;}
+ if(t.stockId!=null){const p=this.inventory.find(p=>String(p.id)===String(t.stockId));if(p){this.currentTab="inventory";this.inventoryView="stock";this.inventorySearch="";this.openEditPartModal(p);}return;}
+ if(t.toolId!=null){const tool=this.toolInventory.find(x=>String(x.id)===String(t.toolId));if(tool){this.currentTab="inventory";this.inventoryView="tools";this.openToolAction(tool);}return;}
+ if(t.orderId!=null){this.currentTab="inventory";this.inventoryView="orders";this.focusGarageSearchTarget("order:"+t.orderId);return;}
+ if(t.consumableId!=null){this.openConsumable(t.consumableId);return;}
+ if(t.scheduleId!=null||t.planId!=null){this.currentTab="maintenance";this.focusGarageSearchTarget(t.scheduleId!=null?"schedule:"+t.scheduleId:(t.archived?"archive:":"plan:")+t.planId);return;}
+ if(res.type==="Vehicle")this.currentTab="profile";
+ },
+ focusGarageSearchTarget(id){
+ this.garageSearchFocus=id;
+ this.$nextTick(()=>{const node=[...document.querySelectorAll("[data-garage-search-target]")].find(el=>el.getAttribute("data-garage-search-target")===id);if(node){if(node.tagName==="DETAILS")node.open=true;node.scrollIntoView({block:"center",behavior:"auto"});}});
+ },
+ 
+ 					openEditVehicleModal() {
 						this.tempVehicleForm = JSON.parse(JSON.stringify(this.activeVehicle));
 						this.modals.editVehicle = true;
 					},
@@ -5703,17 +5339,6 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
 						this.modals.updateMileage = false;
 					},
 
-					initServiceFromKB(kbId) {
-						const kb = this.knowledgeBase.find(k => k.id === kbId);
-						if (kb) {
-							this.newRepairForm.vehicle = kb.vehicle;
-							this.newRepairForm.serviceTitle = kb.title;
-							this.newRepairForm.notes = kb.steps.join('\n');
-							this.newRepairForm.procedureReference = { id: kb.id, title: kb.title, category: kb.category, engine: kb.engine, interval: kb.interval, specs: [...(kb.specs || [])], sourceLabel: kb.sourceLabel, sourcePath: kb.sourcePath, attachedAt: new Date().toISOString() };
-							this.modals.newRepair = true;
-						}
-					},
-
 						async createProjectFromMaintenanceItem(item) {
 							if (!item || !this.activeVehicle) return;
 							const vehicle = this.vehicles.find(v => String(v.id) === String(this.activeVehicleId));
@@ -5730,22 +5355,17 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
 								if (savedExisting) this.openProjectDetail(existing); else alert('The project link could not be saved. Try again.');
 								return;
 							}
-							const kbItems = this.knowledgeBaseForProject({ vehicleId: vehicle.id });
-							const normalize = value => String(value || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim();
-							const serviceName = normalize(item.serviceName);
-							const procedure = kbItems.find(k => normalize(k.title) === serviceName) || kbItems.find(k => { const title = normalize(k.title); return title.length > 5 && (title.includes(serviceName) || serviceName.includes(title)); }) || null;
 							const priority = plan?.priority || (item.status === 'Red' ? 'High' : item.status === 'Orange' ? 'Medium' : 'Low');
 							const now = new Date().toISOString();
-							const taskSource = Array.isArray(plan?.tasks) && plan.tasks.length ? plan.tasks : (procedure?.steps || ['Acquire required parts', 'Perform scheduled maintenance', 'Verify completed work']).map(name => ({ name, done: false }));
+							const taskSource = Array.isArray(plan?.tasks) && plan.tasks.length ? plan.tasks : ['Find and verify factory manual procedure', 'Acquire required parts', 'Perform scheduled maintenance using factory procedure', 'Verify completed work'].map(name => ({ name, done: false }));
 							const tasks = taskSource.map((task, index) => ({ id: task.id || 'task-' + (index + 1), name: typeof task === 'string' ? task : (task.name || 'Maintenance task'), done: !!task.done, plannedHours: Number(task.plannedHours) || 0, hourlyRate: Number(task.hourlyRate) || 0, dependsOn: Array.isArray(task.dependsOn) ? task.dependsOn : [] }));
 							const projectId = 'project-maint-' + vehicle.id + '-' + String(item.id).replace(/[^a-zA-Z0-9_-]/g, '-') + '-' + Date.now();
 							if (!plan) {
 								plan = { id: 'maint-' + Date.now(), vehicleId: vehicle.id, scheduleId: item.id, title: item.serviceName, priority, targetMileage: Number(item.nextDueMileage || vehicle.odometer || 0), targetDate: item.nextDueDate || '', estimatedMin: 0, estimatedMax: 0, actualCost: 0, status: 'Planned', notes: 'Created from the predictive maintenance schedule.', createdAt: now, startedAt: null, completedAt: null, tasks: tasks.map(t => ({ name: t.name, done: t.done })), parts: [] };
 								this.maintenancePlans.unshift(plan);
 							}
-							const procedureRef = procedure ? [{ id: procedure.id, title: procedure.title, category: procedure.category, engine: procedure.engine, interval: procedure.interval, sourceLabel: procedure.sourceLabel, sourcePath: procedure.sourcePath, attachedAt: now }] : [];
 							const estimate = Math.max(0, Number(plan.estimatedMax || plan.estimatedMin || 0));
-							const project = { id: projectId, vehicleId: vehicle.id, title: plan.title || item.serviceName, category: procedure?.category || 'Scheduled Maintenance', description: [plan.notes || '', procedure?.interval ? 'Factory interval: ' + procedure.interval : '', procedure ? 'Factory procedure attached: ' + procedure.sourceLabel : 'No matching curated factory procedure was found; add one from the project workspace if available.'].filter(Boolean).join('\n\n'), budget: estimate, actualCost: 0, status: plan.status === 'In Progress' || plan.status === 'Parts Reserved' ? 'In Progress' : 'Planned', priority, dueDate: plan.targetDate || item.nextDueDate || '', completion: 0, tasks, milestones: [], procedures: procedureRef, partRequirements: [], purchaseOrders: [], costEntries: [], attachments: [], maintenancePlanId: plan.id, maintenanceScheduleId: item.id, createdAt: now, updatedAt: now };
+							const project = { id: projectId, vehicleId: vehicle.id, title: plan.title || item.serviceName, category: 'Scheduled Maintenance', description: [plan.notes || '', 'Use the project Manual tab to search the correct vehicle factory manual and attach verified procedures.'].filter(Boolean).join('\n\n'), budget: estimate, actualCost: 0, status: plan.status === 'In Progress' || plan.status === 'Parts Reserved' ? 'In Progress' : 'Planned', priority, dueDate: plan.targetDate || item.nextDueDate || '', completion: 0, tasks, milestones: [], procedures: [], partRequirements: [], purchaseOrders: [], costEntries: [], attachments: [], maintenancePlanId: plan.id, maintenanceScheduleId: item.id, createdAt: now, updatedAt: now };
 							plan.projectId = project.id;
 							this.projects.unshift(project);
 							const saved = await this.saveToStorage();

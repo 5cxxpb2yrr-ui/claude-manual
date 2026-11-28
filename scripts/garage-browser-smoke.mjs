@@ -158,6 +158,21 @@ async function run(name,launcher){
  assert.deepEqual(await app(page,a=>{const p=a.projects.find(p=>p.title==="Fixture cart import");return {part:p.partRequirements[0]?.partNumber,source:p.procedures[0]?.sourcePath,linked:Object.values(JSON.parse(localStorage.getItem("lifeos.repair.carts.v1")||"{}")).some(c=>c.projectId===p.id)};}),{part:"FIX-1",source:cart.source,linked:true});
  await detail.getByRole("button",{name:"Close project",exact:true}).click();await detail.waitFor({state:"hidden"});
  console.log(name,"manual-cart handoff passed");
+ phase="factory manual authority";
+ const authority=await app(page,async a=>{
+  const vehicle=a.vehicles.find(v=>v.id==="scion-xb"),ref={id:"kb-legacy-example",title:"Oil filter",specs:["Historical snapshot"],sourcePath:"/v/1/0/999"};
+  if(!vehicle)throw Error("Missing Scion fixture");
+  const before=JSON.stringify(ref),link=new URL(a.projectProcedureUrl(ref,vehicle.id),location.origin),search=new URL(a.manualSearchLink("Rear brakes","subaru-crosstrek"),location.origin);
+  const mock={activeVehicle:vehicle,activeVehicleId:vehicle.id,vehicles:[vehicle],maintenancePlans:[],projects:[],saveToStorage:async()=>true,openProjectDetail(){}};
+  await a.createProjectFromMaintenanceItem.call(mock,{id:"authority-fixture",serviceName:"Oil filter",status:"Red"});
+  return {legacyNav:a.groupedMoreTabs.flatMap(g=>g.ids||g.tabs||[]).some(t=>t==="kb"||t.id==="kb"),historicalRoute:a.guidedRepairRoute(ref),snapshot:a.procedureQuickSpecs(ref),unchanged:JSON.stringify(ref)===before,legacyVehicle:link.searchParams.get("vehicle"),legacyHash:link.hash,otherVehicle:search.searchParams.get("vehicle"),otherHash:search.hash,project:mock.projects[0]};
+ });
+ assert.equal(authority.legacyNav,false);assert.equal(authority.historicalRoute,"");
+ assert.deepEqual(authority.snapshot,["Historical snapshot"]);assert.equal(authority.unchanged,true);
+ assert.equal(authority.legacyVehicle,"1");assert.equal(authority.legacyHash,"#/search/Oil%20filter");assert.equal(authority.otherVehicle,"0");assert.equal(authority.otherHash,"#/search/Rear%20brakes");
+ assert.deepEqual(authority.project.procedures,[]);assert.equal(authority.project.tasks[0].name,"Find and verify factory manual procedure");
+ console.log(name,"manual authority routing and historical reference preservation passed");
+
  phase="order and receiving";
  // Synthetic plan avoids R2 calls; actual app methods, UI and IndexedDB remain in use.
  const ids=await app(page,async(a,plan)=>{a.newProjectForm={title:plan.title,category:"Repair",description:plan.scope,budget:100,priority:"Medium",dueDate:""};await a.saveNewProject(plan);const p=a.projects.find(p=>p.title===plan.title);p.partRequirements[0].partNumber="FIX-1";p.partRequirements[0].unit="each";if(!await a.saveToStorage())throw Error("Fixture plan save failed");return {p:p.id,r:p.partRequirements[0].id};},plan);

@@ -4550,7 +4550,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
  },
  get garageVisibleSearchGroups(){return this.garageSearchGroups.filter(g=>this.garageSearchCategory==="All"||g.name===this.garageSearchCategory);},
  garageSearchGroupRows(group){return this.garageSearchCategory!=="All"||this.garageSearchExpanded[group.name]?group.rows:group.rows.slice(0,3);},
- get garageManualQuery(){return String(this.smartQuery||"").trim().split(/\s+/).filter(t=>! /^(type|vehicle|year|status|category|cost|mileage):/i.test(t)).join(" ");},
+ get garageManualQuery(){return (String(this.smartQuery||"").trim().match(/(?:[^\s"]+|"[^"]*")+/g)||[]).filter(t=>! /^(type|vehicle|year|status|category|cost|mileage):/i.test(t)).map(t=>t.replace(/^"|"$/g,"")).join(" ");},
 
 					async initApp() {
 				const deepLink=new URLSearchParams(location.search),requestedVehicle=deepLink.get('vehicleId'),requestedProject=deepLink.get('projectId'),requestedRepair=deepLink.get('repairId'),requestedRepairDraft=deepLink.get('repairDraft'),createProject=deepLink.get('newProject')==='1';

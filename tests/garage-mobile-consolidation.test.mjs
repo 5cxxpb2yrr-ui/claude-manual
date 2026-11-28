@@ -56,3 +56,16 @@ test("universal search has a single header entry point and Capture is for record
  assert.equal((html.match(/<button[^>]*aria-label="Search Garage"/g)||[]).length,1);
  assert.match(html,/<button[^>]*@click="modals.smartSearch=true"[^>]*aria-label="Search Garage"/);
 });
+
+
+test("V20.4 dashboard keeps maintenance status and evidence in their primary cards",()=>{
+ const dashboard=html.slice(html.indexOf("<!-- 1. DASHBOARD TAB -->"),html.indexOf("<!-- 2. ADVANCED ANALYTICS DASHBOARD TAB -->"));
+ const snapshot=dashboard.slice(dashboard.indexOf("<!-- Active Vehicle Snapshot"),dashboard.indexOf("<!-- Next Scheduled Maintenance -->"));
+ assert.ok(snapshot.indexOf("Health Evidence")<snapshot.lastIndexOf("</details>"));
+ assert.ok(snapshot.includes("dynamicHealth.reasons"));
+ assert.ok(snapshot.includes("openRepairDetail(log)"));
+ assert.ok(snapshot.includes("openProjectDetail(item.project)"));
+ assert.equal((dashboard.match(/predictiveStatus\.label/g)||[]).length,1);
+ assert.equal((dashboard.match(/currentTab = 'predictive'/g)||[]).length,1);
+ assert.ok(dashboard.includes("Next best action"));
+});

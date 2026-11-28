@@ -10,7 +10,7 @@ test("primary and secondary navigation covers all existing destinations",()=>{
  assert.deepEqual(primary,["dashboard","projects","inventory"]);assert.deepEqual([...primary,...secondary].sort(),ids.sort());
 });
 test("capture delegates to existing forms and detail sections retain controls",()=>{
- for(const action of ["this.openNewRepairModal()","this.modals.newProject=true","this.openNewPartModal()","this.modals.updateMileage=true","this.modals.smartSearch=true"])assert.ok(html.slice(html.indexOf("openCaptureDestination(kind){"),html.indexOf("get moreTabActive() {")).includes(action));
+ for(const action of ["this.openNewRepairModal()","this.modals.newProject=true","this.openNewPartModal()","this.modals.updateMileage=true"])assert.ok(html.slice(html.indexOf("openCaptureDestination(kind){"),html.indexOf("get moreTabActive() {")).includes(action));
  for(const heading of ["Project workspace","Parts & procurement","Supplier purchasing","Receipts & project evidence","Actual expenses"])assert.ok(html.includes('<summary class="text-sm font-bold text-white">'+heading+'</summary>'));
  assert.match(html,/saveProjectWorkspace\(selectedProject\)/);assert.match(html,/openProjectCompletion\(selectedProject\)/);
 });
@@ -45,4 +45,14 @@ test("V20.1 project workspace isolates presentation tabs without removing existi
  for(const view of ["overview","work","parts","manual","records"])assert.ok(modal.includes('data-project-view="'+view+'" x-show="projectDetailView===\''+view+'\'"'));
  assert.match(html,/openProjectDetail\(proj\)\s*\{\s*this.projectDetailView = 'overview';/);
  for(const action of ["openProjectGuided(selectedProject)","openProjectPartsPicker(selectedProject)","createProjectPurchaseOrder(selectedProject)","addProjectAttachments(selectedProject,$event)","addProjectCostEntry(selectedProject)","openProjectCompletion(selectedProject)","saveProjectWorkspace(selectedProject)","deleteProjectRecord(selectedProject.id)"])assert.equal(modal.split(action).length,2,action);
+});
+
+test("universal search has a single header entry point and Capture is for recording",()=>{
+ const menu=html.slice(html.indexOf('<template x-if="modals.captureMenu">'),html.indexOf('<template x-if="modals.consumables'));
+ const routes=html.slice(html.indexOf("openCaptureDestination(kind){"),html.indexOf("get moreTabActive() {"));
+ assert.match(menu,/Record stock used/);assert.match(menu,/Report low \/ empty consumable/);
+ assert.doesNotMatch(menu,/Search Garage|id:'search'/);
+ assert.doesNotMatch(routes,/smartSearch/);
+ assert.equal((html.match(/<button[^>]*aria-label="Search Garage"/g)||[]).length,1);
+ assert.match(html,/<button[^>]*@click="modals.smartSearch=true"[^>]*aria-label="Search Garage"/);
 });

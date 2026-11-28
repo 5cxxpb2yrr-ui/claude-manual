@@ -336,6 +336,64 @@ async function run(name,launcher){
  assert.equal((await ragsItem()).quantity,2);
  await page.reload();await saved(page);assert.equal((await ragsItem()).incoming,3);
  console.log(name,"unified shopping target deduplication, stale quantity rejection and incoming coverage passed");
+ phase="universal garage search";
+ await page.getByRole("button",{name:"Capture",exact:true}).click();
+ const captureMenu=page.getByRole("dialog",{name:"Capture menu",exact:true});
+ await captureMenu.waitFor({state:"visible"});
+ assert.equal(await captureMenu.getByRole("button",{name:"Search Garage",exact:true}).count(),0);
+ await captureMenu.getByRole("button",{name:"Close capture",exact:true}).click();
+ await captureMenu.waitFor({state:"hidden"});
+ await page.getByRole("button",{name:"Search Garage",exact:true}).click();
+ const universal=page.getByRole("dialog",{name:"Garage search"});
+ await universal.getByRole("searchbox",{name:"Search Garage"}).fill("Fixture");
+ const categories=universal.getByRole("group",{name:"Result categories"});
+ await categories.getByRole("button",{name:/^Inventory \(/}).waitFor({state:"visible"});
+ await categories.getByRole("button",{name:/^Purchasing \(/}).waitFor({state:"visible"});
+ await categories.getByRole("button",{name:/^Projects \(/}).waitFor({state:"visible"});
+ await categories.getByRole("button",{name:/^Consumables \(/}).waitFor({state:"visible"});
+ await categories.getByRole("button",{name:/^Inventory \(/}).click();
+ await universal.getByRole("region",{name:"Inventory",exact:true}).getByRole("button",{name:/Fixture shop rags/}).click();
+ await universal.waitFor({state:"hidden"});
+ assert.equal(await app(page,a=>String(a.editingInventoryId)),String(initial.stockId));
+ await app(page,a=>{a.modals.newPart=false;});
+ await page.getByRole("button",{name:"Search Garage",exact:true}).click();
+ await universal.getByRole("searchbox",{name:"Search Garage"}).fill("Fixture supplies");
+ await universal.getByRole("region",{name:"Purchasing",exact:true}).getByRole("button",{name:/Fixture supplies RAGS-ORDER/}).waitFor({state:"visible"});
+ // The previous "Fixture" query already matches this order. Wait for the
+ // debounced input to actually update the manual link before reading it.
+ const manualSearchLink=universal.getByRole("link",{name:/Search factory manuals/});
+ await universal.locator('a[href$="#/search/Fixture%20supplies"]').waitFor({state:"visible"});
+ const manualLink=await manualSearchLink.getAttribute("href");
+ assert.match(manualLink,/vehicle=-1/);assert.ok(manualLink.endsWith("#/search/Fixture%20supplies"));
+ await universal.getByRole("region",{name:"Purchasing",exact:true}).getByRole("button",{name:/Fixture supplies RAGS-ORDER/}).click();
+ await universal.waitFor({state:"hidden"});
+ const orderId=await app(page,a=>a.vendorOrders.find(o=>o.orderNumber==="RAGS-ORDER").id);
+ assert.equal(await app(page,a=>a.garageSearchFocus),"order:"+orderId);
+ await page.waitForFunction(id=>Array.from(document.querySelectorAll("details[data-garage-search-target]")).some(e=>e.getAttribute("data-garage-search-target")==="order:"+id&&e.open),orderId);
+ console.log(name,"universal search categories, exact inventory and purchase routing passed");
+
+ 
+ phase="confirmed consumption";
+ await context.setOffline(true);
+ await page.getByRole("button",{name:"Capture",exact:true}).click();
+ await page.getByRole("button",{name:"Record stock used",exact:true}).click();
+ const usage=page.getByRole("dialog",{name:"Record stock used"});
+ const usageId=await app(page,a=>String(a.inventory.find(p=>p.partNumber==="RAGS-FIXTURE").id));
+ await usage.locator('[x-model="usageDraft.id"]').selectOption(usageId);
+ await usage.locator('[x-model="usageDraft.reason"]').fill("Fixture cleanup");
+ await usage.locator('[x-model="usageDraft.quantity"]').fill("2");
+ await usage.getByRole("button",{name:"Confirm stock used"}).click();
+ await usage.getByRole("alert").waitFor({state:"visible"});
+ assert.match(await usage.getByRole("alert").textContent(),/exceeds unreserved stock/);
+ await usage.locator('[x-model="usageDraft.quantity"]').fill("1");
+ await usage.getByRole("button",{name:"Confirm stock used"}).click();await usage.waitFor({state:"hidden"});await saved(page);
+ await context.setOffline(false);await page.reload();await saved(page);
+ assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="RAGS-FIXTURE").quantity),0);
+ assert.equal(await app(page,(a,id)=>a.consumptionForecast.items.find(i=>i.id===id)?.status,usageId),"insufficient-history");
+ assert.equal(await app(page,(a,id)=>a.inventoryLedger.filter(e=>String(e.itemId)===id&&e.reference?.action==="consumable-use").length,usageId),1);
+ assert.equal(await app(page,a=>window.MotorNoteInventoryEngine.audit(a.inventoryLedger,a.inventory).length),0);
+ console.log(name,"offline stock use, reservation protection, ledger evidence and insufficient history passed");
+
  
  // Already-open Garage must be able to save a local transaction without network.
  phase="offline transaction";

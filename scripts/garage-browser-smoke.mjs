@@ -359,7 +359,11 @@ async function run(name,launcher){
  await page.getByRole("button",{name:"Search Garage",exact:true}).click();
  await universal.getByRole("searchbox",{name:"Search Garage"}).fill("Fixture supplies");
  await universal.getByRole("region",{name:"Purchasing",exact:true}).getByRole("button",{name:/Fixture supplies RAGS-ORDER/}).waitFor({state:"visible"});
- const manualLink=await universal.getByRole("link",{name:/Search factory manuals/}).getAttribute("href");
+ // The previous "Fixture" query already matches this order. Wait for the
+ // debounced input to actually update the manual link before reading it.
+ const manualSearchLink=universal.getByRole("link",{name:/Search factory manuals/});
+ await universal.locator('a[href$="#/search/Fixture%20supplies"]').waitFor({state:"visible"});
+ const manualLink=await manualSearchLink.getAttribute("href");
  assert.match(manualLink,/vehicle=-1/);assert.ok(manualLink.endsWith("#/search/Fixture%20supplies"));
  await universal.getByRole("region",{name:"Purchasing",exact:true}).getByRole("button",{name:/Fixture supplies RAGS-ORDER/}).click();
  await universal.waitFor({state:"hidden"});

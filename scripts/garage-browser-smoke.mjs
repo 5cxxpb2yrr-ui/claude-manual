@@ -349,7 +349,7 @@ async function run(name,launcher){
  await categories.getByRole("button",{name:/^Inventory \(/}).click();
  await universal.getByRole("region",{name:"Inventory",exact:true}).getByRole("button",{name:/Fixture shop rags/}).click();
  await universal.waitFor({state:"hidden"});
- assert.equal(await app(page,a=>a.editingInventoryId),initial.stockId);
+ assert.equal(await app(page,a=>String(a.editingInventoryId)),String(initial.stockId));
  await app(page,a=>{a.modals.newPart=false;});
  await page.getByRole("button",{name:"Capture",exact:true}).click();
  await page.getByRole("button",{name:/Search Garage/}).click();

@@ -1626,54 +1626,8 @@
 					<details class="glass-panel garage-section p-4 space-y-3" data-vehicle-spec-summary>
 						<summary><span class="min-w-0"><span class="block text-sm font-bold text-amber-400" x-text="activeVehicle.name"></span><span class="block text-[10px] text-zinc-400 break-all" x-text="'VIN: ' + (activeVehicle.vin||'Not entered')"></span></span></summary>
 
-						<div
-							class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs"
-						>
-							<div
-								class="bg-zinc-950 p-3 rounded-xl border border-zinc-800"
-							>
-								<span
-									class="text-zinc-500 block text-[10px] uppercase font-bold"
-									>Engine</span
-								><span
-									class="font-bold text-zinc-200"
-									x-text="activeVehicle.engine"
-								></span>
-							</div>
-							<div
-								class="bg-zinc-950 p-3 rounded-xl border border-zinc-800"
-							>
-								<span
-									class="text-zinc-500 block text-[10px] uppercase font-bold"
-									>Oil Type & Capacity</span
-								><span
-									class="font-bold text-zinc-200"
-									x-text="activeVehicle.oilType + ' (' + activeVehicle.oilCapacity + ')'"
-								></span>
-							</div>
-							<div
-								class="bg-zinc-950 p-3 rounded-xl border border-zinc-800"
-							>
-								<span
-									class="text-zinc-500 block text-[10px] uppercase font-bold"
-									>Spark Plugs</span
-								><span
-									class="font-bold text-zinc-200"
-									x-text="activeVehicle.sparkPlugs"
-								></span>
-							</div>
-							<div
-								class="bg-zinc-950 p-3 rounded-xl border border-zinc-800"
-							>
-								<span
-									class="text-zinc-500 block text-[10px] uppercase font-bold"
-									>Oil Filter</span
-								><span
-									class="font-bold text-zinc-200"
-									x-text="activeVehicle.oilFilter"
-								></span>
-							</div>
-						</div>
+						<div class="rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs"><span class="block text-[10px] text-zinc-500 uppercase font-bold">Engine</span><span class="font-bold text-zinc-200" x-text="activeVehicle.engine"></span></div>
+						<p class="text-xs text-zinc-400">Oil, filters, spark plugs and other service specifications are maintained in Common Specs below.</p>
 					</details>
 
 					<!-- COMMON SPECS (routine maintenance) -->
@@ -1717,17 +1671,15 @@
 						</template>
 					</details>
 
-					<div class="glass-panel p-5 space-y-3">
-						<h3 class="text-sm font-bold text-white">
-							Garage Data Reset
-						</h3>
+					<details class="glass-panel garage-section px-3 py-2 space-y-3" data-garage-reset>
+						<summary class="text-xs font-bold text-zinc-400">Advanced · Garage Data Reset</summary><p class="text-xs text-rose-300">Resetting replaces current Garage state with seed data. Back up your records before proceeding.</p>
 						<button
 							@click="resetToDefaultData()"
 							class="w-full py-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-xs font-bold text-rose-400 border border-rose-500/30 transition"
 						>
 							Reset State & Reload Seed Data
 						</button>
-					</div>
+					</details>
 				</div></template>
 
 				<!-- 13. DATABASE HEALTH & DATA INTEGRITY TAB -->

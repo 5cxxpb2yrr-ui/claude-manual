@@ -7,9 +7,9 @@ test("Garage loads same-origin CSS and Alpine without runtime CDN compiler",()=>
  assert.match(html,/href="\/garage-ui-v1\/garage\.css"/);assert.match(html,/src="\/garage-ui-v1\/alpine\.min\.js"/);
  assert.doesNotMatch(html,/@tailwindcss\/browser|cdn\.jsdelivr\.net\/npm\/alpinejs|fonts\.googleapis\.com/);
 });
-test("all fourteen tabs mount only on demand; maintenance modals remain outside tab root",()=>{
+test("all thirteen remaining tabs mount only on demand; maintenance modals remain outside tab root",()=>{
  const tabs=[...html.matchAll(/<template x-if="currentTab === '([^']+)'"><div[^>]+data-garage-tab="\1">/g)].map(x=>x[1]);
- assert.equal(tabs.length,14);assert.equal(new Set(tabs).size,14);
+ assert.equal(tabs.length,13);assert.equal(new Set(tabs).size,13);assert.ok(!tabs.includes("kb"));
  assert.doesNotMatch(html,/x-show="currentTab === '/);
  assert.match(html,/<\/div><\/template>\s*<!-- MAINTENANCE PLAN MODAL -->\s*<div x-show="modals\.maintenancePlan"/);
 });

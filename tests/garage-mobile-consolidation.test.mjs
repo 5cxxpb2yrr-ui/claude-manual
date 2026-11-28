@@ -124,3 +124,14 @@ test("V20.4 manual viewer removes redundant shortcuts while preserving repair an
  assert.doesNotMatch(viewer,/aria-label="System Deck"/);
  for(const token of ["Find on this page","data-repair-workspace","Index position","zoomreset","data-fav","Previous match","Next match"])assert.ok(viewer.includes(token),token);
 });
+
+
+test("V20.4 shared header retains vehicle selection and navigation without duplicate health badge",()=>{
+ const header=html.slice(html.indexOf("<header"),html.indexOf("</header>"));
+ assert.ok(header.includes('aria-label="Selected vehicle"'));
+ assert.ok(header.includes('aria-label="Quick specs for selected vehicle"'));
+ assert.ok(header.includes('aria-label="Search Garage"'));
+ assert.ok(header.includes('aria-label="More"'));
+ assert.doesNotMatch(header,/Health:.*dynamicHealth\.overallHealth/);
+ assert.ok(html.includes('aria-label="Close more menu"'));
+});

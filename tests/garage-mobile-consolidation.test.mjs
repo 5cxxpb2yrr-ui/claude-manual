@@ -69,3 +69,17 @@ test("V20.4 dashboard keeps maintenance status and evidence in their primary car
  assert.equal((dashboard.match(/currentTab = 'predictive'/g)||[]).length,1);
  assert.ok(dashboard.includes("Next best action"));
 });
+
+
+test("V20.4 inventory prioritizes actions and shares forecast controls",()=>{
+ const inventory=html.slice(html.indexOf("<!-- 7. INVENTORY COMMAND CENTER -->"),html.indexOf("<template x-if=\"inventoryView==='storage'\">"));
+ assert.ok(inventory.indexOf("Next best action")>=0);
+ assert.ok(inventory.indexOf("Next best action")<inventory.indexOf("inventoryCommandTiles"));
+ assert.equal((inventory.match(/aria-label="[^"]*forecast horizon"/gi)||[]).length,1);
+ assert.ok(inventory.includes("['soon','review','shopping'].includes(inventoryView)"));
+ assert.doesNotMatch(inventory,/inventoryView='shopping';inventoryForecastHorizon=20/);
+ assert.doesNotMatch(inventory,/>Stock →</);
+ assert.ok(inventory.includes("History →"));
+ assert.ok(html.includes("Historical price comparisons for shopping needs"));
+ assert.ok(html.includes("openVendorDraft(r.item)"));
+});

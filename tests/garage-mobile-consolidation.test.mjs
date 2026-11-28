@@ -97,3 +97,16 @@ test("V20.4 project overview delegates details to their primary workspace tabs",
  assert.ok(modal.includes('manualProjectLink(selectedProject)'));
  assert.ok(modal.includes('openProjectPartsPicker(selectedProject)'));
 });
+
+
+test("V20.4 vehicle profile keeps routine specifications in Common Specs and protects reset visibility",()=>{
+ const profile=html.slice(html.indexOf("<!-- 12. VEHICLE SPECS"),html.indexOf("<!-- 13. DATABASE HEALTH"));
+ const summary=profile.slice(profile.indexOf("data-vehicle-spec-summary"),profile.indexOf("<!-- COMMON SPECS"));
+ assert.ok(summary.includes("activeVehicle.engine"));
+ assert.doesNotMatch(summary,/activeVehicle\.(oilType|oilCapacity|oilFilter|sparkPlugs)/);
+ assert.ok(profile.includes("commonSpecGroups"));
+ assert.ok(profile.includes("setSpec(it, $event.target.value)"));
+ assert.match(profile,/<details[^>]*data-garage-reset>/);
+ assert.doesNotMatch(profile,/<details[^>]*\bopen\b[^>]*data-garage-reset>/);
+ assert.equal((profile.match(/resetToDefaultData\(\)/g)||[]).length,1);
+});

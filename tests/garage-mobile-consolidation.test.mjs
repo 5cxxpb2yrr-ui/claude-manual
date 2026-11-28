@@ -110,3 +110,17 @@ test("V20.4 vehicle profile keeps routine specifications in Common Specs and pro
  assert.doesNotMatch(profile,/<details[^>]*\bopen\b[^>]*data-garage-reset>/);
  assert.equal((profile.match(/resetToDefaultData\(\)/g)||[]).length,1);
 });
+
+
+test("V20.4 manual viewer removes redundant shortcuts while preserving repair and navigation",()=>{
+ const manual=readFileSync(new URL("../public/manuals.html",import.meta.url),"utf8");
+ const home=manual.slice(manual.indexOf("function home(m)"),manual.indexOf("function vlist(m)"));
+ const vehicle=manual.slice(manual.indexOf("function vehicle(m"),manual.indexOf("function tview(m"));
+ const viewer=manual.slice(manual.indexOf("function viewer(m"),manual.indexOf("function plist(m"));
+ assert.equal((home.match(/href="#\/favs"/g)||[]).length,1);
+ assert.doesNotMatch(vehicle,/Vehicle Information|Add Note/);
+ assert.ok(vehicle.includes('tab==="det"'));
+ assert.ok(vehicle.includes('T("not","Notes")'));
+ assert.doesNotMatch(viewer,/aria-label="System Deck"/);
+ for(const token of ["Find on this page","data-repair-workspace","Index position","zoomreset","data-fav","Previous match","Next match"])assert.ok(viewer.includes(token),token);
+});

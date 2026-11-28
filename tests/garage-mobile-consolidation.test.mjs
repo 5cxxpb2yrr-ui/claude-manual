@@ -83,3 +83,17 @@ test("V20.4 inventory prioritizes actions and shares forecast controls",()=>{
  assert.ok(html.includes("Historical price comparisons for shopping needs"));
  assert.ok(html.includes("openVendorDraft(r.item)"));
 });
+
+
+test("V20.4 project overview delegates details to their primary workspace tabs",()=>{
+ const modal=html.slice(html.indexOf("<!-- 8. PROJECT DETAIL MODAL -->"),html.indexOf("<!-- FULL-SCREEN PROJECT OBJECTIVE"));
+ const overview=modal.slice(modal.indexOf('data-project-view="overview"'),modal.indexOf('data-project-view="work"'));
+ const work=modal.slice(modal.indexOf('data-project-view="work"'),modal.indexOf('data-project-view="manual"'));
+ assert.ok(overview.includes("data-project-parts-summary"));
+ assert.ok(overview.includes("projectDetailView='parts'"));
+ assert.ok(overview.includes("projectDetailView='manual'"));
+ assert.doesNotMatch(overview,/x-for="part in \(selectedProject\.partRequirements/);
+ assert.equal((work.match(/@click="modals.projectNotes = true"/g)||[]).length,1);
+ assert.ok(modal.includes('manualProjectLink(selectedProject)'));
+ assert.ok(modal.includes('openProjectPartsPicker(selectedProject)'));
+});

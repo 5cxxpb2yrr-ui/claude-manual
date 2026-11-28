@@ -6,7 +6,7 @@ test("retired knowledge base has no runtime catalog, navigation, search indexing
  assert.doesNotMatch(html,/knowledgeBase|knowledge base|Knowledge Base|kbExpandedIds|kbSearchQuery|currentTab\s*===?\s*['"]kb['"]/);
  assert.match(html,/openManualSearch\(nextScheduledMaintenance.serviceName\)/);
  assert.match(html,/manualSearchLink\(selectedProject.title,selectedProject.vehicleId\)/);
- assert.match(html,/Search factory manuals for active vehicle/);
+ assert.match(html,/manualSearchLink\(garageManualQuery,garageSearchVehicle\)/);
  const maintenance=html.slice(html.indexOf("async createProjectFromMaintenanceItem(item)"),html.indexOf("openMaintenancePlanner(item = null)"));
  assert.match(maintenance,/Find and verify factory manual procedure/);
  assert.match(maintenance,/procedures: \[\]/);

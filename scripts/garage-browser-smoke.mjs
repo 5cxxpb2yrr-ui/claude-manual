@@ -336,6 +336,34 @@ async function run(name,launcher){
  assert.equal((await ragsItem()).quantity,2);
  await page.reload();await saved(page);assert.equal((await ragsItem()).incoming,3);
  console.log(name,"unified shopping target deduplication, stale quantity rejection and incoming coverage passed");
+ phase="universal garage search";
+ await page.getByRole("button",{name:"Capture",exact:true}).click();
+ await page.getByRole("button",{name:/Search Garage/}).click();
+ const universal=page.getByRole("dialog",{name:"Garage search"});
+ await universal.getByRole("searchbox",{name:"Search Garage"}).fill("Fixture");
+ const categories=universal.getByRole("group",{name:"Result categories"});
+ await categories.getByRole("button",{name:/^Inventory \(/}).waitFor({state:"visible"});
+ await categories.getByRole("button",{name:/^Purchasing \(/}).waitFor({state:"visible"});
+ await categories.getByRole("button",{name:/^Projects \(/}).waitFor({state:"visible"});
+ await categories.getByRole("button",{name:/^Consumables \(/}).waitFor({state:"visible"});
+ await categories.getByRole("button",{name:/^Inventory \(/}).click();
+ await universal.getByRole("region",{name:"Inventory",exact:true}).getByRole("button",{name:/Fixture shop rags/}).click();
+ await universal.waitFor({state:"hidden"});
+ assert.equal(await app(page,a=>a.editingInventoryId),initial.stockId);
+ await app(page,a=>{a.modals.newPart=false;});
+ await page.getByRole("button",{name:"Capture",exact:true}).click();
+ await page.getByRole("button",{name:/Search Garage/}).click();
+ await universal.getByRole("searchbox",{name:"Search Garage"}).fill("Fixture supplies");
+ await universal.getByRole("region",{name:"Purchasing",exact:true}).getByRole("button",{name:/Fixture supplies RAGS-ORDER/}).waitFor({state:"visible"});
+ const manualLink=await universal.getByRole("link",{name:/Search factory manuals/}).getAttribute("href");
+ assert.match(manualLink,/vehicle=-1/);assert.ok(manualLink.endsWith("#/search/Fixture%20supplies"));
+ await universal.getByRole("region",{name:"Purchasing",exact:true}).getByRole("button",{name:/Fixture supplies RAGS-ORDER/}).click();
+ await universal.waitFor({state:"hidden"});
+ const orderId=await app(page,a=>a.vendorOrders.find(o=>o.orderNumber==="RAGS-ORDER").id);
+ assert.equal(await app(page,a=>a.garageSearchFocus),"order:"+orderId);
+ await page.waitForFunction(id=>Array.from(document.querySelectorAll("details[data-garage-search-target]")).some(e=>e.getAttribute("data-garage-search-target")==="order:"+id&&e.open),orderId);
+ console.log(name,"universal search categories, exact inventory and purchase routing passed");
+
  
  // Already-open Garage must be able to save a local transaction without network.
  phase="offline transaction";

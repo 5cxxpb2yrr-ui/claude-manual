@@ -1955,7 +1955,7 @@
 												<p class="font-semibold text-amber-200" x-text="reference.title"></p>
 												<p class="text-[10px] text-zinc-500" x-text="procedureReferenceLabel(reference)"></p><p x-show="legacyProcedure(reference)" class="text-xs text-amber-300">Historical reference — verify against current factory manual before use.</p>
 												<div x-show="procedureHasQuickSpecs(reference)" class="mt-2 rounded-lg bg-zinc-950/80 border border-zinc-800 p-2">
-													<p class="text-[10px] uppercase tracking-widest font-bold text-amber-400 mb-1">Quick specs</p>
+													<p class="text-[10px] uppercase tracking-widest font-bold text-amber-400 mb-1" x-text="legacyProcedure(reference)?'Historical saved specifications (unverified)':'Quick specs'"></p>
 													<ul class="space-y-1 text-[11px] text-zinc-200"><template x-for="(spec,index) in procedureQuickSpecs(reference)" :key="reference.id+'-record-spec-'+index"><li class="flex gap-2"><span class="text-amber-400">•</span><span x-text="spec"></span></li></template></ul>
 												</div>
 												<a :href="projectProcedureUrl(reference,repairRecordVehicle(selectedRepair)?.id)" target="_blank" rel="noopener" class="inline-block mt-2 text-amber-400 underline" x-text="legacyProcedure(reference)?'Search current factory manual ↗':'Open factory manual ↗'"></a>

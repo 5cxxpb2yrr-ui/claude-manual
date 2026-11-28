@@ -76,17 +76,17 @@ test("repair-project deep link is one-shot and does not reopen the create modal 
   assert.match(source, /history\.replaceState\(history\.state/);
 });
 
-test("attached repair procedures render above a collapsed curated procedure selector", () => {
-  const source = readFileSync(new URL("../public/garage.html", import.meta.url), "utf8");
-  const attached = source.indexOf("Attached repair procedures");
-  const selector = source.indexOf("<details", attached);
-  const curated = source.indexOf("Factory manual procedures", selector);
-  const close = source.indexOf("</details>", selector);
-  assert.ok(attached >= 0 && selector > attached && curated > selector && close > curated);
-  assert.match(source.slice(selector, close), /type="checkbox"/);
-  assert.match(source.slice(selector, close), /projectHasProcedure\(selectedProject,procedure\.id\)/);
+test("project Manual tab links current vehicle search and preserves attached procedure snapshots", () => {
+  const source=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+  const panel=source.slice(source.indexOf('data-project-view="manual"'),source.indexOf('data-project-view="parts"'));
+  assert.match(panel,/manualSearchLink\(selectedProject.title,selectedProject.vehicleId\)/);
+  assert.match(panel,/manualProjectLink\(selectedProject\)/);
+  assert.match(panel,/Attached repair procedures/);
+  assert.match(panel,/selectedProject.procedures/);
+  assert.match(panel,/Historical reference/);
+  assert.doesNotMatch(panel,/knowledgeBaseForProject|projectHasProcedure/);
 });
-
+ 
 test("manual procedure context is stored in the procedure record, not duplicated into Objective/Notes", () => {
   const source = readFileSync(new URL("../public/garage.html", import.meta.url), "utf8");
   assert.match(source, /description:''\};const cleanUrl/);
@@ -454,10 +454,11 @@ test("guided repair reads Scion factory ordered-list steps without losing nested
 test("Garage guided repair launches the same procedure route once and keeps project context", () => {
  const garage=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
  const workspace=readFileSync(script,"utf8");
- const methods=garage.slice(garage.indexOf("guidedRepairRoute(entry) {"),garage.indexOf("refreshRepairCartLinks() {"));
+ const legacy=garage.match(/legacyProcedure\(reference\)\{[^\n]+/)[0];
+ const methods=legacy+"\n"+garage.slice(garage.indexOf("guidedRepairRoute(entry) {"),garage.indexOf("refreshRepairCartLinks() {"));
  const loc={protocol:"https:",origin:"https://preview.example",pathname:"/garage"};
  const mock={...new Function("location","URLSearchParams","return ({"+methods+"})")(loc,URLSearchParams),manualLibrary:{base:"",vehicles:{"scion-xb":{idx:1}}},repairCartsForProject:()=>[{route:"#/v/1/0/1881",procedure:"Generator"}]};
- const project={id:"project-1",vehicleId:"scion-xb",procedures:[{sourcePath:"/v/1/0/1881"},{sourcePath:"/v/1/0/1877"},{sourcePath:"/v/0/0/6570"},{sourcePath:"https://example.com/"}]};
+ const project={id:"project-1",vehicleId:"scion-xb",procedures:[{sourcePath:"/v/1/0/1881"},{sourcePath:"/v/1/0/1877"},{sourcePath:"/v/0/0/6570"},{sourcePath:"https://example.com/"},{id:"kb-old",sourcePath:"/v/1/0/999"}]};
  const entries=mock.guidedRepairEntries(project);
  assert.deepEqual(entries.map(e=>e.route),["#/v/1/0/1881","#/v/1/0/1877"]);
  const link=mock.guidedRepairLink(entries[0],project);
@@ -478,11 +479,12 @@ test("actual repair record modal exposes guided repair from record and linked pr
  assert.match(modal,/guidedRepairRecordEntries\(selectedRepair\)/);
  assert.match(modal,/guidedRepairRecordLink\(entry,selectedRepair\)/);
  assert.match(modal,/repairRecordSearchLink\(selectedRepair\)/);
- const methods=garage.slice(garage.indexOf("guidedRepairRoute(entry) {"),garage.indexOf("refreshRepairCartLinks() {"));
+ const legacy=garage.match(/legacyProcedure\(reference\)\{[^\n]+/)[0];
+ const methods=legacy+"\n"+garage.slice(garage.indexOf("guidedRepairRoute(entry) {"),garage.indexOf("refreshRepairCartLinks() {"));
  const loc={protocol:"https:",origin:"https://preview.example",pathname:"/garage"};
  const vehicle={id:"scion-xb"},project={id:"p",vehicleId:vehicle.id,procedures:[{sourcePath:"/v/1/0/1881",title:"Install"}]};
  const mock={...new Function("location","URLSearchParams","return ({"+methods+"})")(loc,URLSearchParams),projects:[project],vehicles:[vehicle],isLogForVehicle:(r,v)=>r.vehicleId===v.id,repairCartsForProject:()=>[],manualLibrary:{base:"",vehicles:{"scion-xb":{idx:1}}}};
- const record={id:"r",projectId:"p",vehicleId:vehicle.id,procedureReferences:[{sourcePath:"/v/1/0/1877",title:"Remove"},{sourcePath:"/v/0/0/6570"}]};
+ const record={id:"r",projectId:"p",vehicleId:vehicle.id,procedureReferences:[{sourcePath:"/v/1/0/1877",title:"Remove"},{sourcePath:"/v/0/0/6570"},{id:"kb-historical",sourcePath:"/v/1/0/999"}]};
  const entries=mock.guidedRepairRecordEntries(record);
  assert.deepEqual(entries.map(e=>e.route),["#/v/1/0/1881","#/v/1/0/1877"]);
  assert.match(mock.guidedRepairRecordLink(entries[0],record),/guided=1&repairId=r&projectId=p/);

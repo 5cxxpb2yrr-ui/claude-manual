@@ -338,7 +338,7 @@ async function run(name,launcher){
  console.log(name,"unified shopping target deduplication, stale quantity rejection and incoming coverage passed");
  phase="universal garage search";
  await page.getByRole("button",{name:"Capture",exact:true}).click();
- await page.getByRole("button",{name:/Search Garage/}).click();
+ await page.getByRole("dialog",{name:"Capture menu",exact:true}).getByRole("button",{name:"Search Garage",exact:true}).click();
  const universal=page.getByRole("dialog",{name:"Garage search"});
  await universal.getByRole("searchbox",{name:"Search Garage"}).fill("Fixture");
  const categories=universal.getByRole("group",{name:"Result categories"});
@@ -352,7 +352,7 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>String(a.editingInventoryId)),String(initial.stockId));
  await app(page,a=>{a.modals.newPart=false;});
  await page.getByRole("button",{name:"Capture",exact:true}).click();
- await page.getByRole("button",{name:/Search Garage/}).click();
+ await page.getByRole("dialog",{name:"Capture menu",exact:true}).getByRole("button",{name:"Search Garage",exact:true}).click();
  await universal.getByRole("searchbox",{name:"Search Garage"}).fill("Fixture supplies");
  await universal.getByRole("region",{name:"Purchasing",exact:true}).getByRole("button",{name:/Fixture supplies RAGS-ORDER/}).waitFor({state:"visible"});
  const manualLink=await universal.getByRole("link",{name:/Search factory manuals/}).getAttribute("href");

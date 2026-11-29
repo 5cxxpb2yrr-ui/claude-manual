@@ -89,3 +89,32 @@ test("bulk relational review requires explicit confirmation and only modifies dr
  assert.doesNotMatch(body,/saveToStorage|saveVendorDraft|confirmVendorReceive|this\.inventory\s*=/);
  assert.ok(html.includes("Apply unique suggested links"));assert.ok(html.includes("Possible compatibility (verify)"));
 });
+
+
+import "../public/inventory-purchasing.js";
+test("final purchase review exposes blocking duplicate or incomplete records and warns on edited totals",()=>{
+ const review=globalThis.MotorNotePurchasing.reviewDraft;
+ const draft={vendor:"Parts Supplier",orderNumber:"ABC-123",lines:[{...matchLine,vehicleCompatibility:"Not verified",partNumber:""}],receiptText:"Example receipt",receiptTotals:{subtotal:25,shipping:0,discount:0,tax:2,total:27}};
+ const before=JSON.stringify(draft),r=review(draft);
+ assert.equal(r.itemSubtotal,20);assert.equal(r.errors.length,0);
+ assert.ok(r.warnings.some(x=>x.includes("fitment")));assert.ok(r.warnings.some(x=>x.includes("manufacturer number")));assert.ok(r.warnings.some(x=>x.includes("subtotal differs")));
+ assert.equal(JSON.stringify(draft),before);
+ assert.ok(review(draft,[{vendor:"parts supplier",orderNumber:"abc-123"}]).errors.some(x=>x.includes("already recorded")));
+ assert.ok(review({...draft,lines:[{...draft.lines[0],unitCost:""}]}).errors.length);
+ assert.equal(review({...draft,lines:[{...draft.lines[0],unitCost:""}]}).itemSubtotal,null);
+});
+test("pasted receipt evidence retains extracted totals and exact-file duplicate protection",async()=>{
+ const capture=globalThis.MotorNoteCapture,purchasing=globalThis.MotorNotePurchasing;
+ const source=await capture.receiptFile(new File(["Example receipt"],"pasted-order.txt",{type:"text/plain"}));
+ const draft={vendor:"Parts Supplier",orderNumber:"ABC-123",lines:[matchLine],receiptSource:source,receiptTotals:{subtotal:20,tax:2,total:22}};
+ const saved=purchasing.validateDraft(draft);
+ assert.equal(saved.receiptSource.sha256,source.sha256);assert.equal(saved.receiptTotals.total,22);
+ assert.throws(()=>purchasing.validateDraft({...draft,orderNumber:"ABC-124"},[saved]),/exact receipt/);
+});
+test("final review preserves existing save path and stores pasted text only on record",()=>{
+ const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+ const review=html.slice(html.indexOf("async reviewAndSaveVendorDraft(){"),html.indexOf("openVendorReceive(order){"));
+ assert.ok(review.includes("confirm("));assert.ok(review.includes("new File([text]"));assert.ok(review.includes("validateDraft({...draft,receiptSource:source}"));
+ assert.ok(html.includes('aria-label="Final purchase review"'));
+ assert.doesNotMatch(review,/confirmVendorReceive\(/);
+});

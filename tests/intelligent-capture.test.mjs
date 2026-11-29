@@ -175,7 +175,15 @@ test("Amazon multi-page print summary reconciles quantity badges and multiple co
  assert.equal(p.lines[3].description,"Example A23 batteries 6 Pack");
  const alternate=mixedAmazon.replace("\n2\nExample A23","\nExample A23").replace("Example battery seller\nSupplied by: Other\n","Example battery seller\nSupplied by: Other\n2\n");
  assert.equal(globalThis.MotorNoteCapture.parseReceiptText(alternate).lines[3].quantity,2);
- assert.throws(()=>globalThis.MotorNoteCapture.parseReceiptText(mixedAmazon.replace("\n2\nExample A23","\nExample A23")),/subtotal/);
+ const recovered=globalThis.MotorNoteCapture.parseReceiptText(mixedAmazon.replace("\n2\nExample A23","\nExample A23"));
+ assert.equal(recovered.lines[3].quantity,2);
+ assert.equal(recovered.lines[3].receiptQuantityInferred,true);
+ assert.match(recovered.receiptQuantityWarning,/inferred/);
+ const splitFooter=mixedAmazon.replace("print.html?orderID=1234567","print.html?orderID\n=\n1234567&ref_=fixture").replace("00:26","00\n:\n26");
+ const parsed=globalThis.MotorNoteCapture.parseReceiptText(splitFooter);
+ assert.equal(parsed.lines[3].description,"Example A23 batteries 6 Pack");
+ assert.equal(parsed.lines[3].quantity,2);
+ assert.equal(parsed.receiptQuantityWarning,"");
 });
 test("mixed invoice selection saves only checked rows and distinguishes source totals",()=>{
  const p=globalThis.MotorNoteCapture.parseReceiptText(mixedAmazon),api=globalThis.MotorNotePurchasing;

@@ -196,5 +196,18 @@ function suggestMatches(line,{inventory=[],demand=[],vehicles=[],orders=[],vendo
  return {stock,requirements,duplicateWarning:stock.filter(s=>s.rank>=2&&!s.conflicts.length).length>1};
 }
 
-const api={suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+// Conservative local document routing; never creates or saves a record.
+function classifyDocument(value){
+ const t=String(value??"").slice(0,50000).toLowerCase();
+ const rules=[
+  ["purchase",[/\b(?:order|receipt)\s*(?:number|no\.?|#)/,/\b(?:subtotal|sales tax|amount paid)\b/,/\b(?:quantity|unit price|shipping)\b/]],
+  ["service",[/\b(?:repair order|service invoice|work order)\b/,/\b(?:odometer|mileage|vin)\b/,/\b(?:labor|labour|technician|service performed)\b/]],
+  ["insurance",[/\b(?:insurance policy|insurance card|proof of insurance)\b/,/\bpolicy (?:number|no\.?|#)\b/,/\b(?:insured|coverage|premium)\b/]],
+  ["warranty",[/\b(?:limited warranty|warranty certificate|warranty coverage)\b/,/\b(?:warranty period|warranty expiration)\b/,/\b(?:warrantor|warranty claim)\b/]]
+ ];
+ const ranked=rules.map(([kind,patterns])=>({kind,score:patterns.filter(p=>p.test(t)).length})).sort((a,b)=>b.score-a.score);
+ const first=ranked[0],second=ranked[1];
+ return first.score>=2&&first.score>second.score?first.kind:"unknown";
+}
+const api={classifyDocument,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import "../public/inventory-purchasing.js";
 const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
 const manual=readFileSync(new URL("../public/manuals.html",import.meta.url),"utf8");
 const methods=html.slice(html.indexOf("get smartSearchResults(){"),html.indexOf("async initApp()",html.indexOf("get smartSearchResults(){")));
@@ -8,8 +9,8 @@ const route=html.slice(html.indexOf("handleSmartSearchResult(res){"),html.indexO
 function fixture(){
  const vehicles=[{id:"scion-xb",name:"2006 Scion xB",odometer:123},{id:"subaru-crosstrek",name:"2019 Subaru Crosstrek"}];
  const logs=Array.from({length:15},(_,i)=>({id:"l"+i,vehicle:"2006 Scion xB",vehicleId:"scion-xb",serviceType:"Brake service",date:"2026-10-01",cost:i,mileage:120,attachments:i===0?[{id:"a",name:"brake invoice.pdf"}]:[]}));
- const state={vehicles,logs,projects:[{id:"p",vehicleId:"subaru-crosstrek",title:"Brake repair",tasks:[{name:"Rotor bolts"}],attachments:[{id:"a",name:"brake quote.pdf"}],purchaseOrders:[{id:"po",vendor:"Brake supplier",orderNumber:"X1",lines:[{description:"Pads"}]}]}],inventory:[{id:"i",description:"Brake cleaner",partNumber:"BC-1",quantity:2,storageLocation:"CABINET-A",vehicleCompatibility:"Universal"}],toolInventory:[{id:"t",name:"Brake piston tool",notes:"Caliper"}],vendorOrders:[{id:"o",vendor:"Brake supplier",orderNumber:"X2",status:"Ordered",receiptSource:{name:"brake receipt.pdf"},lines:[{description:"Brake shoes",vehicleCompatibility:"2006 Scion xB"}]}],maintenancePlans:[{id:"m",vehicleId:"subaru-crosstrek",title:"Brake fluid plan",status:"Planned"}],archivedMaintenance:[],activeVehicleId:"scion-xb",smartQuery:"brake",garageSearchCategory:"All",garageSearchExpanded:{},isLogForVehicle:(l,v)=>l.vehicleId===v.id,predictiveForVehicle:v=>[{id:"brake",serviceName:"Brake inspection",status:"Red",nextDueMileage:123}]};
- const window={MotorNoteHistory:{searchText:l=>[l.serviceType,l.notes,l.vehicle].join(" ")},MotorNoteConsumables:{readVehicles:()=>[{id:"c",scope:"garage",name:"Brake cleaner",status:"open",level:"low"}]}};
+ const state={vehicles,logs,projects:[{id:"p",vehicleId:"subaru-crosstrek",title:"Brake repair",tasks:[{name:"Rotor bolts"}],attachments:[{id:"a",name:"brake quote.pdf"}],purchaseOrders:[{id:"po",vendor:"Brake supplier",orderNumber:"X1",lines:[{description:"Pads"}]}]}],inventory:[{id:"i",description:"Brake cleaner",partNumber:"BC-1",quantity:2,storageLocation:"CABINET-A",vehicleCompatibility:"Universal"}],toolInventory:[{id:"t",name:"Brake piston tool",notes:"Caliper"}],vendorOrders:[{id:"o",vendor:"Brake supplier",orderNumber:"X2",status:"Ordered",receiptSource:{name:"brake receipt.pdf"},receiptSearchText:"Premium ceramic lining batch ZQ-781",lines:[{description:"Brake shoes",vehicleCompatibility:"2006 Scion xB"}]}],maintenancePlans:[{id:"m",vehicleId:"subaru-crosstrek",title:"Brake fluid plan",status:"Planned"}],archivedMaintenance:[],activeVehicleId:"scion-xb",smartQuery:"brake",garageSearchCategory:"All",garageSearchExpanded:{},isLogForVehicle:(l,v)=>l.vehicleId===v.id,predictiveForVehicle:v=>[{id:"brake",serviceName:"Brake inspection",status:"Red",nextDueMileage:123}]};
+ const window={MotorNotePurchasing:globalThis.MotorNotePurchasing,MotorNoteHistory:{searchText:l=>[l.serviceType,l.notes,l.vehicle].join(" ")},MotorNoteConsumables:{readVehicles:()=>[{id:"c",scope:"garage",name:"Brake cleaner",status:"open",level:"low"}]}};
  return Object.assign(Object.create(new Function("window","return ({"+methods+"})")(window)),state);
 }
 test("universal search returns all local categories without a ten-result ceiling or active-vehicle bias",()=>{
@@ -49,4 +50,10 @@ test("manual search has an explicit all-vehicle handoff, not a duplicate local m
  assert.match(html,/vehicleId==="all"\)params.set\("vehicle","-1"\)/);
  assert.match(manual,/Number.isInteger\(vi\)&&vi>=-1&&vi<M.vehicles.length/);
  assert.match(html,/aria-label="Result categories"/);
+});
+
+test("recognized receipt text returns the exact document and order target",()=>{
+ const a=fixture(),rows=a.searchGarageRecords("ZQ-781");
+ assert.equal(rows.length,1);assert.equal(rows[0].type,"Vendor Receipt");assert.equal(rows[0].target.orderId,"o");assert.match(rows[0].subtitle,/Document text:.*ZQ-781/);
+ assert.equal(a.searchGarageRecords("ZQ-781 vehicle:subaru").length,0);
 });

@@ -73,7 +73,7 @@ function reviewDraft(draft,orders=[],legacy=[]){
  const t=draft.receiptTotals;
  if(!complete)itemSubtotal=null;else itemSubtotal/=100;
  if(t){
-  if(draft.receiptSelection)warnings.push("Selected item subtotal excludes other invoice items. Invoice discounts and tax are not allocated to MotorNote items.");
+  if(draft.receiptSelection){warnings.push("Selected item subtotal excludes other invoice items. Invoice discounts and tax are not allocated to MotorNote items.");if(draft.receiptQuantityWarning)warnings.push(String(draft.receiptQuantityWarning).slice(0,300));}
   else if(t.subtotal!=null&&itemSubtotal!==null&&Math.round(t.subtotal*100)!==Math.round(itemSubtotal*100))warnings.push("Edited item subtotal differs from the extracted receipt subtotal.");
   if(t.total==null||t.tax==null||t.subtotal==null)warnings.push("Printed totals or tax are incomplete.");
   else if(Math.round(t.total*100)!==["subtotal","shipping","discount","tax"].reduce((sum,k)=>sum+Math.round((t[k]??0)*100),0))warnings.push("Extracted receipt amounts do not reconcile.");

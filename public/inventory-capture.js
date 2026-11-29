@@ -103,7 +103,40 @@ function parseRetailText(text){
  const amount=n=>n===null?null:n/100;
  return {vendor,orderNumber:"store-"+store+"-"+d.toISOString().slice(0,10)+"-"+receipt,orderedDate:d.toISOString().slice(0,10),lines:items,receiptTotals:{subtotal:amount(subtotal),shipping:amount(shipping),discount:amount(discount),tax:amount(tax),total:amount(total)},notice:"Review all extracted rows against the receipt. Retailer item codes are not verified manufacturer part numbers. No stock has been received."};
 }
+// Explicit copied order tables: header names establish column meaning, never guess fitment.
+function parseCopiedOrder(text){
+ const rows=String(text??"").slice(0,50000).split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+ const header=rows.findIndex(s=>/^(?:description|product|item)\s*(?:\t|\|)\s*(?:manufacturer part number|part number|mpn)\s*(?:\t|\|)\s*(?:qty|quantity)\s*(?:\t|\|)\s*(?:unit price|unit cost)(?:\s*(?:\t|\|)\s*(?:line total|extended price))?$/i.test(s));
+ if(header<0)return null;
+ if(/\b(?:refund|return receipt|credit memo|core charge|core deposit|exchange)\b/i.test(rows.join(" ")))throw Error("Returns and core charges require manual review.");
+ const metadata=rows.slice(0,header);
+ const one=(rows,re,label)=>{const hits=rows.map(s=>s.match(re)?.[1]).filter(v=>v!=null);if(new Set(hits).size>1)throw Error("Conflicting "+label);return hits[0]??null;};
+ const vendor=one(metadata,/^(?:vendor|retailer|supplier)\s*:\s*(.{1,100})$/i,"vendors")||detectReceiptVendor(text);
+ const orderNumber=one(metadata,/^(?:order|invoice|receipt)(?:\s*(?:number|no\.?|#))\s*:?\s*([A-Z0-9][A-Z0-9-]{2,79})$/i,"order numbers");
+ const date=one(metadata,/^(?:order date|purchase date|date)\s*:\s*(\d{4}-\d{2}-\d{2})$/i,"dates");
+ if(!vendor||!orderNumber||!date)throw Error("Copied order table recognized; add Vendor, Order # and Date (YYYY-MM-DD).");
+ const d=new Date(date+"T00:00:00Z");if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==date)throw Error("Invalid order date.");
+ const cents=s=>{if(!/^\$?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}$/.test(s))throw Error("Use explicit prices with two decimal places.");const n=Math.round(Number(s.replace(/[$,]/g,""))*100);if(!Number.isSafeInteger(n)||n>100000000)throw Error("Price out of range.");return n;};
+ const money=(re,label)=>{const v=one(rows,re,label);return v===null?null:cents(v);};
+ const subtotal=money(/^subtotal\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"subtotals");
+ const tax=money(/^(?:sales tax|tax)\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"tax");
+ const shipping=money(/^shipping\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"shipping");
+ const total=money(/^(?:grand total|total)\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"totals");
+ if(/\b(?:discount|coupon|savings)\b/i.test(rows.join(" ")))throw Error("Discounted orders require manual review.");
+ const columns=rows[header].split(/\t|\|/).length,lines=[];
+ for(const row of rows.slice(header+1)){
+  if(/^(?:subtotal|sales tax|tax|shipping|grand total|total)\s*:?\s*\$?[\d,]+\.\d{2}$/i.test(row))continue;
+  const p=row.split(/\t|\|/).map(s=>s.trim());
+  if(p.length!==columns||!p[0]||p[0].length>500||p[1].length>100||!/^\d{1,4}$/.test(p[2]))throw Error("Copied table has an ambiguous item row. Review manually.");
+  const quantity=Number(p[2]),price=cents(p[3]);if(quantity<1||(columns===5&&cents(p[4])!==quantity*price))throw Error("Item quantity or extension does not reconcile.");
+  lines.push({description:p[0],partNumber:p[1],quantity,unitCost:price/100,unit:"each",vehicleCompatibility:"Not verified",inventoryId:"",demandKey:"",barcode:""});
+ }
+ if(!lines.length||lines.length>100||subtotal===null||lines.reduce((sum,l)=>sum+Math.round(l.unitCost*100)*l.quantity,0)!==subtotal)throw Error("Item rows must reconcile with the printed subtotal.");
+ if(total!==null&&(tax===null||subtotal+tax+(shipping??0)!==total))throw Error("Order totals do not reconcile.");
+ return {vendor,orderNumber,orderedDate:date,lines,receiptTotals:{subtotal:subtotal/100,tax:tax===null?null:tax/100,shipping:shipping===null?null:shipping/100,discount:null,total:total===null?null:total/100},notice:"Copied order table parsed. Verify all prices, manufacturer numbers and fitment. No stock has been received."};
+}
 function parseReceiptText(text){
+ const copied=parseCopiedOrder(text);if(copied)return copied;
  const vendor=detectReceiptVendor(text);
  if(vendor==="Amazon")return parseAmazonText(text);
  if(vendor)return parseRetailText(text);
@@ -209,5 +242,5 @@ function classifyDocument(value){
  const first=ranked[0],second=ranked[1];
  return first.score>=2&&first.score>second.score?first.kind:"unknown";
 }
-const api={classifyDocument,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+const api={classifyDocument,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

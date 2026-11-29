@@ -139,3 +139,20 @@ test("document-only search fields are routed to existing orders without adding b
  assert.ok(body.includes('excerpt?"Document text: "+excerpt'));assert.ok(body.includes("target:{orderId:o.id}"));
  assert.ok(body.includes("l.retailerItemCode"));assert.doesNotMatch(body,/\.base64/);
 });
+
+
+import "../public/garage-backup.js";
+test("backup preserves reviewed receipt text and rejects invalid document evidence",async()=>{
+ const source=await globalThis.MotorNoteCapture.receiptFile(new File(["Fixture evidence"],"fixture.txt",{type:"text/plain"}));
+ const order={id:"order-1",vendor:"Supplier",orderNumber:"1",receiptSource:source,receiptSearchText:"Fixture evidence"};
+ const base={schemaVersion:9,vehicles:[{id:"v"}],logs:[],projects:[],inventory:[],inventoryLedger:[],vendorOrders:[order],toolInventory:[],maintenancePlans:[],archivedMaintenance:[]};
+ const b=globalThis.MotorNoteBackup;
+ const portable=await b.portable(base,()=>{throw Error("No external attachment read expected");});
+ assert.deepEqual(portable.vendorOrders,base.vendorOrders);
+ assert.deepEqual(b.candidate(base,portable,()=>[]).vendorOrders,base.vendorOrders);
+ for(const invalid of [{...order,receiptSearchText:42},{...order,receiptSearchText:"x".repeat(50001)},{...order,receiptSearchText:"bad\u0000text"},{...order,receiptSource:null}]){
+  assert.throws(()=>b.candidate(base,{vendorOrders:[invalid]},()=>[]),/Invalid recognized receipt text/);
+ }
+ const legacy={...order};delete legacy.receiptSearchText;
+ assert.deepEqual(b.candidate(base,{vendorOrders:[legacy]},()=>[]).vendorOrders,[legacy]);
+});

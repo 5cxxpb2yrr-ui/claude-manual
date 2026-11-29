@@ -195,3 +195,25 @@ test("mixed invoice selection saves only checked rows and distinguishes source t
  assert.equal(review.itemSubtotal,204);assert.ok(review.warnings.some(x=>x.includes("not allocated")));
  assert.ok(!review.warnings.some(x=>x.includes("Edited item subtotal differs")));
 });
+
+
+test("compact receipt labels preserve the original listing and never confirm vehicle fitment",()=>{
+ const summarize=globalThis.MotorNoteCapture.receiptLineSummary,vehicles=[{name:"2019 Subaru Crosstrek"},{name:"2006 Scion xB"}];
+ const sensor={description:"Example 2pcs upstream downstream oxygen sensor for 2018 2019 2020 Subaru Crosstrek 2.0L",quantity:1,vehicleCompatibility:"Not verified"};
+ const before=JSON.stringify(sensor),result=summarize(sensor,vehicles);
+ assert.equal(result.title,"Example oxygen sensor set");
+ assert.equal(result.subtitle,"Listing mentions Subaru Crosstrek · verify · Qty 1");
+ assert.equal(JSON.stringify(sensor),before);
+ assert.equal(summarize({description:"Premier Gear 80A Alternator for Scion xB 2004-2006",quantity:1},vehicles).title,"Premier Gear alternator");
+ assert.equal(summarize({description:"78.8 inch Long Sofa Table with lights",quantity:1},vehicles).title,"Sofa table");
+ assert.equal(summarize({description:"Example High Capacity A23 Batteries 6 Pack",quantity:2},vehicles).title,"Example A23 batteries");
+ assert.equal(summarize({description:"Example 3 Pack Girls Winter Leggings",quantity:1},vehicles).title,"Example leggings");
+ assert.match(summarize({...sensor,vehicleCompatibility:"2019 Subaru Crosstrek"},vehicles).subtitle,/^2019 Subaru Crosstrek/);
+});
+test("imported review keeps selection and price visible with original fields in expandable details",()=>{
+ const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+ assert.ok(html.includes("Review imported items"));assert.ok(html.includes("receiptLineSummary(line).title"));
+ assert.ok(html.includes("receiptLineSummary(line).subtitle"));assert.ok(html.includes('x-model="line.receiptIncluded"'));
+ assert.ok(html.includes('Edit item details'));assert.ok(html.includes('x-model="line.description"'));
+ assert.ok(html.includes('Selected items subtotal'));assert.ok(html.includes('receiptCompact:true'));
+});

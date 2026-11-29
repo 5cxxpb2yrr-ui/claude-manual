@@ -56,3 +56,82 @@ test("universal search has a single header entry point and Capture is for record
  assert.equal((html.match(/<button[^>]*aria-label="Search Garage"/g)||[]).length,1);
  assert.match(html,/<button[^>]*@click="modals.smartSearch=true"[^>]*aria-label="Search Garage"/);
 });
+
+
+test("V20.4 dashboard keeps maintenance status and evidence in their primary cards",()=>{
+ const dashboard=html.slice(html.indexOf("<!-- 1. DASHBOARD TAB -->"),html.indexOf("<!-- 2. ADVANCED ANALYTICS DASHBOARD TAB -->"));
+ const snapshot=dashboard.slice(dashboard.indexOf("<!-- Active Vehicle Snapshot"),dashboard.indexOf("<!-- Next Scheduled Maintenance -->"));
+ assert.ok(snapshot.indexOf("Health Evidence")<snapshot.lastIndexOf("</details>"));
+ assert.ok(snapshot.includes("dynamicHealth.reasons"));
+ assert.ok(snapshot.includes("openRepairDetail(log)"));
+ assert.ok(snapshot.includes("openProjectDetail(item.project)"));
+ assert.equal((dashboard.match(/predictiveStatus\.label/g)||[]).length,1);
+ assert.equal((dashboard.match(/currentTab = 'predictive'/g)||[]).length,1);
+ assert.ok(dashboard.includes("Next best action"));
+});
+
+
+test("V20.4 inventory prioritizes actions and shares forecast controls",()=>{
+ const inventory=html.slice(html.indexOf("<!-- 7. INVENTORY COMMAND CENTER -->"),html.indexOf("<template x-if=\"inventoryView==='storage'\">"));
+ assert.ok(inventory.indexOf("Next best action")>=0);
+ assert.ok(inventory.indexOf("Next best action")<inventory.indexOf("inventoryCommandTiles"));
+ assert.equal((inventory.match(/aria-label="[^"]*forecast horizon"/gi)||[]).length,1);
+ assert.ok(inventory.includes("['soon','review','shopping'].includes(inventoryView)"));
+ assert.doesNotMatch(inventory,/inventoryView='shopping';inventoryForecastHorizon=20/);
+ assert.doesNotMatch(inventory,/>Stock →</);
+ assert.ok(inventory.includes("History →"));
+ assert.ok(html.includes("Historical price comparisons for shopping needs"));
+ assert.ok(html.includes("openVendorDraft(r.item)"));
+});
+
+
+test("V20.4 project overview delegates details to their primary workspace tabs",()=>{
+ const modal=html.slice(html.indexOf("<!-- 8. PROJECT DETAIL MODAL -->"),html.indexOf("<!-- FULL-SCREEN PROJECT OBJECTIVE"));
+ const overview=modal.slice(modal.indexOf('data-project-view="overview"'),modal.indexOf('data-project-view="work"'));
+ const work=modal.slice(modal.indexOf('data-project-view="work"'),modal.indexOf('data-project-view="manual"'));
+ assert.ok(overview.includes("data-project-parts-summary"));
+ assert.ok(overview.includes("projectDetailView='parts'"));
+ assert.ok(overview.includes("projectDetailView='manual'"));
+ assert.doesNotMatch(overview,/x-for="part in \(selectedProject\.partRequirements/);
+ assert.equal((work.match(/@click="modals.projectNotes = true"/g)||[]).length,1);
+ assert.ok(modal.includes('manualProjectLink(selectedProject)'));
+ assert.ok(modal.includes('openProjectPartsPicker(selectedProject)'));
+});
+
+
+test("V20.4 vehicle profile keeps routine specifications in Common Specs and protects reset visibility",()=>{
+ const profile=html.slice(html.indexOf("<!-- 12. VEHICLE SPECS"),html.indexOf("<!-- 13. DATABASE HEALTH"));
+ const summary=profile.slice(profile.indexOf("data-vehicle-spec-summary"),profile.indexOf("<!-- COMMON SPECS"));
+ assert.ok(summary.includes("activeVehicle.engine"));
+ assert.doesNotMatch(summary,/activeVehicle\.(oilType|oilCapacity|oilFilter|sparkPlugs)/);
+ assert.ok(profile.includes("commonSpecGroups"));
+ assert.ok(profile.includes("setSpec(it, $event.target.value)"));
+ assert.match(profile,/<details[^>]*data-garage-reset>/);
+ assert.doesNotMatch(profile,/<details[^>]*\bopen\b[^>]*data-garage-reset>/);
+ assert.equal((profile.match(/resetToDefaultData\(\)/g)||[]).length,1);
+});
+
+
+test("V20.4 manual viewer removes redundant shortcuts while preserving repair and navigation",()=>{
+ const manual=readFileSync(new URL("../public/manuals.html",import.meta.url),"utf8");
+ const home=manual.slice(manual.indexOf("function home(m)"),manual.indexOf("function vlist(m)"));
+ const vehicle=manual.slice(manual.indexOf("function vehicle(m"),manual.indexOf("function tview(m"));
+ const viewer=manual.slice(manual.indexOf("function viewer(m"),manual.indexOf("function plist(m"));
+ assert.equal((home.match(/href="#\/favs"/g)||[]).length,1);
+ assert.doesNotMatch(vehicle,/Vehicle Information|Add Note/);
+ assert.ok(vehicle.includes('tab==="det"'));
+ assert.ok(vehicle.includes('T("not","Notes")'));
+ assert.doesNotMatch(viewer,/aria-label="System Deck"/);
+ for(const token of ["Find on this page","data-repair-workspace","Index position","zoomreset","data-fav","Previous match","Next match"])assert.ok(viewer.includes(token),token);
+});
+
+
+test("V20.4 shared header retains vehicle selection and navigation without duplicate health badge",()=>{
+ const header=html.slice(html.indexOf("<header"),html.indexOf("</header>"));
+ assert.ok(header.includes('aria-label="Selected vehicle"'));
+ assert.ok(header.includes('aria-label="Quick specs for selected vehicle"'));
+ assert.ok(header.includes('aria-label="Search Garage"'));
+ assert.ok(header.includes('aria-label="More"'));
+ assert.doesNotMatch(header,/Health:.*dynamicHealth\.overallHealth/);
+ assert.ok(html.includes('aria-label="Close more menu"'));
+});

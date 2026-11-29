@@ -316,6 +316,39 @@ function suggestMatches(line,{inventory=[],demand=[],vehicles=[],orders=[],vendo
  return {stock,requirements,duplicateWarning:stock.filter(s=>s.rank>=2&&!s.conflicts.length).length>1};
 }
 
+// Presentation only: keep the exact extracted description and all purchasing fields unchanged.
+function receiptLineSummary(line={},vehicles=[]){
+ const raw=String(line.description||"").replace(/\s+/g," ").trim();
+ const rules=[
+  [/\b(?:oxygen|o2)\s+sensors?\b/i,"oxygen sensor",true],
+  [/\balternator\b/i,"alternator",true],
+  [/\bbrake pads?\b/i,"brake pads",true],
+  [/\bbrake rotors?\b/i,"brake rotor",true],
+  [/\b(?:oil|air|cabin air|fuel)\s+filters?\b/i,null,true],
+  [/\b(?:spark plugs?|water pump|starter motor|washer fluid)\b/i,null,true],
+  [/\b(?:sofa|console|coffee|side)\s+table\b/i,null,false],
+  [/\b(?:a23|aa|aaa|cr2032)\b.*\bbatter(?:y|ies)\b/i,null,false],
+  [/\bleggings\b/i,"leggings",false]
+ ];
+ let title=raw||"Unnamed item",category="";
+ for(const [re,label,automotive] of rules){
+  const hit=raw.match(re);if(!hit)continue;
+  const prefix=raw.slice(0,hit.index).trim(),brand=prefix.match(/^[A-Za-z][A-Za-z0-9'’-]*(?:\s+Gear\b)?/i)?.[0]||"";
+  let product=label||hit[0].toLowerCase();
+  if(/\b(?:oxygen|o2)\s+sensors?\b/i.test(hit[0])&&/\b(?:2\s*pcs|pair|set|upstream.*downstream|downstream.*upstream)\b/i.test(raw))product="oxygen sensor set";
+  if(/\bbatter(?:y|ies)\b/i.test(hit[0]))product=(hit[0].match(/^(?:a23|aa|aaa|cr2032)/i)?.[0]||"").toUpperCase()+" batteries";
+  if(/\btable\b/i.test(hit[0]))title=product.charAt(0).toUpperCase()+product.slice(1);
+  else title=[brand&&brand.toLowerCase()!==product.split(" ")[0].toLowerCase()?brand:"",product].filter(Boolean).join(" ");
+  category=automotive?"Automotive listing":/\b(?:table|leggings)\b/i.test(product)?"Household / personal":"";
+  break;
+ }
+ if(title.length>72)title=title.slice(0,69).replace(/\s+\S*$/,"")+"…";
+ const normalized=raw.toLowerCase().replace(/[^a-z0-9]+/g," ");
+ const mentioned=vehicles.filter(v=>{const name=String(v.name||"").replace(/^\d{4}\s+/,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();return name.length>=4&&(" "+normalized+" ").includes(" "+name+" ");}).map(v=>v.name);
+ const vehicle=line.vehicleCompatibility&&line.vehicleCompatibility!=="Not verified"?line.vehicleCompatibility:mentioned.length===1?"Listing mentions "+mentioned[0].replace(/^\d{4}\s+/,"")+" · verify":category||"Unassigned";
+ return {title,subtitle:vehicle+" · Qty "+(line.quantity??"—"),mentionedVehicles:mentioned};
+}
+
 // Plan draft-only links, never infer or change compatibility or allocate stock.
 function planOrderLinks(lines=[],context={}){
  const demand=Array.isArray(context.demand)?context.demand:[],rows=lines.map((line,index)=>{
@@ -348,5 +381,5 @@ function classifyDocument(value){
  const first=ranked[0],second=ranked[1];
  return first.score>=2&&first.score>second.score?first.kind:"unknown";
 }
-const api={planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+const api={receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

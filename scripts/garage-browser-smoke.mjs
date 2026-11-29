@@ -191,12 +191,18 @@ async function run(name,launcher){
  console.log(name,"project workspace views preserve guided repair and save controls");
  await detail.getByRole("button",{name:"Close project",exact:true}).click();await detail.waitFor({state:"hidden"});
  await page.locator("nav").getByRole("button",{name:/Inventory/}).click();await tab(page,"inventory");assert.equal(await page.locator("[data-garage-tab]").count(),1);
- await app(page,a=>a.openVendorDraft());
- for(const [model,value] of [["vendorDraft.vendor","Fixture supplier"],["vendorDraft.orderNumber","TEST-001"],["line.description","Fixture filter"],["line.partNumber","FIX-1"],["line.quantity","2"],["line.unitCost","8"]])await page.locator('[x-model="'+model+'"]').fill(value);
+ const documentText=["Vendor: Fixture supplier","Order Number: TEST-001","Order Date: 2026-11-28","Product: Fixture filter","Part Number: FIX-1","Quantity: 2","Unit Price: $8.00","Subtotal: $16.00","Tax: $0.00","Total: $16.00","Supplier note: capture-unique-ZQ781"].join("\n");
+ await app(page,async(a,text)=>{a.modals.captureMenu=true;await a.readIntakeDocument({target:{files:[new File([text],"fixture-order.txt",{type:"text/plain"})],value:""}});if(a.intakeKind!=="purchase")throw Error("Expected purchase classification: "+a.intakeKind);a.reviewCapturedText("purchase");if(a.vendorDraft?.lines[0]?.partNumber!=="FIX-1")throw Error(a.vendorError||"Document extraction failed");},documentText);
+ await page.getByRole("region",{name:"Final purchase review"}).waitFor({state:"visible"});
  await page.locator('[x-model="line.vehicleCompatibility"]').selectOption("2006 Scion xB");
  await page.locator('[x-model="line.demandKey"]').selectOption("project:"+ids.p+":"+ids.r);
  await page.getByRole("button",{name:"Record order (no stock added)"}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).vendorOrders.length===1,selector);await saved(page);await balance(page,0,0);
+ const verifyDocument=()=>app(page,a=>{const order=a.vendorOrders.find(o=>o.orderNumber==="TEST-001"),hits=a.searchGarageRecords("capture-unique-ZQ781");return {total:order?.receiptTotals?.total,text:order?.receiptSearchText,source:order?.receiptSource?.name,hit:hits.find(h=>h.type==="Vendor Receipt")?.target.orderId,orderId:order?.id};});
+ const evidence=await verifyDocument();assert.equal(evidence.total,16);assert.equal(evidence.source,"fixture-order.txt");assert.equal(evidence.text,documentText);assert.equal(evidence.hit,evidence.orderId);
+ await page.reload();await saved(page);assert.deepEqual(await verifyDocument(),evidence,"Document evidence and search survive reload");
+ await app(page,a=>{a.currentTab="inventory";a.inventoryView="orders";});await tab(page,"inventory");
+ console.log(name,"document intake, extraction, review, search and persistence passed");
  await page.locator("summary").filter({hasText:"Fixture supplier · TEST-001"}).click();
  for(const status of ["Partially received","Received"]){
  await page.getByRole("button",{name:"Receive items",exact:true}).click();await page.locator('[x-model="vendorReceiveAmounts[line.id]"]').fill("1");await page.getByRole("button",{name:"Confirm received & update stock"}).click();

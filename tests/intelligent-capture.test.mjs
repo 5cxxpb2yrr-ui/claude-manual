@@ -118,3 +118,24 @@ test("final review preserves existing save path and stores pasted text only on r
  assert.ok(html.includes('aria-label="Final purchase review"'));
  assert.doesNotMatch(review,/confirmVendorReceive\(/);
 });
+
+
+test("reviewed receipt text persists as bounded plain text, with legacy text fallback only",async()=>{
+ const capture=globalThis.MotorNoteCapture,purchasing=globalThis.MotorNotePurchasing;
+ const source=await capture.receiptFile(new File(["Legacy supplier note: zinc coated"],"pasted-order.txt",{type:"text/plain"}));
+ const draft={vendor:"Supplier",orderNumber:"SEARCH-1",lines:[matchLine],receiptSource:source,receiptText:"Reviewed document: ceramic lining\u0000"};
+ const saved=purchasing.validateDraft(draft);
+ assert.equal(purchasing.receiptSearchText(saved),"Reviewed document: ceramic lining");
+ assert.equal(purchasing.receiptSearchText({receiptSource:source}),"Legacy supplier note: zinc coated");
+ assert.equal(purchasing.receiptSearchText({receiptSource:{...source,type:"application/pdf"}}),"");
+ assert.equal(purchasing.receiptSearchText({receiptSource:{...source,base64:"!"}}),"");
+ assert.equal(purchasing.receiptSearchText({...saved,receiptSearchText:"a".repeat(60000)}).length,50000);
+ assert.equal(purchasing.receiptSearchText({receiptSearchText:"unattached draft"}),"");
+});
+test("document-only search fields are routed to existing orders without adding binary payloads",()=>{
+ const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+ const body=html.slice(html.indexOf("searchGarageRecords(query){"),html.indexOf("get garageSearchGroups(){"));
+ assert.ok(body.includes("receiptSearchText(o)"));assert.ok(body.includes("text(orderFields(o),documentText)"));
+ assert.ok(body.includes('excerpt?"Document text: "+excerpt'));assert.ok(body.includes("target:{orderId:o.id}"));
+ assert.ok(body.includes("l.retailerItemCode"));assert.doesNotMatch(body,/\.base64/);
+});

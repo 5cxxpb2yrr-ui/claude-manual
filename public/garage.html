@@ -4515,7 +4515,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
  }
  const vehicles=list(this.vehicles),projects=list(this.projects),logs=list(this.logs),stock=list(this.inventory);
  const projectFields=p=>text(p.title,p.category,p.description,p.notes,p.status,p.priority,list(p.tasks).map(t=>text(t.name,t.notes)),list(p.partRequirements).map(t=>text(t.description,t.partNumber,t.status)),list(p.procedures).map(t=>text(t.title,t.sourceLabel)));
- const orderFields=o=>text(o.vendor,o.orderNumber,o.status,o.orderedDate,o.expectedDate,o.receiptSource?.name,list(o.lines).map(l=>text(l.description,l.partNumber,l.barcode,l.unit,l.vehicleCompatibility)));
+ const orderFields=o=>text(o.vendor,o.orderNumber,o.status,o.orderedDate,o.expectedDate,o.receiptSource?.name,list(o.lines).map(l=>text(l.description,l.partNumber,l.retailerItemCode,l.barcode,l.unit,l.vehicleCompatibility)));
  const orderVehicles=o=>list(o.lines).map(l=>l.vehicleCompatibility).join(" ");
  for(const v of vehicles)add("Vehicles","Vehicle",v,v.name,text(v.engine,v.odometer!=null?v.odometer+" mi":""),text(v.vin,v.make,v.model,v.year,v.engine),{vehicle:vehicleText(v.id,v.name),mileage:v.odometer,date:v.year?String(v.year):"",target:{vehicleId:v.id}});
  for(const l of logs){const vehicle=vehicles.find(v=>this.isLogForVehicle(l,v));add("Service history","Service Log",l,l.serviceType||"Service",text(l.vehicle,l.date,l.mileage!=null?l.mileage+" mi":"",l.cost!=null?"$"+l.cost:""),window.MotorNoteHistory.searchText(l),{vehicle:vehicleText(vehicle?.id,l.vehicle),category:l.category,date:l.date,cost:l.cost,mileage:l.mileage,target:{vehicleId:vehicle?.id,logId:l.id}});}
@@ -4529,7 +4529,13 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
  for(const t of list(this.toolInventory))add("Tools","Tool",t,t.name,text(t.specialToolNumber,t.storageLocation,t.ownership),text(t.notes,t.lender,t.custody?.holder,t.calibrationDue,t.activity?.map(x=>x.reason)),{status:t.custody?.status||t.ownership,target:{toolId:t.id}});
  for(const o of list(this.vendorOrders)){
  add("Purchasing","Vendor Order",o,text(o.vendor||"Supplier",o.orderNumber),text(o.status,o.expectedDate),orderFields(o),{vehicle:orderVehicles(o),status:o.status,date:o.orderedDate,cost:o.receiptTotals?.total,target:{orderId:o.id}});
- if(o.receiptSource)add("Documents & receipts","Vendor Receipt",o,o.receiptSource.name||"Receipt",text(o.vendor,o.orderNumber),orderFields(o),{vehicle:orderVehicles(o),date:o.orderedDate,cost:o.receiptTotals?.total,target:{orderId:o.id}});
+ if(o.receiptSource){
+ const documentText=window.MotorNotePurchasing.receiptSearchText(o);
+ const matchTerm=terms.find(t=>t.length>=2&&lower(documentText).includes(t)&&!fieldMatches(orderFields(o),t));
+ const position=matchTerm?lower(documentText).indexOf(matchTerm):-1;
+ const excerpt=position>=0?documentText.slice(Math.max(0,position-45),position+matchTerm.length+65).replace(/\s+/g," ").trim():"";
+ add("Documents & receipts","Vendor Receipt",o,o.receiptSource.name||"Receipt",text(o.vendor,o.orderNumber,excerpt?"Document text: "+excerpt:""),text(orderFields(o),documentText),{vehicle:orderVehicles(o),date:o.orderedDate,cost:o.receiptTotals?.total,target:{orderId:o.id}});
+ }
  }
  for(const l of logs)for(const [i,a] of list(l.attachments).entries()){
  const vehicle=vehicles.find(v=>this.isLogForVehicle(l,v));

@@ -42,6 +42,29 @@ function validateDraft(draft,orders=[],legacy=[]){
  }
  return {vendor,orderNumber,orderedDate:draft.orderedDate||"",expectedDate:draft.expectedDate||"",status:"Ordered",lines,...evidence};
 }
+// Read-only review; canonical save validation remains authoritative.
+function reviewDraft(draft,orders=[],legacy=[]){
+ const errors=[],warnings=[],lines=Array.isArray(draft?.lines)?draft.lines:[];
+ if(!draft)return {errors:["No purchase draft"],warnings,itemSubtotal:null};
+ try{validateDraft(draft,orders,legacy);}catch(e){errors.push(e.message);}
+ let itemSubtotal=0,complete=lines.length>0;
+ lines.forEach((l,i)=>{
+  const label="Item "+(i+1),q=Number(l.quantity),price=Number(l.unitCost);
+  if(!String(l.description||"").trim()||l.quantity===""||l.quantity==null||!Number.isFinite(q)||q<=0||l.unitCost===""||l.unitCost==null||!Number.isFinite(price)||price<0){complete=false;return;}
+  itemSubtotal+=Math.round(q*price*100);
+  if(!String(l.partNumber||"").trim()&&!String(l.barcode||"").trim())warnings.push(label+": manufacturer number and barcode missing.");
+  if(!l.vehicleCompatibility||l.vehicleCompatibility==="Not verified")warnings.push(label+": vehicle fitment not verified.");
+ });
+ const t=draft.receiptTotals;
+ if(!complete)itemSubtotal=null;else itemSubtotal/=100;
+ if(t){
+  if(t.subtotal!=null&&itemSubtotal!==null&&Math.round(t.subtotal*100)!==Math.round(itemSubtotal*100))warnings.push("Edited item subtotal differs from the extracted receipt subtotal.");
+  if(t.total==null||t.tax==null||t.subtotal==null)warnings.push("Printed totals or tax are incomplete.");
+  else if(Math.round(t.total*100)!==["subtotal","shipping","discount","tax"].reduce((sum,k)=>sum+Math.round((t[k]??0)*100),0))warnings.push("Extracted receipt amounts do not reconcile.");
+ }
+ if((draft.receiptSource||String(draft.receiptText||"").trim())&&!t)warnings.push("No reconciled receipt totals extracted; verify against the original.");
+ return {errors,warnings,itemSubtotal};
+}
 function receive(order,inventory,amounts,now=new Date().toISOString()){
  if(!order||!["Ordered","Partially received"].includes(order.status))throw Error("Order is not open for receiving.");
  const next=clone(order),stock=clone(inventory),changed=[];
@@ -73,5 +96,5 @@ function receive(order,inventory,amounts,now=new Date().toISOString()){
  next.receipts=[...(next.receipts||[]),{timestamp:now,lines:changed}];
  return {order:next,inventory:stock,changed};
 }
-const api={parseRows,validateDraft,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
+const api={parseRows,validateDraft,reviewDraft,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

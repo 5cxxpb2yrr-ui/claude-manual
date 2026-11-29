@@ -156,3 +156,34 @@ test("backup preserves reviewed receipt text and rejects invalid document eviden
  const legacy={...order};delete legacy.receiptSearchText;
  assert.deepEqual(b.candidate(base,{vendorOrders:[legacy]},()=>[]).vendorOrders,[legacy]);
 });
+
+
+const mixedAmazon=[
+ "Order Summary","Order placed November 19, 2026","Order # 111-1234567-1234567","Item(s) Subtotal:","$333.02","Shipping &","Handling:","$0.00","Your Coupon","Savings:","-$24.00","Your Coupon","Savings:","-$20.40","Total before tax:","$288.62","Estimated tax to be","collected:","$20.20","Grand Total:","$308.82",
+ "Delivered November 21","Your package was left near the front door or porch.","Example 2pcs upstream downstream oxygen sensor set","Sold by: Example seller","Return or replace items: Eligible through January 31, 2027","$67.99",
+ "Delivered November 21","Your package was left near the front door or porch.","Example alternator","Sold by: Amazon.com","Supplied by: Other","Return or replace items: Eligible through January 31, 2027","$136.01",
+ "Delivered November 22","Package was left in a secure location","78.8 inch sofa table","Sold by: Example home seller","Return or replace items: Eligible through January 31, 2027","$99.99",
+ "https://www.amazon.com/gp/css/summary/print.html?orderID=1234567","11/29/26, 00:26","Page 1 of 2",
+ "Delivered November 21","Your package was left near the front door or porch.","2","Example A23 batteries 6 Pack","Sold by: Example battery seller","Supplied by: Other","Return or replace items: Eligible through January 31, 2027","$5.98",
+ "Example 3 Pack clothing","Sold by: Example clothing seller","Supplied by: Other","Return or replace items: Eligible through January 31, 2027","$17.07","Customer Service About Amazon"
+].join("\n");
+test("Amazon multi-page print summary reconciles quantity badges and multiple coupon discounts",()=>{
+ const p=globalThis.MotorNoteCapture.parseReceiptText(mixedAmazon);
+ assert.equal(p.lines.length,5);assert.equal(p.receiptSelection,true);
+ assert.deepEqual(p.lines.map(l=>[l.quantity,l.unitCost,l.receiptIncluded]),[[1,67.99,false],[1,136.01,false],[1,99.99,false],[2,5.98,false],[1,17.07,false]]);
+ assert.deepEqual(p.receiptTotals,{subtotal:333.02,shipping:0,discount:-44.4,tax:20.2,total:308.82});
+ assert.equal(p.lines[3].description,"Example A23 batteries 6 Pack");
+ const alternate=mixedAmazon.replace("\n2\nExample A23","\nExample A23").replace("Example battery seller\nSupplied by: Other\n","Example battery seller\nSupplied by: Other\n2\n");
+ assert.equal(globalThis.MotorNoteCapture.parseReceiptText(alternate).lines[3].quantity,2);
+ assert.throws(()=>globalThis.MotorNoteCapture.parseReceiptText(mixedAmazon.replace("\n2\nExample A23","\nExample A23")),/subtotal/);
+});
+test("mixed invoice selection saves only checked rows and distinguishes source totals",()=>{
+ const p=globalThis.MotorNoteCapture.parseReceiptText(mixedAmazon),api=globalThis.MotorNotePurchasing;
+ assert.throws(()=>api.validateDraft(p),/Select at least one/);
+ p.lines[0].receiptIncluded=true;p.lines[1].receiptIncluded=true;
+ const saved=api.validateDraft(p);
+ assert.equal(saved.lines.length,2);assert.equal(saved.receiptScope,"selected-items");
+ const review=api.reviewDraft(p);
+ assert.equal(review.itemSubtotal,204);assert.ok(review.warnings.some(x=>x.includes("not allocated")));
+ assert.ok(!review.warnings.some(x=>x.includes("Edited item subtotal differs")));
+});

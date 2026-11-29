@@ -194,6 +194,8 @@ async function run(name,launcher){
  const documentText=["Vendor: Fixture supplier","Order Number: TEST-001","Order Date: 2026-11-28","Product: Fixture filter","Part Number: FIX-1","Quantity: 2","Unit Price: $8.00","Subtotal: $16.00","Tax: $0.00","Total: $16.00","Supplier note: capture-unique-ZQ781"].join("\n");
  await app(page,async(a,text)=>{a.modals.captureMenu=true;await a.readIntakeDocument({target:{files:[new File([text],"fixture-order.txt",{type:"text/plain"})],value:""}});if(a.intakeKind!=="purchase")throw Error("Expected purchase classification: "+a.intakeKind);a.reviewCapturedText("purchase");if(a.vendorDraft?.lines[0]?.partNumber!=="FIX-1")throw Error(a.vendorError||"Document extraction failed");},documentText);
  await page.getByRole("region",{name:"Final purchase review"}).waitFor({state:"visible"});
+ assert.equal(await page.getByText("Fixture filter",{exact:true}).first().isVisible(),true);
+ await page.getByText("Edit item details",{exact:true}).first().click();
  await page.locator('[x-model="line.vehicleCompatibility"]').selectOption("2006 Scion xB");
  await page.locator('[x-model="line.demandKey"]').selectOption("project:"+ids.p+":"+ids.r);
  await page.getByRole("button",{name:"Record order (no stock added)"}).click();

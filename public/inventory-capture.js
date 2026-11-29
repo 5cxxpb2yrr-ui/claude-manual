@@ -273,6 +273,25 @@ function suggestMatches(line,{inventory=[],demand=[],vehicles=[],orders=[],vendo
  return {stock,requirements,duplicateWarning:stock.filter(s=>s.rank>=2&&!s.conflicts.length).length>1};
 }
 
+// Plan draft-only links, never infer or change compatibility or allocate stock.
+function planOrderLinks(lines=[],context={}){
+ const demand=Array.isArray(context.demand)?context.demand:[],rows=lines.map((line,index)=>{
+  const match=suggestMatches(line,context),stock=match.stock.filter(s=>s.eligible),req=match.requirements.filter(s=>s.eligible);
+  const stockId=!line.inventoryId&&stock.length===1&&!match.duplicateWarning?stock[0].id:null;
+  // Re-evaluate demand with a proposed stock link, but never replace existing links.
+  const linked=stockId?{...line,inventoryId:stockId}:line;
+  const requirements=suggestMatches(linked,context).requirements.filter(s=>s.eligible);
+  const demandKey=!line.demandKey&&requirements.length===1?requirements[0].key:null;
+  const fitmentOptions=[...new Set([...match.stock.filter(s=>s.rank>=2&&!s.conflicts.length).map(s=>s.vehicleCompatibility),...match.requirements.filter(s=>s.rank===3&&s.conflicts.every(c=>c==="Confirm vehicle fitment")).map(s=>s.vehicleName)].filter(v=>v&&v!=="Unknown vehicle"&&v!=="Not verified"))];
+  const reason=!verified(line.vehicleCompatibility)?"Confirm vehicle fitment first":match.duplicateWarning||stock.length>1||req.length>1||requirements.length>1?"Multiple candidates — review individually":stockId||demandKey?"Unique eligible match":"No new eligible link";
+  return {index,stockId,demandKey,fitmentOptions,reason};
+ });
+ const quantities=new Map();
+ lines.forEach((line,i)=>{const key=line.demandKey||rows[i].demandKey;if(key)quantities.set(key,(quantities.get(key)||0)+Number(line.quantity));});
+ for(const row of rows){if(row.demandKey){const needed=demand.find(d=>d.key===row.demandKey);if(!needed||!Number.isFinite(quantities.get(row.demandKey))||quantities.get(row.demandKey)>Number(needed.shortage)){row.demandKey=null;row.reason="Combined order quantity exceeds uncovered requirement";}}}
+ return rows;
+}
+
 // Conservative local document routing; never creates or saves a record.
 function classifyDocument(value){
  const t=String(value??"").slice(0,50000).toLowerCase();
@@ -286,5 +305,5 @@ function classifyDocument(value){
  const first=ranked[0],second=ranked[1];
  return first.score>=2&&first.score>second.score?first.kind:"unknown";
 }
-const api={classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+const api={planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

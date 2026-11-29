@@ -59,3 +59,33 @@ test("labeled raw confirmation rejects conflicting fields, invalid dates and unr
  const parse=globalThis.MotorNoteCapture.parseReceiptText;
  for(const bad of [labeledOrder.replace("November 28, 2026","February 30, 2026"),labeledOrder.replace("Quantity: 2","Quantity: 2\nQuantity: 3"),labeledOrder.replace("Line Total: $50.00","Line Total: $49.99"),labeledOrder.replace("Subtotal: $60.00","Subtotal: $61.00"),labeledOrder.replace("Order Total: $66.00","Order Total: $67.00"),labeledOrder.replace("Discount: -$3.00","Discount: $3.00"),labeledOrder+"\nCore charge"])assert.throws(()=>parse(bad));
 });
+
+
+const matchLine={description:"Brake pads",partNumber:"BP-123",quantity:1,unitCost:20,unit:"each",vehicleCompatibility:"Scion xB"};
+const matchContext={vehicles:[{id:"scion",name:"Scion xB"}],inventory:[{id:"stock-1",description:"Brake pads",partNumber:"BP-123",unit:"each",vehicleCompatibility:"Scion xB",quantity:0}],demand:[{key:"project:brakes",name:"Brake pads",partNumber:"BP-123",unit:"each",vehicleId:"scion",source:"Rear brakes project",shortage:1}]};
+test("relational planning suggests unique verified stock and requirement links without mutating inputs",()=>{
+ const lines=[{...matchLine}],before=JSON.stringify([lines,matchContext]);
+ const p=globalThis.MotorNoteCapture.planOrderLinks(lines,matchContext)[0];
+ assert.equal(p.stockId,"stock-1");assert.equal(p.demandKey,"project:brakes");
+ assert.equal(JSON.stringify([lines,matchContext]),before);
+ const unverified=globalThis.MotorNoteCapture.planOrderLinks([{...matchLine,vehicleCompatibility:"Not verified"}],matchContext)[0];
+ assert.equal(unverified.stockId,null);assert.equal(unverified.demandKey,null);assert.deepEqual(unverified.fitmentOptions,["Scion xB"]);
+});
+test("relational plan avoids ambiguous matches, existing-link overrides and combined excess demand",()=>{
+ const plan=globalThis.MotorNoteCapture.planOrderLinks;
+ const duplicate={...matchContext,inventory:[...matchContext.inventory,{...matchContext.inventory[0],id:"stock-2"}]};
+ assert.equal(plan([matchLine],duplicate)[0].stockId,null);
+ const two=plan([matchLine,{...matchLine}],matchContext);assert.ok(two.every(p=>p.demandKey===null));
+ const existing=plan([{...matchLine,inventoryId:"chosen",demandKey:"project:brakes"},matchLine],matchContext);
+ assert.equal(existing[0].stockId,null);assert.equal(existing[0].demandKey,null);assert.equal(existing[1].demandKey,null);
+ assert.equal(plan([{...matchLine,vehicleCompatibility:"Subaru Crosstrek"}],matchContext)[0].stockId,null);
+ const ambiguousDemand={...matchContext,demand:[...matchContext.demand,{...matchContext.demand[0],key:"project:other"}]};
+ assert.equal(plan([matchLine],ambiguousDemand)[0].demandKey,null);
+});
+test("bulk relational review requires explicit confirmation and only modifies draft links",()=>{
+ const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+ const body=html.slice(html.indexOf("applyVendorLinkPlan(){"),html.indexOf("selectVendorSuggestion(i,kind,key){"));
+ assert.ok(body.includes("confirm("));assert.ok(body.includes("!line.inventoryId"));assert.ok(body.includes("!line.demandKey"));
+ assert.doesNotMatch(body,/saveToStorage|saveVendorDraft|confirmVendorReceive|this\.inventory\s*=/);
+ assert.ok(html.includes("Apply unique suggested links"));assert.ok(html.includes("Possible compatibility (verify)"));
+});

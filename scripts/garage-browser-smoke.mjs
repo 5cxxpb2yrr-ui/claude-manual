@@ -203,7 +203,10 @@ async function run(name,launcher){
  const itemEditor=page.locator('details:has(> summary:text-is("Edit item details"))');
  assert.equal(await itemEditor.count(),1);
  assert.equal(await itemEditor.evaluate(el=>el.open),false,"Imported item details must start collapsed");
- await itemEditor.locator("summary").click();
+ const itemSummary=itemEditor.locator(":scope > summary");
+ assert.equal(await itemSummary.count(),1,"Exactly one direct item editor summary");
+ await itemSummary.click();
+ assert.equal(await itemEditor.evaluate(el=>el.open),true,"Item editor opens on tap");
  await itemEditor.locator('[x-model="line.vehicleCompatibility"]').waitFor({state:"visible"});
  await page.locator('[x-model="line.vehicleCompatibility"]').selectOption("2006 Scion xB");
  await page.locator('[x-model="line.demandKey"]').selectOption("project:"+ids.p+":"+ids.r);

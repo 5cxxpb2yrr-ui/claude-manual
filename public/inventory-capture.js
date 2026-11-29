@@ -33,7 +33,40 @@ async function scanImage(file){
  try{const detector=new root.BarcodeDetector();const results=await detector.detect(bitmap);const values=[...new Set(results.map(r=>barcode(r.rawValue)))];if(values.length!==1)throw Error(values.length?"Multiple barcodes found. Capture a single label.":"No barcode found. Enter it manually.");return values[0];}finally{bitmap.close?.();}
 }
 
+function parseAmazonPrintOrder(text){
+ const raw=String(text||"").slice(0,50000),flat=raw.replace(/\s+/g," ").trim();
+ if(!/Return or replace items:/i.test(flat))return null;
+ const order=flat.match(/Order\s*#\s*(\d{3}-\d{7}-\d{7})/i),placed=flat.match(/Order placed\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})/i);
+ if(!order||!placed)throw Error("Amazon order number or date missing.");
+ const date=new Date(placed[1]+" UTC");if(!Number.isFinite(date.getTime()))throw Error("Check order date.");
+ const cents=s=>Math.round(Number(s.replace(/[$,]/g,""))*100);
+ const money=label=>{const m=flat.match(new RegExp(label+"\\s*:?\\s*(\\$[\\d,]+\\.\\d{2})","i"));return m?cents(m[1]):null;};
+ const subtotal=money("Item\\(s\\) Subtotal"),shipping=money("Shipping & Handling"),tax=money("Estimated tax to be collected"),total=money("Grand Total"),beforeTax=money("Total before tax");
+ const discounts=[...flat.matchAll(/(?:Your Coupon Savings|Subscribe & Save|Promotion Applied)\s*:?\s*(-\$[\d,]+\.\d{2})/gi)].map(m=>cents(m[1]));
+ const discount=discounts.length?discounts.reduce((n,v)=>n+v,0):null;
+ if(subtotal===null||tax===null||total===null||subtotal+(shipping??0)+(discount??0)+tax!==total||(beforeTax!==null&&subtotal+(shipping??0)+(discount??0)!==beforeTax))throw Error("Amazon printed totals do not reconcile.");
+ // Each print card terminates at its displayed price, even when several products share a shipment.
+ const body=flat.slice(flat.search(/Grand Total\s*:?\s*\$[\d,]+\.\d{2}/i)).replace(/^Grand Total\s*:?\s*\$[\d,]+\.\d{2}\s*/i,"");
+ const cards=[...body.matchAll(/(.{1,2500}?)\s+Sold by:\s*([^$]{1,400}?)\s*(?:Return or replace items:\s*[^$]{1,180}?)\s+(\$[\d,]+\.\d{2})/gi)];
+ if(!cards.length||cards.length>100||cards.length!==(body.match(/Sold by:/gi)||[]).length)throw Error("Amazon item cards could not all be identified.");
+ const lines=cards.map(m=>{
+  let name=m[1].trim().replace(/https?:\/\/\S+\s+(?:\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}\s+)?Page\s+\d+\s+of\s+\d+\s*/gi,"").trim();
+  name=name.replace(/^Delivered\s+[A-Za-z]+\s+\d{1,2}\s*/i,"").replace(/^(?:Your package was left near the front door or porch\.?|Package was left in a secure location\.?)\s*/i,"");
+  const qty=name.match(/^(\d{1,3})\s+(?=[A-Za-z])/);
+  // The small quantity badge may appear between the seller and return text in PDF extraction.
+  const tailQty=m[2].match(/\s+(\d{1,3})\s*$/);
+  if(qty&&tailQty&&qty[1]!==tailQty[1])throw Error("Conflicting Amazon quantity badges.");
+  const quantity=Number(qty?.[1]||tailQty?.[1]||1);
+  if(qty)name=name.slice(qty[0].length).trim();
+  if(!name||quantity<1||name.length>600)throw Error("Check Amazon product description or quantity.");
+  const mpn=name.match(/\bWIX\s+(\d{4,}[A-Z0-9]*)\b/i);
+  return {description:name,partNumber:mpn?.[1]||"",quantity,unitCost:cents(m[3])/100,unit:"each",vehicleCompatibility:"Not verified",inventoryId:"",demandKey:"",barcode:"",receiptIncluded:false};
+ });
+ if(lines.reduce((n,l)=>n+Math.round(l.unitCost*100)*l.quantity,0)!==subtotal)throw Error("Amazon item prices and quantities do not reconcile with subtotal. Check the quantity badges.");
+ return {vendor:"Amazon",orderNumber:order[1],orderedDate:date.toISOString().slice(0,10),lines,receiptSelection:true,receiptTotals:{subtotal:subtotal/100,shipping:shipping===null?null:shipping/100,discount:discount===null?null:discount/100,tax:tax/100,total:total/100},notice:"Select only items belonging in MotorNote. Full invoice totals are source evidence; discounts and tax are not allocated to selected items. Verify quantities, part numbers and fitment."};
+}
 function parseAmazonText(text){
+ const printed=parseAmazonPrintOrder(text);if(printed)return printed;
  const raw=String(text||""),flat=raw.replace(/\s+/g," ").trim();
  const order=flat.match(/Order\s*#\s*(\d{3}-\d{7}-\d{7})/i),placed=flat.match(/Order placed\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})/i);
  if(!order||!placed)throw Error("Receipt format not recognized. Enter reviewed item details manually.");

@@ -15,6 +15,18 @@ function parseRows(text){
  if(!headers.some(h=>["description","item","product","title","name"].includes(h)))throw Error("Include a description column. Receipt layouts differ; copy the item rows into the supported format.");
  return rows.map(r=>({description:col(r,"description","item","product","title","name"),partNumber:col(r,"partnumber","mpn","partno"),quantity:col(r,"quantity","qty"),unitCost:col(r,"unitcost","unitprice","price").replace(/^\$/,""),unit:col(r,"unit")||"each",vehicleCompatibility:"",demandKey:"",inventoryId:"",barcode:col(r,"barcode","upc","ean","gtin"),receivedQuantity:0}));
 }
+// Bounded, plain-text document evidence for local search. Never decode binary PDFs or images.
+function searchableReceiptText(value){
+ return typeof value==="string"?value.slice(0,50000).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g," ").trim():"";
+}
+function receiptSearchText(order){
+ if(!order?.receiptSource)return "";
+ const recognized=searchableReceiptText(order.receiptSearchText);
+ if(recognized)return recognized;
+ const source=order.receiptSource;
+ if(!["text/plain","text/csv","text/tab-separated-values"].includes(source.type)||typeof source.base64!=="string"||source.base64.length>280000)return "";
+ try{return searchableReceiptText(new TextDecoder().decode(Uint8Array.from(root.atob(source.base64),c=>c.charCodeAt(0))));}catch{return "";}
+}
 function validateDraft(draft,orders=[],legacy=[]){
  const vendor=String(draft.vendor||"").trim(),orderNumber=String(draft.orderNumber||"").trim();
  if(!vendor||!orderNumber)throw Error("Enter vendor and order/receipt number to prevent duplicate imports.");
@@ -31,6 +43,7 @@ function validateDraft(draft,orders=[],legacy=[]){
  const evidence={};
  if(draft.receiptSource){
   evidence.receiptSource=clone(draft.receiptSource);
+  const recognized=searchableReceiptText(draft.receiptText);if(recognized)evidence.receiptSearchText=recognized;
   if(draft.receiptTotals){
    evidence.receiptTotals=Object.fromEntries(["subtotal","shipping","discount","tax","total"].map(key=>{
     const value=draft.receiptTotals[key];
@@ -96,5 +109,5 @@ function receive(order,inventory,amounts,now=new Date().toISOString()){
  next.receipts=[...(next.receipts||[]),{timestamp:now,lines:changed}];
  return {order:next,inventory:stock,changed};
 }
-const api={parseRows,validateDraft,reviewDraft,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
+const api={parseRows,validateDraft,reviewDraft,receiptSearchText,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

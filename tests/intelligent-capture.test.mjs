@@ -45,3 +45,17 @@ test("universal document upload uses existing local readers and carries source o
  assert.ok(html.includes('capture="environment" @change="readIntakeDocument($event)"'));
  assert.doesNotMatch(route,/saveNewRepairFromForm|commitVendor|localStorage\.setItem/);
 });
+
+
+const labeledOrder=["RockAuto Order Confirmation","Order Number: 12345678","Order Date: November 28, 2026","Product: Front brake pads","Part Number: BP-123","Quantity: 2","Unit Price: $25.00","Line Total: $50.00","Product: Brake hardware","SKU: RET-456","Qty: 1","Price Each: $10.00","Subtotal: $60.00","Shipping: $5.00","Discount: -$3.00","Tax: $4.00","Order Total: $66.00"].join("\n");
+test("labeled raw confirmations extract multiple explicit items without confusing SKU and MPN",()=>{
+ const p=globalThis.MotorNoteCapture.parseReceiptText(labeledOrder);
+ assert.equal(p.vendor,"RockAuto");assert.equal(p.orderedDate,"2026-11-28");assert.equal(p.orderNumber,"12345678");
+ assert.deepEqual(p.lines.map(l=>[l.partNumber,l.retailerItemCode,l.quantity,l.unitCost]),[["BP-123","",2,25],["","RET-456",1,10]]);
+ assert.deepEqual(p.receiptTotals,{subtotal:60,tax:4,shipping:5,discount:-3,total:66});
+ assert.equal(globalThis.MotorNoteCapture.parseReceiptText(labeledOrder.replace("RockAuto Order Confirmation","Vendor: Example Dealer").replace("November 28, 2026","11/28/2026")).vendor,"Example Dealer");
+});
+test("labeled raw confirmation rejects conflicting fields, invalid dates and unreconciled costs",()=>{
+ const parse=globalThis.MotorNoteCapture.parseReceiptText;
+ for(const bad of [labeledOrder.replace("November 28, 2026","February 30, 2026"),labeledOrder.replace("Quantity: 2","Quantity: 2\nQuantity: 3"),labeledOrder.replace("Line Total: $50.00","Line Total: $49.99"),labeledOrder.replace("Subtotal: $60.00","Subtotal: $61.00"),labeledOrder.replace("Order Total: $66.00","Order Total: $67.00"),labeledOrder.replace("Discount: -$3.00","Discount: $3.00"),labeledOrder+"\nCore charge"])assert.throws(()=>parse(bad));
+});

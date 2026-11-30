@@ -239,9 +239,13 @@ async function run(name,launcher){
  const beforeReview=await app(page,a=>JSON.stringify({orders:a.vendorOrders,inventory:a.inventory,ledger:a.inventoryLedger}));
  await page.getByRole("button",{name:"Reprocess receipt (review only)",exact:true}).click();
  const receiptPreview=page.getByRole("region",{name:"Existing receipt preview"});
- await receiptPreview.getByText("Fixture filter",{exact:true}).waitFor({state:"visible"});
+ await receiptPreview.locator("[data-reprocessed-title]").filter({hasText:"Fixture filter"}).waitFor({state:"visible"});
  assert.equal(await receiptPreview.getByText("$16.00",{exact:true}).isVisible(),true);
  assert.equal(await app(page,a=>JSON.stringify({orders:a.vendorOrders,inventory:a.inventory,ledger:a.inventoryLedger})),beforeReview,"Reprocessing a received order must preserve all purchase and stock records");
+ await receiptPreview.getByRole("button",{name:"Apply improved descriptions",exact:true}).click();
+ await receiptPreview.getByRole("button",{name:"Descriptions applied",exact:true}).waitFor({state:"visible"});
+ const applied=await app(page,a=>({title:a.vendorOrders[0].lines[0].displayDescription,stock:a.inventory.find(p=>p.partNumber==="FIX-1")?.displayDescription,quantity:a.inventory.find(p=>p.partNumber==="FIX-1")?.quantity,received:a.vendorOrders[0].lines[0].receivedQuantity,ledger:JSON.stringify(a.inventoryLedger)}));
+ assert.equal(applied.title,"Fixture filter");assert.equal(applied.stock,"Fixture filter");assert.equal(applied.quantity,2);assert.equal(applied.received,2);assert.equal(applied.ledger,JSON.stringify(JSON.parse(beforeReview).ledger));
  await receiptPreview.getByRole("button",{name:"Close",exact:true}).click();
  console.log(name,"received order receipt reprocessing preserves purchase and inventory history");
 

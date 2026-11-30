@@ -1092,16 +1092,31 @@
 						<div x-show="inventoryView==='stock'||inventoryView==='value'" class="space-y-2">
 							<input x-model="inventorySearch" placeholder="Search parts, numbers, vendors…" class="w-full bg-zinc-950 rounded-lg border border-zinc-800 p-2 text-sm text-white">
 							<div class="grid grid-cols-2 gap-2">
-								<template x-for="item in inventoryVisibleStock" :key="item.id">
-									<button type="button" @click="openEditPartModal(item)" class="min-w-0 text-left rounded-lg border border-zinc-800 bg-zinc-950 p-2 space-y-1">
-										<div class="text-[10px] font-mono text-amber-300 truncate" x-text="item.partNumber||'No part number'"></div>
-										<div class="text-xs font-bold text-white break-words" x-text="item.displayDescription||item.description"></div><p x-show="item.subdescription" class="text-[10px] text-zinc-400 break-words" x-text="item.subdescription"></p>
-										<div class="flex justify-between items-center gap-1"><span class="font-bold text-xs" :class="projectAvailableInventory(item)>0?'text-emerald-300':'text-zinc-400'" x-text="projectAvailableInventory(item)+' available'"></span><span class="text-[10px] text-zinc-400" x-text="inventoryMoney(Number(item.quantity||0)*Number(item.unitCost||0))"></span></div>
-										<div class="text-[10px] text-zinc-500 truncate" x-text="(item.vehicleCompatibility||'Fitment unverified')+' · '+Number(item.reservedQuantity||0)+' reserved'"></div>
-										<div x-show="item.componentSource" class="text-[10px] text-amber-300" x-text="'From set: '+(inventory.find(p=>String(p.id)===String(item.componentSource?.parentId))?.displayDescription||item.componentSource?.parentDescription||'Set')"></div><div x-show="item.componentConversion" class="text-[10px] text-zinc-400">Converted set · history only</div><div class="text-[10px] font-bold text-amber-300">Edit →</div>
-									</button>
-								</template>
-							</div>
+								<template x-for="row in inventoryVisibleStock" :key="row.item.id">
+ <div class="min-w-0" :class="row.isSet?'col-span-2':''">
+  <template x-if="!row.isSet"><button type="button" @click="openEditPartModal(row.item)" class="w-full h-full min-w-0 text-left rounded-lg border border-zinc-800 bg-zinc-950 p-2 space-y-1 flex flex-col items-start">
+   <div class="text-[10px] font-mono text-amber-300 break-all" x-text="row.item.partNumber||'No part number'"></div>
+   <div class="text-xs font-bold text-white break-words" x-text="row.item.displayDescription||row.item.description"></div>
+   <p x-show="row.item.subdescription" class="text-[10px] text-zinc-400 break-words" x-text="row.item.subdescription"></p>
+   <div class="flex w-full justify-between items-center gap-1"><span class="font-bold text-xs" :class="row.available>0?'text-emerald-300':'text-zinc-400'" x-text="row.available+' available'"></span><span class="text-[10px] text-zinc-400" x-text="inventoryMoney(row.value)"></span></div>
+   <div class="text-[10px] text-zinc-500 break-words" x-text="(row.item.vehicleCompatibility||'Fitment unverified')+' · '+Number(row.item.reservedQuantity||0)+' reserved'"></div>
+   <p x-show="row.item.componentSource" class="text-[10px] text-amber-300">Original set missing · review source</p>
+   <div class="text-[10px] font-bold text-amber-300 mt-auto">Edit →</div>
+  </button></template>
+  <template x-if="row.isSet"><details :open="!!inventorySearch.trim()" class="rounded-lg border border-zinc-800 bg-zinc-950 p-3" :data-component-set="row.item.id">
+   <summary class="cursor-pointer space-y-1"><div class="inline text-sm font-bold text-white" x-text="row.item.displayDescription||row.item.description"></div>
+   <p class="text-xs text-zinc-400" x-text="(row.item.vehicleCompatibility||'Fitment unverified')+' · '+row.children.length+' component types'"></p>
+   <div class="flex justify-between items-center gap-2"><span class="text-xs font-bold" :class="row.available>0?'text-emerald-300':'text-zinc-400'" x-text="row.available+' available · '+row.onHand+' on hand'"></span><b class="text-sm" x-text="inventoryMoney(row.value)"></b></div></summary>
+   <div class="mt-2 space-y-1 border-l border-amber-500/30 pl-3">
+    <template x-for="child in row.children" :key="child.id"><button type="button" @click="openEditPartModal(child)" class="w-full text-left border-t border-zinc-800 py-2" :data-component-child="child.id"><div class="flex justify-between gap-2"><div class="min-w-0"><p class="text-xs font-bold text-white break-words" x-text="child.displayDescription||child.description"></p><p class="text-[10px] font-mono text-amber-300 break-all" x-text="child.partNumber||'No part number'"></p><p class="text-xs" :class="projectAvailableInventory(child)>0?'text-emerald-300':'text-zinc-400'" x-text="projectAvailableInventory(child)+' available'+(Number(child.reservedQuantity||0)?' · '+child.reservedQuantity+' reserved':'')"></p></div><b class="text-xs shrink-0" x-text="inventoryMoney(Number(child.quantity||0)*Number(child.unitCost||0))"></b></div><span class="text-[10px] text-amber-300">Edit →</span></button></template>
+    <p x-show="!row.children.length" class="text-xs text-amber-300">No linked components found. Review inventory history.</p>
+   </div>
+   <template x-for="order in vendorOrders.filter(o=>(o.lines||[]).some(l=>String(l.inventoryId)===String(row.item.id)))" :key="order.id"><button type="button" @click="openRecordedVendorOrder(order.id)" class="block text-xs text-amber-300 mt-2 py-1" x-text="'View purchase · '+order.vendor+' →'"></button></template>
+   <p class="text-[10px] text-zinc-500 mt-2">Parent set retained for purchase history; totals reflect components only.</p>
+  </details></template>
+ </div>
+</template>
+</div>
 							<p x-show="!inventoryVisibleStock.length" class="text-xs text-zinc-400">No matching stock records.</p>
 						</div>
 						<div x-show="inventoryView==='tools'"><div class="space-y-2">
@@ -3918,8 +3933,7 @@
 
 					inventoryMoney(value){return "$"+(Number(value)||0).toFixed(2);},
 					get inventoryVisibleStock(){
-						const q=String(this.inventorySearch||"").trim().toLowerCase(),rows=(this.inventory||[]).filter(p=>!q||[p.displayDescription,p.subdescription,p.description,p.partNumber,p.vendor,p.vehicleCompatibility].some(v=>String(v||"").toLowerCase().includes(q)));
-						return this.inventoryView==="value"?rows.slice().sort((a,b)=>Number(b.quantity||0)*Number(b.unitCost||0)-Number(a.quantity||0)*Number(a.unitCost||0)):rows;
+						return window.MotorNoteInventoryEngine.groupComponentStock(this.inventory||[],this.inventorySearch,this.inventoryView==="value",p=>this.projectAvailableInventory(p));
 					},
 					get inventoryOpenOrders(){
 						return (this.projects||[]).flatMap(p=>(p.purchaseOrders||[]).filter(o=>/^(ordered|backordered|on order)$/i.test(o.status||"")).map(order=>({key:String(p.id)+"-"+String(order.id),project:p,order})));

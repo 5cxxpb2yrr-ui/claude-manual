@@ -107,6 +107,22 @@ function inspectInventory(inventory=[],ledger=[],context={}){
  return {issues,duplicates,ledgerIssues,initialized:ledger.length>0,items:inventory.length};
 }
 // Component conversion is a stock transformation, never a receipt or expense.
+// Stock presentation only: group live components beneath their converted parent.
+function groupComponentStock(inventory=[],query="",sortByValue=false,available=p=>Math.max(0,Number(p.quantity||0)-Number(p.reservedQuantity||0))){
+ const q=key(query),matches=p=>!q||[p.displayDescription,p.subdescription,p.description,p.partNumber,p.vendor,p.vehicleCompatibility,p.componentSource?.parentDescription].some(v=>key(v).includes(q));
+ const parents=new Map(inventory.filter(p=>p.componentConversion).map(p=>[String(p.id),p]));
+ const children=new Map();
+ for(const p of inventory){const id=p.componentSource?.parentId;if(id!=null&&parents.has(String(id))&&!p.componentConversion){const k=String(id);if(!children.has(k))children.set(k,[]);children.get(k).push(p);}}
+ const value=p=>Number(p.quantity||0)*Number(p.unitCost||0),rows=[];
+ for(const p of inventory){
+  if(p.componentConversion){const parts=children.get(String(p.id))||[];if(!matches(p)&&!parts.some(matches))continue;
+   rows.push({item:p,isSet:true,children:parts,available:parts.reduce((n,c)=>n+available(c),0),onHand:parts.reduce((n,c)=>n+Number(c.quantity||0),0),value:parts.reduce((n,c)=>n+value(c),0)});
+  }else if(!(p.componentSource?.parentId!=null&&parents.has(String(p.componentSource.parentId)))&&matches(p)){
+   rows.push({item:p,isSet:false,children:[],available:available(p),onHand:Number(p.quantity||0),value:value(p)});
+  }
+ }
+ return sortByValue?rows.sort((a,b)=>b.value-a.value):rows;
+}
 function componentSplitDraft(parent){
  const name=String(parent.description||""),oxygen=/\b(?:oxygen|o2)\s+sensors?\b/i.test(name)&&/\bupstream\b/i.test(name)&&/\bdownstream\b/i.test(name);
  const row=description=>({description,partNumber:"",perSet:1,allocation:""});
@@ -275,5 +291,5 @@ function updateStorage(inventory,request){
  return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,storageLocation:after,reorderMinimum:minimum,reorderTarget:target}:x),reference:{action:before===after?"reorder-settings":"storage-transfer",itemId:p.id,quantity:Number(p.quantity),from:before,to:after,minimumBefore:p.reorderMinimum??null,targetBefore:p.reorderTarget??null,minimumAfter:minimum,targetAfter:target,reason}};
 }
 
-const api={componentSplitDraft,equalComponentAllocation,splitComponents,balance,project,reconcile,audit,inspectInventory,physicalCount,mergeStock,reservationFloor,locationCode,storageSummary,updateStorage,recordConsumption,consumptionForecast};root.MotorNoteInventoryEngine=api;if(typeof module!=="undefined")module.exports=api;
+const api={groupComponentStock,componentSplitDraft,equalComponentAllocation,splitComponents,balance,project,reconcile,audit,inspectInventory,physicalCount,mergeStock,reservationFloor,locationCode,storageSummary,updateStorage,recordConsumption,consumptionForecast};root.MotorNoteInventoryEngine=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

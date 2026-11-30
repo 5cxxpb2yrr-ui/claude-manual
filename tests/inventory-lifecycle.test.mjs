@@ -9,7 +9,7 @@ const slice=(a,b)=>{const i=garage.indexOf(a),j=garage.indexOf(b,i);assert.ok(i>
 test("purchase demand to partial receiving, repair consumption and supplier history",async()=>{
  const project={id:"p",vehicleId:"v",status:"Planned",partRequirements:[{id:"r",description:"Filter",partNumber:"F-1",unit:"each",quantity:3,status:"Required"}]};
  const vehicle={id:"v",name:"Car"},state={projects:[project],vehicles:[vehicle],inventory:[],vendorOrders:[],inventoryLedger:[]};
- const methods=new Function("window","alert","return ({"+slice("legacyMaintenanceHeld(id,","async addProjectAttachments(project,event)")+"})")({},()=>{});
+ const methods=new Function("window","alert","confirm","return ({"+slice("legacyMaintenanceHeld(id,","async addProjectAttachments(project,event)")+"})")({},()=>{},()=>true);
  Object.assign(state,methods,{async saveToStorage(reason,reference){if(this.fail)return false;this.inventoryLedger=ledger.reconcile(this.inventoryLedger,this.inventory,{reason,reference});return true;}});
  const forecast=()=>demand.forecast({inventory:state.inventory,vehicles:state.vehicles,vendorOrders:state.vendorOrders,projects:state.projects.map(p=>({...p,partRequirements:p.partRequirements.map(r=>({...r,quantity:state.projectRemainingPart(r)}))}))});
  assert.equal(forecast().shortages[0].shortage,3);
@@ -21,9 +21,11 @@ test("purchase demand to partial receiving, repair consumption and supplier hist
  assert.equal(forecast().rows[0].incoming,2);assert.equal(forecast().rows[0].shortage,0);
  assert.equal(capture.matches("000123",state.inventory).length,1);
  assert.equal(state.projectReceiptCandidates(project,project.partRequirements[0]).length,1);
- assert.equal(await state.linkProjectReceipt(project,"r",state.inventory[0].id),true);
+ assert.equal(await state.linkProjectReceipt(project,"r",state.inventory[0].id),false);
+ assert.equal(project.partRequirements[0].inventoryId,undefined);
  assert.equal(await state.reserveProjectPart(project,"r"),false);
  received=purchase.receive(order,state.inventory,{"line-1":2},"2026-11-26");state.inventory=received.inventory;state.vendorOrders=[received.order];await state.saveToStorage("receipt");
+ assert.equal(await state.linkProjectReceipt(project,"r",state.inventory[0].id),true);
  assert.equal(await state.reserveProjectPart(project,"r"),true);
  assert.equal(await state.changeProjectStock(project,"r","consume",1),true);
  assert.equal(state.inventory[0].quantity,2);assert.equal(state.inventory[0].reservedQuantity,2);assert.equal(forecast().rows[0].quantity,2);

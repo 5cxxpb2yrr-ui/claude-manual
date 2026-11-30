@@ -247,6 +247,11 @@ async function run(name,launcher){
  const applied=await app(page,a=>({title:a.vendorOrders[0].lines[0].displayDescription,stock:a.inventory.find(p=>p.partNumber==="FIX-1")?.displayDescription,quantity:a.inventory.find(p=>p.partNumber==="FIX-1")?.quantity,received:a.vendorOrders[0].lines[0].receivedQuantity,ledger:JSON.stringify(a.inventoryLedger)}));
  assert.equal(applied.title,"Fixture filter");assert.equal(applied.stock,"Fixture filter");assert.equal(applied.quantity,2);assert.equal(applied.received,2);assert.equal(applied.ledger,JSON.stringify(JSON.parse(beforeReview).ledger));
  await receiptPreview.getByRole("button",{name:"Close",exact:true}).click();
+ await receiptPreview.waitFor({state:"hidden"});
+ await page.getByRole("button",{name:"Reprocess receipt (review only)",exact:true}).click();
+ await receiptPreview.locator("[data-reprocessed-title]").filter({hasText:"Fixture filter"}).waitFor({state:"visible"});
+ await receiptPreview.getByRole("button",{name:"Close",exact:true}).click();
+ await receiptPreview.waitFor({state:"hidden"});
  console.log(name,"received order receipt reprocessing preserves purchase and inventory history");
 
  phase="guided execution";

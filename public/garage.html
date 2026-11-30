@@ -2595,7 +2595,7 @@
  <details open class="garage-section border-t border-zinc-800 pt-2 space-y-2"><summary class="text-sm font-bold text-white">Parts & procurement</summary>
 						<p class="text-zinc-500">Select stocked parts. Inventory is reserved only when requested and deducted only when marked used.</p>
 						<button @click="openProjectPartsPicker(selectedProject)" class="w-full flex items-center justify-center gap-2 py-3 rounded-xl border border-purple-500/50 bg-purple-500/10 text-purple-200 font-semibold"><span class="text-lg">＋</span> Browse & add inventory parts</button>
-						<template x-for="part in (selectedProject.partRequirements||[])" :key="part.id"><div class="bg-zinc-950 rounded-lg p-2"><div class="flex justify-between gap-2"><span class="text-white" x-text="(part.displayDescription||part.description)+' × '+part.quantity+' · '+String.fromCharCode(36)+Number(part.unitCost||0).toFixed(2)"></span><button @click="removeProjectPart(selectedProject,part.id)" class="text-rose-400">Remove</button></div><div class="flex justify-between mt-2"><span class="text-amber-300" x-text="part.status+(part.consumedQuantity?' · Used '+part.consumedQuantity+'/'+part.quantity:'')"></span><div class="flex gap-2"><button x-show="part.inventoryId&&!part.reserved&&part.status!=='Used'&&(!part.purchaseOrderId||part.inventoryAddedAt)" @click="reserveProjectPart(selectedProject,part.id)" class="text-amber-300">Reserve</button><button x-show="part.reserved&&part.inventoryId" @click="useProjectPart(selectedProject,part.id)" class="text-emerald-300" :disabled="projectStockBusy">Record use</button><button x-show="part.reserved" @click="releaseProjectPart(selectedProject,part.id)" :disabled="projectStockBusy" class="text-zinc-300">Release</button></div></div><template x-if="!part.inventoryId&&part.status!=='Used'"><div class="mt-2 space-y-1"><template x-for="received in projectReceiptCandidates(selectedProject,part)" :key="received.id"><button type="button" @click="linkProjectReceipt(selectedProject,part.id,received.id)" :disabled="projectStockBusy||inventorySaving||vendorBusy" class="block w-full text-left text-xs text-emerald-300 border border-emerald-500/30 rounded p-2" x-text="'Link received stock: '+received.description+' · '+projectAvailableInventory(received)+' available'"></button></template></div></template></div></template>
+						<template x-for="part in (selectedProject.partRequirements||[])" :key="part.id"><div class="bg-zinc-950 rounded-lg p-2"><div class="flex justify-between gap-2"><span class="text-white" x-text="(part.displayDescription||part.description)+' × '+part.quantity+' · '+String.fromCharCode(36)+Number(part.unitCost||0).toFixed(2)"></span><button @click="removeProjectPart(selectedProject,part.id)" class="text-rose-400">Remove</button></div><div class="flex justify-between mt-2"><span class="text-amber-300" x-text="part.status+(part.consumedQuantity?' · Used '+part.consumedQuantity+'/'+part.quantity:'')"></span><div class="flex gap-2"><button x-show="part.inventoryId&&!part.reserved&&part.status!=='Used'&&(!part.purchaseOrderId||part.inventoryAddedAt)" @click="reserveProjectPart(selectedProject,part.id)" class="text-amber-300">Reserve</button><button x-show="part.reserved&&part.inventoryId" @click="useProjectPart(selectedProject,part.id)" class="text-emerald-300" :disabled="projectStockBusy">Record use</button><button x-show="part.reserved" @click="releaseProjectPart(selectedProject,part.id)" :disabled="projectStockBusy" class="text-zinc-300">Release</button></div></div><template x-if="!part.inventoryId&&part.status!=='Used'"><div class="mt-2 space-y-1"><template x-for="candidate in projectExistingStockCandidates(selectedProject,part)" :key="'existing-'+candidate.id"><button type="button" @click="linkExistingProjectStock(selectedProject,part.id,candidate.id)" :disabled="projectStockBusy||inventorySaving||vendorBusy" class="block w-full text-left text-xs text-emerald-300 border border-emerald-500/30 rounded p-2"><span class="block font-bold" x-text="'Link existing stock: '+candidate.description"></span><span class="block text-zinc-400" x-text="candidate.available+' available · '+candidate.evidence"></span></button></template><template x-for="received in projectReceiptCandidates(selectedProject,part)" :key="received.id"><button type="button" @click="linkProjectReceipt(selectedProject,part.id,received.id)" :disabled="projectStockBusy||inventorySaving||vendorBusy" class="block w-full text-left text-xs text-emerald-300 border border-emerald-500/30 rounded p-2" x-text="'Link received stock: '+received.description+' · '+projectAvailableInventory(received)+' available'"></button></template></div></template></div></template>
 						<div class="flex justify-between text-zinc-300"><span>Parts estimate</span><strong x-text="String.fromCharCode(36)+projectPartsEstimate(selectedProject).toFixed(2)"></strong></div>
 					</details>
 					<details class="garage-section border-t border-zinc-800 pt-2 space-y-2"><summary class="text-sm font-bold text-white">Supplier purchasing</summary>
@@ -5095,7 +5095,40 @@ projectCompletion(project) { const tasks=project?.tasks||[]; return tasks.length
  for(const r of p.parts||[])if(same(r.inventoryId,id)&&r.reserved&&!r.used&&!/^(used|installed|cancelled|canceled)$/i.test(r.status||"")){const q=Number(r.quantity);if(!Number.isFinite(q)||q<=0)throw Error("Invalid maintenance reservation.");held+=q;}
  }return held;
  },
- projectReceiptCandidates(project,req){
+ projectExistingStockCandidates(project,req){
+ const same=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
+ if(!project||!req||req.id==null||req.inventoryId!=null&&String(req.inventoryId)!==""||req.reserved||req.used||Number(req.consumedQuantity||0)>0||req.purchaseOrderId||/^(used|received|cancelled|canceled|reserved|ordered)/i.test(req.status||"")||/^(completed|cancelled|canceled|archived)$/i.test(project.status||""))return [];
+ const vehicle=(this.vehicles||[]).find(v=>same(v.id,project.vehicleId)),qty=this.projectRemainingPart(req);
+ if(!vehicle||!Number.isFinite(qty)||qty<=0)return [];
+ const key="project:"+project.id+":"+req.id;
+ if((project.purchaseOrders||[]).some(o=>! /^(cancelled|canceled)$/i.test(o.status||"")&&(o.lines||[]).some(l=>same(l.requirementId,req.id)))||(this.vendorOrders||[]).some(o=>!/^(cancelled|canceled)$/i.test(o.status||"")&&(o.lines||[]).some(l=>l.demandKey===key)))return [];
+ const norm=v=>String(v||"").toLowerCase().replace(/[^a-z0-9]/g,""),pn=norm(req.partNumber);
+ const matches=window.MotorNoteCapture.suggestMatches({...req,vehicleCompatibility:vehicle.name,unit:req.unit||"each"},{inventory:this.inventory||[],vehicles:this.vehicles||[]}).stock;
+ return matches.flatMap(m=>{
+  const p=(this.inventory||[]).find(x=>same(x.id,m.id));
+  if(!p||p.componentConversion||!(p.vehicleCompatibility===vehicle.name||p.vehicleCompatibility==="Universal")||norm(req.unit||"each")!==norm(p.unit||"each")||pn&&pn!==norm(p.partNumber))return [];
+  if((project.partRequirements||[]).some(r=>r!==req&&same(r.inventoryId,p.id)&&this.projectRemainingPart(r)>0))return [];
+  let available;try{const onHand=Number(p.quantity),held=Number(p.reservedQuantity||0),legacy=this.legacyMaintenanceHeld(p.id);if(!Number.isFinite(onHand)||!Number.isFinite(held)||held<0||!Number.isFinite(legacy)||legacy<0)return [];available=onHand-held-legacy;}catch(e){return [];}
+  if(available<qty||!Number.isFinite(Number(p.unitCost||0))||Number(p.unitCost||0)<0)return [];
+  return [{id:p.id,description:p.displayDescription||p.description,partNumber:p.partNumber||"",available,evidence:pn?"Exact part number":"Exact description · verify part identity"}];
+ });
+},
+async linkExistingProjectStock(project,id,stockId){
+ if(this.inventorySaving||this.vendorBusy||this.projectStockBusy||this.projectDeleteBusy||this.backupBusy)return false;
+ const live=(this.projects||[]).find(p=>String(p.id)===String(project?.id)),req=live?.partRequirements?.find(r=>String(r.id)===String(id));
+ const candidate=this.projectExistingStockCandidates(live,req).find(p=>String(p.id)===String(stockId));
+ if(!candidate)return false;
+ if(!confirm("Link "+candidate.description+" to this requirement? Confirm part identity and fitment. No inventory will be reserved or consumed."))return false;
+ const stock=this.inventory.find(p=>String(p.id)===String(stockId)),prior=live.partRequirements;
+ this.inventorySaving=true;this.projectStockBusy=true;
+ try{
+ live.partRequirements=prior.map(r=>r===req?{...r,inventoryId:stock.id,unit:stock.unit||"each",unitCost:Number(stock.unitCost||0),status:"In inventory"}:r);
+ if(project!==live)project.partRequirements=live.partRequirements;
+ if(!await this.saveToStorage("Project linked to existing stock",{projectId:live.id,requirementId:id,itemId:stock.id}))throw Error(this.lastSaveError||"Could not save stock link.");
+ return true;
+ }catch(e){live.partRequirements=prior;if(project!==live)project.partRequirements=prior;alert(e.message);return false;}finally{this.inventorySaving=false;this.projectStockBusy=false;}
+},
+projectReceiptCandidates(project,req){
  const key="project:"+project.id+":"+req.id;
  const ids=new Set((this.vendorOrders||[]).filter(o=>["Received","Partially received"].includes(o.status)).flatMap(o=>(o.lines||[]).filter(l=>l.demandKey===key&&Number(l.receivedQuantity)>0&&l.inventoryId!=null).map(l=>String(l.inventoryId))));
  const vehicle=(this.vehicles||[]).find(v=>String(v.id)===String(project.vehicleId));

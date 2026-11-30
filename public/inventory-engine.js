@@ -110,7 +110,8 @@ function inspectInventory(inventory=[],ledger=[],context={}){
 function componentSplitDraft(parent){
  const name=String(parent.description||""),oxygen=/\b(?:oxygen|o2)\s+sensors?\b/i.test(name)&&/\bupstream\b/i.test(name)&&/\bdownstream\b/i.test(name);
  const row=description=>({description,partNumber:"",perSet:1,allocation:""});
- return {id:parent.id,expectedQuantity:Number(parent.quantity),expectedUnitCost:Number(parent.unitCost),name:parent.displayDescription||name,rows:oxygen?[row("Upstream air/fuel ratio sensor"),row("Downstream oxygen sensor")]:[row(""),row("")],reason:"",verified:false};
+ const partNumberHints=[...new Set(name.match(/\b[A-Z0-9]{3,8}-[A-Z0-9]{3,10}\b/gi)||[])].filter(x=>/\d/.test(x)).slice(0,20);
+ return {id:parent.id,expectedQuantity:Number(parent.quantity),expectedUnitCost:Number(parent.unitCost),name:parent.displayDescription||name,partNumberHints,rows:oxygen?[row("Upstream air/fuel ratio sensor"),row("Downstream oxygen sensor")]:[row(""),row("")],reason:"",verified:false};
 }
 function equalComponentAllocation(totalCents,rows){
  if(!Number.isSafeInteger(totalCents)||totalCents<0||!rows.length||rows.some(r=>!Number.isSafeInteger(Number(r.perSet))||Number(r.perSet)<1))throw Error("Enter valid component counts first.");

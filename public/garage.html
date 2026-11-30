@@ -2517,7 +2517,7 @@
 							<div x-show="projectOverBudget(selectedProject)" class="text-rose-400 font-semibold">Actual costs are over the project budget.</div>
 						</div>
 						<div x-show="selectedProject.maintenancePlanId" class="text-amber-400"><strong>Maintenance:</strong> Linked</div>
-						<button x-show="!selectedProject.maintenancePlanId" @click="linkProjectToMaintenance(selectedProject)" class="w-full py-2 bg-amber-500/10 text-amber-400 font-bold rounded-xl border border-amber-500/30">🔧 Link to Maintenance Workflow</button>
+						
 						<div class="rounded-xl border border-amber-500/30 bg-zinc-950 p-3 space-y-3">
 							<div class="flex items-center justify-between gap-2"><strong class="text-amber-300">Guided Repair</strong><button type="button" @click="projectDetailView='manual';$el.closest('.mn-project-panel').scrollTop=0" class="text-amber-400 text-xs font-bold">Manual references →</button></div>
 							<template x-if="selectedProject.repairPlan"><details class="rounded-lg border border-amber-500/30 p-3 space-y-2">

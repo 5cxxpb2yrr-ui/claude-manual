@@ -18,7 +18,13 @@ test("preview credentials stay scoped and all asset checks retain exact verifica
  assert.ok(step.includes("CF-Access-Client-Id"));assert.ok(step.includes("CF-Access-Client-Secret"));
  assert.equal((step.match(/curl "\$\{ACCESS_HEADERS\[@\]\}"/g)||[]).length,4);
  assert.doesNotMatch(step,/curl[^\n]*(?:--location(?:\s|$)| -L(?:\s|$))/);
- assert.match(step,/cmp -s \/tmp\/pdf-asset/);assert.match(step,/cmp "\/tmp\/ocr-asset"/);assert.match(step,/cmp \/tmp\/ui-asset/);
+ assert.match(step,/cmp -s \/tmp\/pdf-asset/);assert.match(step,/cmp "\/tmp\/ocr-asset"/);const ui=step.slice(step.indexOf("for asset in garage.css alpine.min.js; do"),step.indexOf("# Confirm live private R2"));
+ assert.match(ui,/expected="public\/garage-ui-v1\/\$asset"/);
+ assert.match(ui,/for attempt in 1 2 3 4 5 6; do/);
+ assert.match(ui,/verified=false/);
+ assert.match(ui,/if grep -Eq [^\n]+&& grep -Eiq "\$mime" \/tmp\/ui-headers && cmp -s \/tmp\/ui-asset "\$expected"; then\s+verified=true\s+echo "Verified UI asset \$asset"\s+break/);
+ assert.match(ui,/test "\$verified" = true \|\| \{ echo "::error::Preview UI asset verification failed: \$asset"; exit 1; \}/);
+ assert.match(ui,/verify=\$GITHUB_SHA-\$attempt/);
  assert.match(step,/anonymous-check=\$GITHUB_SHA/);
  assert.doesNotMatch(workflow.slice(0,workflow.indexOf("  deploy-preview:")),/MOTORNOTE_ACCESS_CLIENT_/);
 });

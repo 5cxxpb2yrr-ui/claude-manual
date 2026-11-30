@@ -22,8 +22,9 @@ function reconcile(ledger,inventory,options={}){
   const before=prior?.after||zero(),delta={onHand:after.onHand-before.onHand,reserved:after.reserved-before.reserved};
   const count=options.reference?.action==="physical-count"&&String(options.reference.itemId)===key&&present;
   const merge=options.reference?.action==="stock-merge"&&(String(options.reference.itemId)===key||String(options.reference.sourceId)===key);
+  const split=options.reference?.action==="component-split"&&(String(options.reference.itemId)===key||(options.reference.childIds||[]).some(id=>String(id)===key));
   const storage=present&&["storage-transfer","reorder-settings"].includes(options.reference?.action)&&String(options.reference.itemId)===key;
-  if(prior&&same(before,after)&&prior.present===present&&!count&&!merge&&!storage)return;
+  if(prior&&same(before,after)&&prior.present===present&&!count&&!merge&&!storage&&!split)return;
   let type;
   if(!prior)type=old.length?"stock-added":"opening-balance";
   else if(!present)type="stock-removed";
@@ -33,6 +34,7 @@ function reconcile(ledger,inventory,options={}){
   else type="stock-adjustment";
   if(count)type="physical-count";
   if(merge)type=present?"merge-in":"merge-out";
+  if(split)type=String(options.reference.itemId)===key?"component-split-out":"component-split-in";
   if(storage)type=options.reference.action;
   next.push({id:"inventory-movement-"+(next.length+1),itemId:key,name:String(part?.description||prior?.name||"Inventory item"),partNumber:String(part?.partNumber||prior?.partNumber||""),timestamp,type,reason:!prior&&!old.length&&!count&&!merge&&!storage?"Existing stock at ledger initialization":String(options.reason||"Saved inventory change"),reference:options.reference||null,before:{...before},after:{...after},delta,present});
  };
@@ -104,9 +106,76 @@ function inspectInventory(inventory=[],ledger=[],context={}){
  const ledgerIssues=ledger.length?audit(ledger,inventory):[];
  return {issues,duplicates,ledgerIssues,initialized:ledger.length>0,items:inventory.length};
 }
+// Component conversion is a stock transformation, never a receipt or expense.
+// Stock presentation only: group live components beneath their converted parent.
+function groupComponentStock(inventory=[],query="",sortByValue=false,available=p=>Math.max(0,Number(p.quantity||0)-Number(p.reservedQuantity||0))){
+ const q=key(query),matches=p=>!q||[p.displayDescription,p.subdescription,p.description,p.partNumber,p.vendor,p.vehicleCompatibility,p.componentSource?.parentDescription].some(v=>key(v).includes(q));
+ const parents=new Map(inventory.filter(p=>p.componentConversion).map(p=>[String(p.id),p]));
+ const children=new Map();
+ for(const p of inventory){const id=p.componentSource?.parentId;if(id!=null&&parents.has(String(id))&&!p.componentConversion){const k=String(id);if(!children.has(k))children.set(k,[]);children.get(k).push(p);}}
+ const value=p=>Number(p.quantity||0)*Number(p.unitCost||0),rows=[];
+ for(const p of inventory){
+  if(p.componentConversion){const parts=children.get(String(p.id))||[];if(!matches(p)&&!parts.some(matches))continue;
+   rows.push({item:p,isSet:true,children:parts,available:parts.reduce((n,c)=>n+available(c),0),onHand:parts.reduce((n,c)=>n+Number(c.quantity||0),0),value:parts.reduce((n,c)=>n+value(c),0)});
+  }else if(!(p.componentSource?.parentId!=null&&parents.has(String(p.componentSource.parentId)))&&matches(p)){
+   rows.push({item:p,isSet:false,children:[],available:available(p),onHand:Number(p.quantity||0),value:value(p)});
+  }
+ }
+ return sortByValue?rows.sort((a,b)=>b.value-a.value):rows;
+}
+function componentSplitDraft(parent){
+ const name=String(parent.description||""),oxygen=/\b(?:oxygen|o2)\s+sensors?\b/i.test(name)&&/\bupstream\b/i.test(name)&&/\bdownstream\b/i.test(name);
+ const row=description=>({description,partNumber:"",perSet:1,allocation:""});
+ const partNumberHints=[...new Set(name.match(/\b[A-Z0-9]{3,8}-[A-Z0-9]{3,10}\b/gi)||[])].filter(x=>/\d/.test(x)).slice(0,20);
+ return {id:parent.id,expectedQuantity:Number(parent.quantity),expectedUnitCost:Number(parent.unitCost),name:parent.displayDescription||name,partNumberHints,rows:oxygen?[row("Upstream air/fuel ratio sensor"),row("Downstream oxygen sensor")]:[row(""),row("")],reason:"",verified:false};
+}
+function equalComponentAllocation(totalCents,rows){
+ if(!Number.isSafeInteger(totalCents)||totalCents<0||!rows.length||rows.some(r=>!Number.isSafeInteger(Number(r.perSet))||Number(r.perSet)<1))throw Error("Enter valid component counts first.");
+ const count=rows.reduce((n,r)=>n+Number(r.perSet),0);
+ if(!Number.isSafeInteger(count)||count>10000)throw Error("Component count exceeds limit.");
+ const allocations=rows.map(r=>Math.floor(totalCents*Number(r.perSet)/count));
+ let remaining=totalCents-allocations.reduce((n,v)=>n+v,0);
+ const ranked=rows.map((r,i)=>({i,remainder:totalCents*Number(r.perSet)%count})).sort((a,b)=>b.remainder-a.remainder||a.i-b.i);
+ for(const r of ranked){if(remaining<=0)break;allocations[r.i]++;remaining--;}
+ return allocations;
+}
+function splitComponents(inventory,ledger,request,context={}){
+ const matches=inventory.filter(p=>idIs(p.id,request.id)),parent=matches[0];
+ if(matches.length!==1||!parent||parent.componentConversion)throw Error("Set is missing, ambiguous or already split.");
+ if(parent.componentSource)throw Error("Nested component conversion is not supported.");
+ if(!Number.isSafeInteger(Number(parent.quantity))||Number(parent.quantity)<1||Number(parent.quantity)!==Number(request.expectedQuantity)||!validNumber(parent.unitCost)||Number(parent.unitCost)!==Number(request.expectedUnitCost))throw Error("Set quantity or cost changed; reopen the conversion.");
+ if(reservationFloor(parent,context)>0)throw Error("Release set reservations before splitting.");
+ // Preserve completed receipt links, but do not reinterpret outstanding demand or active repair links.
+ const liveContext={...context,projects:(context.projects||[]).filter(active),maintenancePlans:(context.maintenancePlans||[]).filter(active),archivedMaintenance:[],logs:[],vehicles:context.vehicles||[],vendorOrders:(context.vendorOrders||[]).filter(o=>!["Received","Cancelled","Canceled"].includes(o.status))};
+ if(references(parent.id,liveContext).length)throw Error("Set is linked to active work, incoming orders or vehicle records. Resolve those links before splitting.");
+ if(!request.verified)throw Error("Confirm physical contents and compatibility.");
+ const reason=String(request.reason||"").trim();if(!reason||reason.length>300)throw Error("Enter a conversion reason.");
+ const fit=String(parent.vehicleCompatibility||"").trim();if(!fit||fit==="Not verified")throw Error("Verify the set vehicle compatibility before splitting.");
+ const n=Number(parent.quantity),totalCents=Math.round(n*Number(parent.unitCost)*100);
+ if(!Number.isSafeInteger(totalCents)||totalCents<0||totalCents>1000000000)throw Error("Set value exceeds supported range.");
+ const rows=request.rows;if(!Array.isArray(rows)||!rows.length||rows.length>50)throw Error("Enter 1–50 component types.");
+ const usedIds=new Set([...inventory.map(p=>String(p.id)),...ledger.map(e=>String(e.itemId))]),labels=new Set(),numbers=new Set(),children=[];
+ let allocated=0,perSetCount=0;
+ for(const [i,r] of rows.entries()){
+  const description=String(r.description||"").trim(),partNumber=String(r.partNumber||"").trim(),perSet=Number(r.perSet),amount=Number(r.allocation);
+  if(!description||description.length>160||partNumber.length>120||!Number.isSafeInteger(perSet)||perSet<1||perSet>10000||!validNumber(r.allocation)||!Number.isSafeInteger(Math.round(amount*100))||Math.abs(amount*100-Math.round(amount*100))>1e-6)throw Error("Confirm component "+(i+1)+" name, whole units per set and allocated amount in cents.");
+  if(labels.has(key(description))||(partNumber&&numbers.has(identity(partNumber))))throw Error("Combine duplicate component types in one row.");
+  labels.add(key(description));if(partNumber)numbers.add(identity(partNumber));
+  const quantity=n*perSet,cents=Math.round(amount*100),id="component-"+String(parent.id)+"-"+(i+1);
+  if(!Number.isSafeInteger(quantity)||quantity>1000000||usedIds.has(id))throw Error("Component stock identity or quantity is invalid.");
+  if(inventory.some(p=>!idIs(p.id,parent.id)&&!p.componentConversion&&key(p.vehicleCompatibility)===key(fit)&&(partNumber?identity(p.partNumber)===identity(partNumber):key(p.description)===key(description))))throw Error("Possible existing component stock: "+description+". Review before splitting.");
+  usedIds.add(id);allocated+=cents;perSetCount+=perSet;
+  children.push({id,description,displayDescription:description,subdescription:fit+" · From "+String(parent.displayDescription||parent.description).slice(0,120),partNumber,vendor:parent.vendor||"",quantity,reservedQuantity:0,unitCost:cents/100/quantity,unit:"each",vehicleCompatibility:fit,storageLocation:parent.storageLocation||"",componentSource:{parentId:parent.id,parentDescription:parent.description,sets:n,unitsPerSet:perSet,allocatedCents:cents}});
+ }
+ if(perSetCount<2)throw Error("A set must contain at least two physical components.");
+ if(allocated!==totalCents)throw Error("Allocated component costs must equal the full set stock value.");
+ const converted={...parent,quantity:0,reservedQuantity:0,reorderMinimum:null,reorderTarget:null,componentConversion:{sets:n,originalUnitCost:Number(parent.unitCost),totalCents,childIds:children.map(p=>p.id),reason}};
+ return {inventory:inventory.map(p=>idIs(p.id,parent.id)?converted:p).concat(children),reference:{action:"component-split",itemId:parent.id,childIds:children.map(p=>p.id),sets:n,totalCents,components:children.map(p=>({id:p.id,quantity:p.quantity,allocatedCents:p.componentSource.allocatedCents})),reason}};
+}
 function physicalCount(inventory,request,context={}){
  const item=inventory.find(p=>idIs(p.id,request.id));
  if(!item||inventory.filter(p=>idIs(p.id,request.id)).length!==1)throw Error("Stock record changed or is ambiguous.");
+ if(item.componentConversion)throw Error("This set was split. Count the individual components instead.");
  if(!validNumber(item.quantity)||Number(item.quantity)!==Number(request.expected))throw Error("Stock changed since count began. Start a fresh count.");
  const reason=String(request.reason||"").trim(),n=Number(request.count);
  if(!reason||reason.length>300)throw Error("Enter a count reason (up to 300 characters).");
@@ -118,6 +187,7 @@ function physicalCount(inventory,request,context={}){
 function mergeStock(inventory,request,context={}){
  const target=inventory.find(p=>idIs(p.id,request.targetId)),source=inventory.find(p=>idIs(p.id,request.sourceId));
  if(!target||!source||idIs(target.id,source.id)||inventory.filter(p=>idIs(p.id,target.id)||idIs(p.id,source.id)).length!==2)throw Error("Choose two distinct, unambiguous records.");
+ if(target.componentConversion||source.componentConversion||target.componentSource||source.componentSource)throw Error("Component provenance must be preserved; these records cannot be merged.");
  if(locationCode(target.storageLocation)!==locationCode(source.storageLocation))throw Error("Move both records to the same storage location before merging.");
  if((target.reorderMinimum??null)!==(source.reorderMinimum??null)||(target.reorderTarget??null)!==(source.reorderTarget??null))throw Error("Reorder settings differ; review before merging.");
  const reason=String(request.reason||"").trim();
@@ -221,5 +291,5 @@ function updateStorage(inventory,request){
  return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,storageLocation:after,reorderMinimum:minimum,reorderTarget:target}:x),reference:{action:before===after?"reorder-settings":"storage-transfer",itemId:p.id,quantity:Number(p.quantity),from:before,to:after,minimumBefore:p.reorderMinimum??null,targetBefore:p.reorderTarget??null,minimumAfter:minimum,targetAfter:target,reason}};
 }
 
-const api={balance,project,reconcile,audit,inspectInventory,physicalCount,mergeStock,reservationFloor,locationCode,storageSummary,updateStorage,recordConsumption,consumptionForecast};root.MotorNoteInventoryEngine=api;if(typeof module!=="undefined")module.exports=api;
+const api={groupComponentStock,componentSplitDraft,equalComponentAllocation,splitComponents,balance,project,reconcile,audit,inspectInventory,physicalCount,mergeStock,reservationFloor,locationCode,storageSummary,updateStorage,recordConsumption,consumptionForecast};root.MotorNoteInventoryEngine=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

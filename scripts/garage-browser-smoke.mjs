@@ -191,18 +191,69 @@ async function run(name,launcher){
  console.log(name,"project workspace views preserve guided repair and save controls");
  await detail.getByRole("button",{name:"Close project",exact:true}).click();await detail.waitFor({state:"hidden"});
  await page.locator("nav").getByRole("button",{name:/Inventory/}).click();await tab(page,"inventory");assert.equal(await page.locator("[data-garage-tab]").count(),1);
- await app(page,a=>a.openVendorDraft());
- for(const [model,value] of [["vendorDraft.vendor","Fixture supplier"],["vendorDraft.orderNumber","TEST-001"],["line.description","Fixture filter"],["line.partNumber","FIX-1"],["line.quantity","2"],["line.unitCost","8"]])await page.locator('[x-model="'+model+'"]').fill(value);
+ const documentText=["Vendor: Fixture supplier","Order Number: TEST-001","Order Date: 2026-11-28","Product: Fixture filter","Part Number: FIX-1","Quantity: 2","Unit Price: $8.00","Subtotal: $16.00","Tax: $0.00","Total: $16.00","Supplier note: capture-unique-ZQ781"].join("\n");
+ await app(page,async(a,text)=>{a.modals.captureMenu=true;await a.readIntakeDocument({target:{files:[new File([text],"fixture-order.txt",{type:"text/plain"})],value:""}});if(a.intakeKind!=="purchase")throw Error("Expected purchase classification: "+a.intakeKind);a.reviewCapturedText("purchase");if(a.vendorDraft?.lines[0]?.partNumber!=="FIX-1")throw Error(a.vendorError||"Document extraction failed");},documentText);
+ await page.getByRole("region",{name:"Final purchase review"}).waitFor({state:"visible"});
+ const compactTitle=page.locator('[x-text="receiptLineSummary(line).title"]').filter({hasText:"Fixture filter"});
+ await compactTitle.waitFor({state:"visible"});
+ assert.equal(await compactTitle.count(),1,"Exactly one compact imported-item title");
+ const compactRow=compactTitle.locator("../..");
+ assert.equal(await compactRow.locator('[x-text="receiptLineSummary(line).subtitle"]').innerText(),"Unassigned · Qty 2");
+ assert.equal(await compactRow.getByText("$16.00",{exact:true}).isVisible(),true,"Compact row displays extended price");
+ const itemEditor=page.locator('details:has(> summary:text-is("Edit item details"))');
+ assert.equal(await itemEditor.count(),1);
+ assert.equal(await itemEditor.evaluate(el=>el.open),false,"Imported item details must start collapsed");
+ const itemSummary=itemEditor.locator(":scope > summary");
+ assert.equal(await itemSummary.count(),1,"Exactly one direct item editor summary");
+ await itemSummary.click();
+ assert.equal(await itemEditor.evaluate(el=>el.open),true,"Item editor opens on tap");
+ await itemEditor.locator('[x-model="line.vehicleCompatibility"]').waitFor({state:"visible"});
  await page.locator('[x-model="line.vehicleCompatibility"]').selectOption("2006 Scion xB");
  await page.locator('[x-model="line.demandKey"]').selectOption("project:"+ids.p+":"+ids.r);
  await page.getByRole("button",{name:"Record order (no stock added)"}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).vendorOrders.length===1,selector);await saved(page);await balance(page,0,0);
+ const verifyDocument=()=>app(page,a=>{const order=a.vendorOrders.find(o=>o.orderNumber==="TEST-001"),hits=a.searchGarageRecords("capture-unique-ZQ781");return {total:order?.receiptTotals?.total,text:order?.receiptSearchText,source:order?.receiptSource?.name,hit:hits.find(h=>h.type==="Vendor Receipt")?.target.orderId,orderId:order?.id};});
+ const evidence=await verifyDocument();assert.equal(evidence.total,16);assert.equal(evidence.source,"fixture-order.txt");assert.equal(evidence.text,documentText);assert.equal(evidence.hit,evidence.orderId);
+ await page.reload();await saved(page);assert.deepEqual(await verifyDocument(),evidence,"Document evidence and search survive reload");
+ await app(page,a=>{a.currentTab="attachments";a.attachmentSearch="capture-unique-ZQ781";a.attachmentCategoryFilter="all";});
+ await tab(page,"attachments");const purchaseReceipts=page.getByRole("region",{name:"Purchase receipts"});
+ await purchaseReceipts.getByText("fixture-order.txt",{exact:true}).waitFor({state:"visible"});
+ await purchaseReceipts.getByRole("button",{name:"View purchase order",exact:true}).click();await tab(page,"inventory");
+ await app(page,async(a,text)=>{a.openVendorDraft();await a.attachVendorReceipt({target:{files:[new File([text],"fixture-order.txt",{type:"text/plain"})],value:""}});},documentText);
+ await page.getByRole("button",{name:"Open existing order · TEST-001",exact:true}).waitFor({state:"visible"});
+ await app(page,a=>{a.vendorDraft=null;a.vendorError="";a.vendorDuplicateId=null;});
+ // A disposable unreceived purchase must be removable without touching inventory.
+ const removal=await app(page,async a=>{const stock=JSON.stringify(a.inventory);a.openVendorDraft();Object.assign(a.vendorDraft,{vendor:"Fixture vendor",orderNumber:"REMOVAL-TEST",receiptText:"Disposable receipt evidence"});Object.assign(a.vendorDraft.lines[0],{description:"Fixture spare",partNumber:"SPARE-1",quantity:1,unitCost:2,vehicleCompatibility:"Universal"});await a.saveVendorDraft();const order=a.vendorOrders.find(o=>o.orderNumber==="REMOVAL-TEST");if(!order)throw Error(a.vendorError||"Removal fixture save failed");const id=order.id;await a.removeVendorOrder(id);return {removed:!a.vendorOrders.some(o=>o.id===id),stockUnchanged:stock===JSON.stringify(a.inventory),duplicate:!!window.MotorNotePurchasing.findDuplicateOrder(order,a.vendorOrders),error:a.vendorError};});
+ assert.deepEqual(removal,{removed:true,stockUnchanged:true,duplicate:false,error:""});
+ await saved(page);await page.reload();await saved(page);assert.equal(await app(page,a=>a.vendorOrders.some(o=>o.orderNumber==="REMOVAL-TEST")),false);
+
+ await app(page,a=>{a.currentTab="inventory";a.inventoryView="orders";});await tab(page,"inventory");
+ console.log(name,"document intake, extraction, review, search and persistence passed");
  await page.locator("summary").filter({hasText:"Fixture supplier · TEST-001"}).click();
  for(const status of ["Partially received","Received"]){
  await page.getByRole("button",{name:"Receive items",exact:true}).click();await page.locator('[x-model="vendorReceiveAmounts[line.id]"]').fill("1");await page.getByRole("button",{name:"Confirm received & update stock"}).click();
  await page.waitForFunction(({sel,status})=>window.Alpine.$data(document.querySelector(sel)).vendorOrders[0].status===status,{sel:selector,status});await saved(page);await balance(page,status==="Received"?2:1,0);
  }
  console.log(name,"order and partial receiving passed");
+
+ const beforeReview=await app(page,a=>JSON.stringify({orders:a.vendorOrders,inventory:a.inventory,ledger:a.inventoryLedger}));
+ await page.getByRole("button",{name:"Reprocess receipt (review only)",exact:true}).click();
+ const receiptPreview=page.getByRole("region",{name:"Existing receipt preview"});
+ await receiptPreview.locator("[data-reprocessed-title]").filter({hasText:"Fixture filter"}).waitFor({state:"visible"});
+ assert.equal(await receiptPreview.getByText("$16.00",{exact:true}).isVisible(),true);
+ assert.equal(await app(page,a=>JSON.stringify({orders:a.vendorOrders,inventory:a.inventory,ledger:a.inventoryLedger})),beforeReview,"Reprocessing a received order must preserve all purchase and stock records");
+ await receiptPreview.getByRole("button",{name:"Apply improved descriptions",exact:true}).click();
+ await receiptPreview.getByRole("button",{name:"Descriptions applied",exact:true}).waitFor({state:"visible"});
+ const applied=await app(page,a=>({title:a.vendorOrders[0].lines[0].displayDescription,stock:a.inventory.find(p=>p.partNumber==="FIX-1")?.displayDescription,quantity:a.inventory.find(p=>p.partNumber==="FIX-1")?.quantity,received:a.vendorOrders[0].lines[0].receivedQuantity,ledger:JSON.stringify(a.inventoryLedger)}));
+ assert.equal(applied.title,"Fixture filter");assert.equal(applied.stock,"Fixture filter");assert.equal(applied.quantity,2);assert.equal(applied.received,2);assert.equal(applied.ledger,JSON.stringify(JSON.parse(beforeReview).ledger));
+ await receiptPreview.getByRole("button",{name:"Close",exact:true}).click();
+ await receiptPreview.waitFor({state:"hidden"});
+ await page.getByRole("button",{name:"Reprocess receipt (review only)",exact:true}).click();
+ await receiptPreview.locator("[data-reprocessed-title]").filter({hasText:"Fixture filter"}).waitFor({state:"visible"});
+ await receiptPreview.getByRole("button",{name:"Close",exact:true}).click();
+ await receiptPreview.waitFor({state:"hidden"});
+ console.log(name,"received order receipt reprocessing preserves purchase and inventory history");
+
  phase="guided execution";
  await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");if(!await a.reserveProjectPart(p,ids.r))throw Error("reserve failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,2);
  const complete=()=>page.getByRole("button",{name:"Confirm phase complete →"}).click();
@@ -612,6 +663,37 @@ async function run(name,launcher){
  await checkOfflineShell(currentShell,currentUrl);
  console.log(name,"same-origin V9 full asset and offline shell rollback and return preserved all persisted collections and attachment bytes");
  console.log(name,"navigation retry summary",JSON.stringify(navigationRetries));
+
+ phase="component inventory conversion";
+ await app(page,async a=>{a.currentTab="inventory";a.inventoryView="stock";a.openNewPartModal();Object.assign(a.newPartForm,{description:"Fixture upstream downstream oxygen sensor set",partNumber:"KIT-FIXTURE",vendor:"Fixture",quantity:1,unitCost:67.99,vehicleCompatibility:"Universal"});if(!await a.saveNewPart())throw Error(a.inventoryError||"Fixture kit save failed");});
+ await tab(page,"inventory");
+ const beforeSplit=await app(page,a=>({orders:JSON.stringify(a.vendorOrders),kitId:a.inventory.find(p=>p.partNumber==="KIT-FIXTURE").id}));
+ await app(page,(a,id)=>a.openEditPartModal(a.inventory.find(p=>p.id===id)),beforeSplit.kitId);
+ await page.getByRole("button",{name:"Split into components",exact:true}).click();
+ const splitPanel=page.getByRole("region",{name:"Split set into components"});
+ await splitPanel.waitFor({state:"visible"});
+ await splitPanel.getByRole("button",{name:"Allocate equally per physical part",exact:true}).click();
+ await splitPanel.getByText("Remaining allocation",{exact:true}).waitFor({state:"visible"});
+ await splitPanel.getByRole("textbox",{name:"Reason",exact:true}).fill("Confirmed physical contents");
+ await splitPanel.getByRole("checkbox").check();
+ await splitPanel.getByRole("button",{name:"Confirm component conversion",exact:true}).click();
+ await splitPanel.waitFor({state:"hidden"});await saved(page);
+ const componentSnapshot=()=>app(page,(a,id)=>({orders:JSON.stringify(a.vendorOrders),parent:a.inventory.find(p=>p.id===id),children:a.inventory.filter(p=>p.componentSource?.parentId===id),ledger:a.inventoryLedger.filter(e=>e.reference?.action==="component-split"),issues:window.MotorNoteInventoryEngine.audit(a.inventoryLedger,a.inventory)}),beforeSplit.kitId);
+ const converted=await componentSnapshot();assert.equal(converted.orders,beforeSplit.orders);assert.equal(converted.parent.quantity,0);assert.deepEqual(converted.children.map(p=>[p.quantity,p.unitCost]),[[1,34],[1,33.99]]);assert.equal(converted.ledger.length,3);assert.deepEqual(converted.issues,[]);
+ await page.reload();await saved(page);assert.deepEqual(await componentSnapshot(),converted,"Set component stock and source references persist after reload");
+ console.log(name,"component conversion preserves purchase history, allocates exact cents and persists");
+
+ await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventorySearch="";});await tab(page,"inventory");
+ const setCard=page.locator("[data-component-set]").filter({hasText:"Fixture upstream downstream oxygen sensor set"});
+ await setCard.waitFor({state:"visible"});assert.equal(await setCard.count(),1);assert.equal(await setCard.locator("summary").getByText("2 available · 2 on hand",{exact:true}).isVisible(),true);
+ await setCard.locator("summary").click();
+ assert.equal(await setCard.locator("[data-component-child]").count(),2);assert.equal(await setCard.getByText("Upstream air/fuel ratio sensor",{exact:true}).isVisible(),true);
+ assert.equal(await page.locator("[data-component-child]").count(),2);
+ await page.getByPlaceholder("Search parts, numbers, vendors…").fill("Downstream oxygen sensor");
+ assert.equal(await setCard.getByText("Downstream oxygen sensor",{exact:true}).isVisible(),true);
+ console.log(name,"nested set cards retain component search and aggregated balances");
+
+
 
  assert.deepEqual(external,[],"Unexpected external requests");assert.deepEqual(errors,[],"Browser runtime errors");assert.deepEqual(runtimeDetails,[],"Browser runtime diagnostics");
  await verifyManualIsolation(browser,name);

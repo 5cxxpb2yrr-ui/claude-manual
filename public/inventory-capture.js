@@ -33,7 +33,50 @@ async function scanImage(file){
  try{const detector=new root.BarcodeDetector();const results=await detector.detect(bitmap);const values=[...new Set(results.map(r=>barcode(r.rawValue)))];if(values.length!==1)throw Error(values.length?"Multiple barcodes found. Capture a single label.":"No barcode found. Enter it manually.");return values[0];}finally{bitmap.close?.();}
 }
 
+function parseAmazonPrintOrder(text){
+ const raw=String(text||"").slice(0,50000),flat=raw.replace(/\s+/g," ").trim();
+ if(!/Return or replace items:/i.test(flat))return null;
+ const order=flat.match(/Order\s*#\s*(\d{3}-\d{7}-\d{7})/i),placed=flat.match(/Order placed\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})/i);
+ if(!order||!placed)throw Error("Amazon order number or date missing.");
+ const date=new Date(placed[1]+" UTC");if(!Number.isFinite(date.getTime()))throw Error("Check order date.");
+ const cents=s=>Math.round(Number(s.replace(/[$,]/g,""))*100);
+ const money=label=>{const m=flat.match(new RegExp(label+"\\s*:?\\s*(\\$[\\d,]+\\.\\d{2})","i"));return m?cents(m[1]):null;};
+ const subtotal=money("Item\\(s\\) Subtotal"),shipping=money("Shipping & Handling"),tax=money("Estimated tax to be collected"),total=money("Grand Total"),beforeTax=money("Total before tax");
+ const discounts=[...flat.matchAll(/(?:Your Coupon Savings|Subscribe & Save|Promotion Applied)\s*:?\s*(-\$[\d,]+\.\d{2})/gi)].map(m=>cents(m[1]));
+ const discount=discounts.length?discounts.reduce((n,v)=>n+v,0):null;
+ if(subtotal===null||tax===null||total===null||subtotal+(shipping??0)+(discount??0)+tax!==total||(beforeTax!==null&&subtotal+(shipping??0)+(discount??0)!==beforeTax))throw Error("Amazon printed totals do not reconcile.");
+ // Each print card terminates at its displayed price, even when several products share a shipment.
+ const body=flat.slice(flat.search(/Grand Total\s*:?\s*\$[\d,]+\.\d{2}/i)).replace(/^Grand Total\s*:?\s*\$[\d,]+\.\d{2}\s*/i,"")
+  // Print footers can split the URL, equals sign, and clock punctuation into separate text items.
+  .replace(/https?:\/\/(?:www\.)?amazon\.com\/gp\/css\/summary\/print\.html[^\n]{0,650}?Page\s+\d+\s+of\s+\d+\s*/gi," ");
+ const cards=[...body.matchAll(/(.{1,2500}?)\s+Sold by:\s*([^$]{1,400}?)\s*(?:Return or replace items:\s*[^$]{1,180}?)\s+(\$[\d,]+\.\d{2})/gi)];
+ if(!cards.length||cards.length>100||cards.length!==(body.match(/Sold by:/gi)||[]).length)throw Error("Amazon item cards could not all be identified.");
+ const lines=cards.map(m=>{
+  let name=m[1].trim();
+  name=name.replace(/^Delivered\s+[A-Za-z]+\s+\d{1,2}\s*/i,"").replace(/^(?:Your package was left near the front door or porch\.?|Package was left in a secure location\.?)\s*/i,"");
+  const qty=name.match(/^(\d{1,3})\s+(?=[A-Za-z])/);
+  // The small quantity badge may appear between the seller and return text in PDF extraction.
+  const tailQty=m[2].match(/\s+(\d{1,3})\s*$/);
+  if(qty&&tailQty&&qty[1]!==tailQty[1])throw Error("Conflicting Amazon quantity badges.");
+  const quantity=Number(qty?.[1]||tailQty?.[1]||1);
+  if(qty)name=name.slice(qty[0].length).trim();
+  if(!name||quantity<1||name.length>600)throw Error("Check Amazon product description or quantity.");
+  const mpn=name.match(/\bWIX\s+(\d{4,}[A-Z0-9]*)\b/i);
+  return {description:name,partNumber:mpn?.[1]||"",quantity,unitCost:cents(m[3])/100,unit:"each",vehicleCompatibility:"Not verified",inventoryId:"",demandKey:"",barcode:"",receiptIncluded:false,receiptQuantityExplicit:!!(qty||tailQty)};
+ });
+ const sum=()=>lines.reduce((n,l)=>n+Math.round(l.unitCost*100)*l.quantity,0);
+ let quantityWarning="";
+ if(sum()!==subtotal){
+  const difference=subtotal-sum();
+  const candidates=lines.filter(l=>!l.receiptQuantityExplicit&&Math.round(l.unitCost*100)>0&&difference>0&&difference%Math.round(l.unitCost*100)===0&&l.quantity+difference/Math.round(l.unitCost*100)<=99);
+  if(candidates.length===1){const line=candidates[0];line.quantity+=difference/Math.round(line.unitCost*100);line.receiptQuantityInferred=true;quantityWarning="One quantity was inferred from the printed subtotal; verify it against the invoice.";}
+  else quantityWarning="Item quantities do not fully reconcile. Review the printed quantity badges before selecting items.";
+ }
+ const receiptQuantityWarning=quantityWarning;
+ return {vendor:"Amazon",orderNumber:order[1],orderedDate:date.toISOString().slice(0,10),lines,receiptSelection:true,receiptQuantityWarning,receiptTotals:{subtotal:subtotal/100,shipping:shipping===null?null:shipping/100,discount:discount===null?null:discount/100,tax:tax/100,total:total/100},notice:[quantityWarning,"Select only items belonging in MotorNote. Full invoice totals are source evidence; discounts and tax are not allocated to selected items. Verify quantities, part numbers and fitment."].filter(Boolean).join(" ")};
+}
 function parseAmazonText(text){
+ const printed=parseAmazonPrintOrder(text);if(printed)return printed;
  const raw=String(text||""),flat=raw.replace(/\s+/g," ").trim();
  const order=flat.match(/Order\s*#\s*(\d{3}-\d{7}-\d{7})/i),placed=flat.match(/Order placed\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})/i);
  if(!order||!placed)throw Error("Receipt format not recognized. Enter reviewed item details manually.");
@@ -103,7 +146,84 @@ function parseRetailText(text){
  const amount=n=>n===null?null:n/100;
  return {vendor,orderNumber:"store-"+store+"-"+d.toISOString().slice(0,10)+"-"+receipt,orderedDate:d.toISOString().slice(0,10),lines:items,receiptTotals:{subtotal:amount(subtotal),shipping:amount(shipping),discount:amount(discount),tax:amount(tax),total:amount(total)},notice:"Review all extracted rows against the receipt. Retailer item codes are not verified manufacturer part numbers. No stock has been received."};
 }
+// Explicit copied order tables: header names establish column meaning, never guess fitment.
+function parseCopiedOrder(text){
+ const rows=String(text??"").slice(0,50000).split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+ const header=rows.findIndex(s=>/^(?:description|product|item)\s*(?:\t|\|)\s*(?:manufacturer part number|part number|mpn)\s*(?:\t|\|)\s*(?:qty|quantity)\s*(?:\t|\|)\s*(?:unit price|unit cost)(?:\s*(?:\t|\|)\s*(?:line total|extended price))?$/i.test(s));
+ if(header<0)return null;
+ if(/\b(?:refund|return receipt|credit memo|core charge|core deposit|exchange)\b/i.test(rows.join(" ")))throw Error("Returns and core charges require manual review.");
+ const metadata=rows.slice(0,header);
+ const one=(rows,re,label)=>{const hits=rows.map(s=>s.match(re)?.[1]).filter(v=>v!=null);if(new Set(hits).size>1)throw Error("Conflicting "+label);return hits[0]??null;};
+ const vendor=one(metadata,/^(?:vendor|retailer|supplier)\s*:\s*(.{1,100})$/i,"vendors")||detectReceiptVendor(text);
+ const orderNumber=one(metadata,/^(?:order|invoice|receipt)(?:\s*(?:number|no\.?|#))\s*:?\s*([A-Z0-9][A-Z0-9-]{2,79})$/i,"order numbers");
+ const date=one(metadata,/^(?:order date|purchase date|date)\s*:\s*(\d{4}-\d{2}-\d{2})$/i,"dates");
+ if(!vendor||!orderNumber||!date)throw Error("Copied order table recognized; add Vendor, Order # and Date (YYYY-MM-DD).");
+ const d=new Date(date+"T00:00:00Z");if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==date)throw Error("Invalid order date.");
+ const cents=s=>{if(!/^\$?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}$/.test(s))throw Error("Use explicit prices with two decimal places.");const n=Math.round(Number(s.replace(/[$,]/g,""))*100);if(!Number.isSafeInteger(n)||n>100000000)throw Error("Price out of range.");return n;};
+ const money=(re,label)=>{const v=one(rows,re,label);return v===null?null:cents(v);};
+ const subtotal=money(/^subtotal\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"subtotals");
+ const tax=money(/^(?:sales tax|tax)\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"tax");
+ const shipping=money(/^shipping\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"shipping");
+ const total=money(/^(?:grand total|total)\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"totals");
+ if(/\b(?:discount|coupon|savings)\b/i.test(rows.join(" ")))throw Error("Discounted orders require manual review.");
+ const columns=rows[header].split(/\t|\|/).length,lines=[];
+ for(const row of rows.slice(header+1)){
+  if(/^(?:subtotal|sales tax|tax|shipping|grand total|total)\s*:?\s*\$?[\d,]+\.\d{2}$/i.test(row))continue;
+  const p=row.split(/\t|\|/).map(s=>s.trim());
+  if(p.length!==columns||!p[0]||p[0].length>500||p[1].length>100||!/^\d{1,4}$/.test(p[2]))throw Error("Copied table has an ambiguous item row. Review manually.");
+  const quantity=Number(p[2]),price=cents(p[3]);if(quantity<1||(columns===5&&cents(p[4])!==quantity*price))throw Error("Item quantity or extension does not reconcile.");
+  lines.push({description:p[0],partNumber:p[1],quantity,unitCost:price/100,unit:"each",vehicleCompatibility:"Not verified",inventoryId:"",demandKey:"",barcode:""});
+ }
+ if(!lines.length||lines.length>100||subtotal===null||lines.reduce((sum,l)=>sum+Math.round(l.unitCost*100)*l.quantity,0)!==subtotal)throw Error("Item rows must reconcile with the printed subtotal.");
+ if(total!==null&&(tax===null||subtotal+tax+(shipping??0)!==total))throw Error("Order totals do not reconcile.");
+ return {vendor,orderNumber,orderedDate:date,lines,receiptTotals:{subtotal:subtotal/100,tax:tax===null?null:tax/100,shipping:shipping===null?null:shipping/100,discount:null,total:total===null?null:total/100},notice:"Copied order table parsed. Verify all prices, manufacturer numbers and fitment. No stock has been received."};
+}
+// Labeled order-confirmation blocks, including copied emails and supplier invoices.
+function parseLabeledOrder(text){
+ const rows=String(text??"").slice(0,50000).split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+ const starts=rows.map((s,i)=>/^(?:product|description|item description|part description|item)\s*:\s*\S/i.test(s)?i:-1).filter(i=>i>=0);
+ if(!starts.length||!rows.some(s=>/^(?:unit price|unit cost|price each)\s*:/i.test(s)))return null;
+ if(starts.length>100||/\b(?:refund|return receipt|credit memo|core charge|core deposit|exchange|gift card|store credit)\b/i.test(rows.join(" ")))throw Error("Order requires manual review (returns, credits or core charges).");
+ const one=(list,re,label)=>{const hits=list.map(s=>s.match(re)?.[1]).filter(v=>v!=null).map(s=>s.trim());if(new Set(hits).size>1)throw Error("Conflicting "+label+".");return hits[0]??null;};
+ const pre=rows.slice(0,starts[0]);
+ const vendor=one(pre,/^(?:vendor|supplier|retailer|sold by)\s*:\s*(.{1,100})$/i,"vendors")||detectReceiptVendor(pre.join("\n"))||(pre.some(s=>/^RockAuto(?:\.com)?(?:\s+order confirmation)?$/i.test(s))?"RockAuto":"");
+ const orderNumber=one(pre,/^(?:order|invoice|receipt)(?:\s*(?:number|no\.?|#|id))\s*:?\s*([A-Z0-9][A-Z0-9-]{2,79})$/i,"order numbers");
+ const rawDate=one(pre,/^(?:order date|invoice date|purchase date|date|order placed)\s*:?\s+(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4}|[A-Za-z]+\s+\d{1,2},\s+\d{4})$/i,"dates");
+ if(!vendor||!orderNumber||!rawDate)throw Error("Item blocks recognized; confirm vendor, order number and full date.");
+ let date=rawDate;
+ if(rawDate.includes("/")){const [m,d,y]=rawDate.split("/");date=y+"-"+m.padStart(2,"0")+"-"+d.padStart(2,"0");}
+ else if(!/^\d{4}-/.test(rawDate)){const m=rawDate.match(/^([A-Za-z]+)\s+(\d{1,2}),\s+(\d{4})$/),months=["january","february","march","april","may","june","july","august","september","october","november","december"],idx=months.findIndex(x=>x===m[1].toLowerCase()||x.slice(0,3)===m[1].toLowerCase());if(idx<0)throw Error("Invalid order month.");date=m[3]+"-"+String(idx+1).padStart(2,"0")+"-"+m[2].padStart(2,"0");}
+ const day=new Date(date+"T00:00:00Z");if(!Number.isFinite(day.getTime())||day.toISOString().slice(0,10)!==date)throw Error("Invalid order date.");
+ const cents=s=>{if(!/^\$?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}$/.test(s))throw Error("Invalid price.");const n=Math.round(Number(s.replace(/[$,]/g,""))*100);if(!Number.isSafeInteger(n)||n>100000000)throw Error("Price out of range.");return n;};
+ const money=(re,label)=>{const v=one(rows,re,label);return v===null?null:cents(v);};
+ const subtotal=money(/^(?:items? subtotal|item\(s\) subtotal|merchandise subtotal|subtotal)\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"subtotal");
+ const tax=money(/^(?:sales tax|tax|estimated tax to be collected)\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"tax");
+ const shipping=money(/^shipping(?:\s*&\s*handling)?\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"shipping");
+ const total=money(/^(?:grand total|order total|invoice total|total|amount paid)\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"total");
+ const disc=one(rows,/^(?:discount|total discount|coupon|promotion)\s*:?\s*(-\$?[\d,]+\.\d{2})$/i,"discount");
+ const discount=disc===null?null:-cents(disc.slice(1));
+ if(/\b(?:discount|coupon|promotion|savings)\b/i.test(rows.join(" "))&&discount===null)throw Error("Discount not explicitly reconciled.");
+ const lines=starts.map((i,n)=>{
+  const block=rows.slice(i,starts[n+1]??rows.length);
+  const description=block[0].replace(/^[^:]+:\s*/,"");
+  const partNumber=one(block,/^(?:manufacturer part number|mpn|part number|part #)\s*:\s*([A-Z0-9][A-Z0-9./_-]{0,99})$/i,"part numbers")||"";
+  const retailerItemCode=one(block,/^(?:sku|item code|retailer item number)\s*:\s*([A-Z0-9][A-Z0-9./_-]{0,99})$/i,"retailer codes")||"";
+  const qty=one(block,/^(?:qty|quantity)\s*:\s*(\d{1,4})$/i,"quantities");
+  const unit=one(block,/^(?:unit price|unit cost|price each)\s*:\s*(\$?[\d,]+\.\d{2})$/i,"unit prices");
+  const ext=one(block,/^(?:line total|extended price|item total)\s*:\s*(\$?[\d,]+\.\d{2})$/i,"line totals");
+  if(!qty||!unit||Number(qty)<1||description.length>500)throw Error("Missing explicit item quantity or unit price.");
+  const quantity=Number(qty),price=cents(unit);
+  if(ext!==null&&cents(ext)!==quantity*price)throw Error("Item extension does not reconcile.");
+  return {description,partNumber,retailerItemCode,quantity,unitCost:price/100,unit:"each",vehicleCompatibility:"Not verified",inventoryId:"",demandKey:"",barcode:""};
+ });
+ if(rows.filter(s=>/^(?:qty|quantity)\s*:/i.test(s)).length!==lines.length||rows.filter(s=>/^(?:unit price|unit cost|price each)\s*:/i.test(s)).length!==lines.length||subtotal===null||lines.reduce((sum,l)=>sum+Math.round(l.unitCost*100)*l.quantity,0)!==subtotal)throw Error("Item count or subtotal does not reconcile.");
+ if(total!==null&&(tax===null||subtotal+tax+(shipping??0)+(discount??0)!==total))throw Error("Printed order total does not reconcile.");
+ const amount=v=>v===null?null:v/100;
+ return {vendor,orderNumber,orderedDate:date,lines,receiptTotals:{subtotal:amount(subtotal),tax:amount(tax),shipping:amount(shipping),discount:amount(discount),total:amount(total)},notice:"Labeled order details extracted. Review manufacturer numbers, quantities, totals and fitment before recording."};
+}
 function parseReceiptText(text){
+ const copied=parseCopiedOrder(text);if(copied)return copied;
+ const labeled=parseLabeledOrder(text);if(labeled)return labeled;
  const vendor=detectReceiptVendor(text);
  if(vendor==="Amazon")return parseAmazonText(text);
  if(vendor)return parseRetailText(text);
@@ -196,5 +316,70 @@ function suggestMatches(line,{inventory=[],demand=[],vehicles=[],orders=[],vendo
  return {stock,requirements,duplicateWarning:stock.filter(s=>s.rank>=2&&!s.conflicts.length).length>1};
 }
 
-const api={suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+// Presentation only: keep the exact extracted description and all purchasing fields unchanged.
+function receiptLineSummary(line={},vehicles=[]){
+ const raw=String(line.description||"").replace(/\s+/g," ").trim();
+ const rules=[
+  [/\b(?:oxygen|o2)\s+sensors?\b/i,"oxygen sensor",true],
+  [/\balternator\b/i,"alternator",true],
+  [/\bbrake pads?\b/i,"brake pads",true],
+  [/\bbrake rotors?\b/i,"brake rotor",true],
+  [/\b(?:oil|air|cabin air|fuel)\s+filters?\b/i,null,true],
+  [/\b(?:spark plugs?|water pump|starter motor|washer fluid)\b/i,null,true],
+  [/\b(?:sofa|console|coffee|side)\s+table\b/i,null,false],
+  [/\b(?:a23|aa|aaa|cr2032)\b.*\bbatter(?:y|ies)\b/i,null,false],
+  [/\bleggings\b/i,"leggings",false]
+ ];
+ let title=raw||"Unnamed item",category="";
+ for(const [re,label,automotive] of rules){
+  const hit=raw.match(re);if(!hit)continue;
+  const prefix=raw.slice(0,hit.index).trim(),brand=prefix.match(/^[A-Za-z][A-Za-z0-9'’-]*(?:\s+Gear\b)?/i)?.[0]||"";
+  let product=label||hit[0].toLowerCase();
+  if(/\b(?:oxygen|o2)\s+sensors?\b/i.test(hit[0])&&/\b(?:2\s*pcs|pair|set|upstream.*downstream|downstream.*upstream)\b/i.test(raw))product="oxygen sensor set";
+  if(/\bbatter(?:y|ies)\b/i.test(hit[0]))product=(hit[0].match(/^(?:a23|aa|aaa|cr2032)/i)?.[0]||"").toUpperCase()+" batteries";
+  if(/\btable\b/i.test(hit[0]))title=product.charAt(0).toUpperCase()+product.slice(1);
+  else title=[brand&&brand.toLowerCase()!==product.split(" ")[0].toLowerCase()?brand:"",product].filter(Boolean).join(" ");
+  category=automotive?"Automotive listing":/\b(?:table|leggings)\b/i.test(product)?"Household / personal":"";
+  break;
+ }
+ if(title.length>72)title=title.slice(0,69).replace(/\s+\S*$/,"")+"…";
+ const normalized=raw.toLowerCase().replace(/[^a-z0-9]+/g," ");
+ const mentioned=vehicles.filter(v=>{const name=String(v.name||"").replace(/^\d{4}\s+/,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();return name.length>=4&&(" "+normalized+" ").includes(" "+name+" ");}).map(v=>v.name);
+ const vehicle=line.vehicleCompatibility&&line.vehicleCompatibility!=="Not verified"?line.vehicleCompatibility:mentioned.length===1?"Listing mentions "+mentioned[0].replace(/^\d{4}\s+/,"")+" · verify":category||"Unassigned";
+ return {title,subtitle:vehicle+" · Qty "+(line.quantity??"—"),mentionedVehicles:mentioned};
+}
+
+// Plan draft-only links, never infer or change compatibility or allocate stock.
+function planOrderLinks(lines=[],context={}){
+ const demand=Array.isArray(context.demand)?context.demand:[],rows=lines.map((line,index)=>{
+  const match=suggestMatches(line,context),stock=match.stock.filter(s=>s.eligible),req=match.requirements.filter(s=>s.eligible);
+  const stockId=!line.inventoryId&&stock.length===1&&!match.duplicateWarning?stock[0].id:null;
+  // Re-evaluate demand with a proposed stock link, but never replace existing links.
+  const linked=stockId?{...line,inventoryId:stockId}:line;
+  const requirements=suggestMatches(linked,context).requirements.filter(s=>s.eligible);
+  const demandKey=!line.demandKey&&requirements.length===1?requirements[0].key:null;
+  const fitmentOptions=[...new Set([...match.stock.filter(s=>s.rank>=2&&!s.conflicts.length).map(s=>s.vehicleCompatibility),...match.requirements.filter(s=>s.rank===3&&s.conflicts.every(c=>c==="Confirm vehicle fitment")).map(s=>s.vehicleName)].filter(v=>v&&v!=="Unknown vehicle"&&v!=="Not verified"))];
+  const reason=!verified(line.vehicleCompatibility)?"Confirm vehicle fitment first":match.duplicateWarning||stock.length>1||req.length>1||requirements.length>1?"Multiple candidates — review individually":stockId||demandKey?"Unique eligible match":"No new eligible link";
+  return {index,stockId,demandKey,fitmentOptions,reason};
+ });
+ const quantities=new Map();
+ lines.forEach((line,i)=>{const key=line.demandKey||rows[i].demandKey;if(key)quantities.set(key,(quantities.get(key)||0)+Number(line.quantity));});
+ for(const row of rows){if(row.demandKey){const needed=demand.find(d=>d.key===row.demandKey);if(!needed||!Number.isFinite(quantities.get(row.demandKey))||quantities.get(row.demandKey)>Number(needed.shortage)){row.demandKey=null;row.reason="Combined order quantity exceeds uncovered requirement";}}}
+ return rows;
+}
+
+// Conservative local document routing; never creates or saves a record.
+function classifyDocument(value){
+ const t=String(value??"").slice(0,50000).toLowerCase();
+ const rules=[
+  ["purchase",[/\b(?:order|receipt)\s*(?:number|no\.?|#)/,/\b(?:subtotal|sales tax|amount paid)\b/,/\b(?:quantity|unit price|shipping)\b/]],
+  ["service",[/\b(?:repair order|service invoice|work order)\b/,/\b(?:odometer|mileage|vin)\b/,/\b(?:labor|labour|technician|service performed)\b/]],
+  ["insurance",[/\b(?:insurance policy|insurance card|proof of insurance)\b/,/\bpolicy (?:number|no\.?|#)\b/,/\b(?:insured|coverage|premium)\b/]],
+  ["warranty",[/\b(?:limited warranty|warranty certificate|warranty coverage)\b/,/\b(?:warranty period|warranty expiration)\b/,/\b(?:warrantor|warranty claim)\b/]]
+ ];
+ const ranked=rules.map(([kind,patterns])=>({kind,score:patterns.filter(p=>p.test(t)).length})).sort((a,b)=>b.score-a.score);
+ const first=ranked[0],second=ranked[1];
+ return first.score>=2&&first.score>second.score?first.kind:"unknown";
+}
+const api={receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

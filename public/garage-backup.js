@@ -21,6 +21,11 @@ function validateAttachment(a){
 }
 function validateAttachments(state){
  for(const a of attachments(state))validateAttachment(a);
+ // Receipt text is local evidence, not executable content. Keep old backups without it valid.
+ for(const order of state.vendorOrders||[]){
+  const value=order.receiptSearchText;
+  if(value!=null&&(typeof value!=="string"||value.length>50000||!order.receiptSource||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)))throw Error("Invalid recognized receipt text.");
+ }
 }
 async function portable(state,read){
  const out=copy(state);

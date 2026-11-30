@@ -97,7 +97,7 @@ jobs:
   deploy-preview:
     name: Deploy isolated preview Worker
     needs: validate
-    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation'))
+    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation' || github.event.pull_request.head.ref == 'feat/v21-intelligent-capture'))
     runs-on: ubuntu-latest
     environment: preview
     steps:
@@ -150,11 +150,16 @@ jobs:
             fix/retire-legacy-knowledge-base) ALIAS=preview-manual-authority ;;
             feat/v20-3-consumption-forecast) ALIAS=preview-v20-3-forecast ;;
             feat/v20-4-dashboard-consolidation) ALIAS=preview-v20-4-dashboard ;;
+            feat/v21-intelligent-capture) ALIAS=preview-v21-capture ;;
             *) echo "Unexpected preview branch"; exit 1 ;;
           esac
           test -s node_modules/pdfjs-dist/legacy/build/pdf.mjs
           test -s node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs
+          echo "UI asset hashes before Wrangler build:"
+          sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
           npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS"
+          echo "UI asset hashes after Wrangler build:"
+          sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
           BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"
           for asset in pdf.mjs pdf.worker.mjs; do
             verified=false
@@ -188,12 +193,27 @@ jobs:
           done
 
           for asset in garage.css alpine.min.js; do
-            curl "${ACCESS_HEADERS[@]}" --fail --silent --show-error --retry 3 --max-time 60 -D /tmp/ui-headers -o /tmp/ui-asset "$BASE/garage-ui-v1/$asset?verify=$GITHUB_SHA"
-            case "$asset" in
-              *.css) grep -Eiq '^content-type: *text/css' /tmp/ui-headers ;;
-              *.js) grep -Eiq '^content-type: *(application|text)/(javascript|ecmascript)' /tmp/ui-headers ;;
-            esac
-            cmp /tmp/ui-asset "public/garage-ui-v1/$asset"
+            verified=false
+            expected="public/garage-ui-v1/$asset"
+            for attempt in 1 2 3 4 5 6; do
+              echo "Checking UI asset $asset (attempt $attempt)"
+              rm -f /tmp/ui-headers /tmp/ui-asset
+              if curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 30 -H 'Cache-Control: no-cache' -D /tmp/ui-headers -o /tmp/ui-asset "$BASE/garage-ui-v1/$asset?verify=$GITHUB_SHA-$attempt"; then
+                grep -Ei '^(HTTP/|content-type:|content-length:|cf-cache-status:|etag:)' /tmp/ui-headers || true
+                sha256sum "$expected" /tmp/ui-asset
+                case "$asset" in
+                  *.css) mime='^content-type: *text/css' ;;
+                  *.js) mime='^content-type: *(application|text)/(javascript|ecmascript)' ;;
+                esac
+                if grep -Eq '^HTTP/[^ ]+ 200([[:space:]]|$)' /tmp/ui-headers && grep -Eiq "$mime" /tmp/ui-headers && cmp -s /tmp/ui-asset "$expected"; then
+                  verified=true
+                  echo "Verified UI asset $asset"
+                  break
+                fi
+              fi
+              sleep 5
+            done
+            test "$verified" = true || { echo "::error::Preview UI asset verification failed: $asset"; exit 1; }
           done
 
           # Confirm live private R2 retrieval via the protected preview Worker.

@@ -930,7 +930,8 @@
 						</button>
 					</div>
 
-					<!-- Mobile: status filter chips + single-column list (avoids scrolling through 4 stacked, mostly-empty 400px columns) -->
+					<div class="flex flex-wrap items-center gap-2" role="group" aria-label="Project vehicle filter"><button type="button" @click="projectVehicleScope='selected'" :aria-pressed="projectVehicleScope==='selected'" :class="projectVehicleScope==='selected'?'border-amber-500 text-amber-300':'border-zinc-800 text-zinc-400'" class="rounded-lg border px-3 py-2 text-xs font-bold" x-text="activeVehicle?.name||'Selected vehicle'"></button><button type="button" @click="projectVehicleScope='all'" :aria-pressed="projectVehicleScope==='all'" :class="projectVehicleScope==='all'?'border-amber-500 text-amber-300':'border-zinc-800 text-zinc-400'" class="rounded-lg border px-3 py-2 text-xs font-bold">All vehicles</button></div>
+                    <!-- Mobile: status filter chips + single-column list (avoids scrolling through 4 stacked, mostly-empty 400px columns) -->
 					<div class="sm:hidden space-y-3">
 						<div class="flex gap-2 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
 							<template
@@ -2643,13 +2644,8 @@
 						<template x-for="entry in (selectedProject.costEntries||[])" :key="entry.id"><div class="flex justify-between border-b border-zinc-800 py-1"><span class="text-zinc-300" x-text="entry.description+' · '+entry.category"></span><strong class="text-emerald-300" x-text="String.fromCharCode(36)+Number(entry.amount).toFixed(2)"></strong></div></template>
 						<div class="flex justify-between text-zinc-400"><span>Material consumed (not additional cash expense)</span><strong x-text="String.fromCharCode(36)+projectMaterialCost(selectedProject).toFixed(2)"></strong></div><div class="flex justify-between text-white"><span>Actual total</span><strong x-text="String.fromCharCode(36)+projectActualCost(selectedProject).toFixed(2)"></strong></div>
 					</details>
-					<details class="garage-section"><summary class="text-sm text-zinc-400">Project management</summary><button
-						@click="deleteProjectRecord(selectedProject.id)"
-						class="w-full py-2 bg-rose-500/10 text-rose-400 font-bold rounded-xl border border-rose-500/30"
-					>
-						Delete Project
-					</button></details></section>
- <div class="mn-project-footer"><button @click="saveProjectWorkspace(selectedProject)" class="mn-project-save">Save Project Workspace</button>
+					</section>
+ <div class="mn-project-footer"><button type="button" :disabled="projectDeleteBusy" @click="deleteProjectRecord(selectedProject.id)" class="px-3 py-2 rounded-lg border border-rose-500/40 text-rose-400 text-xs font-bold" aria-label="Delete project">Delete</button><button :disabled="projectDeleteBusy" @click="saveProjectWorkspace(selectedProject)" class="mn-project-save">Save Project Workspace</button>
 					</div>
 				</div>
 			</div>
@@ -2934,6 +2930,7 @@
 
 					// Mobile Kanban view: which status column the filter chips are showing
 					kanbanStatusFilter: 'Planned',
+                    projectVehicleScope: 'selected', projectDeleteBusy:false,
 					get primaryNavTabs() {
 						return this.primaryTabIds.map(id=>this.navTabs.find(t=>t.id===id)).filter(Boolean);
 					},
@@ -4979,7 +4976,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 					},
 
 					getProjectsByStatus(status) {
-						return this.projects.filter(p => p.status === status);
+						return this.projects.filter(p => p.status === status && (this.projectVehicleScope === 'all' || (this.activeVehicle?.id != null && String(p.vehicleId) === String(this.activeVehicle.id))));
 					},
 
 					openProjectDetail(proj) {
@@ -5292,12 +5289,32 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
 							if(saved)this.openProjectDetail(p);else alert('Project could not be saved. It remains in this session; try saving again.');
 						},
 
-					deleteProjectRecord(id) {
-                        const project=this.projects.find(p=>String(p.id)===String(id));if(this.projectStockBusy||(project?.partRequirements||[]).some(r=>r.reserved||r.status==='Used'||r.consumedQuantity>0)){alert('Release reserved stock and preserve projects with recorded material use.');return;}
-						this.projects = this.projects.filter(p => p.id !== id);
-						this.saveToStorage();
-						this.modals.projectDetail = false;
-					},
+                    projectDeleteBlocker(project) {
+                        if(!project)return 'Project no longer exists.';
+                        const id=String(project.id),linked=v=>v!=null&&String(v)===id;
+                        if(/^(completed)$/i.test(project.status||'')||(project.partRequirements||[]).some(r=>r.reserved||Number(r.reservedQuantity)>0||r.used||/^used$/i.test(r.status||'')||Number(r.consumedQuantity)>0))return 'Release reserved parts first. Projects with recorded material use or completed work must be retained.';
+                        if(project.maintenancePlanId!=null&&String(project.maintenancePlanId)!==''||[...(this.maintenancePlans||[]),...(this.archivedMaintenance||[])].some(p=>linked(p.projectId))||(this.logs||[]).some(l=>linked(l.projectId)))return 'This project is linked to maintenance or service history and cannot be deleted.';
+                        if((project.purchaseOrders||[]).length||(this.vendorOrders||[]).some(o=>linked(o.projectId)||(o.lines||[]).some(l=>linked(l.projectId)||String(l.demandKey||'').startsWith('project:'+id+':'))))return 'This project has linked purchase orders. Preserve its purchasing history.';
+                        if((project.attachments||[]).length||(project.costEntries||[]).length)return 'This project contains receipts or recorded costs. Preserve its evidence.';
+                        return '';
+                    },
+                    async deleteProjectRecord(id) {
+                        if(this.projectDeleteBusy||this.projectStockBusy||this.inventorySaving||this.vendorBusy||this.backupBusy)return false;
+                        const project=this.projects.find(p=>String(p.id)===String(id));
+                        const blocker=this.projectDeleteBlocker(project);
+                        if(blocker){alert(blocker);return false;}
+                        if(!confirm('Delete project "'+project.title+'"? This removes the project only. Inventory and service records will not change.'))return false;
+                        this.projectDeleteBusy=true;const prior=this.projects;
+                        try{
+                            if(!await this.createSafetySnapshot(this.getPersistableState(),'pre-project-deletion'))throw Error('Safety snapshot failed; no project deleted.');
+                            const current=this.projects.find(p=>String(p.id)===String(id));
+                            const changed=this.projectDeleteBlocker(current);if(changed)throw Error(changed);
+                            this.projects=this.projects.filter(p=>String(p.id)!==String(id));
+                            if(!await this.saveToStorage('Project deleted',{projectId:id}))throw Error(this.lastSaveError||'Project deletion could not be saved.');
+                            this.modals.projectDetail=false;this.selectedProject={};return true;
+                        }catch(e){this.projects=prior;alert(e.message||'Project deletion failed.');return false;}
+                        finally{this.projectDeleteBusy=false;}
+                    },
 
 					inventoryCompatibilityOptions() {return [...new Set([...(this.vehicles||[]).map(v=>v.name),this.newPartForm.vehicleCompatibility].filter(n=>n&&n!=="Universal"))];},
 					inventoryReservedCount(id) {const item=(this.inventory||[]).find(p=>String(p.id)===String(id));return Math.max(0,Number(item?.reservedQuantity)||0)+(this.legacyMaintenanceHeld?.(id)||0);},

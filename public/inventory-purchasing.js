@@ -36,6 +36,47 @@ function findDuplicateOrder(draft,orders=[]){
  const hash=draft.receiptSource?.sha256,vendor=norm(draft.vendor),number=norm(draft.orderNumber);
  return orders.find(o=>(hash&&o.receiptSource?.sha256===hash)||(vendor&&number&&norm(o.vendor)===vendor&&norm(o.orderNumber)===number))||null;
 }
+// Display metadata is deliberately separate from canonical descriptions used for identity matching.
+function labelFields(line,summary){
+ const raw=String(line.description||""),bits=[];
+ if(/\bupstream\b/i.test(raw)&&/\bdownstream\b/i.test(raw))bits.push("Upstream & downstream");
+ const amp=raw.match(/\b\d{2,3}\s*A\b/i);if(/\balternator\b/i.test(raw)&&amp)bits.push(amp[0].replace(/\s/g,""));
+ const fit=line.vehicleCompatibility;if(fit&&fit!=="Not verified")bits.push(fit);
+ else if(summary.mentionedVehicles?.length===1)bits.push("Listing mentions "+summary.mentionedVehicles[0]+" (verify)");
+ const engine=raw.match(/\b\d\.\d\s*L\b/i);if(engine)bits.push(engine[0].replace(/\s/g,"").toUpperCase());
+ return {displayDescription:String(summary.title||raw).slice(0,100),subdescription:bits.join(" · ").slice(0,240)};
+}
+function planDescriptionRefresh(order,parsed,inventory=[],projects=[],summarize,vehicles=[]){
+ if(!order||!parsed||norm(order.vendor)!==norm(parsed.vendor)||norm(order.orderNumber)!==norm(parsed.orderNumber))throw Error("Reprocessed invoice does not match the saved order.");
+ const rows=[],warnings=[],source=parsed.lines||[];
+ for(const line of order.lines||[]){
+  const matches=source.filter(p=>norm(p.description).replace(/\s+/g," ")===norm(line.description).replace(/\s+/g," ")&&Number(p.quantity)===Number(line.quantity)&&Math.round(Number(p.unitCost)*100)===Math.round(Number(line.unitCost)*100));
+  if(matches.length!==1||(order.lines||[]).filter(l=>norm(l.description).replace(/\s+/g," ")===norm(line.description).replace(/\s+/g," ")).length!==1){warnings.push("Skipped ambiguous or edited item: "+line.description);continue;}
+  const fields=labelFields(line,summarize({...matches[0],vehicleCompatibility:line.vehicleCompatibility},vehicles));
+  let stockId=null;const linked=line.inventoryId!=null?inventory.filter(p=>same(p.id,line.inventoryId)):[];
+  if(linked.length===1){
+   const p=linked[0],numberMatches=pn(line.partNumber)&&pn(line.partNumber)===pn(p.partNumber),descriptionMatches=norm(p.description)===norm(line.description);
+   if((numberMatches||descriptionMatches)&&(p.vehicleCompatibility||"Not verified")===(line.vehicleCompatibility||"Not verified")&&norm(p.unit||"each")===norm(line.unit||"each")&&(!p.partNumber||!line.partNumber||numberMatches))stockId=p.id;
+   else warnings.push("Linked stock identity differs; skipped stock for "+fields.displayDescription);
+  }else if(line.inventoryId!=null)warnings.push("Linked stock is missing or ambiguous: "+fields.displayDescription);
+  const requirements=[];
+  if(stockId!=null)for(const project of projects)for(const req of project.partRequirements||[])if(same(req.inventoryId,stockId)&&(norm(req.description)===norm(line.description)||(pn(req.partNumber)&&pn(req.partNumber)===pn(line.partNumber))))requirements.push({projectId:project.id,requirementId:req.id});
+  rows.push({lineId:line.id,stockId,requirements,...fields});
+ }
+ const conflicts=new Set(rows.filter(r=>r.stockId!=null&&rows.some(other=>other!==r&&same(other.stockId,r.stockId)&&(other.displayDescription!==r.displayDescription||other.subdescription!==r.subdescription))).map(r=>String(r.stockId)));
+ for(const row of rows)if(conflicts.has(String(row.stockId))){warnings.push("Conflicting labels for shared stock; stock and project update skipped.");row.stockId=null;row.requirements=[];}
+ return {rows,warnings};
+}
+function applyDescriptionRefresh(order,inventory,projects,plan){
+ const next=clone(order),stock=clone(inventory),work=clone(projects);
+ for(const row of plan.rows){
+  const line=next.lines.find(l=>same(l.id,row.lineId));if(!line)throw Error("Order line changed.");
+  const fields={displayDescription:row.displayDescription,subdescription:row.subdescription};Object.assign(line,fields);
+  if(row.stockId!=null){const part=stock.find(p=>same(p.id,row.stockId));if(!part)throw Error("Stock link changed.");Object.assign(part,fields);}
+  for(const ref of row.requirements){const req=work.find(p=>same(p.id,ref.projectId))?.partRequirements?.find(r=>same(r.id,ref.requirementId));if(!req)throw Error("Project link changed.");Object.assign(req,fields);}
+ }
+ return {order:next,inventory:stock,projects:work};
+}
 function validateDraft(draft,orders=[],legacy=[]){
  const vendor=String(draft.vendor||"").trim(),orderNumber=String(draft.orderNumber||"").trim();
  if(!vendor||!orderNumber)throw Error("Enter vendor and order/receipt number to prevent duplicate imports.");
@@ -48,7 +89,7 @@ function validateDraft(draft,orders=[],legacy=[]){
   if(!description||l.quantity===""||!Number.isFinite(quantity)||quantity<=0||l.unitCost===""||l.unitCost==null||!Number.isFinite(unitCost)||unitCost<0)throw Error("Line "+(i+1)+": confirm description, positive quantity and unit cost (0 if free).");
   if(!String(l.unit||"").trim())throw Error("Line "+(i+1)+": enter the unit.");
   if(!String(l.vehicleCompatibility||"").trim())throw Error("Line "+(i+1)+": choose fitment or Not verified.");
-  return {id:"line-"+(i+1),description,partNumber:String(l.partNumber||"").trim(),retailerItemCode:String(l.retailerItemCode||"").trim(),quantity,unitCost,unit:String(l.unit).trim(),vehicleCompatibility:l.vehicleCompatibility,inventoryId:l.inventoryId||null,demandKey:l.demandKey||null,...(l.consumableReportId?{consumableReportId:String(l.consumableReportId)}:{}),barcode:String(l.barcode||"").trim(),receivedQuantity:0};
+  return {id:"line-"+(i+1),description,...(l.displayDescription?{displayDescription:String(l.displayDescription).slice(0,100),subdescription:String(l.subdescription||"").slice(0,240)}:{}),partNumber:String(l.partNumber||"").trim(),retailerItemCode:String(l.retailerItemCode||"").trim(),quantity,unitCost,unit:String(l.unit).trim(),vehicleCompatibility:l.vehicleCompatibility,inventoryId:l.inventoryId||null,demandKey:l.demandKey||null,...(l.consumableReportId?{consumableReportId:String(l.consumableReportId)}:{}),barcode:String(l.barcode||"").trim(),receivedQuantity:0};
  });
  const evidence={};
  if(draft.receiptSelection){evidence.receiptScope="selected-items";}
@@ -109,7 +150,7 @@ function receive(order,inventory,amounts,now=new Date().toISOString()){
    if(matches.length>1)throw Error("Multiple exact stock matches. Select the correct inventory record before receiving.");
    if(matches.length===1)part=matches[0];
   }
-  if(!part){part={id:"receipt-"+order.id+"-"+line.id,description:line.description,partNumber:line.partNumber,vendor:order.vendor,quantity:0,reservedQuantity:0,unitCost:line.unitCost,unit:line.unit,vehicleCompatibility:line.vehicleCompatibility};if(stock.some(p=>same(p.id,part.id)))throw Error("Duplicate receipt stock identity.");stock.push(part);}
+  if(!part){part={id:"receipt-"+order.id+"-"+line.id,description:line.description,...(line.displayDescription?{displayDescription:line.displayDescription,subdescription:line.subdescription||""}:{}),partNumber:line.partNumber,vendor:order.vendor,quantity:0,reservedQuantity:0,unitCost:line.unitCost,unit:line.unit,vehicleCompatibility:line.vehicleCompatibility};if(stock.some(p=>same(p.id,part.id)))throw Error("Duplicate receipt stock identity.");stock.push(part);}
   if(line.barcode){if(part.barcode&&part.barcode!==line.barcode)throw Error("Stock barcode differs.");if(stock.some(p=>p!==part&&p.barcode===line.barcode))throw Error("Barcode already assigned to other stock.");part.barcode=line.barcode;}
   const before=Number(part.quantity)||0;
   part.unitCost=(before*Number(part.unitCost||0)+n*line.unitCost)/(before+n);
@@ -121,5 +162,5 @@ function receive(order,inventory,amounts,now=new Date().toISOString()){
  next.receipts=[...(next.receipts||[]),{timestamp:now,lines:changed}];
  return {order:next,inventory:stock,changed};
 }
-const api={parseRows,validateDraft,reviewDraft,receiptSearchText,findDuplicateOrder,removableOrder,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
+const api={labelFields,planDescriptionRefresh,applyDescriptionRefresh,parseRows,validateDraft,reviewDraft,receiptSearchText,findDuplicateOrder,removableOrder,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

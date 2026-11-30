@@ -668,7 +668,7 @@ async function run(name,launcher){
  await app(page,async a=>{a.currentTab="inventory";a.inventoryView="stock";a.openNewPartModal();Object.assign(a.newPartForm,{description:"Fixture upstream downstream oxygen sensor set",partNumber:"KIT-FIXTURE",vendor:"Fixture",quantity:1,unitCost:67.99,vehicleCompatibility:"Universal"});if(!await a.saveNewPart())throw Error(a.inventoryError||"Fixture kit save failed");});
  await tab(page,"inventory");
  const beforeSplit=await app(page,a=>({orders:JSON.stringify(a.vendorOrders),kitId:a.inventory.find(p=>p.partNumber==="KIT-FIXTURE").id}));
- await app(page,id=>a.openEditPartModal(a.inventory.find(p=>p.id===id)),beforeSplit.kitId);
+ await app(page,(a,id)=>a.openEditPartModal(a.inventory.find(p=>p.id===id)),beforeSplit.kitId);
  await page.getByRole("button",{name:"Split into components",exact:true}).click();
  const splitPanel=page.getByRole("region",{name:"Split set into components"});
  await splitPanel.waitFor({state:"visible"});
@@ -678,7 +678,7 @@ async function run(name,launcher){
  await splitPanel.getByRole("checkbox").check();
  await splitPanel.getByRole("button",{name:"Confirm component conversion",exact:true}).click();
  await splitPanel.waitFor({state:"hidden"});await saved(page);
- const componentSnapshot=()=>app(page,id=>({orders:JSON.stringify(a.vendorOrders),parent:a.inventory.find(p=>p.id===id),children:a.inventory.filter(p=>p.componentSource?.parentId===id),ledger:a.inventoryLedger.filter(e=>e.reference?.action==="component-split"),issues:window.MotorNoteInventoryEngine.audit(a.inventoryLedger,a.inventory)}),beforeSplit.kitId);
+ const componentSnapshot=()=>app(page,(a,id)=>({orders:JSON.stringify(a.vendorOrders),parent:a.inventory.find(p=>p.id===id),children:a.inventory.filter(p=>p.componentSource?.parentId===id),ledger:a.inventoryLedger.filter(e=>e.reference?.action==="component-split"),issues:window.MotorNoteInventoryEngine.audit(a.inventoryLedger,a.inventory)}),beforeSplit.kitId);
  const converted=await componentSnapshot();assert.equal(converted.orders,beforeSplit.orders);assert.equal(converted.parent.quantity,0);assert.deepEqual(converted.children.map(p=>[p.quantity,p.unitCost]),[[1,34],[1,33.99]]);assert.equal(converted.ledger.length,3);assert.deepEqual(converted.issues,[]);
  await page.reload();await saved(page);assert.deepEqual(await componentSnapshot(),converted,"Set component stock and source references persist after reload");
  console.log(name,"component conversion preserves purchase history, allocates exact cents and persists");

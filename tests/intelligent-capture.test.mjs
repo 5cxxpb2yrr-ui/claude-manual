@@ -239,3 +239,13 @@ test("receipt center exposes purchase sources and safe removal uses backup and p
  assert.ok(body.includes("pre-vendor-order-removal"));assert.ok(body.includes("saveToStorage("));assert.ok(body.includes("this.vendorOrders=prior"));
  assert.doesNotMatch(body,/this\.inventory\s*=/);
 });
+
+
+test("received receipt review reprocesses original evidence without changing persisted records",()=>{
+ const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+ const body=html.slice(html.indexOf("async previewRecordedReceipt(order){"),html.indexOf("canRemoveVendorOrder(order){"));
+ for(const token of ["source.base64","extractPdfText(file,progress)","extractImageText(file,progress)","parseReceiptText(","vendorReceiptPreview.parsed=parsed"])assert.ok(body.includes(token),token);
+ assert.doesNotMatch(body,/saveToStorage|saveVendorDraft|confirmVendorReceive|this\.inventory\s*=|this\.vendorOrders\s*=/);
+ assert.ok(html.includes("Reprocess receipt (review only)"));
+ assert.ok(html.includes('aria-label="Existing receipt preview"'));
+});

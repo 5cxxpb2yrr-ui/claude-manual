@@ -215,6 +215,18 @@ async function run(name,launcher){
  const verifyDocument=()=>app(page,a=>{const order=a.vendorOrders.find(o=>o.orderNumber==="TEST-001"),hits=a.searchGarageRecords("capture-unique-ZQ781");return {total:order?.receiptTotals?.total,text:order?.receiptSearchText,source:order?.receiptSource?.name,hit:hits.find(h=>h.type==="Vendor Receipt")?.target.orderId,orderId:order?.id};});
  const evidence=await verifyDocument();assert.equal(evidence.total,16);assert.equal(evidence.source,"fixture-order.txt");assert.equal(evidence.text,documentText);assert.equal(evidence.hit,evidence.orderId);
  await page.reload();await saved(page);assert.deepEqual(await verifyDocument(),evidence,"Document evidence and search survive reload");
+ await app(page,a=>{a.currentTab="attachments";a.attachmentSearch="capture-unique-ZQ781";a.attachmentCategoryFilter="all";});
+ await tab(page,"attachments");const purchaseReceipts=page.getByRole("region",{name:"Purchase receipts"});
+ await purchaseReceipts.getByText("fixture-order.txt",{exact:true}).waitFor({state:"visible"});
+ await purchaseReceipts.getByRole("button",{name:"View purchase order",exact:true}).click();await tab(page,"inventory");
+ await app(page,async(a,text)=>{a.openVendorDraft();await a.attachVendorReceipt({target:{files:[new File([text],"fixture-order.txt",{type:"text/plain"})],value:""}});},documentText);
+ await page.getByRole("button",{name:"Open existing order · TEST-001",exact:true}).waitFor({state:"visible"});
+ await app(page,a=>{a.vendorDraft=null;a.vendorError="";a.vendorDuplicateId=null;});
+ // A disposable unreceived purchase must be removable without touching inventory.
+ const removal=await app(page,async a=>{const stock=JSON.stringify(a.inventory);a.openVendorDraft();Object.assign(a.vendorDraft,{vendor:"Fixture vendor",orderNumber:"REMOVAL-TEST",receiptText:"Disposable receipt evidence"});Object.assign(a.vendorDraft.lines[0],{description:"Fixture spare",partNumber:"SPARE-1",quantity:1,unitCost:2,vehicleCompatibility:"Universal"});await a.saveVendorDraft();const order=a.vendorOrders.find(o=>o.orderNumber==="REMOVAL-TEST");if(!order)throw Error(a.vendorError||"Removal fixture save failed");const id=order.id;await a.removeVendorOrder(id);return {removed:!a.vendorOrders.some(o=>o.id===id),stockUnchanged:stock===JSON.stringify(a.inventory),duplicate:!!window.MotorNotePurchasing.findDuplicateOrder(order,a.vendorOrders),error:a.vendorError};});
+ assert.deepEqual(removal,{removed:true,stockUnchanged:true,duplicate:false,error:""});
+ await saved(page);await page.reload();await saved(page);assert.equal(await app(page,a=>a.vendorOrders.some(o=>o.orderNumber==="REMOVAL-TEST")),false);
+
  await app(page,a=>{a.currentTab="inventory";a.inventoryView="orders";});await tab(page,"inventory");
  console.log(name,"document intake, extraction, review, search and persistence passed");
  await page.locator("summary").filter({hasText:"Fixture supplier · TEST-001"}).click();

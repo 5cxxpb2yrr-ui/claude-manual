@@ -114,7 +114,7 @@ test("pasted receipt evidence retains extracted totals and exact-file duplicate 
 test("final review preserves existing save path and stores pasted text only on record",()=>{
  const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
  const review=html.slice(html.indexOf("async reviewAndSaveVendorDraft(){"),html.indexOf("openVendorReceive(order){"));
- assert.ok(review.includes("confirm("));assert.ok(review.includes("new File([text]"));assert.ok(review.includes("validateDraft({...draft,receiptSource:source}"));
+ assert.ok(review.includes("confirm("));assert.ok(review.includes("new File([text]"));assert.ok(review.includes("validateDraft({...draft,receiptSource:source,lines}"));
  assert.ok(html.includes('aria-label="Final purchase review"'));
  assert.doesNotMatch(review,/confirmVendorReceive\(/);
 });
@@ -243,9 +243,28 @@ test("receipt center exposes purchase sources and safe removal uses backup and p
 
 test("received receipt review reprocesses original evidence without changing persisted records",()=>{
  const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
- const body=html.slice(html.indexOf("async previewRecordedReceipt(order){"),html.indexOf("canRemoveVendorOrder(order){"));
+ const body=html.slice(html.indexOf("async previewRecordedReceipt(order){"),html.indexOf("descriptionRefreshPlan(order,parsed){"));
  for(const token of ["source.base64","extractPdfText(file,progress)","extractImageText(file,progress)","parseReceiptText(","vendorReceiptPreview.parsed=parsed"])assert.ok(body.includes(token),token);
  assert.doesNotMatch(body,/saveToStorage|saveVendorDraft|confirmVendorReceive|this\.inventory\s*=|this\.vendorOrders\s*=/);
  assert.ok(html.includes("Reprocess receipt (review only)"));
  assert.ok(html.includes('aria-label="Existing receipt preview"'));
+});
+
+test("receipt display refresh changes only metadata on exact source and existing linked records",()=>{
+ const c=globalThis.MotorNoteCapture,p=globalThis.MotorNotePurchasing,parsed=c.parseReceiptText(mixedAmazon);
+ parsed.lines[0].receiptIncluded=true;
+ const order=p.validateDraft(parsed);order.id="o";order.status="Received";order.lines[0].inventoryId="stock";order.lines[0].receivedQuantity=1;order.receipts=[{timestamp:"fixture",lines:[{lineId:order.lines[0].id,itemId:"stock",quantity:1}]}];
+ const stock=[{...order.lines[0],id:"stock",quantity:0,unitCost:67.99}],projects=[{id:"p",partRequirements:[{id:"r",inventoryId:"stock",description:order.lines[0].description,quantity:2}]}];
+ const original=JSON.stringify({order,stock,projects}),plan=p.planDescriptionRefresh(order,parsed,stock,projects,c.receiptLineSummary,[]);
+ assert.equal(plan.rows.length,1);assert.equal(plan.rows[0].stockId,"stock");assert.equal(plan.rows[0].requirements.length,1);
+ const result=p.applyDescriptionRefresh(order,stock,projects,plan);
+ assert.equal(result.order.lines[0].displayDescription,"Example oxygen sensor set");
+ assert.equal(result.inventory[0].displayDescription,"Example oxygen sensor set");
+ assert.equal(result.projects[0].partRequirements[0].displayDescription,"Example oxygen sensor set");
+ assert.equal(result.inventory[0].quantity,0);assert.deepEqual(result.order.receipts,order.receipts);assert.equal(result.order.lines[0].description,order.lines[0].description);
+ assert.equal(JSON.stringify({order,stock,projects}),original);
+ const missing=p.planDescriptionRefresh(order,parsed,[],projects,c.receiptLineSummary,[]);
+ assert.equal(missing.rows[0].stockId,null);assert.equal(missing.rows[0].requirements.length,0);assert.ok(missing.warnings.length);
+ assert.equal(p.planDescriptionRefresh({...order,lines:[{...order.lines[0],description:"edited"}]},parsed,stock,projects,c.receiptLineSummary,[]).rows.length,0);
+ assert.throws(()=>p.planDescriptionRefresh(order,{...parsed,orderNumber:"other"},stock,projects,c.receiptLineSummary,[]),/does not match/);
 });

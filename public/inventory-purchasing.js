@@ -27,6 +27,15 @@ function receiptSearchText(order){
  if(!["text/plain","text/csv","text/tab-separated-values"].includes(source.type)||typeof source.base64!=="string"||source.base64.length>280000)return "";
  try{return searchableReceiptText(new TextDecoder().decode(Uint8Array.from(root.atob(source.base64),c=>c.charCodeAt(0))));}catch{return "";}
 }
+// A recorded purchase survives stock removal. Only never-received orders may be removed.
+function removableOrder(order){
+ return !!order&&order.status==="Ordered"&&Array.isArray(order.lines)&&order.lines.length>0&&order.lines.every(l=>Number(l.receivedQuantity??0)===0)&&Array.isArray(order.receipts??[])&&!(order.receipts||[]).length;
+}
+function findDuplicateOrder(draft,orders=[]){
+ if(!draft)return null;
+ const hash=draft.receiptSource?.sha256,vendor=norm(draft.vendor),number=norm(draft.orderNumber);
+ return orders.find(o=>(hash&&o.receiptSource?.sha256===hash)||(vendor&&number&&norm(o.vendor)===vendor&&norm(o.orderNumber)===number))||null;
+}
 function validateDraft(draft,orders=[],legacy=[]){
  const vendor=String(draft.vendor||"").trim(),orderNumber=String(draft.orderNumber||"").trim();
  if(!vendor||!orderNumber)throw Error("Enter vendor and order/receipt number to prevent duplicate imports.");
@@ -112,5 +121,5 @@ function receive(order,inventory,amounts,now=new Date().toISOString()){
  next.receipts=[...(next.receipts||[]),{timestamp:now,lines:changed}];
  return {order:next,inventory:stock,changed};
 }
-const api={parseRows,validateDraft,reviewDraft,receiptSearchText,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
+const api={parseRows,validateDraft,reviewDraft,receiptSearchText,findDuplicateOrder,removableOrder,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

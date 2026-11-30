@@ -268,3 +268,24 @@ test("receipt display refresh changes only metadata on exact source and existing
  assert.equal(p.planDescriptionRefresh({...order,lines:[{...order.lines[0],description:"edited"}]},parsed,stock,projects,c.receiptLineSummary,[]).rows.length,0);
  assert.throws(()=>p.planDescriptionRefresh(order,{...parsed,orderNumber:"other"},stock,projects,c.receiptLineSummary,[]),/does not match/);
 });
+
+
+test("deleted received stock restoration requires ledger proof and explicit current count",()=>{
+ const api=globalThis.MotorNotePurchasing,line={id:"line-1",description:"Example alternator",displayDescription:"Example alternator",subdescription:"80A",inventoryId:"stock-1",receivedQuantity:1,quantity:1,unitCost:100,unit:"each",vehicleCompatibility:"Not verified"};
+ const order={id:"order-1",vendor:"Amazon",status:"Received",lines:[line],receipts:[{lines:[{lineId:line.id,itemId:line.inventoryId,quantity:1}]}]};
+ const ledger=[{itemId:"stock-1",type:"stock-removed",present:false,after:{onHand:0,reserved:0}}];
+ const req={count:0,unitCost:100,partNumber:"",vehicleCompatibility:"2006 Scion xB"},before=JSON.stringify(order);
+ const result=api.recoverMissingStock(order,line.id,[],ledger,[order],req);
+ assert.equal(result.inventory[0].id,"stock-1");assert.equal(result.inventory[0].quantity,0);assert.equal(result.inventory[0].displayDescription,"Example alternator");assert.equal(result.reference.action,"physical-count");assert.equal(JSON.stringify(order),before);
+ assert.throws(()=>api.recoverMissingStock(order,line.id,[],ledger,[order],{...req,count:""}),/actual whole quantity/);
+ assert.throws(()=>api.recoverMissingStock(order,line.id,[],[],[order],req),/ledger history/);
+ assert.throws(()=>api.recoverMissingStock(order,line.id,[{id:"other",description:line.description}],ledger,[order],req),/Possible existing stock/);
+ assert.throws(()=>api.recoverMissingStock(order,line.id,[],ledger,[order,{...order,id:"other"}],req),/shared/);
+ assert.throws(()=>api.recoverMissingStock({...order,receipts:[]},line.id,[],ledger,[order],req),/receiving link/);
+});
+test("missing stock recovery is a confirmed stock correction with snapshot, not a new receipt",()=>{
+ const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+ const body=html.slice(html.indexOf("async restoreMissingStock(){"),html.indexOf("canRemoveVendorOrder(order){"));
+ for(const token of ["recoverMissingStock(","createSafetySnapshot(","confirm(","saveToStorage(","inventoryHasActiveLinks(","engine.audit("])assert.ok(body.includes(token),token);
+ assert.doesNotMatch(body,/confirmVendorReceive|saveVendorDraft|this\.vendorOrders\s*=/);
+});

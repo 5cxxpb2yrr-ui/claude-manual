@@ -683,6 +683,17 @@ async function run(name,launcher){
  await page.reload();await saved(page);assert.deepEqual(await componentSnapshot(),converted,"Set component stock and source references persist after reload");
  console.log(name,"component conversion preserves purchase history, allocates exact cents and persists");
 
+ await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventorySearch="";});await tab(page,"inventory");
+ const setCard=page.locator("[data-component-set]").filter({hasText:"Fixture upstream downstream oxygen sensor set"});
+ await setCard.waitFor({state:"visible"});assert.equal(await setCard.count(),1);assert.equal(await setCard.locator("summary").getByText("2 available · 2 on hand",{exact:true}).isVisible(),true);
+ await setCard.locator("summary").click();
+ assert.equal(await setCard.locator("[data-component-child]").count(),2);assert.equal(await setCard.getByText("Upstream air/fuel ratio sensor",{exact:true}).isVisible(),true);
+ assert.equal(await page.locator("[data-component-child]").count(),2);
+ await page.getByPlaceholder("Search parts, numbers, vendors…").fill("Downstream oxygen sensor");
+ assert.equal(await setCard.getByText("Downstream oxygen sensor",{exact:true}).isVisible(),true);
+ console.log(name,"nested set cards retain component search and aggregated balances");
+
+
 
  assert.deepEqual(external,[],"Unexpected external requests");assert.deepEqual(errors,[],"Browser runtime errors");assert.deepEqual(runtimeDetails,[],"Browser runtime diagnostics");
  await verifyManualIsolation(browser,name);

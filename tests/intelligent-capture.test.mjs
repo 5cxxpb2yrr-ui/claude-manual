@@ -1,3 +1,4 @@
+import "../public/inventory-engine.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -288,4 +289,32 @@ test("missing stock recovery is a confirmed stock correction with snapshot, not 
  const body=html.slice(html.indexOf("async restoreMissingStock(){"),html.indexOf("canRemoveVendorOrder(order){"));
  for(const token of ["recoverMissingStock(","createSafetySnapshot(","confirm(","saveToStorage(","inventoryHasActiveLinks(","engine.audit("])assert.ok(body.includes(token),token);
  assert.doesNotMatch(body,/confirmVendorReceive|saveVendorDraft|this\.vendorOrders\s*=/);
+});
+
+
+test("component split preserves parent receipt identity, exact cents and individual stock movements",()=>{
+ const e=globalThis.MotorNoteInventoryEngine,parent={id:"kit",description:"Example upstream downstream oxygen sensor set",quantity:1,reservedQuantity:0,unitCost:67.99,vehicleCompatibility:"2019 Subaru Crosstrek",unit:"each",vendor:"Amazon"};
+ const orders=[{id:"received",status:"Received",lines:[{inventoryId:"kit",quantity:1,receivedQuantity:1}]}],context={vendorOrders:orders};
+ const ledger=e.reconcile([], [parent]),d=e.componentSplitDraft(parent);
+ assert.deepEqual(d.rows.map(r=>r.description),["Upstream air/fuel ratio sensor","Downstream oxygen sensor"]);
+ const amounts=e.equalComponentAllocation(6799,d.rows);assert.deepEqual(amounts,[3400,3399]);
+ d.rows.forEach((r,i)=>r.allocation=(amounts[i]/100).toFixed(2));d.verified=true;d.reason="Verified contents";
+ const result=e.splitComponents([parent],ledger,d,context);
+ assert.equal(result.inventory[0].id,"kit");assert.equal(result.inventory[0].quantity,0);assert.equal(result.inventory[0].componentConversion.totalCents,6799);
+ assert.deepEqual(result.inventory.slice(1).map(p=>[p.quantity,p.unitCost,p.componentSource.parentId]),[[1,34,"kit"],[1,33.99,"kit"]]);
+ assert.equal(Math.round(result.inventory.reduce((n,p)=>n+p.quantity*p.unitCost,0)*100),6799);
+ const journal=e.reconcile(ledger,result.inventory,{reference:result.reference});
+ assert.deepEqual(journal.slice(1).map(r=>r.type),["component-split-out","component-split-in","component-split-in"]);
+ assert.deepEqual(e.audit(journal,result.inventory),[]);assert.equal(orders[0].lines[0].receivedQuantity,1);assert.equal(parent.quantity,1);
+ assert.throws(()=>e.splitComponents(result.inventory,journal,d,context),/already split/);
+ assert.throws(()=>e.physicalCount(result.inventory,{id:"kit",expected:0,count:1,reason:"test"}),/split/);
+ assert.throws(()=>e.splitComponents([parent],ledger,{...d,rows:[{...d.rows[0],allocation:"1"},d.rows[1]]},context),/equal the full/);
+ assert.throws(()=>e.splitComponents([{...parent,reservedQuantity:1}],ledger,d,context),/reservations/);
+ assert.throws(()=>e.splitComponents([parent],ledger,d,{vendorOrders:[{...orders[0],status:"Ordered"}]}),/active work/);
+ assert.throws(()=>e.splitComponents([parent],ledger,{...d,verified:false},context),/Confirm physical/);
+});
+test("multipack cost allocation reconciles across multiple sets and one component type",()=>{
+ const e=globalThis.MotorNoteInventoryEngine,p={id:"pack",description:"Rag pack",quantity:2,reservedQuantity:0,unitCost:10.01,vehicleCompatibility:"Universal"};
+ const d={...e.componentSplitDraft(p),verified:true,reason:"Counted",rows:[{description:"Shop rag",perSet:6,allocation:"20.02"}]};
+ const result=e.splitComponents([p],[],d);assert.equal(result.inventory[1].quantity,12);assert.equal(Math.round(result.inventory[1].quantity*result.inventory[1].unitCost*100),2002);
 });

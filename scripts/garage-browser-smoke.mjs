@@ -235,6 +235,16 @@ async function run(name,launcher){
  await page.waitForFunction(({sel,status})=>window.Alpine.$data(document.querySelector(sel)).vendorOrders[0].status===status,{sel:selector,status});await saved(page);await balance(page,status==="Received"?2:1,0);
  }
  console.log(name,"order and partial receiving passed");
+
+ const beforeReview=await app(page,a=>JSON.stringify({orders:a.vendorOrders,inventory:a.inventory,ledger:a.inventoryLedger}));
+ await page.getByRole("button",{name:"Reprocess receipt (review only)",exact:true}).click();
+ const receiptPreview=page.getByRole("region",{name:"Existing receipt preview"});
+ await receiptPreview.getByText("Fixture filter",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await receiptPreview.getByText("$16.00",{exact:true}).isVisible(),true);
+ assert.equal(await app(page,a=>JSON.stringify({orders:a.vendorOrders,inventory:a.inventory,ledger:a.inventoryLedger})),beforeReview,"Reprocessing a received order must preserve all purchase and stock records");
+ await receiptPreview.getByRole("button",{name:"Close",exact:true}).click();
+ console.log(name,"received order receipt reprocessing preserves purchase and inventory history");
+
  phase="guided execution";
  await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");if(!await a.reserveProjectPart(p,ids.r))throw Error("reserve failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,2);
  const complete=()=>page.getByRole("button",{name:"Confirm phase complete →"}).click();

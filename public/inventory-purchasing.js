@@ -77,6 +77,27 @@ function applyDescriptionRefresh(order,inventory,projects,plan){
  }
  return {order:next,inventory:stock,projects:work};
 }
+// Restore a deleted stock identity only from a documented receipt and explicit physical count.
+function recoverMissingStock(order,lineId,inventory,ledger,orders,request){
+ const line=order?.lines?.find(l=>same(l.id,lineId)),id=line?.inventoryId;
+ if(!line||id==null||!(Number(line.receivedQuantity)>0))throw Error("No previously received stock identity.");
+ if(inventory.some(p=>same(p.id,id)))throw Error("Stock already exists. Use physical count instead.");
+ const proof=(order.receipts||[]).some(r=>(r.lines||[]).some(x=>same(x.lineId,line.id)&&same(x.itemId,id)&&Number(x.quantity)>0));
+ if(!proof)throw Error("Original receiving link cannot be verified.");
+ const references=orders.flatMap(o=>(o.lines||[]).filter(l=>same(l.inventoryId,id)).map(l=>({order:o,line:l})));
+ if(references.length!==1||!same(references[0].order.id,order.id)||!same(references[0].line.id,line.id))throw Error("Stock is shared by several order lines. Resolve manually.");
+ const last=ledger.filter(e=>same(e.itemId,id)).at(-1);
+ if(!last||last.type!=="stock-removed"||last.present!==false||last.after?.onHand!==0||last.after?.reserved!==0)throw Error("Deleted stock ledger history cannot be verified.");
+ const partNumber=String(request.partNumber||"").trim(),fit=String(request.vehicleCompatibility||"").trim();
+ if(!fit||fit==="Not verified")throw Error("Confirm vehicle compatibility or Universal.");
+ if(line.partNumber&&pn(line.partNumber)!==pn(partNumber))throw Error("Saved manufacturer number differs.");
+ if(line.vehicleCompatibility&&line.vehicleCompatibility!=="Not verified"&&line.vehicleCompatibility!==fit)throw Error("Saved compatibility differs.");
+ if(inventory.some(p=>norm(p.description)===norm(line.description)||(line.displayDescription&&norm(p.displayDescription||p.description)===norm(line.displayDescription))||(partNumber&&pn(p.partNumber)===pn(partNumber))||(line.barcode&&p.barcode===line.barcode)))throw Error("Possible existing stock match. Review inventory instead of creating a duplicate.");
+ const count=Number(request.count),cost=Number(request.unitCost);
+ if(request.count==null||String(request.count).trim()===""||!Number.isSafeInteger(count)||count<0||request.unitCost==null||String(request.unitCost).trim()===""||!Number.isFinite(cost)||cost<0)throw Error("Enter actual whole quantity on hand and current unit cost.");
+ const record={id,description:line.description,...(line.displayDescription?{displayDescription:line.displayDescription,subdescription:line.subdescription||""}:{}),partNumber,vendor:order.vendor,quantity:count,reservedQuantity:0,unitCost:cost,unit:line.unit||"each",vehicleCompatibility:fit,...(line.barcode?{barcode:line.barcode}:{})};
+ return {inventory:[...inventory,record],reference:{action:"physical-count",itemId:id,orderId:order.id,lineId:line.id,count,reason:"Restore deleted stock record from verified physical count"}};
+}
 function validateDraft(draft,orders=[],legacy=[]){
  const vendor=String(draft.vendor||"").trim(),orderNumber=String(draft.orderNumber||"").trim();
  if(!vendor||!orderNumber)throw Error("Enter vendor and order/receipt number to prevent duplicate imports.");
@@ -162,5 +183,5 @@ function receive(order,inventory,amounts,now=new Date().toISOString()){
  next.receipts=[...(next.receipts||[]),{timestamp:now,lines:changed}];
  return {order:next,inventory:stock,changed};
 }
-const api={labelFields,planDescriptionRefresh,applyDescriptionRefresh,parseRows,validateDraft,reviewDraft,receiptSearchText,findDuplicateOrder,removableOrder,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
+const api={recoverMissingStock,labelFields,planDescriptionRefresh,applyDescriptionRefresh,parseRows,validateDraft,reviewDraft,receiptSearchText,findDuplicateOrder,removableOrder,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

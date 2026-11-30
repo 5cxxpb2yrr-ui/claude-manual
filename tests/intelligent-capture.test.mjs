@@ -217,3 +217,25 @@ test("imported review keeps selection and price visible with original fields in 
  assert.ok(html.includes('Edit item details'));assert.ok(html.includes('x-model="line.description"'));
  assert.ok(html.includes('Selected items subtotal'));assert.ok(html.includes('receiptCompact:true'));
 });
+
+
+test("duplicate purchase evidence remains discoverable independently of stock and only unreceived orders can be removed",()=>{
+ const api=globalThis.MotorNotePurchasing,order={id:"order-1",vendor:"Amazon",orderNumber:"ORDER-1",status:"Ordered",lines:[{...matchLine,receivedQuantity:0}],receipts:[],receiptSource:{sha256:"fixture-hash"}};
+ assert.equal(api.findDuplicateOrder({receiptSource:{sha256:"fixture-hash"}},[order]),order);
+ assert.equal(api.findDuplicateOrder({vendor:" amazon ",orderNumber:"order-1"},[order]),order);
+ assert.equal(api.findDuplicateOrder({receiptSource:{sha256:"fixture-hash"}},[]),null);
+ assert.equal(api.removableOrder(order),true);
+ assert.equal(api.removableOrder({...order,status:"Received"}),false);
+ assert.equal(api.removableOrder({...order,lines:[{...order.lines[0],receivedQuantity:1}]}),false);
+ assert.equal(api.removableOrder({...order,receipts:[{timestamp:"fixture"}]}),false);
+});
+test("receipt center exposes purchase sources and safe removal uses backup and persistent order state",()=>{
+ const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+ assert.ok(html.includes('x-for="order in filteredVendorReceipts"'));
+ assert.ok(html.includes("Open existing purchase order"));
+ assert.ok(html.includes("Remove unreceived order"));
+ const body=html.slice(html.indexOf("async removeVendorOrder(id){"),html.indexOf("get vendorReview(){"));
+ assert.ok(body.includes("this.canRemoveVendorOrder(order)"));assert.ok(body.includes("confirm("));
+ assert.ok(body.includes("pre-vendor-order-removal"));assert.ok(body.includes("saveToStorage("));assert.ok(body.includes("this.vendorOrders=prior"));
+ assert.doesNotMatch(body,/this\.inventory\s*=/);
+});

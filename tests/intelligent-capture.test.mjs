@@ -318,3 +318,14 @@ test("multipack cost allocation reconciles across multiple sets and one componen
  const d={...e.componentSplitDraft(p),verified:true,reason:"Counted",rows:[{description:"Shop rag",perSet:6,allocation:"20.02"}]};
  const result=e.splitComponents([p],[],d);assert.equal(result.inventory[1].quantity,12);assert.equal(Math.round(result.inventory[1].quantity*result.inventory[1].unitCost*100),2002);
 });
+
+
+test("component inventory groups parents and children once and finds children by part number",()=>{
+ const e=globalThis.MotorNoteInventoryEngine;
+ const stock=[{id:"kit",description:"Sensor set",quantity:0,unitCost:67.99,componentConversion:{childIds:["up","down"]}},{id:"up",description:"Upstream sensor",partNumber:"UP-1",quantity:1,reservedQuantity:1,unitCost:34.99,componentSource:{parentId:"kit"}},{id:"down",description:"Downstream sensor",partNumber:"DOWN-1",quantity:1,unitCost:33,componentSource:{parentId:"kit"}},{id:"filter",description:"Filter",quantity:4,unitCost:6.50}];
+ const before=JSON.stringify(stock),groups=e.groupComponentStock(stock);
+ assert.equal(groups.length,2);assert.deepEqual(groups[0].children.map(p=>p.id),["up","down"]);assert.equal(groups[0].available,1);assert.equal(groups[0].onHand,2);assert.equal(Math.round(groups[0].value*100),6799);
+ assert.equal(e.groupComponentStock(stock,"DOWN-1")[0].item.id,"kit");assert.equal(e.groupComponentStock(stock,"DOWN-1")[0].children.length,2);
+ assert.equal(e.groupComponentStock(stock,"",true)[0].item.id,"kit");assert.equal(e.groupComponentStock(stock.slice(1),"UP-1")[0].item.id,"up");
+ assert.equal(JSON.stringify(stock),before);
+});

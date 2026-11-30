@@ -162,12 +162,13 @@ function receive(order,inventory,amounts,now=new Date().toISOString()){
   if(!n)continue;
   let part=line.inventoryId?stock.find(p=>same(p.id,line.inventoryId)):null;
   if(line.inventoryId&&!part)throw Error("Linked stock item no longer exists: "+line.description);
+  if(part?.componentConversion)throw Error("This set has been split; use a new stock record for incoming sets.");
   if(part&&(part.vehicleCompatibility||"Not verified")!==line.vehicleCompatibility)throw Error("Stock compatibility differs for "+line.description);
   if(part&&line.barcode&&part.barcode&&part.barcode!==line.barcode)throw Error("Stock barcode differs for "+line.description);
   if(part&&((pn(line.partNumber)&&pn(part.partNumber)!==pn(line.partNumber))||norm(part.unit||"each")!==norm(line.unit)))throw Error("Stock identity or unit differs for "+line.description);
-  if(!part&&line.barcode){const matches=stock.filter(p=>p.barcode===line.barcode);if(matches.length>1)throw Error("Ambiguous stock barcode.");if(matches.length===1){part=matches[0];if((part.vehicleCompatibility||"Not verified")!==line.vehicleCompatibility||norm(part.unit||"each")!==norm(line.unit)||(pn(line.partNumber)&&pn(part.partNumber)!==pn(line.partNumber)))throw Error("Barcode match differs in fitment, unit or part number.");}}
+  if(!part&&line.barcode){const matches=stock.filter(p=>!p.componentConversion&&p.barcode===line.barcode);if(matches.length>1)throw Error("Ambiguous stock barcode.");if(matches.length===1){part=matches[0];if((part.vehicleCompatibility||"Not verified")!==line.vehicleCompatibility||norm(part.unit||"each")!==norm(line.unit)||(pn(line.partNumber)&&pn(part.partNumber)!==pn(line.partNumber)))throw Error("Barcode match differs in fitment, unit or part number.");}}
   if(!part){
-   const matches=stock.filter(p=>pn(line.partNumber)&&pn(p.partNumber)===pn(line.partNumber)&&p.vehicleCompatibility===line.vehicleCompatibility&&norm(p.unit||"each")===norm(line.unit));
+   const matches=stock.filter(p=>!p.componentConversion&&pn(line.partNumber)&&pn(p.partNumber)===pn(line.partNumber)&&p.vehicleCompatibility===line.vehicleCompatibility&&norm(p.unit||"each")===norm(line.unit));
    if(matches.length>1)throw Error("Multiple exact stock matches. Select the correct inventory record before receiving.");
    if(matches.length===1)part=matches[0];
   }

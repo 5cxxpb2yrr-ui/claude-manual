@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
+const planner=require("../public/repair-planner.js");
+const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+const workspace=readFileSync(new URL("../public/repair-workspace.js",import.meta.url),"utf8");
+const from=html.indexOf("existingGuidedDraft:null,existingGuidedScope:"),to=html.indexOf("projectGuidedPhaseDone(project,id)",from);
+const make=new Function("window","confirm","return ({"+html.slice(from,to)+"})");
+const stepStart=html.indexOf("guidedDocumentSteps(doc){"),stepEnd=html.indexOf(" guidedElapsed(project",stepStart);
+const makeSteps=new Function("confirm","return ({"+html.slice(stepStart,stepEnd)+"})");
+function fixture(save=true){
+ const app=make({MotorNoteRepairPlanner:planner},()=>true),plan={vehicleId:"scion-xb",title:"Generator",scope:"Alternator replacement",documents:[{id:"doc1",title:"Removal",role:"component",sourcePath:"/v/1/0/1269",route:"#/v/1/0/1269"}],parts:[{name:"Alternator",quantity:1}]};
+ const project={id:"p",vehicleId:"scion-xb",title:"Alternator",status:"Planned",partRequirements:[{id:"r",description:"Alternator",inventoryId:"i",unitCost:136}],procedures:[{id:"old",route:"#/v/1/0/1269"}],tasks:[{id:"t",done:false}]};
+ Object.assign(app,{selectedProject:project,existingGuidedDraft:{id:"p",plan},createSafetySnapshot:async()=>true,getPersistableState:()=>({}),saveToStorage:async()=>save});
+ return {app,project,plan};
+}
+test("overview contains summary, Work owns launch, Manual owns page references",()=>{
+ const view=name=>html.slice(html.indexOf('<section data-project-view="'+name+'"'),html.indexOf('</section>',html.indexOf('<section data-project-view="'+name+'"')));
+ assert.match(view("overview"),/Open Work/);
+ assert.doesNotMatch(view("overview"),/guidedRepairLink|openProjectGuided\(selectedProject\)/);
+ assert.match(view("work"),/openProjectGuided\(selectedProject\)/);
+ assert.match(view("manual"),/open source \/ cart/);
+});
+test("legacy guided project URL returns to Garage Work rather than starting manual execution",()=>{
+ const begin=workspace.indexOf("function launchGuidedRepair()"),end=workspace.indexOf('document.addEventListener("manual-viewer-ready"',begin);
+ const launch=new Function("location","document",workspace.slice(begin,end)+";launchGuidedRepair();");
+ let redirect="";
+ const location={href:"https://example.com/manuals.html?guided=1&projectId=project-1796051157346#/v/1/0/1269",hash:"#/v/1/0/1269",replace:u=>redirect=u};
+ launch(location,{getElementById:()=>({})});
+ assert.equal(redirect,"/garage?projectId=project-1796051157346&view=work");
+});
+test("attaching plan preserves existing stock link, tasks and manual reference",async()=>{
+ const {app,project}=fixture(),req=project.partRequirements[0],tasks=project.tasks;
+ assert.equal(await app.attachExistingGuided(project),true);
+ assert.equal(project.partRequirements.length,1);assert.equal(project.partRequirements[0],req);assert.equal(project.tasks,tasks);
+ assert.equal(project.repairPlan.parts[0].requirementId,"r");assert.equal(project.procedures.length,1);
+ assert.equal(app.projectGuidedPhases(project).length,4);assert.equal(app.projectCanPrepareGuided(project),false);
+});
+test("failed plan attachment restores original records and refuses closed projects",async()=>{
+ const {app,project}=fixture(false),before=JSON.stringify(project);
+ assert.equal(await app.attachExistingGuided(project),false);assert.equal(project.repairPlan,undefined);
+ assert.deepEqual(JSON.parse(JSON.stringify(project)),JSON.parse(before));
+ assert.equal(app.inventorySaving,false);project.status="Completed";assert.equal(app.projectCanPrepareGuided(project),false);
+});
+test("factory step confirmation saves canonical project evidence and rejects duplicate or wrong phase",async()=>{
+ const app=makeSteps(()=>true),doc={id:"d",sourceLabel:"Factory manual #1269",steps:[{number:1,title:"REMOVE COMPONENT"}]},project={id:"p"},phase={id:"manual-work",documents:[doc]};
+ Object.assign(app,{selectedProject:project,guidedActivePhase:()=>phase,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},saveToStorage:async()=>true});
+ const step=app.guidedDocumentSteps(doc)[0];
+ assert.equal(await app.recordGuidedDocumentStep(doc,step),true);assert.equal(app.guidedDocumentDone(project,doc),1);
+ assert.equal(await app.recordGuidedDocumentStep(doc,step),false);assert.equal(project.guidedExecution.status,"in-progress");
+ phase.id="readiness";assert.equal(await app.recordGuidedDocumentStep(doc,step),false);
+});

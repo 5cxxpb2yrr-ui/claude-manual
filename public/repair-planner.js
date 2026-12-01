@@ -101,7 +101,11 @@ function buildGuidedPhases(plan){
  const docs=plan.documents,component=docs.filter(d=>d.role==="component"),support=docs.filter(d=>d.role==="support");
  const match=(arr,re)=>arr.filter(d=>re.test(d.title));
  const phase=(id,title,detail,refs,critical=false)=>({id,title,detail,critical,documents:[...new Map(refs.map(d=>[d.id,d])).values()]});
- const phases=[phase("scope","Confirm repair scope","Confirm the diagnosis, selected components and VIN-specific fitment. Do not buy or replace parts based on search matches alone.",match(component,/inspection|testing/i),true),
+ // Scope identification for Scion rear drum brakes uses the factory component diagram.
+ const rearDrum=plan.vehicleId==="scion-xb"&&rearBrakeScope(plan.scope)&&component.some(d=>rearBrakeComponent(String(d.title||"").split(":")[0]));
+ const diagrams=rearDrum?component.filter(d=>rearBrakeComponent(String(d.title||"").split(":")[0])&&/:\s*components$/i.test(d.title)):[];
+ const scopeRefs=diagrams.length?diagrams:match(component,/inspection|testing/i);
+ const phases=[phase("scope","Confirm repair scope","Confirm the diagnosis, selected components and VIN-specific fitment. Do not buy or replace parts based on search matches alone.",scopeRefs,true),
  phase("readiness","Prepare parts and equipment","Verify all required parts and tools are available. Read all applicable warnings and supporting procedures before starting.",docs,true)];
  const oxygen=plan.vehicleId==="subaru-crosstrek"&&plan.sections?.length&&plan.sections.every(n=>/oxygen.*sensor/i.test(n));
  const battery=match(support,/note: battery/i),access=match(support,/under cover.*removal/i),close=match(support,/under cover.*installation/i);

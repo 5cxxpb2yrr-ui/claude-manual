@@ -3891,18 +3891,49 @@
  this.modals.consumables=false;return true;
  }catch(e){if(prior)this.vehicles=prior;if(stock)this.inventory=stock;this.consumableError=e.message;return false;}finally{this.consumableBusy=false;this.inventorySaving=false;}
  },
+ projectMissionParts(project,forecast){
+ const rows=[],merge=this.projectRequirementMergePlan(project);
+ const requirements=(project.partRequirements||[]).filter(r=>!r.used&&!/^(used|cancelled|canceled)$/i.test(r.status||""));
+ const receipt=this.projectReceivedReview().filter(r=>String(r.project.id)===String(project.id));
+ const byKey=new Map((forecast?.rows||[]).map(r=>[r.key,r]));
+ const add=(r,kind,title,detail,rank,group="Review")=>rows.push({key:"project:"+project.id+":"+r.id,requirementId:r.id,kind,title,detail,rank,group});
+ for(const r of requirements){
+  const key="project:"+project.id+":"+r.id,f=byKey.get(key),qty=this.projectRemainingPart(r),label=r.displayDescription||r.description||"Part requirement";
+  if(merge&&[merge.keepId,...merge.removeIds].some(id=>String(id)===String(r.id))){
+   add(r,"duplicates","Consolidate duplicate requirements",label+" · confirm one physical component",83);continue;
+  }
+  if(!qty&&r.status!=="Needs review")continue;
+  if(r.reserved)continue;
+  const matches=receipt.filter(x=>String(x.requirement.id)===String(r.id));
+  if(matches.some(x=>x.ready)){add(r,"received","Assign received part",label+" · received stock available to review",84);continue;}
+  if(r.inventoryId!=null&&String(r.inventoryId)!==""){
+   const stock=(this.inventory||[]).find(p=>String(p.id)===String(r.inventoryId));
+   if(stock&&!stock.componentConversion&&this.projectReceiptAvailable(stock)>=qty&&qty>0&&(!f||Number(f.shortage)===0&&Number(f.onHand)>=qty)){add(r,"reserve","Reserve linked part",label+" · check available stock",79,"Execute");continue;}
+   if(!stock){add(r,"shortage","Review missing stock link",label+" · linked inventory record unavailable",78);continue;}
+  }else if(this.projectReviewEligible(project,r)){
+   if(this.projectReviewStock(project,r).length||this.projectExistingStockCandidates(project,r).length){add(r,"match","Review matching inventory",label+" · verify identity and fitment",81);continue;}
+   add(r,"review","Review factory requirement",label+" · confirm quantity, fitment or shop supply",76);continue;
+  }else if(this.projectExistingStockCandidates(project,r).length){add(r,"match","Link existing inventory",label+" · verify identity and fitment",81);continue;}
+  if(r.status==="Needs review"){add(r,"review","Review protected requirement",label+" · inspect linked records",76);continue;}
+  if(f&&Number(f.shortage)>0){add(r,"shortage","Resolve parts shortage",label+" · "+f.shortage+" uncovered",73);continue;}
+  if(matches.length||Number(f?.incoming)>0||/^(on order|ordered|backordered)$/i.test(r.status||"")){add(r,"waiting","Check incoming parts",label+" · awaiting sufficient received stock",46,"Waiting");continue;}
+  if(!r.inventoryId){add(r,"review","Confirm part requirement",label+" · verify stock or purchasing needs",71);}
+ }
+ return rows.sort((a,b)=>b.rank-a.rank||a.key.localeCompare(b.key));
+ },
  get garageMission(){
  const errors=[],safe=(section,fn,fallback)=>{try{return fn();}catch(err){errors.push({section});return fallback;}},vehicles=this.vehicles||[],name=id=>vehicles.find(v=>String(v.id)===String(id))?.name||"Vehicle not recorded";
  const predictions=safe("maintenance schedules",()=>vehicles.flatMap(v=>this.predictiveForVehicle(v).map(p=>({...p,vehicleId:v.id,vehicleName:v.name}))),[]);
+ const forecast=safe("inventory demand",()=>this.inventoryForecast(20),null);
  const projects=safe("repair readiness",()=>(this.projects||[]).filter(p=>!/^(completed|cancelled|canceled|archived)$/i.test(p.status||"")).map(p=>{
   const readiness=p.repairPlan?this.projectReadiness(p):null;
-  return {id:p.id,title:p.title||"Untitled project",vehicleName:name(p.vehicleId),status:p.status,dueDate:p.dueDate,readiness,readinessCompleted:this.projectGuidedPhaseDone(p,"readiness"),findings:this.guidedOpenFindings(p).length,timerRunning:!!p.guidedExecution?.timerStartedAt,unavailableTools:(readiness?.items||[]).filter(i=>i.kind==="tool"&&!i.inventoryMatch&&!i.done).length,next:this.projectNextAction(p)};
+  return {id:p.id,title:p.title||"Untitled project",vehicleId:p.vehicleId,vehicleName:name(p.vehicleId),parts:this.projectMissionParts(p,forecast),status:p.status,dueDate:p.dueDate,readiness,readinessCompleted:this.projectGuidedPhaseDone(p,"readiness"),findings:this.guidedOpenFindings(p).length,timerRunning:!!p.guidedExecution?.timerStartedAt,unavailableTools:(readiness?.items||[]).filter(i=>i.kind==="tool"&&!i.inventoryMatch&&!i.done).length,next:this.projectNextAction(p)};
  }),[]);
  const orders=safe("purchase orders",()=>[
   ...this.inventoryOpenOrders.map(({key,order,project})=>({...order,key:"project:"+key,vehicleName:name(project.vehicleId),target:{tab:"projects",projectId:project.id}})),
   ...(this.vendorOrders||[]).filter(o=>["Ordered","Partially received"].includes(o.status)).map(o=>({...o,key:"vendor:"+o.id,target:{tab:"inventory",view:"orders"}}))
  ],[]);
- const forecast=safe("inventory demand",()=>this.inventoryForecast(20),null),storage=safe("storage and reorder",()=>this.inventoryStorage,null),integrity=safe("inventory integrity",()=>this.inventoryIntegrity,null);
+ const storage=safe("storage and reorder",()=>this.inventoryStorage,null),integrity=safe("inventory integrity",()=>this.inventoryIntegrity,null);
  const history=safe("repair history",()=>vehicles.map(v=>({vehicleId:v.id,vehicleName:v.name,repeatCount:window.MotorNoteHistory.history({logs:this.logs||[],vehicle:v,vehicles}).repeat.length})),[]);
  const consumables=safe("consumable reports",()=>window.MotorNoteConsumables.project({reports:window.MotorNoteConsumables.readVehicles(vehicles),inventory:this.inventory,orders:this.vendorOrders,vehicles,today:this.toolToday()}),[]);
  return window.MotorNoteMission.build({today:this.toolToday(),predictions,projects,orders,forecast,storage,integrity,history,consumables,tools:this.toolInventory||[],saveError:this.saveState==="error",errors});
@@ -3913,7 +3944,7 @@
  if(target.vehicleId!=null&&this.vehicles.some(v=>String(v.id)===String(target.vehicleId)))this.switchVehicle(this.vehicles.find(v=>String(v.id)===String(target.vehicleId)).id);
  if(target.tab==="inventory"&&target.view){this.inventoryView=target.view;if(target.view==="shopping")this.inventoryForecastHorizon=20;}
  this.currentTab=target.tab;
- if(target.projectId!=null){const project=(this.projects||[]).find(p=>String(p.id)===String(target.projectId));if(project)this.openProjectDetail(project);}
+ if(target.projectId!=null){const project=(this.projects||[]).find(p=>String(p.id)===String(target.projectId));if(project){this.openProjectDetail(project);if(target.view==="parts"){this.projectDetailView="parts";this.projectReviewDraft=null;const req=project.partRequirements?.find(r=>String(r.id)===String(target.requirementId));if(target.review&&this.projectReviewEligible(project,req))this.openProjectRequirementReview(project,req);}}}
  },
  get vehicleLogs() {
 						return (this.logs || []).filter(l => this.isLogForVehicle(l, this.activeVehicle));

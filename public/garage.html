@@ -4232,7 +4232,9 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
    if(matching.length){
     if(matching.length!==1)continue;
     const req=matching[0];
-    if(this.projectExistingStockCandidates(project,req).some(p=>same(p.id,part.id)))out.push({key:"requirement:"+project.id+":"+req.id,kind:"requirement",projectId:project.id,requirementId:req.id,label:v.name+" · "+project.title+" · link existing requirement"});
+    const key="project:"+project.id+":"+req.id,qty=this.projectRemainingPart(req);
+    const genericOil=oil(part)&&oil(req)&&!req.inventoryId&&!req.reserved&&!req.used&&!req.purchaseOrderId&&!req.inventoryAddedAt&&!Number(req.consumedQuantity||0)&&!(req.consumptionHistory||[]).length&&/^(required|needs review|pending)$/i.test(req.status||"")&&(!req.partNumber||norm(req.partNumber)===norm(part.partNumber))&&norm(req.unit||"each")===norm(part.unit||"each")&&qty>0&&this.projectReceiptAvailable(part)>=qty&&!(project.purchaseOrders||[]).some(o=>(o.lines||[]).some(l=>same(l.requirementId,req.id)))&&!(this.vendorOrders||[]).some(o=>(o.lines||[]).some(l=>l.demandKey===key));
+    if(genericOil||this.projectExistingStockCandidates(project,req).some(p=>same(p.id,part.id)))out.push({key:"requirement:"+project.id+":"+req.id,kind:"requirement",projectId:project.id,requirementId:req.id,label:v.name+" · "+project.title+" · link existing requirement"});
     continue;
    }
    out.push({key:"project:"+project.id,kind:"project",projectId:project.id,label:v.name+" · "+project.title});
@@ -4240,8 +4242,8 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
   for(const plan of plans.filter(p=>same(p.vehicleId,v.id)&&p.status==="Planned")){
    if(projects.some(p=>same(p.id,plan.projectId)||same(p.maintenancePlanId,plan.id)||same(p.vehicleId,v.id)&&same(p.maintenanceScheduleId,plan.scheduleId)))continue;
    if((plan.parts||[]).some(r=>!r.used&&!/^(used|installed|cancelled|canceled)$/i.test(r.status||"")&&identity(r)))continue;
-   if((plan.parts||[]).some(r=>r.reserved))continue;
-   out.push({key:"plan:"+plan.id,kind:"plan",planId:plan.id,label:v.name+" · "+plan.title+" (maintenance plan)"});
+   if(plan.projectId||(plan.parts||[]).some(r=>r.reserved))continue;
+   out.push({key:"plan:"+plan.id,kind:"plan",planId:plan.id,label:v.name+" · "+plan.title+" (create linked maintenance project)"});
   }
   if(!(oil(part)||norm(v.oilFilter)&&norm(v.oilFilter)===norm(part.partNumber)))continue;
   for(const item of this.predictiveForVehicle(v).filter(i=>["oil","subaru_oil"].includes(i.id))){
@@ -4266,20 +4268,27 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
  if(choice.kind==="requirement"&&(!req||qty!==this.projectRemainingPart(req)))return fail("Enter the full existing requirement quantity ("+this.projectRemainingPart(req)+").");
  if(!confirm("Assign "+qty+" "+(part.unit||"each")+" of "+d.name+" to "+choice.label+"? Confirm correct part and vehicle fitment. No stock is reserved or consumed."))return false;
  this.inventorySaving=true;this.projectStockBusy=true;this.maintenanceMutationBusy=true;
- const priorProjects=this.projects,priorPlans=this.maintenancePlans,priorReq=project?.partRequirements,priorParts=plan?.parts;let changed=false;
+ const priorProjects=this.projects,priorPlans=this.maintenancePlans,priorReq=project?.partRequirements,priorParts=plan?.parts,priorPlanProjectId=plan?.projectId;let changed=false;
  try{
  await this.inventorySaveTail;
  if(this.startupReadFailed||this.projects!==priorProjects||this.maintenancePlans!==priorPlans||(this.inventory||[]).find(p=>same(p.id,d.id))!==part||project&&project.partRequirements!==priorReq||plan&&plan.parts!==priorParts||!this.stockAssignmentOptions(d.id).some(x=>x.key===d.target)||this.projectReceiptAvailable(part)<qty)throw Error("Stock or work changed. Review again.");
  const now=new Date().toISOString(),suffix=Date.now()+"-"+Math.random().toString(36).slice(2,9),row={id:"project-part-"+suffix,inventoryId:part.id,partNumber:part.partNumber||"",description:part.description,displayDescription:part.displayDescription||part.description,subdescription:part.subdescription||"",quantity:qty,unit:part.unit||"each",unitCost:Number(part.unitCost),status:"In inventory",reserved:false};
  let projectId=project?.id,planId=plan?.id;
  changed=true;
- if(choice.kind==="requirement")project.partRequirements=priorReq.map(r=>r===req?{...r,inventoryId:part.id,unit:row.unit,unitCost:row.unitCost,status:"In inventory"}:r);
+ if(choice.kind==="requirement")project.partRequirements=priorReq.map(r=>r===req?{...r,inventoryId:part.id,partNumber:part.partNumber||r.partNumber,unit:row.unit,unitCost:row.unitCost,status:"In inventory"}:r);
  else if(choice.kind==="project")project.partRequirements=[...(priorReq||[]),row];
- else if(choice.kind==="plan")plan.parts=[...(priorParts||[]),row];
+ else if(choice.kind==="plan"){
+  const source=(plan.tasks||[]).length?plan.tasks:[{name:"Acquire required parts",done:false},{name:"Perform service",done:false},{name:"Verify work",done:false}];
+  const tasks=source.map((t,i)=>({...t,id:t.id||"task-"+(i+1),name:t.name||"Maintenance task",done:!!t.done,dependencies:Array.isArray(t.dependencies)?t.dependencies:[],plannedHours:Number(t.plannedHours)||0,hourlyRate:Number(t.hourlyRate)||0}));
+  const parts=(priorParts||[]).filter(r=>!r.used&&!/^(used|installed|cancelled|canceled)$/i.test(r.status||"")).map((r,i)=>({...r,id:r.id||"maint-part-"+suffix+"-"+i}));
+  projectId="project-maint-"+suffix;
+  const nextProject={id:projectId,vehicleId:plan.vehicleId,title:plan.title,category:"Scheduled Maintenance",description:plan.notes||"",budget:Number(plan.estimatedMax||plan.estimatedMin||0),actualCost:0,status:"Planned",priority:plan.priority||"Medium",dueDate:plan.targetDate||"",completion:0,tasks,milestones:[],procedures:[],partRequirements:[...parts,row],purchaseOrders:[],costEntries:[],attachments:[],maintenancePlanId:plan.id,maintenanceScheduleId:plan.scheduleId,createdAt:now,updatedAt:now};
+  plan.projectId=projectId;this.projects=[nextProject,...priorProjects];
+ }
  else if(choice.kind==="schedule"){
   const v=(this.vehicles||[]).find(v=>same(v.id,choice.vehicleId)),item=v&&this.predictiveForVehicle(v).find(i=>same(i.id,choice.scheduleId));
   if(!item)throw Error("Maintenance schedule changed.");
-  const priority=item.status==="Red"?"High":item.status==="Orange"?"Medium":"Low",tasks=["Find and verify factory manual procedure","Acquire required parts","Perform scheduled maintenance using factory procedure","Verify completed work"].map((name,i)=>({id:"task-"+(i+1),name,done:false,dependencies:[],plannedHours:0,hourlyRate:0}));
+  const priority=item.status==="Red"?"High":item.status==="Orange"?"Medium":"Low",tasks=["Find and verify factory manual procedure","Confirm oil specification, capacity and remaining supplies","Acquire required parts","Perform scheduled maintenance using factory procedure","Verify completed work"].map((name,i)=>({id:"task-"+(i+1),name,done:false,dependencies:[],plannedHours:0,hourlyRate:0}));
   planId="maint-"+suffix;projectId="project-maint-"+suffix;
   const nextPlan={id:planId,projectId,vehicleId:v.id,scheduleId:item.id,title:item.serviceName,priority,targetMileage:Number(item.nextDueMileage||v.odometer||0),targetDate:item.nextDueDate||"",estimatedMin:0,estimatedMax:0,actualCost:0,status:"Planned",notes:"Created from assigned inventory.",createdAt:now,startedAt:null,completedAt:null,tasks:tasks.map(t=>({name:t.name,done:false})),parts:[]};
   const nextProject={id:projectId,vehicleId:v.id,title:item.serviceName,category:"Scheduled Maintenance",description:"Verify the factory procedure, required fluids and all remaining service supplies before starting.",budget:0,actualCost:0,status:"Planned",priority,dueDate:item.nextDueDate||"",completion:0,tasks,milestones:[],procedures:[],partRequirements:[row],purchaseOrders:[],costEntries:[],attachments:[],maintenancePlanId:planId,maintenanceScheduleId:item.id,createdAt:now,updatedAt:now};
@@ -4287,7 +4296,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
  }else throw Error("Unsupported assignment.");
  if(!await this.saveToStorage("Inventory assigned to work",{itemId:part.id,projectId,maintenancePlanId:planId,quantity:qty,unit:row.unit}))throw Error(this.lastSaveError||"Assignment could not be saved.");
  this.stockAssignmentDraft=null;return true;
- }catch(e){if(changed){if(project)project.partRequirements=priorReq;if(plan)plan.parts=priorParts;this.projects=priorProjects;this.maintenancePlans=priorPlans;}return fail(e.message);}finally{this.inventorySaving=false;this.projectStockBusy=false;this.maintenanceMutationBusy=false;}
+ }catch(e){if(changed){if(project)project.partRequirements=priorReq;if(plan){plan.parts=priorParts;plan.projectId=priorPlanProjectId;}this.projects=priorProjects;this.maintenancePlans=priorPlans;}return fail(e.message);}finally{this.inventorySaving=false;this.projectStockBusy=false;this.maintenanceMutationBusy=false;}
  },
  get inventoryIntelligence(){return this.buildInventoryIntelligence(this.inventoryForecast(365),this.inventoryStorage,this.inventoryIntegrity);},
  buildInventoryIntelligence(forecast,storage,integrity){return window.MotorNoteDemandEngine.inventoryIntelligence({inventory:this.inventory||[],forecast:forecast||{},storage:storage||{},integrity,consumption:this.consumptionForecast,reports:window.MotorNoteConsumables.readVehicles(this.vehicles||[]),orders:this.vendorOrders||[],projects:this.projects||[],maintenancePlans:this.maintenancePlans||[]});},

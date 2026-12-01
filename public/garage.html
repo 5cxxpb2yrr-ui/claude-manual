@@ -4266,12 +4266,13 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
  if(choice.kind==="requirement"&&(!req||qty!==this.projectRemainingPart(req)))return fail("Enter the full existing requirement quantity ("+this.projectRemainingPart(req)+").");
  if(!confirm("Assign "+qty+" "+(part.unit||"each")+" of "+d.name+" to "+choice.label+"? Confirm correct part and vehicle fitment. No stock is reserved or consumed."))return false;
  this.inventorySaving=true;this.projectStockBusy=true;this.maintenanceMutationBusy=true;
- const priorProjects=this.projects,priorPlans=this.maintenancePlans,priorReq=project?.partRequirements,priorParts=plan?.parts;
+ const priorProjects=this.projects,priorPlans=this.maintenancePlans,priorReq=project?.partRequirements,priorParts=plan?.parts;let changed=false;
  try{
- if(!await this.inventorySaveTail&&this.startupReadFailed)throw Error("Saved inventory is unavailable.");
- if(!this.stockAssignmentOptions(d.id).some(x=>x.key===d.target)||this.projectReceiptAvailable(part)<qty)throw Error("Stock or work changed. Review again.");
+ await this.inventorySaveTail;
+ if(this.startupReadFailed||this.projects!==priorProjects||this.maintenancePlans!==priorPlans||(this.inventory||[]).find(p=>same(p.id,d.id))!==part||project&&project.partRequirements!==priorReq||plan&&plan.parts!==priorParts||!this.stockAssignmentOptions(d.id).some(x=>x.key===d.target)||this.projectReceiptAvailable(part)<qty)throw Error("Stock or work changed. Review again.");
  const now=new Date().toISOString(),suffix=Date.now()+"-"+Math.random().toString(36).slice(2,9),row={id:"project-part-"+suffix,inventoryId:part.id,partNumber:part.partNumber||"",description:part.description,displayDescription:part.displayDescription||part.description,subdescription:part.subdescription||"",quantity:qty,unit:part.unit||"each",unitCost:Number(part.unitCost),status:"In inventory",reserved:false};
  let projectId=project?.id,planId=plan?.id;
+ changed=true;
  if(choice.kind==="requirement")project.partRequirements=priorReq.map(r=>r===req?{...r,inventoryId:part.id,unit:row.unit,unitCost:row.unitCost,status:"In inventory"}:r);
  else if(choice.kind==="project")project.partRequirements=[...(priorReq||[]),row];
  else if(choice.kind==="plan")plan.parts=[...(priorParts||[]),row];
@@ -4286,10 +4287,10 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
  }else throw Error("Unsupported assignment.");
  if(!await this.saveToStorage("Inventory assigned to work",{itemId:part.id,projectId,maintenancePlanId:planId,quantity:qty,unit:row.unit}))throw Error(this.lastSaveError||"Assignment could not be saved.");
  this.stockAssignmentDraft=null;return true;
- }catch(e){if(project)project.partRequirements=priorReq;if(plan)plan.parts=priorParts;this.projects=priorProjects;this.maintenancePlans=priorPlans;return fail(e.message);}finally{this.inventorySaving=false;this.projectStockBusy=false;this.maintenanceMutationBusy=false;}
+ }catch(e){if(changed){if(project)project.partRequirements=priorReq;if(plan)plan.parts=priorParts;this.projects=priorProjects;this.maintenancePlans=priorPlans;}return fail(e.message);}finally{this.inventorySaving=false;this.projectStockBusy=false;this.maintenanceMutationBusy=false;}
  },
  get inventoryIntelligence(){return this.buildInventoryIntelligence(this.inventoryForecast(365),this.inventoryStorage,this.inventoryIntegrity);},
- buildInventoryIntelligence(forecast,storage,integrity){return window.MotorNoteDemandEngine.inventoryIntelligence({inventory:this.inventory||[],forecast:forecast||{},storage:storage||{},integrity,consumption:this.consumptionForecast,reports:window.MotorNoteConsumables.readVehicles(this.vehicles||[]),orders:this.vendorOrders||[]});},
+ buildInventoryIntelligence(forecast,storage,integrity){return window.MotorNoteDemandEngine.inventoryIntelligence({inventory:this.inventory||[],forecast:forecast||{},storage:storage||{},integrity,consumption:this.consumptionForecast,reports:window.MotorNoteConsumables.readVehicles(this.vehicles||[]),orders:this.vendorOrders||[],projects:this.projects||[],maintenancePlans:this.maintenancePlans||[]});},
  get consumptionForecast(){return window.MotorNoteInventoryEngine.consumptionForecast(this.inventory||[],this.inventoryLedger||[],this.reconcileContext());},
  openUsage(id=null){
  this.usageError="";this.usageDraft={id:id==null?"":String(id),expectedQuantity:null,unit:"",quantity:"",reason:""};this.selectUsageStock();this.modals.usage=true;

@@ -133,3 +133,22 @@ test("owned tool editing keeps its ID and rejects duplicate names",async()=>{
  html[1272]=makePage(component+": Reassembly",["UNRECOGNIZED STEP"]);
  const incomplete=await planner.generate({vehicleId:"scion-xb",scope:"Replace rear brakes",fetcher,engine});assert.ok(incomplete.unavailable.some(x=>x.page===1272));
  });
+
+test("resolver keeps both explicitly requested front and rear oxygen sensors",()=>{
+ const tree={c:["Front Oxygen (A/F) Sensor","Rear Oxygen Sensor"].map(n=>({n,c:[{n:"Removal",p:n.startsWith("Front")?1:2}]}))};
+ assert.deepEqual(planner.resolveSections(tree,"Replace front and rear oxygen sensors").map(s=>s.component).sort(),["Front Oxygen (A/F) Sensor","Rear Oxygen Sensor"]);
+ assert.deepEqual(planner.resolveSections(tree,"Replace rear oxygen sensor").map(s=>s.component),["Rear Oxygen Sensor"]);
+});
+test("scope selects diagrams per component without discarding other component inspection",()=>{
+ const docs=[doc(1,"A: Components"),doc(2,"A: Inspection"),doc(3,"B: Inspection")];
+ assert.deepEqual(planner.buildGuidedPhases({documents:docs})[0].documents.map(d=>d.id),[1,3]);
+});
+test("generic repair retains disassembly and reassembly and rejects explicit title mismatch",async()=>{
+ const tree={c:[{n:"Water Pump",c:[{n:"Water Pump: Components",p:1},{n:"Water Pump: Disassembly",p:2},{n:"Water Pump: Reassembly",p:3},{n:"Water Pump: Inspection",p:4}]}]};
+ const titles={1:"Water Pump: Components",2:"Water Pump: Disassembly",3:"Water Pump: Reassembly",4:"Alternator: Inspection"};
+ const fetcher=async url=>url.startsWith("/api/navigation/")?{ok:true,json:async()=>tree}:{ok:true,text:async()=>titles[Number(url.match(/(\d+)\.html$/)?.[1])]};
+ const engine={extractProcedure:title=>({title}),extractFactoryListSteps:()=>[]};
+ const result=await planner.generate({vehicleId:"scion-xb",scope:"Repair water pump",fetcher,engine});
+ assert.deepEqual(result.documents.map(d=>d.sourceLabel),["Factory manual #1","Factory manual #2","Factory manual #3"]);
+ assert.ok(result.unavailable.some(p=>p.page===4&&/title does not match/.test(p.reason)));
+});

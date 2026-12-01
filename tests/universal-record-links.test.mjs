@@ -19,3 +19,15 @@ test('converted set navigation opens the group instead of the edit form',()=>{
  assert.ok(html.includes(':data-garage-search-target="\'set:\'+row.item.id"'));
  assert.ok(html.includes('@click="openInventoryRecordLink(link)"'));
 });
+
+test('explicit project and purchase line links do not infer relationships from names',()=>{
+ const inventory=[{id:1,description:'Set',componentConversion:{}},{id:2,description:'Sensor',componentSource:{parentId:1}}];
+ const projects=[{id:7,title:'Repair',vehicleId:4,partRequirements:[{inventoryId:2}]},{id:8,title:'Sensor',partRequirements:[{description:'Sensor'}]}];
+ assert.deepEqual(method.call({inventory,projects},2).map(x=>x.target),[{stockId:1},{projectId:7,vehicleId:4,projectView:'parts'}]);
+ const from=html.indexOf(' orderLineRecordLink(line){');
+ const to=html.indexOf(' openInventoryRecordLink(link){',from);
+ const resolve=Function('return ({'+html.slice(from,to)+'})')().orderLineRecordLink;
+ assert.deepEqual(resolve.call({inventory},{inventoryId:'1'}).target,{stockId:1});
+ assert.equal(resolve.call({inventory},{inventoryId:99}),null);
+ assert.equal(resolve.call({inventory},{description:'Sensor'}),null);
+});

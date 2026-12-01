@@ -25,9 +25,22 @@ test('explicit project and purchase line links do not infer relationships from n
  const projects=[{id:7,title:'Repair',vehicleId:4,partRequirements:[{inventoryId:2}]},{id:8,title:'Sensor',partRequirements:[{description:'Sensor'}]}];
  assert.deepEqual(method.call({inventory,projects},2).map(x=>x.target),[{stockId:1},{projectId:7,vehicleId:4,projectView:'parts'}]);
  const from=html.indexOf(' orderLineRecordLink(line){');
- const to=html.indexOf(' openInventoryRecordLink(link){',from);
+ const to=html.indexOf(' projectToolRecordLinks(project){',from);
  const resolve=Function('return ({'+html.slice(from,to)+'})')().orderLineRecordLink;
  assert.deepEqual(resolve.call({inventory},{inventoryId:'1'}).target,{stockId:1});
  assert.equal(resolve.call({inventory},{inventoryId:99}),null);
  assert.equal(resolve.call({inventory},{description:'Sensor'}),null);
+});
+
+test('tool custody links are reciprocal and exclude suggestions and returned tools',()=>{
+ const from=html.indexOf(' projectToolRecordLinks(project){');
+ const to=html.indexOf(' openProjectResourceLink(link){',from);
+ const methods=Function('return ({'+html.slice(from,to)+'})')();
+ const project={id:7,title:'Brake repair',vehicleId:4};
+ const state={projects:[project],toolInventory:[{id:1,name:'Tool A',custody:{status:'checked-out',projectId:'7'}},{id:2,name:'Tool B',custody:{status:'available',projectId:7}},{id:3,name:'Tool C',custody:{status:'checked-out',projectId:8}}]};
+ assert.deepEqual(methods.projectToolRecordLinks.call(state,project).map(x=>x.target),[{toolId:1}]);
+ assert.deepEqual(methods.toolProjectRecordLink.call(state,1).target,{projectId:7,vehicleId:4});
+ assert.equal(methods.toolProjectRecordLink.call(state,2),null);
+ assert.equal(methods.toolProjectRecordLink.call(state,3),null);
+ assert.ok(html.includes('@click="openProjectResourceLink(orderLineRecordLink(part))"'));
 });

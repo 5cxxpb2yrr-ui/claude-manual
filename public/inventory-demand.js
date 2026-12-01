@@ -91,7 +91,7 @@ function forecast({inventory=[],vehicles=[],projects=[],maintenancePlans=[],pred
    if(remaining<=0)break;
   }
   const {r:ignored,orders:ignoredOrders,...meta}=d;
-  rows.push({...meta,partNumber:r.partNumber||"",unit:r.unit||"recorded unit",requirementId:r.id??null,inventoryId:r.inventoryId??null,relationship:r.relationship||null,reserved,onHand,incoming,received,shortage:Math.max(0,remaining),allocations,needsReview:!!d.estimated||r.relationship==="candidate"||!candidates.length,reason:remaining>0?"Uncovered requirement":incoming||received?"Awaiting delivery or stock entry":"Stock match — confirm fitment"});
+  rows.push({...meta,partNumber:r.partNumber||"",unit:r.unit||"recorded unit",requirementId:r.id??null,inventoryId:r.inventoryId??null,relationship:r.relationship||null,reserved,onHand,incoming,received,shortage:Math.max(0,remaining),allocations,candidateIds:candidates.map(s=>String(s.p.id)),needsReview:!!d.estimated||r.relationship==="candidate"||!candidates.length,reason:remaining>0?"Uncovered requirement":incoming||received?"Awaiting delivery or stock entry":"Stock match — confirm fitment"});
  }
  return {rows,reviews,shortages:rows.filter(r=>r.shortage>0),covered:rows.filter(r=>r.shortage===0),horizon};
 }
@@ -178,5 +178,39 @@ function shoppingText(list){
  if(list.reviews?.length){lines.push("","Confirm before buying:");for(const r of list.reviews)lines.push("- "+r.name+" — "+r.source+": "+r.reason);}
  return lines.join("\n");
 }
-const api={forecast,shoppingList,unifiedShoppingList,shoppingText};root.MotorNoteDemandEngine=api;if(typeof module!=="undefined")module.exports=api;
+
+// Advisory only. No purchase, stock or reservation mutations.
+function inventoryIntelligence({inventory=[],forecast={},storage={},consumption={},reports=[],orders=[],integrity=null}={}){
+ const rows=forecast.rows||[],review=forecast.reviews||[],contention=[],unassigned=[],replenishment=[];
+ const valid=integrity&&!integrity.ledgerIssues?.length&&!integrity.issues?.length&&Array.isArray(forecast.rows)&&!storage.issues?.length;
+ const used=new Set((consumption.items||[]).map(p=>String(p.id))),reported=new Set(reports.filter(r=>r.status==="open"&&r.inventoryId!=null).map(r=>String(r.inventoryId)));
+ const available=new Map((storage.groups||[]).flatMap(g=>g.items||[]).map(p=>[String(p.id),p.available]));
+ for(const p of inventory){
+  const id=String(p.id),free=available.get(id),cost=p.unitCost==null||p.unitCost===""?NaN:Number(p.unitCost);
+  if(p.componentConversion||!Number.isFinite(free)||free<0)continue;
+  const demand=rows.filter(r=>same(r.inventoryId,id)||(r.candidateIds||[]).includes(id)||(r.allocations||[]).some(a=>same(a.itemId,id)));
+  const projects=demand.filter(r=>r.kind==="project"&&r.projectId!=null),jobs=new Set(projects.map(r=>String(r.projectId)));
+  if(jobs.size>1&&projects.some(r=>Number(r.shortage)>0))contention.push({id,name:p.displayDescription||p.description,available:free,unit:p.unit||"each",projects:projects.map(r=>({key:r.key,id:r.projectId,name:r.source,shortage:r.shortage})),note:"Shared candidate stock; verify allocation and alternative parts."});
+  const openOrder=orders.some(o=>/^(ordered|partially received)$/i.test(o.status||"")&&(o.lines||[]).some(l=>same(l.inventoryId,id)&&Number(l.quantity)>Number(l.receivedQuantity||0)));
+  if(valid&&free>0&&Number.isFinite(cost)&&cost>=0&&!demand.length&&!review.length&&!used.has(id)&&!reported.has(id)&&!openOrder&&p.reorderMinimum==null&&p.reorderTarget==null)unassigned.push({id,name:p.displayDescription||p.description,quantity:free,unit:p.unit||"each",value:free*cost});
+ }
+ for(const p of consumption.items||[])if(p.review&&p.status==="estimated"&&Number.isFinite(p.daysRemaining)&&!(storage.reorder||[]).some(r=>same(r.id,p.id))&&!reported.has(String(p.id)))replenishment.push(p);
+ return {contention,unassigned:unassigned.sort((a,b)=>b.value-a.value||a.id.localeCompare(b.id)),unassignedValue:unassigned.reduce((n,p)=>n+p.value,0),valueAvailable:!!valid&&!review.length,replenishment};
+}
+function purchaseOverlap(draft,inventory=[],orders=[],storage={}){
+ const selected=(draft?.lines||[]).filter(l=>!draft.receiptSelection||l.receiptIncluded===true),available=new Map((storage.groups||[]).flatMap(g=>g.items||[]).map(p=>[String(p.id),p.available]));
+ const result=[];
+ for(const [i,l] of selected.entries()){
+  if(l.demandKey||l.replenishmentStockId||l.consumableReportId||!Number.isFinite(Number(l.quantity))||Number(l.quantity)<=0)continue;
+  const pn=norm(l.partNumber),fit=l.vehicleCompatibility,unit=norm(l.unit||"each");
+  if(!fit||fit==="Not verified")continue;
+  const match=p=>!p.componentConversion&&p.vehicleCompatibility===fit&&norm(p.unit||"each")===unit&&(l.inventoryId?same(l.inventoryId,p.id)&&(!pn||pn===norm(p.partNumber)):!!pn&&pn===norm(p.partNumber));
+  const stock=inventory.filter(match),ids=new Set(stock.map(p=>String(p.id)));
+  const onHand=stock.reduce((n,p)=>n+Math.max(0,Number(available.get(String(p.id)))||0),0);
+  const incoming=orders.filter(o=>/^(ordered|partially received)$/i.test(o.status||"")).flatMap(o=>o.lines||[]).filter(p=>p.vehicleCompatibility===fit&&norm(p.unit||"each")===unit&&(ids.has(String(p.inventoryId))&&(!pn||pn===norm(p.partNumber))||!!pn&&pn===norm(p.partNumber))).reduce((n,p)=>n+Math.max(0,Number(p.quantity||0)-Number(p.receivedQuantity||0)),0);
+  if(onHand>0||incoming>0)result.push({line:i+1,name:l.description||l.partNumber,onHand,incoming,unit:l.unit||"each"});
+ }
+ return result;
+}
+const api={inventoryIntelligence,purchaseOverlap,forecast,shoppingList,unifiedShoppingList,shoppingText};root.MotorNoteDemandEngine=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

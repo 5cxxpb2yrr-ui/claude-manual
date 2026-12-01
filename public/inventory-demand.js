@@ -180,9 +180,10 @@ function shoppingText(list){
 }
 
 // Advisory only. No purchase, stock or reservation mutations.
-function inventoryIntelligence({inventory=[],forecast={},storage={},consumption={},reports=[],orders=[],integrity=null}={}){
+function inventoryIntelligence({inventory=[],forecast={},storage={},consumption={},reports=[],orders=[],projects=[],maintenancePlans=[],integrity=null}={}){
  const rows=forecast.rows||[],review=forecast.reviews||[],contention=[],unassigned=[],replenishment=[];
  const valid=integrity&&!integrity.ledgerIssues?.length&&!integrity.issues?.length&&Array.isArray(forecast.rows)&&!storage.issues?.length;
+ const assigned=new Set([...projects.filter(active).flatMap(p=>p.partRequirements||[]),...maintenancePlans.filter(active).flatMap(p=>p.parts||[])].filter(r=>!terminal(r)&&r.inventoryId!=null).map(r=>String(r.inventoryId)));
  const used=new Set((consumption.items||[]).map(p=>String(p.id))),reported=new Set(reports.filter(r=>r.status==="open"&&r.inventoryId!=null).map(r=>String(r.inventoryId)));
  const available=new Map((storage.groups||[]).flatMap(g=>g.items||[]).map(p=>[String(p.id),p.available]));
  for(const p of inventory){
@@ -192,7 +193,7 @@ function inventoryIntelligence({inventory=[],forecast={},storage={},consumption=
   const projects=demand.filter(r=>r.kind==="project"&&r.projectId!=null),jobs=new Set(projects.map(r=>String(r.projectId)));
   if(jobs.size>1&&projects.some(r=>Number(r.shortage)>0))contention.push({id,name:p.displayDescription||p.description,available:free,unit:p.unit||"each",projects:projects.map(r=>({key:r.key,id:r.projectId,name:r.source,shortage:r.shortage})),note:"Shared candidate stock; verify allocation and alternative parts."});
   const openOrder=orders.some(o=>/^(ordered|partially received)$/i.test(o.status||"")&&(o.lines||[]).some(l=>same(l.inventoryId,id)&&Number(l.quantity)>Number(l.receivedQuantity||0)));
-  if(valid&&free>0&&Number.isFinite(cost)&&cost>=0&&!demand.length&&!review.length&&!used.has(id)&&!reported.has(id)&&!openOrder&&p.reorderMinimum==null&&p.reorderTarget==null)unassigned.push({id,name:p.displayDescription||p.description,quantity:free,unit:p.unit||"each",value:free*cost});
+  if(valid&&free>0&&Number.isFinite(cost)&&cost>=0&&!demand.length&&!review.length&&!assigned.has(id)&&!used.has(id)&&!reported.has(id)&&!openOrder&&p.reorderMinimum==null&&p.reorderTarget==null)unassigned.push({id,name:p.displayDescription||p.description,quantity:free,unit:p.unit||"each",value:free*cost});
  }
  for(const p of consumption.items||[])if(p.review&&p.status==="estimated"&&Number.isFinite(p.daysRemaining)&&!(storage.reorder||[]).some(r=>same(r.id,p.id))&&!reported.has(String(p.id)))replenishment.push(p);
  return {contention,unassigned:unassigned.sort((a,b)=>b.value-a.value||a.id.localeCompare(b.id)),unassignedValue:unassigned.reduce((n,p)=>n+p.value,0),valueAvailable:!!valid&&!review.length,replenishment};

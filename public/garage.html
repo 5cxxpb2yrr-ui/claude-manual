@@ -1082,7 +1082,7 @@
 							</button>
 						</template>
 					</div>
-					<details class="garage-section glass-panel px-3 py-1"><summary class="text-sm font-bold text-white">Inventory management</summary><div class="space-y-1"><button type="button" @click="inventoryView='storage';storageDraft=null;storageError=''" class="glass-panel w-full text-left px-3 py-2 flex justify-between text-xs font-bold text-amber-300"><span>Storage locations & reorder</span><span>→</span></button><button type="button" @click="inventoryView='reconcile';reconcileDraft=null;reconcileError=''" class="glass-panel w-full text-left px-3 py-2 flex justify-between text-xs font-bold text-amber-300"><span>Inventory integrity & physical counts</span><span>→</span></button><button type="button" @click="inventoryView='prices'" class="glass-panel w-full text-left px-3 py-2 flex justify-between text-xs font-bold text-amber-300"><span>Price & supplier intelligence</span><span>→</span></button>
+					<details class="garage-section glass-panel px-3 py-1"><summary class="text-sm font-bold text-white">Inventory management</summary><div class="space-y-1"><button type="button" @click="inventoryView='storage';storageDraft=null;storageError=''" class="glass-panel w-full text-left px-3 py-2 flex justify-between text-xs font-bold text-amber-300"><span>Storage locations & reorder</span><span>→</span></button><button type="button" @click="inventoryView='reconcile';reconcileDraft=null;reconcileError=''" class="glass-panel w-full text-left px-3 py-2 flex justify-between text-xs font-bold text-amber-300"><span>Inventory integrity & physical counts</span><span>→</span></button><button type="button" @click="inventoryView='prices'" class="glass-panel w-full text-left px-3 py-2 flex justify-between text-xs font-bold text-amber-300"><span>Price & supplier intelligence</span><span>→</span></button><button type="button" @click="inventoryView='intelligence'" class="glass-panel w-full text-left px-3 py-2 flex justify-between text-xs font-bold text-amber-300"><span>Inventory intelligence</span><span>→</span></button>
 </div></details>
 
 					<div class="glass-panel p-3 space-y-3">
@@ -1090,7 +1090,7 @@
 						<div class="grid grid-cols-3 gap-1.5" role="group" aria-label="Forecast horizon" x-show="['soon','review','shopping'].includes(inventoryView)">
 								<template x-for="days in [20,90,365]" :key="days"><button type="button" @click="inventoryForecastHorizon=days;inventoryShoppingMessage=''" :aria-pressed="inventoryForecastHorizon===days" class="rounded-lg border py-2 text-xs font-bold" :class="inventoryForecastHorizon===days?'border-amber-400 text-amber-300 bg-amber-500/10':'border-zinc-800 text-zinc-400'" x-text="days+' days'"></button></template>
 							</div>
-						<div x-show="inventoryView==='stock'||inventoryView==='value'" class="space-y-2">
+						<template x-if="inventoryView==='intelligence'"><div class="space-y-3"><p class="text-xs text-zinc-400">Read-only review of recorded stock, known project demand and consumption history. No automatic purchases or stock changes.</p><details open class="rounded-lg border border-amber-500/30 p-3 space-y-2"><summary class="text-sm font-bold text-amber-300" x-text="'Competing project demand · '+inventoryIntelligence.contention.length"></summary><template x-for="item in inventoryIntelligence.contention" :key="item.id"><div class="border-t border-zinc-800 pt-2 text-xs"><strong x-text="item.name"></strong><p class="text-zinc-400" x-text="item.available+' '+item.unit+' available · '+item.note"></p><template x-for="job in item.projects" :key="job.key"><button type="button" @click="openGarageMission({target:{tab:'projects',projectId:job.id,view:'parts'}})" class="block w-full text-left py-2 text-amber-300" x-text="job.name+' · '+job.shortage+' uncovered →'"></button></template></div></template><p x-show="!inventoryIntelligence.contention.length" class="text-xs text-zinc-400">No shared candidate stock with competing uncovered project demand detected.</p></details><details class="rounded-lg border border-zinc-700 p-3 space-y-2"><summary class="text-sm font-bold" x-text="'Unassigned stock value · '+(inventoryIntelligence.valueAvailable?inventoryMoney(inventoryIntelligence.unassignedValue):'Review data')"></summary><p class="text-xs text-zinc-400">Stock with no known demand in the 365-day forecast, no tracked usage, incoming linked order or reorder target. Not proof of excess or obsolete stock.</p><template x-for="item in inventoryIntelligence.unassigned" :key="item.id"><div class="flex justify-between border-t border-zinc-800 pt-2 text-xs"><span x-text="item.name+' · '+item.quantity+' '+item.unit"></span><span x-text="inventoryMoney(item.value)"></span></div></template></details><details class="rounded-lg border border-zinc-700 p-3 space-y-2"><summary class="text-sm font-bold" x-text="'Usage-based replenishment · '+inventoryIntelligence.replenishment.length"></summary><template x-for="item in inventoryIntelligence.replenishment" :key="item.id"><div class="border-t border-zinc-800 pt-2 text-xs"><strong x-text="item.name"></strong><p class="text-zinc-400" x-text="'Estimated '+Math.floor(item.daysRemaining)+' days remaining · '+item.events+' recorded uses'"></p></div></template><button type="button" @click="inventoryView='shopping'" class="w-full py-2 text-amber-300 text-xs">Review consolidated shopping list →</button></details></div></template><div x-show="inventoryView==='stock'||inventoryView==='value'" class="space-y-2">
 							<input x-model="inventorySearch" placeholder="Search parts, numbers, vendors…" class="w-full bg-zinc-950 rounded-lg border border-zinc-800 p-2 text-sm text-white">
 							<div class="grid grid-cols-2 gap-2">
 								<template x-for="row in inventoryVisibleStock" :key="row.item.id">
@@ -3934,9 +3934,10 @@
   ...(this.vendorOrders||[]).filter(o=>["Ordered","Partially received"].includes(o.status)).map(o=>({...o,key:"vendor:"+o.id,target:{tab:"inventory",view:"orders"}}))
  ],[]);
  const storage=safe("storage and reorder",()=>this.inventoryStorage,null),integrity=safe("inventory integrity",()=>this.inventoryIntegrity,null);
+ const intelligence=safe("inventory intelligence",()=>this.buildInventoryIntelligence(forecast,storage,integrity),null);
  const history=safe("repair history",()=>vehicles.map(v=>({vehicleId:v.id,vehicleName:v.name,repeatCount:window.MotorNoteHistory.history({logs:this.logs||[],vehicle:v,vehicles}).repeat.length})),[]);
  const consumables=safe("consumable reports",()=>window.MotorNoteConsumables.project({reports:window.MotorNoteConsumables.readVehicles(vehicles),inventory:this.inventory,orders:this.vendorOrders,vehicles,today:this.toolToday()}),[]);
- return window.MotorNoteMission.build({today:this.toolToday(),predictions,projects,orders,forecast,storage,integrity,history,consumables,tools:this.toolInventory||[],saveError:this.saveState==="error",errors});
+ return window.MotorNoteMission.build({today:this.toolToday(),predictions,projects,orders,forecast,storage,integrity,intelligence,history,consumables,tools:this.toolInventory||[],saveError:this.saveState==="error",errors});
  },
  openGarageMission(item){
  const target=item?.target;if(!target)return;
@@ -4128,11 +4129,11 @@ get duplicateVendorOrder(){return this.vendorOrders.find(o=>this.vendorDuplicate
  try{if(!await this.createSafetySnapshot(this.getPersistableState(),"pre-vendor-order-removal"))throw Error("Safety snapshot failed; no order removed.");this.vendorOrders=prior.filter(o=>String(o.id)!==String(id));if(!await this.saveToStorage("Unreceived vendor order removed",{orderId:id}))throw Error("Order removal could not be saved.");this.vendorDuplicateId=null;this.vendorReceiveId=null;this.vendorReceiveAmounts={};this.intakeError="";}
  catch(e){this.vendorOrders=prior;this.vendorError=e.message;}finally{this.vendorBusy=false;}
  },
- get vendorReview(){return window.MotorNotePurchasing.reviewDraft(this.vendorDraft,this.vendorOrders||[],(this.projects||[]).flatMap(p=>p.purchaseOrders||[]));},
+ get vendorReview(){const review=window.MotorNotePurchasing.reviewDraft(this.vendorDraft,this.vendorOrders||[],(this.projects||[]).flatMap(p=>p.purchaseOrders||[]));const overlap=window.MotorNoteDemandEngine.purchaseOverlap(this.vendorDraft,this.inventory||[],this.vendorOrders||[],this.inventoryStorage);for(const row of overlap)review.warnings.push("Possible overlapping purchase: "+row.name+" · "+row.onHand+" "+row.unit+" available, "+row.incoming+" incoming. Verify additional need; existing receipts can still be recorded.");return review;},
  async reviewAndSaveVendorDraft(){
  if(!this.vendorDraft||this.vendorBusy||this.captureBusy)return;
  const review=this.vendorReview;if(review.errors.length){this.vendorError=review.errors[0];return;}
- if((this.vendorDraft.receiptSource||this.vendorDraft.receiptText?.trim())&&review.warnings.length&&!confirm("Review these warnings before recording:\n"+review.warnings.join("\n")+"\nContinue recording this order?"))return;
+ if(review.warnings.length&&!confirm("Review these warnings before recording:\n"+review.warnings.join("\n")+"\nContinue recording this order?"))return;
  await this.saveVendorDraft();
  },
  async saveVendorDraft(){
@@ -4214,6 +4215,8 @@ get duplicateVendorOrder(){return this.vendorOrders.find(o=>this.vendorDuplicate
 					get inventoryPriceReport(){return window.MotorNotePriceIntelligence.analyze({orders:this.vendorOrders||[],inventory:this.inventory||[],shopping:this.inventoryShoppingList.items});},
 get inventoryPriceRows(){const q=this.priceSearch.trim().toLowerCase();return this.inventoryPriceReport.products.filter(p=>!q||[p.name,p.partNumber,p.fitment,...p.suppliers.map(s=>s.name)].join(" ").toLowerCase().includes(q));},
 get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(this.inventory||[],this.reconcileContext());},
+ get inventoryIntelligence(){return this.buildInventoryIntelligence(this.inventoryForecast(365),this.inventoryStorage,this.inventoryIntegrity);},
+ buildInventoryIntelligence(forecast,storage,integrity){return window.MotorNoteDemandEngine.inventoryIntelligence({inventory:this.inventory||[],forecast:forecast||{},storage:storage||{},integrity,consumption:this.consumptionForecast,reports:window.MotorNoteConsumables.readVehicles(this.vehicles||[]),orders:this.vendorOrders||[]});},
  get consumptionForecast(){return window.MotorNoteInventoryEngine.consumptionForecast(this.inventory||[],this.inventoryLedger||[],this.reconcileContext());},
  openUsage(id=null){
  this.usageError="";this.usageDraft={id:id==null?"":String(id),expectedQuantity:null,unit:"",quantity:"",reason:""};this.selectUsageStock();this.modals.usage=true;
@@ -4281,7 +4284,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
  this.reconcileDraft=null;this.reconcileError="Reconciliation saved.";return true;
  }catch(err){this.inventory=prior;this.reconcileError=err.message;return false;}finally{this.inventorySaving=false;}
  },
- get inventoryViewTitle(){return ({stock:"Parts inventory",tools:"Owned tools",value:"Stock by value",soon:"Needed soon",review:"Uncovered demand",shopping:"Consolidated shopping list",orders:"Purchases & receiving",history:"Stock movement history",prices:"Price & supplier intelligence",reconcile:"Inventory reconciliation",storage:"Storage locations & reorder"})[this.inventoryView]||"Parts inventory";},
+ get inventoryViewTitle(){return ({stock:"Parts inventory",tools:"Owned tools",value:"Stock by value",soon:"Needed soon",review:"Uncovered demand",shopping:"Consolidated shopping list",orders:"Purchases & receiving",history:"Stock movement history",prices:"Price & supplier intelligence",reconcile:"Inventory reconciliation",storage:"Storage locations & reorder",intelligence:"Inventory intelligence"})[this.inventoryView]||"Parts inventory";},
 					get inventoryCommandNext(){
 						const f=this.inventoryForecast(20);
 						if(f.shortages.length)return {view:"shopping",title:"Review shopping list",detail:window.MotorNoteDemandEngine.shoppingList(f,this.vehicles||[]).items.length+" uncovered purchase lines · confirm fitment"};

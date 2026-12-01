@@ -1104,7 +1104,7 @@
    <p x-show="row.item.componentSource" class="text-[10px] text-amber-300">Original set missing · review source</p>
    <div class="text-[10px] font-bold text-amber-300 mt-auto">Edit →</div>
   </button></template>
-  <template x-if="row.isSet"><details :open="!!inventorySearch.trim()" class="rounded-lg border border-zinc-800 bg-zinc-950 p-3" :data-component-set="row.item.id">
+  <template x-if="row.isSet"><details :open="!!inventorySearch.trim()" class="rounded-lg border border-zinc-800 bg-zinc-950 p-3" :data-component-set="row.item.id" :data-garage-search-target="'set:'+row.item.id">
    <summary class="cursor-pointer space-y-1"><div class="inline text-sm font-bold text-white" x-text="row.item.displayDescription||row.item.description"></div>
    <p class="text-xs text-zinc-400" x-text="(row.item.vehicleCompatibility||'Fitment unverified')+' · '+row.children.length+' component types'"></p>
    <div class="flex justify-between items-center gap-2"><span class="text-xs font-bold" :class="row.available>0?'text-emerald-300':'text-zinc-400'" x-text="row.available+' available · '+row.onHand+' on hand'"></span><b class="text-sm" x-text="inventoryMoney(row.value)"></b></div></summary>
@@ -2376,6 +2376,7 @@
 						</div>
 						<label class="block text-zinc-400">Vehicle compatibility<select x-model="newPartForm.vehicleCompatibility" class="mt-1 w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2 text-white"><option value="">Not verified</option><option value="Universal">Universal</option><template x-for="name in inventoryCompatibilityOptions()" :key="name"><option :value="name" x-text="name"></option></template></select></label>
 						<p x-show="editingInventoryId!==null" class="text-xs text-zinc-400" x-text="'Reserved: '+inventoryReservedCount(editingInventoryId)+' · Available after edit: '+Math.max(0,Number(newPartForm.quantity||0)-inventoryReservedCount(editingInventoryId))"></p>
+						<section x-show="editingInventoryId!==null&&inventoryRecordLinks(editingInventoryId).length" class="rounded-lg border border-zinc-800 p-3 space-y-1" aria-label="Related records"><h3 class="text-xs font-bold text-zinc-400">Related records</h3><template x-for="link in inventoryRecordLinks(editingInventoryId)" :key="link.key"><button type="button" @click="openInventoryRecordLink(link)" :disabled="inventorySaving||vendorBusy" class="block w-full text-left py-2 text-xs text-amber-300" x-text="link.label+' →'"></button></template></section>
 						<p x-show="inventoryError" x-text="inventoryError" class="text-xs text-rose-300"></p><button type="button" x-show="inventory.some(p=>String(p.id)===String(editingInventoryId)&&!p.componentConversion&&!p.componentSource&&Number(p.quantity)>0)" @click="startComponentSplit(editingInventoryId)" :disabled="inventorySaving||vendorBusy" class="w-full rounded-lg border border-amber-500/40 text-amber-300 font-bold py-2 text-xs">Split into components</button><button type="button" x-show="editingInventoryId!==null" @click="deleteInventoryItem(editingInventoryId)" :disabled="inventorySaving" class="text-xs text-rose-400 font-bold py-1">Delete item</button>
 						<button type="button" :disabled="inventorySaving" @click="saveNewPart()"
 							class="w-full py-3 bg-amber-500 text-zinc-950 font-bold rounded-xl shadow-lg shadow-amber-500/20"
@@ -5716,12 +5717,26 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
 					healthForVehicle(vehicleId){const v=this.vehicles.find(x=>x.id===vehicleId);return v?this.healthForVehicleDetailed(v).overallHealth:0;},
 					runGarageSearch(query){return this.searchGarageRecords(query).slice(0,10);},
 
+ inventoryRecordLinks(id){
+ const item=(this.inventory||[]).find(p=>String(p.id)===String(id));if(!item)return [];
+ const parent=item.componentSource?(this.inventory||[]).find(p=>String(p.id)===String(item.componentSource.parentId)):null;
+ const source=parent||item, links=[];
+ if(parent)links.push({key:"set:"+parent.id,label:"Original set · "+(parent.displayDescription||parent.description),target:{stockId:parent.id}});
+ for(const child of (this.inventory||[]).filter(p=>p.componentSource&&String(p.componentSource.parentId)===String(item.id)))links.push({key:"stock:"+child.id,label:child.displayDescription||child.description,target:{stockId:child.id}});
+ for(const order of (this.vendorOrders||[]).filter(o=>(o.lines||[]).some(l=>l.inventoryId!=null&&[String(item.id),String(source.id)].includes(String(l.inventoryId)))))links.push({key:"order:"+order.id,label:"Purchase · "+order.vendor,target:{orderId:order.id}});
+ return links;
+ },
+ openInventoryRecordLink(link){
+ if(this.inventorySaving||this.vendorBusy)return;
+ this.modals.newPart=false;
+ this.handleSmartSearchResult(link);
+ },
  handleSmartSearchResult(res){
  const t=res.target||{};this.modals.smartSearch=false;
  if(t.vehicleId!=null){const v=this.vehicles.find(v=>String(v.id)===String(t.vehicleId));if(v)this.switchVehicle(v.id);}
  if(t.logId!=null){const l=this.logs.find(l=>String(l.id)===String(t.logId));if(l)this.openRepairDetail(l);return;}
  if(t.projectId!=null){const p=this.projects.find(p=>String(p.id)===String(t.projectId));if(p){this.currentTab="projects";this.openProjectDetail(p);if(t.projectView)this.projectDetailView=t.projectView;}return;}
- if(t.stockId!=null){const p=this.inventory.find(p=>String(p.id)===String(t.stockId));if(p){this.currentTab="inventory";this.inventoryView="stock";this.inventorySearch="";this.openEditPartModal(p);}return;}
+ if(t.stockId!=null){const p=this.inventory.find(p=>String(p.id)===String(t.stockId));if(p){this.currentTab="inventory";this.inventoryView="stock";this.inventorySearch="";if(p.componentConversion){this.modals.newPart=false;this.focusGarageSearchTarget("set:"+p.id);}else this.openEditPartModal(p);}return;}
  if(t.toolId!=null){const tool=this.toolInventory.find(x=>String(x.id)===String(t.toolId));if(tool){this.currentTab="inventory";this.inventoryView="tools";this.openToolAction(tool);}return;}
  if(t.orderId!=null){this.currentTab="inventory";this.inventoryView="orders";this.focusGarageSearchTarget("order:"+t.orderId);return;}
  if(t.consumableId!=null){this.openConsumable(t.consumableId);return;}

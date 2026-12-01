@@ -451,7 +451,7 @@ test("guided repair reads Scion factory ordered-list steps without losing nested
 });
 
 
-test("Garage guided repair launches the same procedure route once and keeps project context", () => {
+test("Garage deduplicates factory references and routes guided execution to the canonical project Work view", () => {
  const garage=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
  const workspace=readFileSync(script,"utf8");
  const legacy=garage.match(/legacyProcedure\(reference\)\{[^\n]+/)[0];
@@ -462,8 +462,9 @@ test("Garage guided repair launches the same procedure route once and keeps proj
  const entries=mock.guidedRepairEntries(project);
  assert.deepEqual(entries.map(e=>e.route),["#/v/1/0/1881","#/v/1/0/1877"]);
  const link=mock.guidedRepairLink(entries[0],project);
- assert.match(link,/^\/manuals\.html\?guided=1&projectId=project-1&back=/);
- assert.ok(link.endsWith(entries[0].route));
+ assert.equal(link,"/garage?projectId=project-1&view=work");
+ assert.match(workspace,/if\(projectId&&!repairId\)\{location\.replace\("\/garage\?"/);
+ assert.match(garage,/deepLink\.get\('view'\)==='work'/);
  assert.match(workspace,/openWorkspace\(\{guided:true,projectId,repairId\}\)/);
  assert.match(workspace,/url.searchParams.delete\("guided"\)/);
  assert.match(workspace,/if\(options.guided\)content.querySelector\("#rw-start-mode"\).click\(\)/);
@@ -487,7 +488,15 @@ test("actual repair record modal exposes guided repair from record and linked pr
  const record={id:"r",projectId:"p",vehicleId:vehicle.id,procedureReferences:[{sourcePath:"/v/1/0/1877",title:"Remove"},{sourcePath:"/v/0/0/6570"},{id:"kb-historical",sourcePath:"/v/1/0/999"}]};
  const entries=mock.guidedRepairRecordEntries(record);
  assert.deepEqual(entries.map(e=>e.route),["#/v/1/0/1881","#/v/1/0/1877"]);
- assert.match(mock.guidedRepairRecordLink(entries[0],record),/guided=1&repairId=r&projectId=p/);
+ assert.equal(mock.guidedRepairRecordLink(entries[0],record),"/garage?projectId=p&view=work");
+ const unlinked={...record,projectId:null};
+ const reference=mock.guidedRepairRecordEntries(unlinked)[0];
+ const standalone=new URL(mock.guidedRepairRecordLink(reference,unlinked),"https://preview.example");
+ assert.equal(standalone.pathname,"/manuals.html");
+ assert.equal(standalone.searchParams.get("guided"),"1");
+ assert.equal(standalone.searchParams.get("repairId"),"r");
+ assert.equal(standalone.searchParams.has("projectId"),false);
+ assert.equal(standalone.hash,"#/v/1/0/1877");
  assert.deepEqual(mock.guidedRepairRecordEntries({...record,projectId:null,procedureReferences:[]}),[]);
  assert.match(garage,/if\(requestedRepair\).*?this.openRepairDetail\(record\)/);
  assert.match(workspace,/openWorkspace\(\{guided:true,projectId,repairId\}\)/);

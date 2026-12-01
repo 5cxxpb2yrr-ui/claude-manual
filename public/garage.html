@@ -684,7 +684,7 @@
 					</div>
 					<div class="glass-panel p-5 space-y-3" x-show="activeMaintenancePlans.length">
 						<h3 class="font-bold text-white">Active Maintenance Plans</h3>
-						<template x-for="plan in activeMaintenancePlans" :key="plan.id"><div :data-garage-search-target="'plan:'+plan.id" class="bg-zinc-950 border border-zinc-800 rounded-xl p-3"><div class="flex justify-between"><div><b class="text-white text-sm" x-text="plan.title"></b><div class="text-[11px] text-zinc-500" x-text="plan.status + ' • ' + plan.priority"></div></div><span class="text-xs text-purple-400 font-bold" x-text="plan.completion + '%' "></span></div><div class="flex gap-2 mt-2"><template x-for="(task,idx) in plan.tasks" :key="idx"><button @click="toggleMaintenanceTask(plan,idx)" class="text-[10px] px-2 py-1 rounded border" :class="task.done ? 'border-emerald-500/30 text-emerald-400' : 'border-zinc-700 text-zinc-400'" x-text="(task.done ? '✓ ' : '○ ') + task.name"></button></template></div></div></template>
+						<template x-for="plan in activeMaintenancePlans" :key="plan.id"><div :data-garage-search-target="'plan:'+plan.id" class="bg-zinc-950 border border-zinc-800 rounded-xl p-3"><div class="flex justify-between"><div><b class="text-white text-sm" x-text="plan.title"></b><div class="text-[11px] text-zinc-500" x-text="plan.status + ' • ' + plan.priority"></div></div><span class="text-xs text-purple-400 font-bold" x-text="plan.completion + '%' "></span></div><template x-if="maintenanceProjectRecordLink(plan)"><button type="button" @click="handleSmartSearchResult(maintenanceProjectRecordLink(plan))" class="block text-left text-xs text-amber-300 py-2" x-text="'Project · '+maintenanceProjectRecordLink(plan).label+' →'"></button></template><div class="flex gap-2 mt-2"><template x-for="(task,idx) in plan.tasks" :key="idx"><button @click="toggleMaintenanceTask(plan,idx)" class="text-[10px] px-2 py-1 rounded border" :class="task.done ? 'border-emerald-500/30 text-emerald-400' : 'border-zinc-700 text-zinc-400'" x-text="(task.done ? '✓ ' : '○ ') + task.name"></button></template></div></div></template>
 					</div>
 				</div></template>
 
@@ -1843,7 +1843,7 @@
 										><span
 											class="font-bold text-zinc-200"
 											x-text="selectedRepair.vehicle"
-										></span>
+										></span><template x-if="repairRecordVehicle(selectedRepair)"><button type="button" @click="const v=repairRecordVehicle(selectedRepair);if(v){closeRepairWorkspace();handleSmartSearchResult({type:'Vehicle',target:{vehicleId:v.id}})}" class="block text-left text-xs text-amber-300 py-2">Open vehicle profile →</button></template>
 									</div>
 									<div class="grid grid-cols-2 gap-2">
 										<div>
@@ -2514,7 +2514,7 @@
 							<div class="text-zinc-400">Next action: <span class="text-white" x-text="projectNextAction(selectedProject)"></span></div>
 							<div x-show="projectOverBudget(selectedProject)" class="text-rose-400 font-semibold">Actual costs are over the project budget.</div>
 						</div>
-						<div x-show="selectedProject.maintenancePlanId" class="text-amber-400"><strong>Maintenance:</strong> Linked</div><div x-show="projectToolRecordLinks(selectedProject).length" class="rounded-xl border border-zinc-800 p-3 space-y-1"><h3 class="text-xs font-bold text-zinc-400">Checked-out tools</h3><template x-for="link in projectToolRecordLinks(selectedProject)" :key="link.key"><button type="button" @click="openProjectResourceLink(link)" :disabled="toolInventoryBusy||projectStockBusy" class="block w-full text-left text-xs text-amber-300 py-2" x-text="link.label+' →'"></button></template></div>
+						<div x-show="projectVehicleRecordLinks(selectedProject).length" class="rounded-xl border border-zinc-800 p-3 space-y-1"><h3 class="text-xs font-bold text-zinc-400">Related records</h3><template x-for="link in projectVehicleRecordLinks(selectedProject)" :key="link.key"><button type="button" @click="openProjectResourceLink(link)" :disabled="projectStockBusy||inventorySaving||vendorBusy||toolInventoryBusy" class="block w-full text-left text-xs text-amber-300 py-2" x-text="link.label+' →'"></button></template></div><div x-show="projectToolRecordLinks(selectedProject).length" class="rounded-xl border border-zinc-800 p-3 space-y-1"><h3 class="text-xs font-bold text-zinc-400">Checked-out tools</h3><template x-for="link in projectToolRecordLinks(selectedProject)" :key="link.key"><button type="button" @click="openProjectResourceLink(link)" :disabled="toolInventoryBusy||projectStockBusy" class="block w-full text-left text-xs text-amber-300 py-2" x-text="link.label+' →'"></button></template></div>
 						
 						<div class="rounded-xl border border-zinc-800 bg-zinc-950 p-3 space-y-2"><strong class="text-white">Repair progress</strong><p class="text-xs text-zinc-400" x-text="projectGuidedPhases(selectedProject).length ? projectGuidedDone(selectedProject)+' of '+projectGuidedPhases(selectedProject).length+' guided phases complete' : 'No guided plan attached'"></p><button type="button" @click="projectDetailView='work';$el.closest('.mn-project-panel').scrollTop=0" class="w-full rounded-xl bg-amber-500 text-zinc-950 py-3 font-black">Open Work →</button></div>
 <button type="button" @click="projectDetailView='parts';$el.closest('.mn-project-panel').scrollTop=0" class="mn-project-link w-full text-left" data-project-parts-summary><span x-text="(selectedProject.partRequirements||[]).length+' part requirements'"></span><span class="block text-xs text-zinc-400">Manage parts & purchasing →</span></button>
@@ -5731,6 +5731,21 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  if(line?.inventoryId==null)return null;
  const item=(this.inventory||[]).find(p=>String(p.id)===String(line.inventoryId));
  return item?{key:"stock:"+item.id,label:item.componentConversion?"View original set":"View inventory record",target:{stockId:item.id}}:null;
+ },
+ projectVehicleRecordLinks(project){
+ if(project?.id==null)return [];
+ const links=[],same=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
+ const vehicle=(this.vehicles||[]).find(v=>same(v.id,project.vehicleId));
+ if(vehicle)links.push({key:"vehicle:"+vehicle.id,label:vehicle.name,type:"Vehicle",target:{vehicleId:vehicle.id}});
+ for(const plan of (this.maintenancePlans||[]).filter(p=>p.status!=="Cancelled"&&same(p.vehicleId,project.vehicleId)&&(same(p.id,project.maintenancePlanId)||same(p.projectId,project.id))))links.push({key:"plan:"+plan.id,label:"Maintenance · "+plan.title,target:{vehicleId:plan.vehicleId,planId:plan.id}});
+ for(const log of (this.logs||[]).filter(l=>same(l.projectId,project.id)))links.push({key:"log:"+log.id,label:"Service history · "+log.serviceType,target:{vehicleId:vehicle?.id,logId:log.id}});
+ return links;
+ },
+ maintenanceProjectRecordLink(plan){
+ if(plan?.id==null)return null;
+ const same=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
+ const p=(this.projects||[]).find(p=>same(p.vehicleId,plan.vehicleId)&&(same(p.id,plan.projectId)||same(p.maintenancePlanId,plan.id)));
+ return p?{key:"project:"+p.id,label:p.title,target:{projectId:p.id,vehicleId:p.vehicleId}}:null;
  },
  projectToolRecordLinks(project){
  if(project?.id==null)return [];

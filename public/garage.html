@@ -2270,7 +2270,7 @@
 			<div x-show="modals.projectGuided" x-cloak class="fixed inset-0 z-[70] bg-zinc-950 text-zinc-100 flex flex-col overflow-hidden">
 				<header class="flex items-center justify-between gap-3 border-b border-zinc-800 px-4 py-4">
 					<div class="min-w-0"><p class="text-xs text-amber-300 font-bold uppercase tracking-wide">Guided Repair</p><h2 class="font-black truncate" x-text="selectedProject.title"></h2><p class="text-xs text-zinc-400" x-text="vehicleNameForProject(selectedProject)"></p></div>
-					<button type="button" @click="modals.projectGuided=false;modals.projectDetail=true" :disabled="guidedSaving" class="rounded-xl border border-zinc-700 px-3 py-2 text-sm">Exit</button>
+					<button type="button" @click="modals.projectGuided=false;projectDetailView='work';modals.projectDetail=true" :disabled="guidedSaving" class="rounded-xl border border-zinc-700 px-3 py-2 text-sm">Exit</button>
 				</header>
 				<main class="flex-1 overflow-y-auto p-4 space-y-4 max-w-3xl w-full mx-auto">
 					<div class="flex justify-between text-xs text-zinc-400"><span x-text="projectGuidedDone(selectedProject)+' of '+projectGuidedPhases(selectedProject).length+' phases complete'"></span><span x-text="projectGuidedPercent(selectedProject)+'%'"></span></div>
@@ -2518,38 +2518,8 @@
 						</div>
 						<div x-show="selectedProject.maintenancePlanId" class="text-amber-400"><strong>Maintenance:</strong> Linked</div>
 						
-						<div class="rounded-xl border border-amber-500/30 bg-zinc-950 p-3 space-y-3">
-							<div class="flex items-center justify-between gap-2"><strong class="text-amber-300">Guided Repair</strong><button type="button" @click="projectDetailView='manual';$el.closest('.mn-project-panel').scrollTop=0" class="text-amber-400 text-xs font-bold">Manual references →</button></div>
-							<template x-if="selectedProject.repairPlan"><details class="rounded-lg border border-amber-500/30 p-3 space-y-2">
-								<summary class="cursor-pointer font-bold text-amber-300">Repair preparation · <span x-text="projectReadiness(selectedProject).label"></span></summary>
-								<div class="h-1.5 rounded-full bg-zinc-800 overflow-hidden"><div class="h-full bg-amber-500" :style="'width:'+projectReadiness(selectedProject).percent+'%'"></div></div>
-								<div class="grid grid-cols-3 gap-1.5 text-center">
-									<div class="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2"><div class="text-lg font-black text-emerald-300" x-text="projectReadiness(selectedProject).matched"></div><div class="text-[10px] text-zinc-400">Stock/tool matches</div></div>
-									<div class="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2"><div class="text-lg font-black text-amber-300" x-text="projectReadiness(selectedProject).unmatched"></div><div class="text-[10px] text-zinc-400">Not matched</div></div>
-									<div class="rounded-lg border border-zinc-700 bg-zinc-950 p-2"><div class="text-lg font-black text-white" x-text="projectReadiness(selectedProject).confirmed"></div><div class="text-[10px] text-zinc-400">Checks confirmed</div></div>
-								</div>
-								<p class="text-xs text-zinc-400" x-text="'Next: '+projectReadiness(selectedProject).next"></p><p class="text-xs text-amber-300" x-text="projectReadiness(selectedProject).awaiting+' requirements awaiting linked orders · '+projectReadiness(selectedProject).missing+' unmatched and unconfirmed resources'"></p>
-								<p x-show="readinessError" class="text-xs text-rose-300" x-text="readinessError"></p>
-								<template x-for="item in projectReadiness(selectedProject).items" :key="item.id"><label class="flex items-start gap-2 py-1 text-xs"><input type="checkbox" class="mt-0.5 accent-amber-500" :checked="item.done" :disabled="readinessSaving||item.blocked||projectGuidedPhaseDone(selectedProject,'readiness')" @change="setProjectReadiness(selectedProject,item.id,$event.target.checked)"><span><span x-text="item.name"></span><small class="block text-zinc-500" x-text="item.detail"></small></span></label></template>
-								<p class="text-xs text-zinc-500">Inventory matches and allocations are read-only suggestions. Incoming orders are not available stock. Confirm physical access, fitment, quantities and tool condition. Readiness is locked after its guided phase is confirmed.</p>
-							</details></template>
-							<div x-show="selectedProject.repairPlan" class="rounded-lg border border-amber-500/30 p-3 space-y-2">
-								<div class="font-semibold text-white">Complete repair plan</div>
-								<p class="text-xs text-zinc-400" x-text="projectGuidedPhases(selectedProject).length+' phases · '+projectGuidedDone(selectedProject)+' completed'"></p>
-								<button type="button" @click="openProjectGuided(selectedProject)" :disabled="!projectGuidedPhases(selectedProject).length" class="w-full bg-amber-500 text-zinc-950 rounded-xl py-3 font-black disabled:opacity-40" x-text="projectGuidedDone(selectedProject) ? 'Resume / review complete repair →' : 'Open guided preparation & repair →'"></button>
-							</div>
-							<template x-for="entry in guidedRepairEntries(selectedProject)" :key="entry.route">
-								<div class="rounded-lg border border-zinc-800 p-3 space-y-2">
-									<div class="font-semibold text-white" x-text="entry.title"></div>
-									<div class="text-[11px] text-zinc-400" x-show="entry.execution" x-text="guidedRepairProgress(entry)"></div>
-									<a :href="guidedRepairLink(entry,selectedProject)" class="block w-full text-center rounded-xl bg-amber-500 py-3 font-black text-zinc-950" x-text="entry.execution?.status === 'in-progress' ? 'Resume guided repair →' : entry.execution?.status === 'completed' ? 'Review guided repair →' : 'Start guided repair →'"></a>
-									<a :href="repairCartManualLink(entry)" class="block text-xs text-amber-300 underline">Open manual / repair cart</a>
-								</div>
-							</template>
-							<div x-show="!guidedRepairEntries(selectedProject).length" class="text-xs text-zinc-400">Attach a supported factory procedure or link a repair cart to this project to start guided repair.</div>
-							<template x-for="cart in repairCartsForProject(selectedProject).filter(c=>!guidedRepairRoute(c))" :key="cart.cartKey"><a :href="repairCartManualLink(cart)" class="block text-xs text-amber-300 underline" x-text="cart.procedure || 'Saved procedure'"></a></template>
-						</div>
-						<button type="button" @click="projectDetailView='parts';$el.closest('.mn-project-panel').scrollTop=0" class="mn-project-link w-full text-left" data-project-parts-summary><span x-text="(selectedProject.partRequirements||[]).length+' part requirements'"></span><span class="block text-xs text-zinc-400">Manage parts & purchasing →</span></button>
+						<div class="rounded-xl border border-zinc-800 bg-zinc-950 p-3 space-y-2"><strong class="text-white">Repair progress</strong><p class="text-xs text-zinc-400" x-text="projectGuidedPhases(selectedProject).length ? projectGuidedDone(selectedProject)+' of '+projectGuidedPhases(selectedProject).length+' guided phases complete' : 'No guided plan attached'"></p><button type="button" @click="projectDetailView='work';$el.closest('.mn-project-panel').scrollTop=0" class="w-full rounded-xl bg-amber-500 text-zinc-950 py-3 font-black">Open Work →</button></div>
+<button type="button" @click="projectDetailView='parts';$el.closest('.mn-project-panel').scrollTop=0" class="mn-project-link w-full text-left" data-project-parts-summary><span x-text="(selectedProject.partRequirements||[]).length+' part requirements'"></span><span class="block text-xs text-zinc-400">Manage parts & purchasing →</span></button>
 						<div>
 							<strong>Budget:</strong> $<span
 								x-text="selectedProject.budget"
@@ -2561,27 +2531,32 @@
 							></span>
 						</div>
 					</div>
-					<div x-show="selectedProject.status !== 'Completed'" class="border-t border-emerald-500/20 pt-3 space-y-2"><p class="text-[11px] text-zinc-500">Finish every project task, then record the completed work in this vehicle's service history. Existing expenses and inventory usage are not added again.</p><p x-show="(selectedProject.tasks||[]).some(task=>!task.done)" class="text-[11px] text-amber-300">Complete all remaining tasks before closing this project.</p><button @click="openProjectCompletion(selectedProject)" :disabled="!projectReadyToComplete(selectedProject)" class="w-full py-3 bg-emerald-500 text-zinc-950 font-black rounded-xl disabled:opacity-40 disabled:cursor-not-allowed">✓ Complete Project & Record Service</button></div>
-					<div x-show="selectedProject.status === 'Completed'" class="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-emerald-300"><strong>Project completed</strong><p class="text-[11px] text-zinc-400 mt-1">A service-history record has been created for this project.</p></div>
 					</section>
  <section data-project-view="work" x-show="projectDetailView==='work'" class="space-y-3">
- <details open class="garage-section border-t border-zinc-800 pt-2 space-y-2"><summary class="text-sm font-bold text-white">Project workspace</summary>
+ <div class="rounded-xl border border-amber-500/30 bg-zinc-950 p-3 space-y-3"><div class="flex justify-between gap-2"><strong class="text-amber-300">Guided repair</strong><button type="button" @click="projectDetailView='manual';$el.closest('.mn-project-panel').scrollTop=0" class="text-xs text-amber-300">Factory sources →</button></div>
+ <template x-if="projectGuidedPhases(selectedProject).length"><div class="space-y-2"><p class="text-xs text-zinc-400" x-text="projectGuidedDone(selectedProject)+' of '+projectGuidedPhases(selectedProject).length+' phases complete · '+projectGuidedPercent(selectedProject)+'%'"></p><p class="text-sm text-white" x-text="projectGuidedNextTitle(selectedProject)"></p><button type="button" @click="openProjectGuided(selectedProject)" class="w-full bg-amber-500 text-zinc-950 rounded-xl py-3 font-black" x-text="projectGuidedDone(selectedProject)?'Resume / review guided repair →':'Open guided preparation & repair →'"></button></div></template>
+ <template x-if="!projectGuidedPhases(selectedProject).length"><div class="space-y-2"><p class="text-xs text-zinc-400">No project-level guided plan yet. A manual reference alone is not a complete repair sequence.</p><template x-if="projectCanPrepareGuided(selectedProject)"><div class="space-y-2"><label class="block text-xs text-zinc-400">Repair scope<input x-model="existingGuidedScope" placeholder="e.g. alternator replacement" class="w-full bg-zinc-900 border border-zinc-700 rounded p-2 text-white"></label><button type="button" @click="prepareExistingGuided(selectedProject)" :disabled="existingGuidedBusy||!existingGuidedScope.trim()" class="w-full border border-amber-500/50 text-amber-300 rounded-xl py-3 font-bold disabled:opacity-40" x-text="existingGuidedBusy?'Finding factory sources…':'Prepare guided plan →'"></button><p x-show="existingGuidedError" x-text="existingGuidedError" role="alert" class="text-xs text-rose-300"></p><template x-if="existingGuidedDraft"><div class="rounded-lg border border-zinc-700 p-2 space-y-2"><strong class="text-white" x-text="existingGuidedDraft.plan.title"></strong><p class="text-xs text-zinc-400">Review the exact vehicle, source documents and limitations. Existing tasks, parts and costs are preserved.</p><template x-for="doc in existingGuidedDraft.plan.documents" :key="doc.id"><a :href="manualLink(doc.sourcePath)" target="_blank" rel="noopener" class="block text-xs text-amber-300" x-text="doc.title+' ↗'"></a></template><template x-for="(issue,i) in existingGuidedDraft.plan.unavailable||[]" :key="i"><p class="text-xs text-amber-300" x-text="(issue.title||'Source')+': '+issue.reason"></p></template><template x-for="(limitation,i) in existingGuidedDraft.plan.limitations||[]" :key="'lim-'+i"><p class="text-xs text-zinc-400" x-text="limitation"></p></template><button type="button" @click="attachExistingGuided(selectedProject)" :disabled="existingGuidedBusy" class="w-full bg-amber-500 text-zinc-950 rounded-xl py-3 font-bold">Approve and attach plan</button></div></template></div></template><p x-show="!projectCanPrepareGuided(selectedProject)" class="text-xs text-zinc-400">This project has saved progress, is closed or already has a plan requiring review. Its records are preserved.</p></div></template>
+ </div>
+
+ <details :open="!projectGuidedPhases(selectedProject).length" class="garage-section border-t border-zinc-800 pt-2 space-y-2"><summary class="text-sm font-bold text-white">Project workspace · tasks & planning</summary>
 						<div class="grid grid-cols-2 gap-2">
 							<label class="text-zinc-400">Target date<input type="date" x-model="selectedProject.dueDate" class="mt-1 w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2 text-white"></label>
 							<label class="text-zinc-400">Priority<select x-model="selectedProject.priority" class="mt-1 w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2 text-white"><option>Critical</option><option>High</option><option>Medium</option><option>Low</option></select></label>
 						</div>
 						<div class="space-y-2"><div class="flex items-center justify-between gap-2"><strong class="text-zinc-400">Objective / notes</strong><span class="text-xs text-zinc-400">Tap to edit ↗</span></div><button type="button" @click="modals.projectNotes = true" aria-label="Edit objective and notes full screen" class="w-full min-h-16 text-left rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-sm leading-relaxed text-zinc-200 whitespace-pre-wrap"><span x-text="selectedProject.description || 'Add the objective, repair context, symptoms, or notes…'"></span></button></div>
-						<div class="flex justify-between items-center"><strong class="text-white">Work breakdown</strong><span class="text-purple-300" x-text="projectCompletion(selectedProject)+'% complete'"></span></div>
+						<div class="flex justify-between items-center"><strong class="text-white">Project tasks</strong><span class="text-purple-300" x-text="projectCompletion(selectedProject)+'% complete'"></span></div>
 						<template x-for="(task,index) in (selectedProject.tasks||[])" :key="task.id || index"><div class="bg-zinc-950 rounded-xl p-3 space-y-2"><div class="flex items-center gap-2"><input type="checkbox" class="w-5 h-5 accent-purple-500" :checked="!!task.done" :disabled="!task.done&&!projectTaskDependenciesMet(selectedProject,task)" @change="setProjectTaskDone(selectedProject,index,$event.target.checked)"><span class="flex-1 text-zinc-200" :class="task.done?'line-through text-zinc-500':''" x-text="task.name"></span><span x-show="!projectTaskDependenciesMet(selectedProject,task)" class="text-amber-300 text-[10px]">Blocked</span><button @click="removeProjectTask(selectedProject,index)" class="text-rose-400 p-2">✕</button></div><div class="grid grid-cols-2 gap-2"><label class="text-[10px] text-zinc-500">Planned hours<input type="number" min="0" step="0.25" x-model.number="task.plannedHours" @change="saveProjectTaskEstimate(selectedProject)" class="mt-1 w-full bg-zinc-900 border border-zinc-800 rounded-lg p-2 text-white"></label><label class="text-[10px] text-zinc-500">Hourly rate<input type="number" min="0" step="0.01" x-model.number="task.hourlyRate" @change="saveProjectTaskEstimate(selectedProject)" class="mt-1 w-full bg-zinc-900 border border-zinc-800 rounded-lg p-2 text-white"></label></div><div class="flex items-center gap-2"><select :value="projectDependencyDrafts[task.id] || ''" @change="setProjectDependencyDraft(task.id,$event.target.value)" class="min-w-0 flex-1 bg-zinc-900 border border-zinc-800 rounded-lg p-2 text-xs text-zinc-200"><option value="">Choose prerequisite task…</option><template x-for="candidate in (selectedProject.tasks||[])" :key="candidate.id"><option :value="candidate.id" x-text="candidate.name" :disabled="candidate.id===task.id || (task.dependencies||[]).includes(candidate.id)"></option></template></select><button @click="addProjectTaskDependency(selectedProject,task.id,projectDependencyDrafts[task.id])" class="px-3 py-2 rounded-lg border border-purple-500/40 text-purple-200 text-xs">Add dependency</button></div><div class="flex flex-wrap gap-1" x-show="(task.dependencies||[]).length"><template x-for="dependencyId in (task.dependencies||[])" :key="dependencyId"><span class="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200"><span x-text="projectTaskName(selectedProject,dependencyId)"></span><button @click="removeProjectTaskDependency(selectedProject,task.id,dependencyId)" class="text-amber-300">×</button></span></template></div></div></template>
 						<div class="flex gap-2"><input x-model="projectTaskDraft" @keydown.enter.prevent="addProjectTask(selectedProject)" placeholder="Add a task…" class="min-w-0 flex-1 bg-zinc-950 border border-zinc-800 rounded-lg p-2 text-white"><button @click="addProjectTask(selectedProject)" class="px-3 rounded-lg bg-purple-600 text-white font-bold">Add</button></div><div class="flex justify-between text-xs text-zinc-400"><span>Estimated labor</span><strong class="text-amber-300" x-text="String.fromCharCode(36)+projectLaborEstimate(selectedProject).toFixed(2)"></strong></div>
 						<div class="flex gap-2"><input x-model="projectMilestoneDraft" @keydown.enter.prevent="addProjectMilestone(selectedProject)" placeholder="Add a milestone…" class="min-w-0 flex-1 bg-zinc-950 border border-zinc-800 rounded-lg p-2 text-white"><button @click="addProjectMilestone(selectedProject)" class="px-3 rounded-lg border border-zinc-700 text-white">Milestone</button></div>
 						<template x-for="(milestone,index) in (selectedProject.milestones||[])" :key="milestone.id || index"><div class="flex justify-between text-zinc-300 border-b border-zinc-800 py-1"><span x-text="milestone.title"></span><button @click="removeProjectMilestone(selectedProject,index)" class="text-rose-400">Remove</button></div></template>
 					</details>
+					<div x-show="selectedProject.status !== 'Completed'" class="border-t border-emerald-500/20 pt-3 space-y-2"><p class="text-[11px] text-zinc-500">Finish every project task, then record the completed work in this vehicle's service history. Existing expenses and inventory usage are not added again.</p><p x-show="(selectedProject.tasks||[]).some(task=>!task.done)" class="text-[11px] text-amber-300">Complete all remaining tasks before closing this project.</p><button @click="openProjectCompletion(selectedProject)" :disabled="!projectReadyToComplete(selectedProject)" class="w-full py-3 bg-emerald-500 text-zinc-950 font-black rounded-xl disabled:opacity-40 disabled:cursor-not-allowed">✓ Complete Project & Record Service</button></div>
+					<div x-show="selectedProject.status === 'Completed'" class="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-emerald-300"><strong>Project completed</strong><p class="text-[11px] text-zinc-400 mt-1">A service-history record has been created for this project.</p></div>
 					</section>
  <section data-project-view="manual" x-show="projectDetailView==='manual'" class="space-y-3">
  <a :href="manualSearchLink(selectedProject.title,selectedProject.vehicleId)" class="mn-project-link">Search factory manuals for this project →</a>
  <a :href="manualProjectLink(selectedProject)" class="mn-project-link">Browse vehicle manuals →</a>
- <p class="text-xs text-zinc-400">Use manual search and the Repair Workspace to find and attach source documents. Saved references below remain part of the project record.</p>
+ <p class="text-xs text-zinc-400">Use manual search and the Repair Workspace to find and attach source documents. Saved references below remain part of the project record.</p><p class="text-xs text-zinc-400">Manual pages are reference material. Start or resume project guided repair from Work.</p><template x-for="entry in guidedRepairEntries(selectedProject)" :key="entry.route"><div class="border border-zinc-800 rounded-lg p-2 space-y-1"><a :href="repairCartManualLink(entry)" class="block text-xs font-bold text-amber-300" x-text="entry.title+' · open source / cart →'"></a><p x-show="entry.execution" class="text-xs text-zinc-400" x-text="'Saved manual-page progress: '+guidedRepairProgress(entry)"></p></div></template><template x-for="cart in repairCartsForProject(selectedProject).filter(c=>!guidedRepairRoute(c))" :key="cart.cartKey"><a :href="repairCartManualLink(cart)" class="block text-xs text-amber-300 underline" x-text="cart.procedure || 'Saved procedure'"></a></template>
  <div class="border-t border-zinc-800 pt-3 space-y-2">
 						<template x-if="(selectedProject.procedures||[]).length">
 							<div class="space-y-2">
@@ -3487,7 +3462,7 @@
 						(project?.procedures||[]).forEach(add);
 						return [...entries.values()];
 					},
-					guidedRepairLink(entry,project) { const route=this.guidedRepairRoute(entry);if(!route||!project?.id)return this.manualProjectLink(project);const params=new URLSearchParams({guided:'1',projectId:String(project.id)});if(/^https?:$/.test(location.protocol))params.set('back',location.origin+location.pathname);return this.manualLibrary.base+'/manuals.html?'+params.toString()+route; },
+					guidedRepairLink(entry,project) { if(!project?.id)return this.manualProjectLink(project);return "/garage?"+new URLSearchParams({projectId:String(project.id),view:"work"}).toString(); },
 					repairRecordProject(record) { return record?.projectId?this.projects.find(p=>String(p.id)===String(record.projectId)):null; },
 					repairRecordVehicle(record) { return this.vehicles.find(v=>this.isLogForVehicle(record,v)); },
 					guidedRepairRecordEntries(record) {
@@ -3502,7 +3477,7 @@
 						const route=this.guidedRepairRoute(entry),vehicle=this.repairRecordVehicle(record),project=this.repairRecordProject(record);
 						if(!route||!record?.id||!vehicle)return this.repairRecordSearchLink(record);
 						const params=new URLSearchParams({guided:'1',repairId:String(record.id)});
-						if(project)params.set('projectId',String(project.id));
+						if(project)return this.guidedRepairLink(entry,project);
 						if(/^https?:$/.test(location.protocol))params.set('back',location.origin+location.pathname);
 						return this.manualLibrary.base+'/manuals.html?'+params.toString()+route;
 					},
@@ -3657,7 +3632,7 @@
  preparationPartRows(project,plan){
  const requirements=project.partRequirements||[],seen=new Set(),parts=[];
  for(const [i,part] of (plan.parts||[]).entries()){
-  const req=requirements.find(r=>String(r.id)===String(project.id)+"-plan-part-"+i);
+  const req=requirements.find(r=>String(r.id)===String(part.requirementId||String(project.id)+"-plan-part-"+i));
   if(req)seen.add(String(req.id));
   parts.push({id:"part-"+i,part,req});
  }
@@ -3793,8 +3768,30 @@
  finally{this.guidedSaving=false;}
  },
  guidedPhaseInstalls(project,phaseId){return (project?.partRequirements||[]).flatMap(r=>(r.consumptionHistory||[]).filter(e=>e.phaseId===phaseId).map(e=>({...e,description:r.description,requirementId:r.id})));},
- guidedReviewPurchases(){if(this.guidedSaving)return;this.modals.projectGuided=false;this.modals.projectDetail=true;},
+ guidedReviewPurchases(){if(this.guidedSaving)return;this.modals.projectGuided=false;this.projectDetailView="parts";this.modals.projectDetail=true;},
  guidedFinishService(project){if(this.guidedSaving||!this.projectReadyToComplete(project))return;this.modals.projectGuided=false;this.modals.projectDetail=true;this.openProjectCompletion(project);},
+ existingGuidedDraft:null,existingGuidedScope:"",existingGuidedBusy:false,existingGuidedError:"",
+ projectCanPrepareGuided(project){return !!project?.id&&!project.repairPlan&&!project.guidedExecution&&!/^(completed|cancelled|canceled|archived)$/i.test(project.status||"")&&!this.startupReadFailed;},
+ projectGuidedNextTitle(project){const phases=this.projectGuidedPhases(project),next=phases.find(p=>!this.projectGuidedPhaseDone(project,p.id));return next?.title||(phases.length?"All guided phases recorded":"Prepare a guided repair plan");},
+ async prepareExistingGuided(project){
+ if(this.existingGuidedBusy||!this.projectCanPrepareGuided(project))return false;
+ const scope=this.existingGuidedScope.trim(),id=project.id;if(!scope)return false;
+ this.existingGuidedDraft=null;this.existingGuidedError="";this.existingGuidedBusy=true;
+ try{const plan=await window.MotorNoteRepairPlanner.generate({vehicleId:project.vehicleId,scope});if(this.selectedProject?.id!==id||!this.projectCanPrepareGuided(project))return false;if(!window.MotorNoteRepairPlanner.buildGuidedPhases(plan).length)throw Error("No verified factory documents available.");this.existingGuidedDraft={id,plan};return true;}catch(e){this.existingGuidedError=e.message;return false;}finally{this.existingGuidedBusy=false;}
+ },
+ async attachExistingGuided(project){
+ const draft=this.existingGuidedDraft;if(this.existingGuidedBusy||this.inventorySaving||this.backupBusy||this.projectDeleteBusy||!this.projectCanPrepareGuided(project)||draft?.id!==project.id||String(draft.plan.vehicleId)!==String(project.vehicleId))return false;
+ if(!confirm("Attach these factory references and guided phases to this project? Existing work, stock, costs and tasks remain unchanged."))return false;
+ const priorPlan=project.repairPlan,priorProcedures=project.procedures,priorParts=project.partRequirements;this.existingGuidedBusy=true;
+ try{if(!await this.createSafetySnapshot(this.getPersistableState(),"pre-guided-plan-attachment"))throw Error("Safety snapshot failed.");
+ if(!this.projectCanPrepareGuided(project)||this.selectedProject?.id!==project.id||this.existingGuidedDraft!==draft)throw Error("Project changed; review again.");
+ const plan=JSON.parse(JSON.stringify(draft.plan)),norm=x=>String(x||"").toLowerCase().replace(/[^a-z0-9]/g,""),parts=[...(priorParts||[])];
+ if(!parts.length)for(const [i,p] of (plan.parts||[]).entries())parts.push({id:project.id+"-plan-part-"+i,description:p.name,partNumber:"",quantity:p.quantity,unitCost:0,status:"Needs review",relationship:p.relationship,source:p.source});
+ for(const p of plan.parts||[]){const matches=parts.filter(r=>norm(r.description)===norm(p.name)&&!r.used&&!/^(cancelled|canceled)$/i.test(r.status||""));if(matches.length===1)p.requirementId=matches[0].id;}
+ project.repairPlan=plan;project.partRequirements=parts;project.procedures=[...(priorProcedures||[]),...plan.documents.filter(d=>!(priorProcedures||[]).some(p=>p.id===d.id||p.route&&p.route===d.route)).map(d=>({...d,attachedAt:new Date().toISOString()}))];
+ if(!await this.saveToStorage("Guided plan attached to existing project",{projectId:project.id}))throw Error(this.lastSaveError||"Could not save guided plan.");this.existingGuidedDraft=null;this.existingGuidedError="";return true;
+ }catch(e){project.repairPlan=priorPlan;project.procedures=priorProcedures;project.partRequirements=priorParts;this.existingGuidedError=e.message;return false;}finally{this.existingGuidedBusy=false;}
+ },
  projectGuidedPhases(project) { return window.MotorNoteRepairPlanner?.buildGuidedPhases(project?.repairPlan)||[]; },
 					projectGuidedPhaseDone(project,id) { return !!project?.guidedExecution?.completed?.[id]; },
 					projectGuidedDone(project) { return this.projectGuidedPhases(project).filter(p=>this.projectGuidedPhaseDone(project,p.id)).length; },
@@ -3803,7 +3800,7 @@
 					projectGuidedWarnings(project,doc) { return (project?.repairPlan?.warnings||[]).filter(w=>w.source===doc.sourceLabel); },
 					openProjectGuided(project) {
 						const phases=this.projectGuidedPhases(project);if(!phases.length)return;
-						this.selectedProject=project;this.guidedError="";this.resetGuidedDraft();
+						this.selectedProject=project;this.projectDetailView="work";this.guidedError="";this.resetGuidedDraft();
 						const next=phases.findIndex(p=>!this.projectGuidedPhaseDone(project,p.id));
 						this.guidedPhaseIndex=next<0?phases.length-1:next;
 						this.modals.projectDetail=false;this.modals.projectGuided=true;
@@ -4832,7 +4829,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 							await this.saveToStorage();
 							this.refreshRepairCartLinks();
 							if(requestedRepair){const record=this.logs.find(l=>String(l.id)===String(requestedRepair));if(record)this.openRepairDetail(record);}
-							else if(requestedProject){const project=this.projects.find(p=>String(p.id)===String(requestedProject));if(project){this.currentTab='projects';this.openProjectDetail(project);}}
+							else if(requestedProject){const project=this.projects.find(p=>String(p.id)===String(requestedProject));if(project){this.currentTab='projects';const vehicle=this.vehicles.find(v=>String(v.id)===String(project.vehicleId));if(vehicle)this.switchVehicle(vehicle.id);this.openProjectDetail(project);if(deepLink.get('view')==='work')this.projectDetailView='work';}}
 							else if(createProject){this.currentTab='projects';let draft=null;try{const candidate=JSON.parse(localStorage.getItem('lifeos.repair.project-draft.v1')||'null');if(candidate&&candidate.cart&&(!requestedRepairDraft||candidate.id===requestedRepairDraft))draft=candidate;}catch(error){console.warn('Repair project draft could not be read',error);}this.pendingRepairProjectDraft=draft;const cart=draft?.cart,vehicleName=this.activeVehicle?.name||cart?.vehicle||'this vehicle',procedure=String(cart?.procedure||'Repair Project').trim(),items=Array.isArray(cart?.items)?cart.items:[],tools=Array.isArray(cart?.tools)?cart.tools:[],torqueSpecs=Array.isArray(cart?.torqueSpecs)?cart.torqueSpecs:[];this.newProjectForm={...this.newProjectForm,title:cart?`${procedure} — ${vehicleName}`:'Repair Project',category:cart?.category||'Repair',description:''};const cleanUrl=new URL(location.href);cleanUrl.searchParams.delete('newProject');cleanUrl.searchParams.delete('repairDraft');history.replaceState(history.state,'',cleanUrl.pathname+cleanUrl.search+cleanUrl.hash);this.modals.newProject=true;}
 							// Integrity checks are read-only and must not delay the requested Garage view.
 							this.runDatabaseHealthCheck().catch(error => console.warn('Background database health check failed', error));
@@ -5099,6 +5096,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 
 					openProjectDetail(proj) {
                         this.projectDetailView = 'overview';
+ this.existingGuidedDraft=null;this.existingGuidedError='';this.existingGuidedScope=String(proj.repairPlan?.scope||proj.title||'');
 						this.selectedProject = proj;
 						this.projectTaskDraft = '';
 						this.projectDependencyDrafts = {};
@@ -5162,7 +5160,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 					syncProjectMaintenancePlan(project) { if(!project?.maintenancePlanId)return; const plan=this.maintenancePlans.find(item=>String(item.id)===String(project.maintenancePlanId)); if(!plan||['Cancelled','Completed'].includes(plan.status))return; const priorTasks=Array.isArray(plan.tasks)?plan.tasks:[]; plan.projectId=project.id; plan.title=project.title||plan.title; plan.priority=project.priority||plan.priority; plan.targetDate=project.dueDate||plan.targetDate||''; plan.tasks=(project.tasks||[]).map((task,index)=>{const prior=priorTasks.find(item=>String(item.projectTaskId||'')===String(task.id))||priorTasks.find(item=>!item.projectTaskId&&String(item.name||'')===String(task.name||''))||priorTasks[index]||{};return {...prior,name:task.name||'Project task',done:!!task.done,projectTaskId:task.id||null,dependencies:Array.isArray(task.dependencies)?[...task.dependencies]:[]};}); plan.completion=this.projectCompletion(project); const estimate=this.projectPartsEstimate(project)+this.projectLaborEstimate(project); plan.estimatedMin=Math.max(0,estimate||Number(project.budget||0)); plan.estimatedMax=plan.estimatedMin; plan.actualCost=this.projectActualCost(project); if(project.status==='In Progress')plan.status='In Progress'; else if(project.status==='Planned'&&plan.status==='In Progress')plan.status='Planned'; plan.projectSyncedAt=new Date().toISOString(); },
 projectCompletion(project) { const tasks=project?.tasks||[]; return tasks.length ? Math.round(tasks.filter(t=>t.done).length/tasks.length*100) : Number(project?.completion||0); },
 					projectHealth(project) { if(!project || ['Completed','Cancelled'].includes(project.status))return {label:project?.status||'Inactive',tone:'text-zinc-400',kind:'inactive'}; const tasks=Array.isArray(project.tasks)?project.tasks:[]; const blocked=tasks.find(task=>!task.done&&!this.projectTaskDependenciesMet(project,task)); const today=new Date(); const todayKey=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-'); const due=String(project.dueDate||'').slice(0,10); if(blocked)return {label:'Blocked',tone:'text-amber-300',kind:'blocked'}; if(due&&due<todayKey)return {label:'Overdue',tone:'text-rose-400',kind:'overdue'}; if(due){const dueDate=new Date(due+'T00:00:00');const days=Math.round((dueDate-new Date(todayKey+'T00:00:00'))/86400000);if(days<=7)return {label:'Due soon',tone:'text-amber-300',kind:'due-soon'};} return {label:'On track',tone:'text-emerald-400',kind:'on-track'}; },
-					projectNextAction(project) { if(!project || ['Completed','Cancelled'].includes(project.status))return ''; const tasks=Array.isArray(project.tasks)?project.tasks:[]; const ready=tasks.find(task=>!task.done&&this.projectTaskDependenciesMet(project,task)); if(ready)return ready.name||'Complete next task'; const blocked=tasks.find(task=>!task.done); if(blocked){const dependency=(blocked.dependencies||[]).map(id=>tasks.find(task=>String(task.id)===String(id)&&!task.done)).find(Boolean);return dependency?'Unblock: '+(dependency.name||'prerequisite task'):'Resolve blocked task';} return tasks.length?'Verify project completion':'Add the first task'; },
+					projectNextAction(project) { if(!project || ['Completed','Cancelled'].includes(project.status))return ''; const phases=this.projectGuidedPhases(project),phase=phases.find(p=>!this.projectGuidedPhaseDone(project,p.id));if(phase)return phase.title; const tasks=Array.isArray(project.tasks)?project.tasks:[]; const ready=tasks.find(task=>!task.done&&this.projectTaskDependenciesMet(project,task)); if(ready)return ready.name||'Complete next task'; const blocked=tasks.find(task=>!task.done); if(blocked){const dependency=(blocked.dependencies||[]).map(id=>tasks.find(task=>String(task.id)===String(id)&&!task.done)).find(Boolean);return dependency?'Unblock: '+(dependency.name||'prerequisite task'):'Resolve blocked task';} return tasks.length?'Verify project completion':'Add the first task'; },
 					projectOverBudget(project) { const budget=Number(project?.budget)||0; return budget>0&&this.projectActualCost(project)>budget; },
 					legacyProcedure(reference){return String(reference?.id||"").startsWith("kb-");},
  projectProcedureUrl(procedure,vehicleId=this.activeVehicleId) { if(this.legacyProcedure(procedure))return this.manualSearchLink(procedure?.title,vehicleId);const path=procedure?.sourcePath||"";return path.startsWith("http")?path:this.manualLink(path); },

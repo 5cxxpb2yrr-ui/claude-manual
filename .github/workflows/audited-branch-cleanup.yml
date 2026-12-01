@@ -1,0 +1,51 @@
+name: Audited branch cleanup
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Dry run first; apply deletes only the audited plan"
+        type: choice
+        options: [dry-run, apply]
+        default: dry-run
+        required: true
+      confirmation:
+        description: "Apply only: exact confirmation from dry-run summary"
+        type: string
+        required: false
+      plan_sha256:
+        description: "Apply only: plan SHA-256 from dry-run summary"
+        type: string
+        required: false
+permissions: {}
+concurrency:
+  group: audited-branch-cleanup
+  cancel-in-progress: false
+jobs:
+  dry-run:
+    if: github.repository == '5cxxpb2yrr-ui/claude-manual' && github.ref == 'refs/heads/main' && inputs.mode == 'dry-run'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Preview eligible branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/audited-branch-cleanup.py
+  apply:
+    if: github.repository == '5cxxpb2yrr-ui/claude-manual' && github.ref == 'refs/heads/main' && inputs.mode == 'apply'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Delete exact reviewed branch refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+        run: python3 scripts/audited-branch-cleanup.py --apply

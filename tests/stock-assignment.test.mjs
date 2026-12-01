@@ -49,3 +49,20 @@ test("new project and plan are rolled back together on failed save",async()=>{
  app.openStockAssignment(part.id);app.stockAssignmentDraft.target="schedule:s:oil";
  assert.equal(await app.commitStockAssignment(),false);assert.equal(app.projects.length,0);assert.equal(app.maintenancePlans.length,0);assert.equal(part.quantity,1);
 });
+
+test("generic oil filter requirement accepts verified compatible stock but not conflicting purchase or part number",()=>{
+ const {app,part}=fixture(),req={id:"r",description:"Engine oil filter",quantity:1,unit:"each",status:"Needs review"},project={id:"p",vehicleId:"s",title:"Oil service",status:"Planned",maintenanceScheduleId:"oil",partRequirements:[req]};
+ app.projects=[project];
+ assert.deepEqual(app.stockAssignmentOptions(part.id).map(x=>x.key),["requirement:p:r"]);
+ req.partNumber="OTHER";assert.equal(app.stockAssignmentOptions(part.id).length,0);
+ req.partNumber="";app.vendorOrders=[{lines:[{demandKey:"project:p:r"}]}];assert.equal(app.stockAssignmentOptions(part.id).length,0);
+});
+test("existing standalone maintenance plan becomes linked canonical project without dropping its existing parts",async()=>{
+ const {app,part}=fixture(),plan={id:"m",vehicleId:"s",scheduleId:"oil",title:"Oil change",status:"Planned",parts:[{id:"old",inventoryId:"oil",description:"Engine oil",quantity:1,reserved:false}],tasks:[{name:"Perform service",done:false}]};
+ app.maintenancePlans=[plan];
+ assert.deepEqual(app.stockAssignmentOptions(part.id).map(x=>x.key),["plan:m"]);
+ app.openStockAssignment(part.id);app.stockAssignmentDraft.target="plan:m";
+ assert.equal(await app.commitStockAssignment(),true);
+ assert.equal(app.maintenancePlans.length,1);assert.equal(plan.projectId,app.projects[0].id);
+ assert.deepEqual(app.projects[0].partRequirements.map(r=>r.inventoryId),["oil","f"]);assert.equal(part.quantity,1);
+});

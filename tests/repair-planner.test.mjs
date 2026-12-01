@@ -122,7 +122,14 @@ test("owned tool editing keeps its ID and rejects duplicate names",async()=>{
  assert.equal(result.documents[3].steps.length,2);assert.equal(result.documents[3].steps[0].title,"TEMPORARILY TIGHTEN BLEEDER PLUG");
  assert.ok(result.tasks.some(t=>/Disassembly/.test(t.name)));assert.ok(result.tasks.some(t=>/Reassembly/.test(t.name)));assert.equal(result.unavailable.length,0);
  assert.ok(result.parts.some(p=>p.name==="Rear brake shoe set"&&p.relationship==="candidate"));assert.ok(!result.parts.some(p=>p.relationship==="required"));assert.match(result.limitations[0],/shoe-only/);
- assert.ok(planner.buildGuidedPhases(result).some(p=>p.id==="manual-work"));
+ const phases=planner.buildGuidedPhases(result);
+ assert.ok(phases.some(p=>p.id==="manual-work"));
+ assert.deepEqual(phases.find(p=>p.id==="scope").documents.map(d=>d.sourceLabel),["Factory manual #1269"]);
+ assert.deepEqual(phases.find(p=>p.id==="verify").documents.map(d=>d.sourceLabel),["Factory manual #1271"]);
+ assert.ok(phases.find(p=>p.id==="readiness").documents.some(d=>d.sourceLabel==="Factory manual #1271"));
+ const saved=JSON.parse(JSON.stringify(result));
+ assert.equal(planner.buildGuidedPhases(saved)[0].documents[0].sourcePath,"/v/1/0/1269");
+ assert.equal(planner.buildGuidedPhases(plan)[0].documents[0].id,7657);
  html[1272]=makePage(component+": Reassembly",["UNRECOGNIZED STEP"]);
  const incomplete=await planner.generate({vehicleId:"scion-xb",scope:"Replace rear brakes",fetcher,engine});assert.ok(incomplete.unavailable.some(x=>x.page===1272));
  });

@@ -46,6 +46,9 @@ function build(input={}){
   const due=date(o.expectedDate),overdue=due&&due<today,now=due===today;
   add("order:"+o.key,"Waiting",overdue?86:now?72:40,"Check delivery: "+(o.vendor||"Supplier"),[o.orderNumber&&"#"+o.orderNumber,o.vehicleName,o.status,overdue?"Expected "+due+" · overdue":due?"Expected "+due:"No delivery date"].filter(Boolean).join(" · "),o.target||{tab:"inventory",view:"orders"});
  }
+ const contention=list(input.intelligence?.contention),replenishment=list(input.intelligence?.replenishment);
+ if(contention.length)add("stock-contention","Review",82,"Review shared project stock",contention.length+" stock records with competing project demand · confirm allocation",{tab:"inventory",view:"intelligence"});
+ if(replenishment.length)add("usage-replenishment","Review",66,"Review predicted supply shortages",replenishment.length+" stock records nearing estimated depletion · review shopping list",{tab:"inventory",view:"intelligence"});
  const shortages=list(input.forecast?.shortages).filter(r=>!represented.has(r.key)),reviews=list(input.forecast?.reviews).filter(r=>!represented.has(r.key));
  if(shortages.length)add("shortages","Review",68,"Review inventory shortages",shortages.length+" uncovered requirements · confirm fitment and quantity",{tab:"inventory",view:"shopping"});
  if(reviews.length)add("demand-review","Review",52,"Confirm upcoming part requirements",reviews.length+" quantities or specifications to review",{tab:"inventory",view:"soon"});

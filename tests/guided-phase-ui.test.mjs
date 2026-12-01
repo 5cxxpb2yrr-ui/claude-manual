@@ -1,0 +1,32 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+const begin=html.indexOf("guidedReferencesOpen:false,"),end=html.indexOf(" resetGuidedDraft(){",begin);
+const controls=new Function("return ({"+html.slice(begin,end)+"})")();
+const start=html.indexOf("async saveGuidedEvidence(kind,extra={})"),stop=html.indexOf(" async recordGuidedInstall(){",start);
+const {saveGuidedEvidence}=new Function("return ({"+html.slice(start,stop)+"})")();
+test("scope, readiness and verification never allow torque, installation or start-work timer",async()=>{
+ for(const id of ["scope","readiness","verify"]){
+  const phase={id},project={id:"p",status:"Planned"},app={...controls,selectedProject:project,guidedActivePhase:()=>phase,guidedCanRecord:()=>true,saveGuidedEvidence,saveToStorage:async()=>{throw Error("must not save");}};
+  assert.equal(app.guidedPhysicalPhase(phase),false);
+  assert.equal(app.guidedTorquePhase(phase),false);assert.equal(app.guidedInstallPhase(phase),false);
+  assert.equal(await app.saveGuidedEvidence("torque"),false);
+  assert.equal(await app.saveGuidedEvidence("timer-start"),false);
+  assert.equal(project.guidedExecution,undefined);
+ }
+});
+test("physical phases display relevant controls and readiness explains locked progression",()=>{
+ const app={...controls,projectGuidedPhaseDone:()=>false,projectReadiness:()=>({ready:false}),guidedOpenFindings:()=>[],guidedRecord:()=>({})};
+ assert.equal(app.guidedTorquePhase({id:"remove"}),false);
+ assert.equal(app.guidedTorquePhase({id:"manual-work"}),true);
+ assert.equal(app.guidedInstallPhase({id:"install"}),true);
+ assert.match(app.guidedPhaseBlocker({status:"Planned"},{id:"readiness"}),/preparation checklist/);
+ assert.equal(app.guidedPrimaryLabel({}, {id:"scope"}),"Confirm scope →");
+ assert.equal(app.guidedPrimaryLabel({}, {id:"readiness"}),"Ready to begin work →");
+ assert.equal(app.guidedPrimaryLabel({}, {id:"verify"}),"Confirm final inspection →");
+});
+test("torque cannot be attributed to another phase's factory source",async()=>{
+ const phase={id:"manual-work",documents:[{id:"d",sourceLabel:"Factory manual #1",title:"Install"}]},project={id:"p"},app={selectedProject:project,guidedActivePhase:()=>phase,guidedCanRecord:()=>true,saveGuidedEvidence,guidedDraft:{torqueTarget:"Fastener",torqueSpec:"Verified value",torqueSource:"Other page",torqueVerified:true},saveToStorage:async()=>{throw Error("must not save");}};
+ assert.equal(await app.saveGuidedEvidence("torque"),false);assert.match(app.guidedError,/current phase/);assert.equal(project.guidedExecution,undefined);
+});

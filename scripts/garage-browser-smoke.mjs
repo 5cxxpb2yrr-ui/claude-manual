@@ -187,6 +187,9 @@ async function run(name,launcher){
  }
  await detail.getByRole("button",{name:"Overview",exact:true}).click();
  await detail.locator('[data-project-view="overview"]').waitFor({state:"visible"});
+ assert.equal(await detail.getByRole("button",{name:"Open Work →"}).isVisible(),true);
+ assert.equal(await detail.getByRole("button",{name:/Open guided preparation/}).isVisible(),false);
+ await detail.getByRole("button",{name:"Open Work →"}).click();
  assert.equal(await detail.getByRole("button",{name:/Open guided preparation/}).isVisible(),true);
  console.log(name,"project workspace views preserve guided repair and save controls");
  await detail.getByRole("button",{name:"Close project",exact:true}).click();await detail.waitFor({state:"hidden"});

@@ -13,12 +13,18 @@ function build(input={}){
  for(const error of list(input.errors))add("error:"+error.section,"Review",100,"Check "+error.section,"Data unavailable — do not assume this section is clear.",{tab:"database"});
  if(input.integrity?.ledgerIssues?.length||input.integrity?.issues?.length)add("integrity","Review",98,"Review inventory integrity",((input.integrity.ledgerIssues||[]).length+(input.integrity.issues||[]).length)+" recorded issues",{tab:"inventory",view:"reconcile"});
  if(input.saveError)add("save-error","Review",110,"Resolve unsaved changes","Last save failed. Verify local data before continuing.",{tab:"database"});
+ const represented=new Set();
  for(const p of list(input.projects).filter(active)){
   const target={tab:"projects",projectId:p.id},prefix=(p.vehicleName||"Vehicle not recorded")+" · ";
   if(p.findings>0)add("finding:"+p.id,"Review",95,"Resolve findings: "+p.title,prefix+p.findings+" open execution findings",target);
   const due=date(p.dueDate),overdue=due&&due<today,waiting=/waiting for parts/i.test(p.status||"");
   if(p.timerRunning)add("timer:"+p.id,"Execute",85,"Review running timer: "+p.title,prefix+"Work timer remains active",target);
-  if(p.readiness&&!p.readiness.ready&&!p.readinessCompleted)add("prepare:"+p.id,"Execute",overdue?84:65,"Prepare "+p.title,prefix+(p.readiness.label||"Confirm checklist")+" · "+(p.readiness.next||"Review resources"),target);
+  const parts=list(p.parts).filter(x=>x.key&&x.title&&Number.isFinite(x.rank)).sort((a,b)=>b.rank-a.rank||a.key.localeCompare(b.key));
+  if(parts.length){
+   const top=parts[0];for(const part of parts)represented.add(part.key);
+   add("parts:"+p.id,top.group,Math.max(top.rank,overdue&&top.group!=="Waiting"?85:0),top.title+": "+p.title,prefix+top.detail+(parts.length>1?" · "+(parts.length-1)+" other part requirements":""),{...target,vehicleId:p.vehicleId,view:"parts",requirementId:top.requirementId,review:top.kind==="match"||top.kind==="review"});
+  }
+  else if(p.readiness&&!p.readiness.ready&&!p.readinessCompleted)add("prepare:"+p.id,"Execute",overdue?84:65,"Prepare "+p.title,prefix+(p.readiness.label||"Confirm checklist")+" · "+(p.readiness.next||"Review resources"),target);
   else if(waiting)add("waiting:"+p.id,"Waiting",overdue?82:45,"Check parts for "+p.title,prefix+(overdue?"Project due "+due:"Waiting for parts"),target);
   else add("project:"+p.id,"Execute",overdue?88:p.status==="In Progress"?76:50,"Continue "+p.title,prefix+(p.next||"Review project tasks"),target);
  }
@@ -40,8 +46,9 @@ function build(input={}){
   const due=date(o.expectedDate),overdue=due&&due<today,now=due===today;
   add("order:"+o.key,"Waiting",overdue?86:now?72:40,"Check delivery: "+(o.vendor||"Supplier"),[o.orderNumber&&"#"+o.orderNumber,o.vehicleName,o.status,overdue?"Expected "+due+" · overdue":due?"Expected "+due:"No delivery date"].filter(Boolean).join(" · "),o.target||{tab:"inventory",view:"orders"});
  }
- if(input.forecast?.shortages?.length)add("shortages","Review",68,"Review inventory shortages",input.forecast.shortages.length+" uncovered requirements · confirm fitment and quantity",{tab:"inventory",view:"shopping"});
- if(input.forecast?.reviews?.length)add("demand-review","Review",52,"Confirm upcoming part requirements",input.forecast.reviews.length+" quantities or specifications to review",{tab:"inventory",view:"soon"});
+ const shortages=list(input.forecast?.shortages).filter(r=>!represented.has(r.key)),reviews=list(input.forecast?.reviews).filter(r=>!represented.has(r.key));
+ if(shortages.length)add("shortages","Review",68,"Review inventory shortages",shortages.length+" uncovered requirements · confirm fitment and quantity",{tab:"inventory",view:"shopping"});
+ if(reviews.length)add("demand-review","Review",52,"Confirm upcoming part requirements",reviews.length+" quantities or specifications to review",{tab:"inventory",view:"soon"});
  const reorder=list(input.storage?.reorder).filter(r=>Number(r.suggested)>0);
  if(reorder.length)add("reorder","Review",42,"Review low-stock recommendations",reorder.length+" stock records below configured targets after linked incoming orders",{tab:"inventory",view:"storage"});
  for(const t of list(input.tools)){

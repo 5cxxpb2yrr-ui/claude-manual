@@ -25,7 +25,7 @@ test('explicit project and purchase line links do not infer relationships from n
  const projects=[{id:7,title:'Repair',vehicleId:4,partRequirements:[{inventoryId:2}]},{id:8,title:'Sensor',partRequirements:[{description:'Sensor'}]}];
  assert.deepEqual(method.call({inventory,projects},2).map(x=>x.target),[{stockId:1},{projectId:7,vehicleId:4,projectView:'parts'}]);
  const from=html.indexOf(' orderLineRecordLink(line){');
- const to=html.indexOf(' projectToolRecordLinks(project){',from);
+ const to=html.indexOf(' projectVehicleRecordLinks(project){',from);
  const resolve=Function('return ({'+html.slice(from,to)+'})')().orderLineRecordLink;
  assert.deepEqual(resolve.call({inventory},{inventoryId:'1'}).target,{stockId:1});
  assert.equal(resolve.call({inventory},{inventoryId:99}),null);
@@ -43,4 +43,16 @@ test('tool custody links are reciprocal and exclude suggestions and returned too
  assert.equal(methods.toolProjectRecordLink.call(state,2),null);
  assert.equal(methods.toolProjectRecordLink.call(state,3),null);
  assert.ok(html.includes('@click="openProjectResourceLink(orderLineRecordLink(part))"'));
+});
+
+test('project vehicle, maintenance and service records resolve explicit ids',()=>{
+ const from=html.indexOf(' projectVehicleRecordLinks(project){');
+ const to=html.indexOf(' projectToolRecordLinks(project){',from);
+ const methods=Function('return ({'+html.slice(from,to)+'})')();
+ const project={id:7,vehicleId:4,maintenancePlanId:12};
+ const state={projects:[project],vehicles:[{id:4,name:'Car'}],maintenancePlans:[{id:12,vehicleId:'4',title:'Service'},{id:13,vehicleId:5,projectId:7},{id:14,vehicleId:4,projectId:7,status:'Cancelled'}],logs:[{id:20,projectId:'7',serviceType:'Repair'},{id:21,serviceType:'Repair'}]};
+ assert.deepEqual(methods.projectVehicleRecordLinks.call(state,project).map(x=>x.target),[{vehicleId:4},{vehicleId:'4',planId:12},{vehicleId:4,logId:20}]);
+ assert.deepEqual(methods.maintenanceProjectRecordLink.call(state,state.maintenancePlans[0]).target,{projectId:7,vehicleId:4});
+ assert.equal(methods.maintenanceProjectRecordLink.call(state,state.maintenancePlans[1]),null);
+ assert.deepEqual(methods.projectVehicleRecordLinks.call(state,{}),[]);
 });

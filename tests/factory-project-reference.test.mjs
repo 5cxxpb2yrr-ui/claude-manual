@@ -58,3 +58,23 @@ test("replacement language without a named part only proposes same-source existi
  const p={vehicleId:"scion-xb",repairPlan:{documents:[{route:"#/v/1/0/1270",sourceLabel:"Factory #1270"}]},partRequirements:[{id:"one",description:"Shoe",source:"Factory #1270"},{id:"two",description:"Drum",source:"Factory #1272"}]};
  const out=a.factoryMaterialReconciliation(p,ref,record);assert.equal(out.mentions.length,0);assert.equal(out.requirements.length,1);assert.equal(out.requirements[0].id,"one");assert.match(out.requirements[0].reason,/verify identity/);
 });
+
+test("diagnostic branch selection is transient and next-step navigation uses only exact source step IDs",()=>{
+ const a=fixture(),id="scion-xb:page:1270",step=id+":dom:0.1",d1={id:id+":d1",stepId:id+":dom:0.0",review:"candidate",branches:[{label:"yes",evidence:"YES: Go to next step",candidateNextStepId:step},{label:"no",evidence:"NO: See source",references:[{targetId:"scion-xb:page:1272",targetExists:true,anchor:"test 1"},{targetId:"subaru-crosstrek:page:1272",targetExists:true},{targetId:"scion-xb:page:1273",targetExists:false}]}]},d2={id:id+":d2",stepId:step,review:"candidate",branches:[{label:"ok",evidence:"OK"}]};
+ const ref={id,vehicleId:"scion-xb",executionEnabled:false,diagnostic:{sourceId:id,review:"candidate",executionEnabled:false,decisions:[d1,d2]},procedure:{blocks:[{kind:"ordered-list",children:[{kind:"item",id:step,children:[{kind:"text",text:"Review the next factory test"}]}]}]}};
+ a.factoryReference=ref;const before=JSON.stringify(ref);
+ assert.equal(a.factoryDiagnosticDecision(ref).id,d1.id);assert.equal(a.factoryDiagnosticBranch(ref),null);
+ a.selectFactoryDiagnosticBranch(ref,d1.id,0);assert.equal(a.factoryDiagnosticNext(ref).decisionId,d2.id);
+ a.selectFactoryDiagnosticDecision(ref,d2.id);assert.equal(a.factoryDiagnosticBranch(ref),null);
+ a.selectFactoryDiagnosticDecision(ref,d1.id);a.selectFactoryDiagnosticBranch(ref,d1.id,1);
+ const links=a.factoryDiagnosticLinks(ref,a.factoryDiagnosticBranch(ref).references);
+ assert.equal(links.length,1);assert.match(links[0].url,/1272\.html#test%201$/);
+ assert.equal(a.factoryDiagnosticNext(ref),null);assert.equal(JSON.stringify(ref),before);
+ a.resetFactoryReference();assert.equal(a.factoryDiagnosticSelection.branchIndex,-1);
+});
+test("diagnostic selection rejects foreign, unreviewed and stale reference data",()=>{
+ const a=fixture(),id="scion-xb:page:1270",d={id:id+":d",review:"candidate",branches:[{label:"yes"}]},ref={id,vehicleId:"scion-xb",executionEnabled:false,diagnostic:{sourceId:id,review:"candidate",executionEnabled:false,decisions:[d,{...d,id:"subaru-crosstrek:page:1270:d"}]}};
+ a.factoryReference=ref;a.factoryDiagnosticSelection={decisionId:"",branchIndex:-1};
+ assert.equal(a.factoryDiagnosticDecisions(ref).length,1);a.selectFactoryDiagnosticBranch({...ref},d.id,0);assert.equal(a.factoryDiagnosticBranch(ref),null);
+ assert.equal(a.factoryDiagnosticDecisions({...ref,executionEnabled:true}).length,0);
+});

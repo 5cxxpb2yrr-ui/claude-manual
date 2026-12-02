@@ -35,3 +35,6 @@ The preview workflow retries only the mutable alias up to eight times, ten secon
 
 ## Phase 8: guided phase evidence
 The existing guided screen now loads structured sources only from the current phase, on demand. Readiness presents source-mentioned tool, consumable and replacement candidates; work phases expose exact ordered-step containment, step-linked illustration references, unassigned evidence, figure callouts and diagnostic criteria. Phase transitions and exit invalidate pending retrieval. No candidate becomes a task, stock requirement, torque confirmation or phase completion automatically. Existing execution and preparation records remain authoritative. Browser fixtures cover readiness and work evidence with the committed owner-state guard. Actual factory applicability and execution-grade mappings remain review-required.
+
+## Diagnostic evidence navigation
+The Garage Manual and guided phase panels share a review-only decision selector, literal criteria and branch evidence, explicit same-vehicle factory links, and a candidate next-step preview only when the source references an exact extracted step. Selecting a branch never records a test outcome or authorizes execution. Missing destinations are identified rather than inferred. The browser fixture checks branch navigation and owner-state isolation.

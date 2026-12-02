@@ -40,6 +40,7 @@ for(const [v,manualRoot] of [["scion-xb","scion-service-manual/2006 Scion xB Sta
  const main=row(1270,"Synthetic factory source"),linked=row(1272,"Related synthetic factory source");
  main.source.procedure={...candidate,id:id+":procedure",orderedItems:1,blocks:[{kind:"ordered-list",id:id+":dom:0",children:[{kind:"item",id:id+":dom:0.0",children:[{kind:"text",text:"Synthetic ordered operation"}]}]}]};
  main.source.technicalRecords=[{...candidate,id:id+":technical:0",kind:"torque",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic torque evidence — not a service specification",fastener:null,applicability:null},{...candidate,id:id+":technical:1",kind:"tool",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic tool evidence",toolNumbers:["00000-00000"]},{...candidate,id:id+":technical:2",kind:"consumable",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic material evidence",mentions:["Fixture filter"],quantity:null}];
+ main.source.diagnostic={...candidate,id:id+":diagnostic",codes:["P0001"],decisions:[{id:id+":dom:0.0:decision",stepId:id+":dom:0.0",review:"candidate",question:{text:"Synthetic diagnostic question?"},criteria:[{text:"Synthetic expected condition"}],branches:[{label:"yes",evidence:"YES: See referenced test",references:[{targetId:other,targetExists:true,anchor:"fixture-test"}]},{label:"no",evidence:"NO: Consult source",references:[]}]}],tables:[]};
  add("evidence-0000.json",[main,linked]);add("component-scope-index.json",[]);add("dtc-index.json",[]);
  add("relationships-0000.json",[{sourceId:id,targetId:other,status:"page-resolved"}]);
  add("source-directory.json",{schemaVersion:1,vehicleId:v,review:"candidate",executionEnabled:false,relationshipCount:1,sources:{[id]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]},[other]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]}}});
@@ -229,6 +230,15 @@ async function run(name,launcher){
  await panel.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
  await panel.getByText("Technical evidence · torque, tools, materials & parts",{exact:true}).click();
  await panel.getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
+ await panel.getByText("Diagnostic evidence",{exact:true}).click();
+ const diagReview=panel.locator("[data-factory-diagnostic-review]");
+ await diagReview.getByText("Synthetic diagnostic question?",{exact:true}).waitFor({state:"visible"});
+ await diagReview.getByRole("button",{name:"Review YES · YES: See referenced test",exact:true}).click();
+ const diagLink=diagReview.getByRole("link",{name:"Open factory source #1272 ↗",exact:true});
+ await diagLink.waitFor({state:"visible"});assert.match(await diagLink.getAttribute("href"),/1272\.html#fixture-test$/);
+ await diagReview.getByRole("button",{name:"Review NO · NO: Consult source",exact:true}).click();
+ await diagReview.getByText(/No resolved destination extracted/).waitFor({state:"visible"});
+ await diagLink.waitFor({state:"hidden"});
  await panel.getByText("Cross-references",{exact:true}).click();
  await panel.getByRole("button",{name:"Find related factory sources"}).click();
  await panel.getByRole("link",{name:"Open related source #1272 ↗"}).waitFor({state:"visible"});

@@ -65,3 +65,38 @@ test("real signed JWT validates; wrong claims, missing key and bad signature fai
  assert.equal(await corpusAccessResult(await req(),env,async()=>Response.json({keys:[]}),now),"key-not-found");
  assert.equal(await corpusAccessResult(await req({},true),env,fetcher,now),"signature-invalid");
 });
+
+test("signing key retrieval distinguishes transport, HTTP, redirects and invalid JSON",async()=>{
+ const env={FACTORY_ACCESS_ISSUER:"https://example.cloudflareaccess.com",FACTORY_ACCESS_AUD:"aud"};
+ const now=1700000000,enc=v=>Buffer.from(JSON.stringify(v)).toString("base64url");
+ const token=enc({alg:"RS256",kid:"fixture"})+"."+enc({iss:env.FACTORY_ACCESS_ISSUER,aud:"aud",iat:now-1,exp:now+60})+".AA";
+ const req=new Request("https://example.test",{headers:{"Cf-Access-Jwt-Assertion":token}});
+ for(const [fetcher,reason] of [
+  [async()=>{throw Error("private exception")},"key-network-failed"],
+  [async()=>new Response(null,{status:302}),"key-redirect-blocked"],
+  [async()=>new Response(null,{status:403}),"key-http-403"],
+  [async()=>new Response("not JSON"),"key-response-invalid"]
+ ])assert.equal(await corpusAccessResult(req,env,fetcher,now),reason);
+});
+test("validated signing keys are cached and an unknown kid refreshes the set",async()=>{
+ const pair=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
+ const jwk=await crypto.subtle.exportKey("jwk",pair.publicKey);
+ const env={FACTORY_ACCESS_ISSUER:"https://example.cloudflareaccess.com",FACTORY_ACCESS_AUD:"aud"};
+ const now=1700000000,enc=v=>Buffer.from(JSON.stringify(v)).toString("base64url");
+ let calls=0;
+ const fetcher=async(url,opts)=>{
+  assert.equal(url,env.FACTORY_ACCESS_ISSUER+"/cdn-cgi/access/certs");
+  assert.equal(opts.redirect,"manual");assert.deepEqual(opts.headers,{Accept:"application/json"});
+  calls++;return Response.json({keys:[{...jwk,kid:calls===1?"first":"second"}]});
+ };
+ async function req(kid){
+  const content=enc({alg:"RS256",kid})+"."+enc({iss:env.FACTORY_ACCESS_ISSUER,aud:["aud"],iat:now-1,exp:now+60});
+  const sig=await crypto.subtle.sign("RSASSA-PKCS1-v1_5",pair.privateKey,new TextEncoder().encode(content));
+  return new Request("https://example.test",{headers:{"Cf-Access-Jwt-Assertion":content+"."+Buffer.from(sig).toString("base64url")}});
+ }
+ assert.equal(await corpusAccessResult(await req("first"),env,fetcher,now),"ok");
+ assert.equal(await corpusAccessResult(await req("first"),env,fetcher,now),"ok");
+ assert.equal(calls,1);
+ assert.equal(await corpusAccessResult(await req("second"),env,fetcher,now),"ok");
+ assert.equal(calls,2);
+});

@@ -7,6 +7,42 @@ const HEADERS={"content-type":"application/json; charset=utf-8","cache-control":
 const fail=(status)=>new Response(null,{status,headers:HEADERS});
 const decode=s=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/").padEnd(Math.ceil(s.length/4)*4,"=")),c=>c.charCodeAt(0));
 const json=s=>JSON.parse(new TextDecoder().decode(decode(s)));
+// Short-lived, issuer-specific public key cache. No stale-key fallback on failure.
+// Injected fetchers used by tests are isolated from the real Worker cache.
+const keyCaches=new WeakMap();
+const KEY_TTL_MS=5*60*1000;
+async function lookupSigningKey(issuer,kid,fetcher){
+ let cache=keyCaches.get(fetcher);
+ if(!cache){cache=new Map();keyCaches.set(fetcher,cache);}
+ const cached=cache.get(issuer);
+ if(cached&&cached.until>Date.now()){
+  const key=cached.keys.find(k=>k.kid===kid);
+  if(key)return {key};
+ }
+ let response;
+ try{
+  // Explicit manual redirect handling prevents credential or trust redirection.
+  // Request is anonymous: never forward inbound headers or service credentials.
+  response=await fetcher(issuer+"/cdn-cgi/access/certs",{method:"GET",redirect:"manual",headers:{Accept:"application/json"},signal:AbortSignal.timeout(10000)});
+ }catch{return {reason:"key-network-failed"};}
+ if(response.status>=300&&response.status<400)return {reason:"key-redirect-blocked"};
+ if(!response.ok)return {reason:"key-http-"+response.status};
+ let keys;
+ try{
+  const body=await response.text();
+  if(body.length>262144)return {reason:"key-response-invalid"};
+  ({keys}=JSON.parse(body));
+  if(!Array.isArray(keys)||!keys.length||keys.length>32)return {reason:keys?.length===0?"key-not-found":"key-response-invalid"};
+  if(!keys.every(k=>k&&k.kty==="RSA"&&typeof k.kid==="string"&&typeof k.n==="string"&&typeof k.e==="string"))return {reason:"key-response-invalid"};
+  if(new Set(keys.map(k=>k.kid)).size!==keys.length)return {reason:"key-response-invalid"};
+ }catch{return {reason:"key-response-invalid"};}
+ // Unknown key IDs force a refresh, even if a cached set has not expired.
+ // Only retain successful, validated public key sets.
+ if(cache.size>=8&&!cache.has(issuer))cache.delete(cache.keys().next().value);
+ cache.set(issuer,{keys,until:Date.now()+KEY_TTL_MS});
+ const key=keys.find(k=>k.kid===kid);
+ return key?{key}:{reason:"key-not-found"};
+}
 // Return fixed reason codes only; never expose JWT contents, keys, claims or exceptions.
 export async function corpusAccessResult(request,env,fetcher=fetch,now=Date.now()/1000){
  const issuer=env.FACTORY_ACCESS_ISSUER,aud=env.FACTORY_ACCESS_AUD;
@@ -28,15 +64,9 @@ export async function corpusAccessResult(request,env,fetcher=fetch,now=Date.now(
  if(!Number.isFinite(claims.exp)||claims.exp<=now)return "expiry-invalid";
  if(!Number.isFinite(claims.iat)||claims.iat>now+60)return "issued-at-invalid";
  if(claims.nbf!==undefined&&(!Number.isFinite(claims.nbf)||claims.nbf>now))return "not-before-invalid";
- let keys;
- try{
-  const response=await fetcher(issuer+"/cdn-cgi/access/certs",{redirect:"error"});
-  if(!response.ok)return "key-fetch-failed";
-  ({keys}=await response.json());
-  if(!Array.isArray(keys))return "key-response-invalid";
- }catch{return "key-fetch-failed";}
- const key=keys.find(k=>k?.kid===header.kid&&k.kty==="RSA");
- if(!key)return "key-not-found";
+ const lookup=await lookupSigningKey(issuer,header.kid,fetcher);
+ if(!lookup.key)return lookup.reason;
+ const key=lookup.key;
  try{
   const imported=await crypto.subtle.importKey("jwk",key,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
   return await crypto.subtle.verify("RSASSA-PKCS1-v1_5",imported,decode(s),new TextEncoder().encode(h+"."+p))?"ok":"signature-invalid";

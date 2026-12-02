@@ -139,6 +139,25 @@ export function createFactoryCandidateStore({indexedDB=globalThis.indexedDB}={})
    };
   });
  }
+ // Delete a confirmed snapshot of keys in one transaction. Newly added keys are not targeted.
+ async function removeEntries(entries){
+  assert(Array.isArray(entries)&&entries.length>0&&entries.length<=MAX_COUNT,"Invalid cleanup selection");
+  const keys=entries.map(e=>{
+   const key=[e?.revision,e?.vehicleId,e?.sourceId];
+   assert(key.every(v=>typeof v==="string"&&v.length>0),"Invalid saved reference key");
+   return key;
+  });
+  const targets=new Set(keys.map(key=>JSON.stringify(key)));
+  return transaction(indexedDB,"readwrite",(s,done)=>{
+   const r=s.openCursor();let removed=0;
+   r.onsuccess=()=>{
+    const cursor=r.result;
+    if(!cursor){done({removed});return;}
+    if(targets.has(JSON.stringify(cursor.primaryKey))){cursor.delete();removed++;}
+    cursor.continue();
+   };
+  });
+ }
  // Device-wide inventory, including damaged and obsolete rows. Never return raw evidence.
  async function inventory(){
   const rows=await transaction(indexedDB,"readonly",(s,done)=>{const r=s.getAll();r.onsuccess=()=>done(r.result);});
@@ -159,5 +178,5 @@ export function createFactoryCandidateStore({indexedDB=globalThis.indexedDB}={})
   assert(pack.vehicleId===vehicle&&pack.sourceId===sourceId,"Offline source identity mismatch");
   return save(pack);
  }
- return Object.freeze({download,read,list,remove,listObsolete,removeObsolete,usage,inventory,removeEntry});
+ return Object.freeze({download,read,list,remove,listObsolete,removeObsolete,usage,inventory,removeEntry,removeEntries});
 }

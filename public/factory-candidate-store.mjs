@@ -128,6 +128,17 @@ export function createFactoryCandidateStore({indexedDB=globalThis.indexedDB}={})
    };
   });
  }
+ // Delete only the exact selected revision/vehicle/source tuple, never a Garage record.
+ async function removeEntry(revision,vehicle,sourceId){
+  assert([revision,vehicle,sourceId].every(v=>typeof v==="string"&&v.length>0),"Invalid saved reference key");
+  return transaction(indexedDB,"readwrite",(s,done)=>{
+   const key=[revision,vehicle,sourceId],r=s.get(key);
+   r.onsuccess=()=>{
+    if(!r.result){done({removed:false});return;}
+    const del=s.delete(key);del.onsuccess=()=>done({removed:true});
+   };
+  });
+ }
  // Device-wide inventory, including damaged and obsolete rows. Never return raw evidence.
  async function inventory(){
   const rows=await transaction(indexedDB,"readonly",(s,done)=>{const r=s.getAll();r.onsuccess=()=>done(r.result);});
@@ -148,5 +159,5 @@ export function createFactoryCandidateStore({indexedDB=globalThis.indexedDB}={})
   assert(pack.vehicleId===vehicle&&pack.sourceId===sourceId,"Offline source identity mismatch");
   return save(pack);
  }
- return Object.freeze({download,read,list,remove,listObsolete,removeObsolete,usage,inventory});
+ return Object.freeze({download,read,list,remove,listObsolete,removeObsolete,usage,inventory,removeEntry});
 }

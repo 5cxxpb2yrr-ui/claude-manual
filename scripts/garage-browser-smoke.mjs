@@ -254,6 +254,8 @@ async function run(name,launcher){
  await panel.getByText("Offline factory references",{exact:true}).click();
  await offlinePanel.getByRole("button",{name:"Save offline",exact:true}).click();
  await offlinePanel.getByText("Saved on this device.",{exact:true}).waitFor({state:"visible"});
+ await offlinePanel.getByText("✓ Saved offline",{exact:true}).waitFor({state:"visible"});
+ await offlinePanel.getByText("1 / 1 saved",{exact:true}).waitFor({state:"visible"});
  await offlinePanel.getByRole("button",{name:"Save offline",exact:true}).click();
  await offlinePanel.getByText("Already saved.",{exact:true}).waitFor({state:"visible"});
  await context.setOffline(true);
@@ -267,6 +269,8 @@ async function run(name,launcher){
   assert.deepEqual(await page.evaluate(async()=>{const {createFactoryCandidateStore}=await import("/factory-candidate-store.mjs");const store=createFactoryCandidateStore();return [(await store.list("scion-xb")).length,(await store.list("subaru-crosstrek")).length];}),[1,0]);
   await offlinePanel.getByRole("button",{name:"Remove saved",exact:true}).click();
   await offlinePanel.getByText("Saved copy removed.",{exact:true}).waitFor({state:"visible"});
+  await offlinePanel.getByText("Not saved",{exact:true}).waitFor({state:"visible"});
+  await offlinePanel.getByText("0 / 1 saved",{exact:true}).waitFor({state:"visible"});
   await offlinePanel.getByRole("button",{name:"Open saved",exact:true}).click();
   await offlinePanel.getByText("No saved copy for this source.",{exact:true}).waitFor({state:"visible"});
   assert.equal(await app(page,a=>a.factoryReference),null);
@@ -670,6 +674,8 @@ async function run(name,launcher){
   const coldPanel=page.locator("[data-factory-intelligence]:visible");
   await coldPanel.getByText("Offline factory references",{exact:true}).click();
   const coldOffline=coldPanel.locator("details").filter({has:page.getByText("Offline factory references",{exact:true})});
+  await coldOffline.getByText("✓ Saved offline",{exact:true}).waitFor({state:"visible"});
+  await coldOffline.getByText("1 / 1 saved",{exact:true}).waitFor({state:"visible"});
   await coldOffline.getByRole("button",{name:"Open saved",exact:true}).click();
   await coldPanel.getByText("Saved offline candidate · not freshly verified · review required",{exact:true}).waitFor({state:"visible"});
   assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);

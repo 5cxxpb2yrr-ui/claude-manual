@@ -78,3 +78,23 @@ test("diagnostic selection rejects foreign, unreviewed and stale reference data"
  assert.equal(a.factoryDiagnosticDecisions(ref).length,1);a.selectFactoryDiagnosticBranch({...ref},d.id,0);assert.equal(a.factoryDiagnosticBranch(ref),null);
  assert.equal(a.factoryDiagnosticDecisions({...ref,executionEnabled:true}).length,0);
 });
+
+test("factory SST reconciliation uses exact stored tool numbers and refuses foreign or detached evidence",()=>{
+ const a=fixture(),id="scion-xb:page:1270",p={id:"project",vehicleId:"scion-xb"};
+ const record={id:id+":technical:1",kind:"tool",sourceId:id,review:"candidate",executionEnabled:false,toolNumbers:["09703-30011","09718-00010","0970330011"]};
+ const ref={id,vehicleId:p.vehicleId,executionEnabled:false,technicalRecords:[record]};
+ const begin=html.indexOf(" factoryToolNumbers(value){"),finish=html.indexOf(" preparationToolCoverage(tool,project){",begin);
+ Object.assign(a,vm.runInNewContext("({"+html.slice(begin,finish)+"})"));
+ a.inventoryMatchKey=v=>String(v).toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+ a.toolAvailability=t=>({available:t.id==="exact",label:t.id==="exact"?"Available":"Unavailable"});
+ a.toolInventory=[{id:"exact",name:"Fixture puller",specialToolNumber:"09703-30011",storageLocation:"Drawer"},{id:"borrowed",name:"Fixture spare",specialToolNumber:"0970330011"},{id:"name-only",name:"09718-00010"},{id:"near",name:"Other",specialToolNumber:"09718-00011"},{id:"ambiguous",name:"Set",specialToolNumber:"09703-30011 09718-00010"}];
+ const before=JSON.stringify(a.toolInventory),rows=a.factoryReferenceToolRows(p,ref,record);
+ assert.equal(JSON.stringify(rows.map(r=>r.number)),JSON.stringify(["0970330011","0971800010"]));
+ assert.equal(JSON.stringify(rows[0].matches.map(t=>t.id)),JSON.stringify(["exact","borrowed"]));
+ assert.equal(rows[0].available.length,1);assert.match(rows[0].detail,/Drawer/);
+ assert.equal(rows[1].matches.length,0);assert.match(rows[1].detail,/No exact SST number recorded/);
+ assert.equal(a.factoryReferenceToolRows(p,ref,{...record}).length,0);
+ assert.equal(a.factoryReferenceToolRows({...p,vehicleId:"subaru-crosstrek"},ref,record).length,0);
+ assert.equal(a.factoryReferenceToolRows(p,{...ref,executionEnabled:true},record).length,0);
+ assert.equal(JSON.stringify(a.toolInventory),before);
+});

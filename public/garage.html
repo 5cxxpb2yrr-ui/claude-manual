@@ -2552,6 +2552,26 @@
 					<div x-show="selectedProject.status === 'Completed'" class="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-emerald-300"><strong>Project completed</strong><p class="text-[11px] text-zinc-400 mt-1">A service-history record has been created for this project.</p></div>
 					</section>
  <section data-project-view="manual" x-show="projectDetailView==='manual'" class="space-y-3">
+ <section data-factory-intelligence class="rounded-xl border border-amber-500/30 bg-zinc-950 p-3 space-y-3" aria-label="Structured factory reference">
+  <div class="flex items-center justify-between gap-2"><strong class="text-sm text-white">Factory intelligence</strong><span class="text-[10px] text-amber-300">Review required</span></div>
+  <p class="text-xs text-zinc-400">Read structured evidence from the linked manual pages. Confirm exact vehicle configuration, fastener, conditions and full factory instructions before service.</p>
+  <p x-show="!factoryProjectSources(selectedProject).length" class="text-xs text-zinc-400">Attach a factory document or prepare a repair plan to view its structured evidence here.</p>
+  <template x-for="source in factoryProjectSources(selectedProject)" :key="source.id"><button type="button" class="w-full text-left border border-zinc-700 rounded-lg p-3 text-xs" :disabled="factoryReferenceBusy" @click="loadProjectFactoryReference(selectedProject,source.id)" :aria-pressed="factoryReference?.id===source.id" x-text="source.title+' · #'+source.page"></button></template>
+  <p role="status" x-show="factoryReferenceBusy" class="text-xs text-zinc-300">Retrieving verified corpus evidence…</p>
+  <p role="alert" x-show="factoryReferenceError" class="text-xs text-amber-300" x-text="factoryReferenceError"></p>
+  <template x-if="factoryReference && factoryReference.vehicleId===selectedProject.vehicleId">
+   <div class="space-y-3">
+    <div class="border-t border-zinc-800 pt-3"><p class="font-bold text-white" x-text="factoryReference.source.title"></p><p class="text-xs text-zinc-400" x-text="factoryReference.source.scope.join(' › ')"></p><a class="text-xs text-amber-300 underline" :href="factoryReference.source.url" target="_blank" rel="noopener noreferrer">Open complete factory source ↗</a></div>
+    <div class="grid grid-cols-2 gap-2 text-xs"><span class="border border-zinc-800 rounded-lg p-2" x-text="(factoryReference.procedure?.orderedItems||0)+' ordered items'"></span><span class="border border-zinc-800 rounded-lg p-2" x-text="factoryReference.technicalRecords.length+' technical candidates'"></span><span class="border border-zinc-800 rounded-lg p-2" x-text="factoryReference.diagrams.length+' illustrations'"></span><span class="border border-zinc-800 rounded-lg p-2" x-text="(factoryReference.diagnostic?.decisions?.length||0)+' diagnostic decisions'"></span></div>
+    <template x-if="factoryReference.procedure"><details class="border border-zinc-800 rounded-lg p-2"><summary class="font-bold">Factory procedure outline</summary><p class="text-xs text-zinc-400 my-2">Source order only; not an approved executable checklist.</p><template x-for="step in factoryReferenceOutline(factoryReference.procedure)" :key="step.id"><p class="text-xs text-zinc-200 border-t border-zinc-800 py-2" :style="{paddingLeft:Math.min(step.depth,4)*12+'px'}" x-text="step.text"></p></template></details></template>
+    <template x-if="factoryReference.technicalRecords.length"><details class="border border-zinc-800 rounded-lg p-2"><summary class="font-bold">Technical evidence · torque, tools, materials &amp; parts</summary><template x-for="record in factoryReference.technicalRecords" :key="record.id"><div class="border-t border-zinc-800 py-2 space-y-1"><p class="text-[10px] uppercase text-amber-300" x-text="record.kind.replaceAll('-',' ')+' · candidate'"></p><p class="text-xs text-zinc-200 break-words" x-text="record.evidence"></p><p x-show="record.fastener===null" class="text-[10px] text-amber-300">Fastener/applicability requires verification</p></div></template></details></template>
+    <template x-if="factoryReference.figureTorqueRecords.length"><details class="border border-zinc-800 rounded-lg p-2"><summary class="font-bold">Figure torque evidence</summary><template x-for="record in factoryReference.figureTorqueRecords" :key="record.id"><div class="border-t border-zinc-800 py-2"><p class="text-xs" x-text="record.figure?.caption||'Factory illustration'"></p><p class="text-xs text-amber-300" x-text="record.evidence||'Figure-only evidence; inspect original image'"></p></div></template></details></template>
+    <template x-if="factoryReference.diagnostic?.decisions?.length"><details class="border border-zinc-800 rounded-lg p-2"><summary class="font-bold">Diagnostic evidence</summary><template x-for="decision in factoryReference.diagnostic.decisions" :key="decision.id"><div class="border-t border-zinc-800 py-2"><p class="text-xs font-bold" x-text="decision.question?.text||decision.testTitle?.text||'Review factory test criteria'"></p><template x-for="(criterion,i) in (decision.criteria||[])" :key="i"><p class="text-xs text-zinc-300" x-text="criterion.text"></p></template><template x-for="(branch,i) in decision.branches" :key="i"><p class="text-xs text-amber-300" x-text="branch.evidence"></p></template></div></template></details></template>
+    <template x-if="factoryReference.diagrams.length"><details class="border border-zinc-800 rounded-lg p-2"><summary class="font-bold">Illustration references</summary><template x-for="diagram in factoryReference.diagrams" :key="diagram.id"><div class="border-t border-zinc-800 py-2"><a x-show="diagram.url" :href="diagram.url" target="_blank" rel="noopener noreferrer" class="text-amber-300 underline" x-text="diagram.label||'Open factory illustration ↗'"></a><p x-show="!diagram.url" class="text-xs text-zinc-400">Illustration unavailable; consult original source.</p></div></template></details></template>
+    <details class="border border-zinc-800 rounded-lg p-2"><summary class="font-bold">Cross-references</summary><button type="button" class="w-full border border-zinc-700 rounded-lg p-3 mt-2 text-amber-300" :disabled="factoryReferenceBusy" @click="loadProjectFactoryRelationships(selectedProject)" x-show="!factoryRelationshipsLoaded||factoryRelationshipNext!==null" x-text="factoryRelationshipsLoaded?'Load more relationships':'Find related factory sources'"></button><p class="text-xs text-zinc-400" x-show="factoryRelationshipsLoaded&&!factoryRelationships.length&&factoryRelationshipNext===null">No indexed relationships for this page.</p><template x-for="(rel,i) in factoryRelationships" :key="i"><div class="border-t border-zinc-800 py-2"><p class="text-xs text-zinc-300" x-text="rel.status||rel.kind||'Candidate relationship'"></p><template x-for="id in factoryRelatedSourceIds(rel,factoryReference.id)" :key="id"><a class="block text-xs text-amber-300 underline" :href="factoryRelatedSourceUrl(id,selectedProject.vehicleId)" target="_blank" rel="noopener noreferrer" x-text="'Open related source #'+id.split(':').at(-1)+' ↗'"></a></template></div></template></details>
+   </div>
+  </template>
+ </section>
  <a :href="manualSearchLink(selectedProject.title,selectedProject.vehicleId)" class="mn-project-link">Search factory manuals for this project →</a>
  <a :href="manualProjectLink(selectedProject)" class="mn-project-link">Browse vehicle manuals →</a>
  <p class="text-xs text-zinc-400">Use manual search and the Repair Workspace to find and attach source documents. Saved references below remain part of the project record.</p><p class="text-xs text-zinc-400">Manual pages are reference material. Start or resume project guided repair from Work.</p><template x-for="entry in guidedRepairEntries(selectedProject)" :key="entry.route"><div class="border border-zinc-800 rounded-lg p-2 space-y-1"><a :href="repairCartManualLink(entry)" class="block text-xs font-bold text-amber-300" x-text="entry.title+' · open source / cart →'"></a><p x-show="entry.execution" class="text-xs text-zinc-400" x-text="'Saved manual-page progress: '+guidedRepairProgress(entry)"></p></div></template><template x-for="cart in repairCartsForProject(selectedProject).filter(c=>!guidedRepairRoute(c))" :key="cart.cartKey"><a :href="repairCartManualLink(cart)" class="block text-xs text-amber-300 underline" x-text="cart.procedure || 'Saved procedure'"></a></template>
@@ -3029,6 +3049,7 @@
 					selectedRepair: {},
 					selectedProject: {},
                     projectDetailView: 'overview',
+                    factoryReference:null,factoryReferenceBusy:false,factoryReferenceError:"",factoryReferenceRun:0,factoryRelationships:[],factoryRelationshipsLoaded:false,factoryRelationshipNext:null,
 					projectTaskDraft: '',
 					projectDependencyDrafts: {},
 					projectMilestoneDraft: '',
@@ -3451,6 +3472,61 @@
 					manualProjectLink(project) { const v=this.vehicles.find(item=>String(item.id)===String(project?.vehicleId)); const info=v&&this.manualLibrary.vehicles[v.id]; return info?this.manualLink('/veh/'+info.idx+'/rep'):this.manualLink('/'); },
 					repairCartManualLink(cart) { return this.manualLibrary.base+'/manuals.html'+this.manualBackParam()+(String(cart?.route||'').startsWith('#')?cart.route:'#'+String(cart?.route||'/')); },
 					repairCartsForProject(project) { return this.repairCartLinks.filter(cart=>String(cart.projectId)===String(project?.id)); },
+                    resetFactoryReference(){this.factoryReferenceRun++;this.factoryReference=null;this.factoryReferenceBusy=false;this.factoryReferenceError="";this.factoryRelationships=[];this.factoryRelationshipsLoaded=false;this.factoryRelationshipNext=null;},
+                    factoryProjectSources(project){
+                      const vehicle=project?.vehicleId,info=this.manualLibrary.vehicles[vehicle];if(!info||!["scion-xb","subaru-crosstrek"].includes(vehicle))return [];
+                      const rows=new Map();
+                      for(const entry of [...this.guidedRepairEntries(project),...(project?.repairPlan?.documents||[])]){
+                        const route=this.guidedRepairRoute(entry),m=route.match(/^#\/v\/(\d+)\/(\d+)\/(\d+)$/);
+                        if(!m||Number(m[1])!==info.idx||Number(m[2])!==0)continue;
+                        const page=Number(m[3]);if(!Number.isSafeInteger(page)||page<1)continue;
+                        const id=vehicle+":page:"+page;
+                        if(!rows.has(id))rows.set(id,{id,page,title:entry.title||entry.procedure||"Factory document"});
+                      }
+                      return [...rows.values()];
+                    },
+                    factoryReferenceOutline(procedure){
+                      const out=[];
+                      const own=n=>n.kind==="text"?n.text:["ordered-list","unordered-list","illustration","table","precaution"].includes(n.kind)?"":(n.children||[]).map(own).join(" ");
+                      function walk(nodes,ordered=false,depth=0){for(const n of nodes||[]){const step=ordered&&n.kind==="item";if(step)out.push({id:n.id,depth,text:own(n).replace(/\s+/g," ").trim()||"See complete factory source"});walk(n.children,n.kind==="ordered-list",depth+(step?1:0));}}
+                      walk(procedure?.blocks);return out;
+                    },
+                    factoryRelatedSourceIds(rel,current){
+                      const ids=[rel.sourceId,rel.targetId,...(rel.candidateProcedureIds||[]).map(x=>x.replace(/:procedure$/,""))];
+                      return [...new Set(ids.filter(id=>id&&id!==current&&this.factoryRelatedSourceUrl(id,this.selectedProject.vehicleId)))];
+                    },
+                    factoryRelatedSourceUrl(id,vehicle){
+                      const roots={"scion-xb":"/m/scion-service-manual/2006%20Scion%20xB%20Standard/","subaru-crosstrek":"/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/"};
+                      const match=String(id||"").match(/^(scion-xb|subaru-crosstrek):page:([1-9]\d*)$/);
+                      return match&&match[1]===vehicle?roots[vehicle]+"pages/"+match[2]+".html":null;
+                    },
+                    async loadProjectFactoryReference(project,id){
+                      if(this.factoryReferenceBusy||!this.factoryProjectSources(project).some(s=>s.id===id))return;
+                      this.resetFactoryReference();const run=this.factoryReferenceRun,projectId=String(project.id),vehicle=project.vehicleId;
+                      const current=()=>this.factoryReferenceRun===run&&this.modals.projectDetail&&String(this.selectedProject.id)===projectId&&this.selectedProject.vehicleId===vehicle;
+                      this.factoryReferenceBusy=true;
+                      try{
+                        const module=await import("/factory-corpus-adapter.mjs"),adapter=module.createFactoryCorpusAdapter(),ref=await adapter.loadSource(vehicle,id);
+                        if(!current())return;
+                        if(!ref)throw Error("Source absent");
+                        this.factoryReference=ref;
+                      }catch(e){if(current())this.factoryReferenceError="Structured evidence unavailable. Open the original manual or retry when connected and signed in.";}
+                      finally{if(this.factoryReferenceRun===run)this.factoryReferenceBusy=false;}
+                    },
+                    async loadProjectFactoryRelationships(project){
+                      const ref=this.factoryReference;if(this.factoryReferenceBusy||!ref||ref.vehicleId!==project.vehicleId||!this.factoryProjectSources(project).some(s=>s.id===ref.id)||this.factoryRelationshipsLoaded&&this.factoryRelationshipNext===null)return;
+                      const run=this.factoryReferenceRun,projectId=String(project.id),vehicle=project.vehicleId,offset=this.factoryRelationshipNext??0;
+                      const current=()=>this.factoryReferenceRun===run&&this.modals.projectDetail&&String(this.selectedProject.id)===projectId&&this.selectedProject.vehicleId===vehicle;
+                      this.factoryReferenceBusy=true;this.factoryReferenceError="";
+                      try{
+                        const module=await import("/factory-corpus-adapter.mjs"),adapter=module.createFactoryCorpusAdapter();
+                        const result=await adapter.loadRelationships(vehicle,ref.id,{partitionOffset:offset});
+                        if(!current())return;
+                        if(result.status!=="review-required")throw Error("Relationships unavailable");
+                        this.factoryRelationships=[...this.factoryRelationships,...result.records];this.factoryRelationshipNext=result.nextOffset;this.factoryRelationshipsLoaded=true;
+                      }catch(e){if(current())this.factoryReferenceError="Cross-references unavailable. Retry or consult the original source.";}
+                      finally{if(this.factoryReferenceRun===run)this.factoryReferenceBusy=false;}
+                    },
 					guidedRepairRoute(entry) { if(this.legacyProcedure(entry))return "";const route=String(entry?.route||entry?.sourcePath||'').replace(/^#/,''); return /^\/v\/\d+\/\d+\/\d+$/.test(route)?'#'+route:''; },
 					guidedRepairEntries(project) {
 						const entries=new Map(),info=this.manualLibrary.vehicles[project?.vehicleId];
@@ -5112,6 +5188,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 					},
 
 					openProjectDetail(proj) {
+                        this.resetFactoryReference();
                         this.projectDetailView = 'overview';
  this.existingGuidedDraft=null;this.existingGuidedError='';this.existingGuidedScope=String(proj.repairPlan?.scope||proj.title||'');
 						this.selectedProject = proj;

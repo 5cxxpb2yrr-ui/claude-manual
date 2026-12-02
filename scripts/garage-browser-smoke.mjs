@@ -287,7 +287,30 @@ async function run(name,launcher){
  await guidedEvidence.getByText("Structured factory evidence",{exact:true}).click();
  await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
  await guidedEvidence.getByText("Synthetic tool evidence",{exact:true}).waitFor({state:"visible"});
- await app(page,a=>{a.selectedProject.guidedExecution.completed.readiness="fixture";a.goGuidedPhase(2);});
+ phase="guided offline reference lifecycle";
+ await context.setOffline(true);
+ try{
+  await guidedEvidence.getByRole("button",{name:"Open saved Synthetic factory reference · #1270",exact:true}).click();
+  await guidedEvidence.getByText(/Saved offline candidate · not freshly verified/).waitFor({state:"visible"});
+  await guidedEvidence.getByText("Synthetic tool evidence",{exact:true}).waitFor({state:"visible"});
+  assert.equal(await app(page,a=>a.factoryReference.offline),true);
+  assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
+  await app(page,a=>{a.selectedProject.guidedExecution.completed.readiness="fixture";a.goGuidedPhase(2);});
+  await guidedFactory.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor({state:"visible"});
+  assert.equal(await app(page,a=>a.factoryReference),null);
+  if(!await guidedEvidence.getByRole("button",{name:"Open saved Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Structured factory evidence",{exact:true}).click();
+  await guidedEvidence.getByRole("button",{name:"Open saved Synthetic factory reference · #1270",exact:true}).click();
+  await guidedEvidence.getByText(/Saved offline candidate · not freshly verified/).waitFor({state:"visible"});
+  await guidedEvidence.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
+  await guidedEvidence.getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
+  assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
+  await guidedFactory.getByRole("button",{name:"Exit",exact:true}).click();
+  assert.equal(await app(page,a=>a.factoryReference),null);
+ }finally{await context.setOffline(false);}
+ assert.deepEqual(await factoryOwnerState(),ownerBefore,"Guided offline review must not mutate owner state");
+ console.log(name,"guided offline readiness and work evidence, phase reset and exit passed");
+ await app(page,a=>{const p=JSON.parse(JSON.stringify(a.selectedProject));p.guidedExecution={completed:{scope:"fixture",readiness:"fixture"}};a.openProjectGuided(p);a.goGuidedPhase(2);});
+
  await guidedFactory.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.factoryReference),null);
  if(!await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Structured factory evidence",{exact:true}).click();

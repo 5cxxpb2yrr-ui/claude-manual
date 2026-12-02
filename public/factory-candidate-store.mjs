@@ -6,6 +6,14 @@ const MAX_SOURCE=2*1024*1024,MAX_TOTAL=16*1024*1024,MAX_COUNT=128;
 const hex=/^[a-f0-9]{64}$/;
 const assert=(v,m)=>{if(!v)throw Error(m);};
 const keyOf=(vehicle,sourceId)=>[CORPUS_REVISION,vehicle,sourceId];
+// Charge the actual UTF-8 payload or recorded size, whichever is greater.
+// Damaged metadata cannot bypass the quota; malformed payloads remain removable.
+function accountedBytes(record){
+ const payload=typeof record?.json==="string"?new TextEncoder().encode(record.json).byteLength:MAX_SOURCE;
+ const declared=Number.isSafeInteger(record?.bytes)&&record.bytes>0?record.bytes:0;
+ return Math.max(payload,declared);
+}
+const totalBytes=rows=>rows.reduce((n,row)=>Math.min(Number.MAX_SAFE_INTEGER,n+accountedBytes(row)),0);
 async function digest(s){const bytes=new TextEncoder().encode(s);return {size:bytes.length,hash:Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("")};}
 function validate(pack){
  assert(pack?.schemaVersion===1&&pack.corpusRevision===CORPUS_REVISION&&pack.status==="review-required"&&pack.executionEnabled===false,"Invalid offline candidate revision or authorization");
@@ -53,12 +61,22 @@ export function createFactoryCandidateStore({indexedDB=globalThis.indexedDB}={})
      // An explicit verified download can repair damage only when the stored hash or payload matches.
      if(existing.localSha256!==hash&&existing.json!==json){fail(Error("Offline revision conflict"));return;}
      if(existing.localSha256===hash&&existing.json===json&&existing.bytes===size&&existing.title===record.title){done({sourceId:record.sourceId,alreadySaved:true});return;}
-     const otherBytes=all.filter(x=>x!==existing).reduce((n,x)=>n+x.bytes,0);
+     const otherBytes=totalBytes(all.filter(x=>x!==existing));
      if(otherBytes+size>MAX_TOTAL){fail(Error("Offline factory storage full; remove saved references"));return;}
      const repair=s.put(record);repair.onsuccess=()=>done({sourceId:record.sourceId,alreadySaved:false});return;
     }
-    if(all.length>=MAX_COUNT||all.reduce((n,x)=>n+x.bytes,0)+size>MAX_TOTAL){fail(Error("Offline factory storage full; remove saved references"));return;}
+    if(all.length>=MAX_COUNT||totalBytes(all)+size>MAX_TOTAL){fail(Error("Offline factory storage full; remove saved references"));return;}
     const add=s.add(record);add.onsuccess=()=>done({sourceId:record.sourceId,alreadySaved:false});
+   };
+  });
+ }
+ // This is the application evidence-payload budget, not the browser's physical disk usage.
+ // Both vehicles, obsolete revisions and damaged copies count until explicitly removed.
+ async function usage(){
+  return transaction(indexedDB,"readonly",(s,done)=>{
+   const r=s.getAll();r.onsuccess=()=>{
+    const rows=r.result,bytes=totalBytes(rows);
+    done({count:rows.length,bytes,maxCount:MAX_COUNT,maxBytes:MAX_TOTAL,maxSourceBytes:MAX_SOURCE,remainingCount:Math.max(0,MAX_COUNT-rows.length),remainingBytes:Math.max(0,MAX_TOTAL-bytes),obsoleteCount:rows.filter(row=>row.corpusRevision!==CORPUS_REVISION).length});
    };
   });
  }
@@ -88,7 +106,7 @@ export function createFactoryCandidateStore({indexedDB=globalThis.indexedDB}={})
     for(const row of r.result){
      if(row.vehicleId!==vehicle||row.corpusRevision===CORPUS_REVISION||typeof row.corpusRevision!=="string")continue;
      const revision=row.corpusRevision,group=groups.get(revision)||{revision,count:0,bytes:0};
-     group.count++;group.bytes+=Number.isSafeInteger(row.bytes)&&row.bytes>0?row.bytes:0;
+     group.count++;group.bytes=Math.min(Number.MAX_SAFE_INTEGER,group.bytes+accountedBytes(row));
      groups.set(revision,group);
     }
     done([...groups.values()].sort((a,b)=>a.revision.localeCompare(b.revision)));
@@ -116,5 +134,5 @@ export function createFactoryCandidateStore({indexedDB=globalThis.indexedDB}={})
   assert(pack.vehicleId===vehicle&&pack.sourceId===sourceId,"Offline source identity mismatch");
   return save(pack);
  }
- return Object.freeze({download,read,list,remove,listObsolete,removeObsolete});
+ return Object.freeze({download,read,list,remove,listObsolete,removeObsolete,usage});
 }

@@ -5373,8 +5373,8 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 
 					openProjectDetail(proj) {
                         this.projectDetailView = 'overview';
-                        this.factoryOfflineListRun++;this.factoryOfflineSavedIds=null;this.factoryOfflineSavedVehicle='';this.factoryOfflineListError='';
                         this.resetFactoryReference();
+                        this.factoryOfflineListRun++;this.factoryOfflineSavedIds=null;this.factoryOfflineSavedVehicle='';this.factoryOfflineListError='';
                         this.closeProjectRequirementReview();
  this.existingGuidedDraft=null;this.existingGuidedError='';this.existingGuidedScope=String(proj.repairPlan?.scope||proj.title||'');
 						this.selectedProject = proj;

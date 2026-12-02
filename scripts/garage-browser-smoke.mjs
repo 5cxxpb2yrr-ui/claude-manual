@@ -39,7 +39,7 @@ for(const [v,manualRoot] of [["scion-xb","scion-service-manual/2006 Scion xB Sta
  const row=(n,title)=>({source:{id:v+":page:"+n,page:n,path:"pages/"+n+".html",sha256:"a".repeat(64),title,scope:["Brakes","Fixture"],breadcrumbs:[],review:"candidate",links:[],diagrams:[],anchors:[]},tables:[],passages:[]});
  const main=row(1270,"Synthetic factory source"),linked=row(1272,"Related synthetic factory source");
  main.source.procedure={...candidate,id:id+":procedure",orderedItems:1,blocks:[{kind:"ordered-list",id:id+":dom:0",children:[{kind:"item",id:id+":dom:0.0",children:[{kind:"text",text:"Synthetic ordered operation"}]}]}]};
- main.source.technicalRecords=[{...candidate,id:id+":technical:0",kind:"torque",evidence:"Synthetic torque evidence — not a service specification",fastener:null,applicability:null}];
+ main.source.technicalRecords=[{...candidate,id:id+":technical:0",kind:"torque",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic torque evidence — not a service specification",fastener:null,applicability:null},{...candidate,id:id+":technical:1",kind:"tool",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic tool evidence",toolNumbers:["00000-00000"]}];
  add("evidence-0000.json",[main,linked]);add("component-scope-index.json",[]);add("dtc-index.json",[]);
  add("relationships-0000.json",[{sourceId:id,targetId:other,status:"page-resolved"}]);
  add("source-directory.json",{schemaVersion:1,vehicleId:v,review:"candidate",executionEnabled:false,relationshipCount:1,sources:{[id]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]},[other]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]}}});
@@ -239,6 +239,22 @@ async function run(name,launcher){
   await panel.getByRole("alert").filter({hasText:"Structured evidence unavailable"}).waitFor({state:"visible"});
   assert.equal(await app(page,a=>a.factoryReference),null);
  }finally{factoryDenied=false;}
+ // Exercise the existing guided screen on an ephemeral copy, never persisted.
+ await app(page,a=>{const p=JSON.parse(JSON.stringify(a.selectedProject));p.repairPlan={vehicleId:"scion-xb",scope:"Synthetic",sections:["Fixture"],documents:[{id:"fixture-doc",title:"Synthetic factory reference",role:"component",route:"#/v/1/0/1270",sourcePath:"/v/1/0/1270"}],parts:[],tools:[],warnings:[],unavailable:[]};p.guidedExecution={completed:{scope:"fixture"}};a.openProjectGuided(p);});
+ const guidedFactory=page.locator('[x-show="modals.projectGuided"]');
+ await guidedFactory.getByRole("heading",{name:"Prepare parts and equipment",exact:true}).waitFor({state:"visible"});
+ const evidence=guidedFactory.locator("[data-guided-factory-evidence]");
+ await evidence.getByText("Structured factory evidence",{exact:true}).click();
+ await evidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
+ await evidence.getByText("Synthetic tool evidence",{exact:true}).waitFor({state:"visible"});
+ await app(page,a=>{a.selectedProject.guidedExecution.completed.readiness="fixture";a.goGuidedPhase(2);});
+ await guidedFactory.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.factoryReference),null);
+ if(!await evidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).isVisible())await evidence.getByText("Structured factory evidence",{exact:true}).click();
+ await evidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
+ await evidence.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
+ await evidence.getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
+ await guidedFactory.getByRole("button",{name:"Exit",exact:true}).click();
  await app(page,(a,id)=>a.openProjectDetail(a.projects.find(p=>p.id===id)),ids.p);
  assert.equal(await app(page,a=>a.factoryReference),null);
  assert.deepEqual(await factoryOwnerState(),ownerBefore,"Factory reference review must not alter or resave owner data");

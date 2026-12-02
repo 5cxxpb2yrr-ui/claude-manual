@@ -23,3 +23,20 @@ test("opening another project invalidates prior reference requests",()=>{
  const a=fixture();a.factoryReference={id:"old"};a.factoryRelationships=[{}];a.resetFactoryReference();
  assert.equal(a.factoryReferenceRun,1);assert.equal(a.factoryReference,null);assert.equal(a.factoryRelationships.length,0);
 });
+
+test("guided phase only exposes exact phase documents and exact step containment",()=>{
+ const a=fixture(),p={vehicleId:"scion-xb"};
+ const phase={documents:[{route:"#/v/1/0/1270"},{route:"#/v/0/0/1270"},{route:"#/v/1/0/1270"}]};
+ assert.equal(JSON.stringify(a.factoryPhaseSources(p,phase).map(s=>s.id)),JSON.stringify(["scion-xb:page:1270"]));
+ const id="scion-xb:page:1270",proc=id+":procedure",step=id+":dom:0.0";
+ const ref={id,procedure:{id:proc,blocks:[{kind:"ordered-list",children:[{kind:"item",id:step,children:[{kind:"text",text:"Fixture"}]}]}]},technicalRecords:[{id:"linked",sourceId:id,procedureId:proc,stepId:step,review:"candidate",executionEnabled:false},{id:"unassigned",sourceId:id,stepId:null,review:"candidate",executionEnabled:false},{id:"different",sourceId:id,procedureId:proc,stepId:"other",review:"candidate",executionEnabled:false}],illustrationRelationships:[{kind:"procedure-illustration",sourceId:id,procedureId:proc,stepId:step,diagramId:"diagram",review:"candidate",executionEnabled:false}],diagrams:[{id:"diagram"},{id:"other"}]};
+ assert.equal(JSON.stringify(a.factoryStepEvidence(ref,step).map(r=>r.id)),JSON.stringify(["linked"]));
+ assert.equal(JSON.stringify(a.factoryUnassignedEvidence(ref).map(r=>r.id)),JSON.stringify(["unassigned","different"]));
+ assert.equal(JSON.stringify(a.factoryStepDiagrams(ref,step).map(d=>d.id)),JSON.stringify(["diagram"]));
+});
+test("guided structured evidence is read-only and separate from execution",()=>{
+ const panel=html.slice(html.indexOf("data-guided-factory-evidence"),html.indexOf("Read factory references & precautions"));
+ assert.match(panel,/Preparation evidence/);assert.match(panel,/source containment only/);assert.match(panel,/Unassigned technical evidence/);
+ assert.doesNotMatch(panel,/x-html|saveToStorage|completeGuidedPhase|recordGuidedDocumentStep|setProjectReadiness/);
+ assert.match(html,/resetGuidedDraft\(\)\{this.resetFactoryReference\?\.\(\)/);
+});

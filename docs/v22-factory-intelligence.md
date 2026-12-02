@@ -29,3 +29,6 @@ Approved staging run 46877002463-1 generated the immutable candidate release at 
 
 ## Phase 7: Garage project Manual tab
 The existing Manual view now offers an on-demand reference panel using exact vehicle/manual route IDs from attached procedures, linked repair carts and plan documents. It displays source order, technical and figure candidates, diagnostic evidence, illustrations and paginated cross-references using text bindings. It never changes project execution, inventory, costs or existing references, and never promotes candidates to executable facts. Request tokens invalidate results when a new project opens. This first UI is connected-only; offline module loading, explicit save/remove controls and browser acceptance remain next. No network request on Garage startup.
+
+## Phase 7 browser acceptance and alias propagation
+The preview workflow retries only the mutable alias up to eight times, ten seconds apart, after checking the immutable version. It still fails on unresolved alias identity or anonymous access. Browser smoke now loads a synthetic, manifest-hashed partitioned corpus through the actual Garage Manual panel, checks ordered and technical evidence, related source navigation, denied retrieval and isolation from owner records in both browser engines. This is a fixture-based interaction test, not approval of any real factory specification.

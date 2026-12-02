@@ -217,7 +217,16 @@ jobs:
             # Verify the immutable origin first; alias failures remain a release gate.
             ALIAS_OK=true
             for IDENTITY_BASE in "$VERSION_BASE" "$BASE"; do
-              status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 30 -H 'Cache-Control: no-cache' -D /tmp/corpus-build-headers -o /dev/null -w '%{http_code}' "$IDENTITY_BASE/api/factory-corpus/build?verify=$BUILD_ID")
+              # Alias routing can briefly serve a previous version after upload.
+              # Retry only the alias, keeping the immutable version and auth gates strict.
+              attempts=1
+              if [[ "$IDENTITY_BASE" != "$VERSION_BASE" ]]; then attempts=8; fi
+              for ((attempt=1; attempt<=attempts; attempt++)); do
+                rm -f /tmp/corpus-build-headers
+                status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 30 -H 'Cache-Control: no-cache' -D /tmp/corpus-build-headers -o /dev/null -w '%{http_code}' "$IDENTITY_BASE/api/factory-corpus/build?verify=$BUILD_ID")
+                if [[ "$status" == 204 ]] && tr -d '\r' < /tmp/corpus-build-headers | grep -Fxi "x-motornote-corpus-build: $BUILD_ID" && tr -d '\r' < /tmp/corpus-build-headers | grep -Fxi 'x-motornote-corpus-implementation: jwks-v2'; then break; fi
+                if (( attempt < attempts )); then echo "Alias not ready (attempt $attempt/$attempts)"; sleep 10; fi
+              done
               if [[ "$status" != 204 ]]; then
                 if [[ "$IDENTITY_BASE" == "$VERSION_BASE" ]]; then echo "::error::Immutable identity failed ($status)"; exit 1; fi
                 echo "::warning::Alias identity failed ($status)"; ALIAS_OK=false; continue

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
+import {createHash} from "node:crypto";
+import {CORPUS_REVISION} from "../public/factory-corpus-adapter.mjs";
 import {readFile,mkdir,writeFile} from "node:fs/promises";
 import {resolve,extname,sep} from "node:path";
 import {createRequire} from "node:module";
@@ -7,7 +9,7 @@ import {execFileSync} from "node:child_process";
 import {MANUAL_DOCUMENT_CSP} from "../worker.js";
 const require=createRequire(import.meta.url);
 const {chromium,webkit}=require("../.browser-tests/node_modules/playwright");
-const root=resolve("public"),types={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json",".svg":"image/svg+xml"};
+const root=resolve("public"),types={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json",".svg":"image/svg+xml"};
 let networkBlocked=false,blockedRequests=0,rollbackMode=false;
 const blockedPaths=[];
 const rollbackCommit="4a2d43c5cdc8e6e98c72e03a57871a0ace4a5334";
@@ -28,6 +30,22 @@ assert.notEqual(currentShell,recoveryShell,"Recovery must use its own built asse
 const manualSandbox=(await readFile(resolve(root,"manuals.html"),"utf8")).match(/<iframe class="pg"[^>]*sandbox="([^"]+)"/)?.[1];
 assert.equal(manualSandbox,"allow-same-origin");
 const isolationPath="/m/isolation-fixture/pages/";
+// Synthetic manifest and evidence, identical contract to protected R2 reads.
+const factoryFiles=new Map(),factoryManifest={schemaVersion:1,corpusRevision:CORPUS_REVISION,status:"candidate-only",executionEnabled:false,vehicles:{}};
+for(const [v,manualRoot] of [["scion-xb","scion-service-manual/2006 Scion xB Standard"],["subaru-crosstrek","subaru-service-manual/2019 Subaru Crosstrek Limited"]]){
+ const entry=factoryManifest.vehicles[v]={manualRoot,counts:{pages:2},files:[]};
+ const add=(name,value)=>{const raw=JSON.stringify(value);factoryFiles.set(v+"/"+name,raw);entry.files.push({path:name,bytes:Buffer.byteLength(raw),sha256:createHash("sha256").update(raw).digest("hex")});};
+ const id=v+":page:1270",other=v+":page:1272",candidate={review:"candidate",executionEnabled:false,sourceId:id};
+ const row=(n,title)=>({source:{id:v+":page:"+n,page:n,path:"pages/"+n+".html",sha256:"a".repeat(64),title,scope:["Brakes","Fixture"],breadcrumbs:[],review:"candidate",links:[],diagrams:[],anchors:[]},tables:[],passages:[]});
+ const main=row(1270,"Synthetic factory source"),linked=row(1272,"Related synthetic factory source");
+ main.source.procedure={...candidate,id:id+":procedure",orderedItems:1,blocks:[{kind:"ordered-list",id:id+":dom:0",children:[{kind:"item",id:id+":dom:0.0",children:[{kind:"text",text:"Synthetic ordered operation"}]}]}]};
+ main.source.technicalRecords=[{...candidate,id:id+":technical:0",kind:"torque",evidence:"Synthetic torque evidence — not a service specification",fastener:null,applicability:null}];
+ add("evidence-0000.json",[main,linked]);add("component-scope-index.json",[]);add("dtc-index.json",[]);
+ add("relationships-0000.json",[{sourceId:id,targetId:other,status:"page-resolved"}]);
+ add("source-directory.json",{schemaVersion:1,vehicleId:v,review:"candidate",executionEnabled:false,relationshipCount:1,sources:{[id]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]},[other]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]}}});
+}
+factoryFiles.set("manifest.json",JSON.stringify(factoryManifest));
+let factoryDenied=false;
 const server=createServer(async(req,res)=>{
  // Avoid reusing connections across simulated connectivity transitions.
  // A graceful TCP FIN before any HTTP response is still a transport
@@ -39,6 +57,12 @@ const server=createServer(async(req,res)=>{
  }
  res.shouldKeepAlive=false;
  res.setHeader("Connection","close");
+ if(req.url.startsWith("/api/factory-corpus/")){
+  const raw=factoryFiles.get(req.url.slice("/api/factory-corpus/".length));
+  if(factoryDenied){res.writeHead(403).end();return;}
+  if(raw===undefined){res.writeHead(404).end();return;}
+  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(raw);return;
+ }
  if(req.url==="/m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/381.html"){
   res.writeHead(200,{"Content-Type":types[".html"],"Content-Security-Policy":MANUAL_DOCUMENT_CSP,"Cache-Control":"no-store"}).end('<h1>Quick Lookups: Fluids</h1><p>FLUID CAPACITIES</p><table><tr><td>Engine Oil</td><td>Fixture</td></tr><tr><td>Engine Coolant</td><td>Fixture</td></tr></table>');return;
  }
@@ -185,6 +209,32 @@ async function run(name,launcher){
   assert.equal(await detail.locator('[data-project-view="'+key+'"]').getByText(heading,{exact:false}).first().isVisible(),true);
   assert.equal(await detail.getByRole("button",{name:"Save Project Workspace"}).isVisible(),true);
  }
+ // Exercise the real UI with an ephemeral project copy; no owner data mutation.
+ phase="structured factory reference panel";
+ const ownerBefore=await app(page,a=>JSON.stringify(a.getPersistableState()));
+ await app(page,a=>{const p=JSON.parse(JSON.stringify(a.selectedProject));p.id="factory-panel-fixture";p.procedures=[{id:"fixture-source",route:"#/v/1/0/1270",title:"Synthetic factory reference"}];p.repairPlan=null;a.openProjectDetail(p);a.projectDetailView="manual";});
+ const panel=detail.locator("[data-factory-intelligence]");
+ await panel.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
+ await panel.getByText("Synthetic factory source",{exact:true}).waitFor({state:"visible"});
+ await panel.getByText("Factory procedure outline",{exact:true}).click();
+ await panel.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
+ await panel.getByText("Technical evidence · torque, tools, materials & parts",{exact:true}).click();
+ await panel.getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
+ await panel.getByText("Cross-references",{exact:true}).click();
+ await panel.getByRole("button",{name:"Find related factory sources"}).click();
+ await panel.getByRole("link",{name:"Open related source #1272 ↗"}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
+ factoryDenied=true;
+ try{
+  await panel.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
+  await panel.getByRole("alert").filter({hasText:"Structured evidence unavailable"}).waitFor({state:"visible"});
+  assert.equal(await app(page,a=>a.factoryReference),null);
+ }finally{factoryDenied=false;}
+ await app(page,(a,id)=>a.openProjectDetail(a.projects.find(p=>p.id===id)),ids.p);
+ assert.equal(await app(page,a=>a.factoryReference),null);
+ assert.equal(await app(page,a=>JSON.stringify(a.getPersistableState())),ownerBefore);
+ console.log(name,"structured factory evidence, cross-references, denial and owner isolation passed");
+ phase="order and receiving";
  await detail.getByRole("button",{name:"Overview",exact:true}).click();
  await detail.locator('[data-project-view="overview"]').waitFor({state:"visible"});
  assert.equal(await detail.getByRole("button",{name:"Open Work →"}).isVisible(),true);

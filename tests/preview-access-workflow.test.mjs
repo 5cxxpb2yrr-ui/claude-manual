@@ -70,3 +70,11 @@ test("alias mismatch cannot suppress immutable corpus checks and still fails rel
  assert.ok(step.indexOf("Immutable corpus verification passed")<step.indexOf('test "$ALIAS_OK" = true'));
  assert.ok(step.indexOf('node scripts/verify-factory-preview.mjs shard')<step.indexOf('test "$ALIAS_OK" = true'));
 });
+
+test("alias routing gets a bounded propagation retry without relaxing immutable or anonymous checks",()=>{
+ assert.ok(step.includes('if [[ "$IDENTITY_BASE" != "$VERSION_BASE" ]]; then attempts=8; fi'));
+ assert.ok(step.includes('attempt<=attempts'));
+ assert.ok(step.includes('if (( attempt < attempts )); then'));
+ assert.ok(step.includes('sleep 10'));
+ assert.ok(step.includes('test "$ALIAS_OK" = true'));
+});

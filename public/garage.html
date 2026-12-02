@@ -1744,6 +1744,7 @@
 							<p class="text-xs text-zinc-400" x-text="factoryStorageInventory.remainingCount+' reference slots · '+(factoryStorageInventory.remainingBytes/1048576).toFixed(2)+' MiB remaining'"></p>
 							<div class="grid grid-cols-3 gap-2 text-xs"><template x-for="status in ['healthy','damaged','obsolete']" :key="status"><div class="rounded-lg border border-zinc-700 p-2"><span class="capitalize" x-text="status"></span><b class="block" x-text="factoryStorageInventory.entries.filter(e=>e.status===status).length"></b></div></template></div>
 							<p class="text-xs text-zinc-400" x-show="!factoryStorageInventory.count">No saved factory references on this device.</p>
+							<div class="flex flex-wrap gap-2" x-show="factoryStorageInventory.count"><button type="button" class="border border-zinc-700 rounded-lg px-3 py-2 text-xs text-amber-300" :disabled="factoryStorageBusy||!factoryStorageInventory.entries.some(e=>e.status==='obsolete')" @click="removeFactoryStorageGroup('obsolete')">Remove outdated copies</button><button type="button" class="border border-rose-500/40 rounded-lg px-3 py-2 text-xs text-rose-300" :disabled="factoryStorageBusy" @click="removeFactoryStorageGroup('all')">Remove all saved copies</button></div>
 							<template x-for="(entry,index) in factoryStorageInventory.entries" :key="index"><div class="border-t border-zinc-800 pt-2 space-y-1"><p class="text-sm break-words" x-text="entry.title||String(entry.sourceId)"></p><p class="text-xs text-zinc-400" x-text="(entry.vehicleId==='scion-xb'?'Scion xB':entry.vehicleId==='subaru-crosstrek'?'Subaru Crosstrek':String(entry.vehicleId))+' · '+Math.ceil(entry.bytes/1024)+' KiB'"></p><p class="text-xs capitalize" :class="entry.status==='healthy'?'text-emerald-300':'text-amber-300'" x-text="entry.status"></p><p class="text-xs break-all text-zinc-400" x-show="entry.status==='obsolete'" x-text="'Revision '+String(entry.revision)"></p><button type="button" class="border border-zinc-700 rounded-lg px-3 py-2 text-xs text-amber-300" :disabled="factoryStorageBusy" @click="removeFactoryStorageEntry(entry)">Remove saved copy</button></div></template>
 						</div></template>
 					</details>
@@ -3669,6 +3670,21 @@
                     },
                     factoryOfflineIsSaved(project,id){
                       return this.factoryOfflineSavedVehicle===project?.vehicleId&&Array.isArray(this.factoryOfflineSavedIds)&&this.factoryOfflineSavedIds.includes(id);
+                    },
+                    async removeFactoryStorageGroup(scope){
+                      if(this.factoryStorageBusy||!["obsolete","all"].includes(scope)||!this.factoryStorageInventory)return;
+                      const entries=this.factoryStorageInventory.entries.filter(e=>scope==="all"||e.status==="obsolete").map(e=>({revision:e.revision,vehicleId:e.vehicleId,sourceId:e.sourceId}));
+                      if(!entries.length||!window.confirm("Remove "+entries.length+(scope==="obsolete"?" outdated":" selected")+" saved factory references from this device across all vehicles? Projects, inventory, service history and original manuals will not change. You may need to download evidence again."))return;
+                      this.factoryStorageBusy=true;this.factoryStorageError="";
+                      try{
+                        const {createFactoryCandidateStore}=await import("/factory-candidate-store.mjs");
+                        const store=createFactoryCandidateStore();
+                        await store.removeEntries(entries);
+                        this.factoryOfflineListRun++;this.factoryOfflineSavedIds=null;this.factoryOfflineSavedVehicle="";
+                        this.resetFactoryReference();
+                        this.factoryStorageInventory=await store.inventory();
+                      }catch(e){this.factoryStorageInventory=null;this.factoryStorageError="Could not complete or verify bulk removal. Refresh storage inventory and retry if needed.";}
+                      finally{this.factoryStorageBusy=false;}
                     },
                     async removeFactoryStorageEntry(entry){
                       if(this.factoryStorageBusy||!this.factoryStorageInventory?.entries.some(e=>e.revision===entry.revision&&e.vehicleId===entry.vehicleId&&e.sourceId===entry.sourceId))return;

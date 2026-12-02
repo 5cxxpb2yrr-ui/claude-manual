@@ -524,7 +524,8 @@ async function run(name,launcher){
  await consumable.waitFor({state:"hidden"});await saved(page);
  assert.equal(await app(page,a=>window.MotorNoteConsumables.readVehicles(a.vehicles).length),1);
  const reportId=await app(page,a=>window.MotorNoteConsumables.readVehicles(a.vehicles)[0].id);
- assert.ok(await page.getByRole("region",{name:"Consumables needing attention"}).isVisible());
+ // Alpine may render the attention region on the next tick after the durable save.
+ await page.getByRole("region",{name:"Consumables needing attention"}).waitFor({state:"visible"});
  await app(page,(a,id)=>a.openConsumable(id),reportId);
  await consumable.getByRole("button",{name:"Review / record purchase"}).click();await consumable.waitFor({state:"hidden"});
  assert.equal(await app(page,a=>a.vendorDraft.lines[0].consumableReportId),reportId);

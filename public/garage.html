@@ -2578,7 +2578,7 @@
   <p class="text-xs text-zinc-400">Read structured evidence from the linked manual pages. Confirm exact vehicle configuration, fastener, conditions and full factory instructions before service.</p>
   <p x-show="!factoryProjectSources(selectedProject).length" class="text-xs text-zinc-400">Attach a factory document or prepare a repair plan to view its structured evidence here.</p>
   <template x-for="source in factoryProjectSources(selectedProject)" :key="source.id"><button type="button" class="w-full text-left border border-zinc-700 rounded-lg p-3 text-xs" :disabled="factoryReferenceBusy" @click="loadProjectFactoryReference(selectedProject,source.id)" :aria-pressed="factoryReference?.id===source.id" x-text="source.title+' · #'+source.page"></button></template>
-  <details class="border border-zinc-800 rounded-lg p-2 space-y-2"><summary class="font-bold text-sm">Offline factory references</summary><p class="text-xs text-zinc-400">Saved structured evidence only. Original images, manual pages and cross-references may require connection. Review required.</p><template x-for="source in factoryProjectSources(selectedProject)" :key="'offline-'+source.id"><div class="border-t border-zinc-800 py-2 space-y-1"><p class="text-xs" x-text="source.title"></p><div class="flex flex-wrap gap-2"><button type="button" class="border border-zinc-700 rounded p-2 text-xs" :disabled="factoryReferenceBusy" @click="manageOfflineFactoryReference(selectedProject,source.id,'save')">Save offline</button><button type="button" class="border border-zinc-700 rounded p-2 text-xs" :disabled="factoryReferenceBusy" @click="manageOfflineFactoryReference(selectedProject,source.id,'open')">Open saved</button><button type="button" class="border border-zinc-700 rounded p-2 text-xs" :disabled="factoryReferenceBusy" @click="manageOfflineFactoryReference(selectedProject,source.id,'remove')">Remove saved</button></div></div></template><p role="status" class="text-xs text-zinc-300" x-text="factoryOfflineStatus"></p></details>
+  <details class="border border-zinc-800 rounded-lg p-2 space-y-2"><summary class="font-bold text-sm">Offline factory references</summary><p class="text-xs text-zinc-400">Saved structured evidence only. Original images, manual pages and cross-references may require connection. Review required.</p><template x-for="source in factoryProjectSources(selectedProject)" :key="'offline-'+source.id"><div class="border-t border-zinc-800 py-2 space-y-1"><p class="text-xs" x-text="source.title"></p><p class="text-xs text-zinc-400" x-show="factoryOfflineSourceId===source.id" x-text="factoryReferenceBusy?'Working…':factoryOfflineStatus"></p><div class="flex flex-wrap gap-2"><button type="button" class="border border-zinc-700 rounded p-2 text-xs" :disabled="factoryReferenceBusy" @click="manageOfflineFactoryReference(selectedProject,source.id,'save')">Save offline</button><button type="button" class="border border-zinc-700 rounded p-2 text-xs" :disabled="factoryReferenceBusy" @click="manageOfflineFactoryReference(selectedProject,source.id,'open')">Open saved</button><button type="button" class="border border-zinc-700 rounded p-2 text-xs" :disabled="factoryReferenceBusy" @click="manageOfflineFactoryReference(selectedProject,source.id,'remove')">Remove saved</button></div></div></template><p role="status" class="text-xs text-zinc-300" x-text="factoryOfflineStatus"></p></details>
   <p role="status" x-show="factoryReferenceBusy" class="text-xs text-zinc-300">Retrieving factory evidence…</p>
   <p role="alert" x-show="factoryReferenceError" class="text-xs text-amber-300" x-text="factoryReferenceError"></p>
   <template x-if="factoryReference && factoryReference.vehicleId===selectedProject.vehicleId">
@@ -3071,7 +3071,7 @@
 					selectedRepair: {},
 					selectedProject: {},
                     projectDetailView: 'overview',
-                    factoryOfflineStatus:"",factoryReference:null,factoryReferenceBusy:false,factoryReferenceError:"",factoryReferenceRun:0,factoryRelationships:[],factoryRelationshipsLoaded:false,factoryRelationshipNext:null,factoryDiagnosticSelection:{decisionId:'',branchIndex:-1},
+                    factoryOfflineSourceId:"",factoryOfflineStatus:"",factoryReference:null,factoryReferenceBusy:false,factoryReferenceError:"",factoryReferenceRun:0,factoryRelationships:[],factoryRelationshipsLoaded:false,factoryRelationshipNext:null,factoryDiagnosticSelection:{decisionId:'',branchIndex:-1},
 					projectTaskDraft: '',
 					projectDependencyDrafts: {},
 					projectMilestoneDraft: '',
@@ -3494,7 +3494,7 @@
 					manualProjectLink(project) { const v=this.vehicles.find(item=>String(item.id)===String(project?.vehicleId)); const info=v&&this.manualLibrary.vehicles[v.id]; return info?this.manualLink('/veh/'+info.idx+'/rep'):this.manualLink('/'); },
 					repairCartManualLink(cart) { return this.manualLibrary.base+'/manuals.html'+this.manualBackParam()+(String(cart?.route||'').startsWith('#')?cart.route:'#'+String(cart?.route||'/')); },
 					repairCartsForProject(project) { return this.repairCartLinks.filter(cart=>String(cart.projectId)===String(project?.id)); },
-                    resetFactoryReference(){this.factoryOfflineStatus="";this.factoryReferenceRun++;this.factoryReference=null;this.factoryReferenceBusy=false;this.factoryReferenceError="";this.factoryRelationships=[];this.factoryRelationshipsLoaded=false;this.factoryRelationshipNext=null;this.factoryDiagnosticSelection={decisionId:"",branchIndex:-1};},
+                    resetFactoryReference(){this.factoryOfflineSourceId="";this.factoryOfflineStatus="";this.factoryReferenceRun++;this.factoryReference=null;this.factoryReferenceBusy=false;this.factoryReferenceError="";this.factoryRelationships=[];this.factoryRelationshipsLoaded=false;this.factoryRelationshipNext=null;this.factoryDiagnosticSelection={decisionId:"",branchIndex:-1};},
                     factoryDocumentSource(project,entry){
                       const vehicle=project?.vehicleId,info=this.manualLibrary.vehicles[vehicle];if(!info||!["scion-xb","subaru-crosstrek"].includes(vehicle))return null;
                       const m=this.guidedRepairRoute(entry).match(/^#\/v\/(\d+)\/(\d+)\/(\d+)$/);
@@ -3634,6 +3634,7 @@
                       const current=()=>this.factoryReferenceRun===run&&this.modals.projectDetail&&String(this.selectedProject?.id)===projectId&&this.selectedProject?.vehicleId===vehicle;
                       this.factoryReferenceBusy=true;
                       try{
+                        this.factoryOfflineSourceId=id;
                         const {createFactoryCandidateStore}=await import("/factory-candidate-store.mjs");
                         if(!current())return;
                         const store=createFactoryCandidateStore();
@@ -3649,7 +3650,7 @@
                           await store.remove(vehicle,id);
                           if(current())this.factoryOfflineStatus="Saved copy removed.";
                         }
-                      }catch(e){if(current())this.factoryReferenceError="Offline reference operation failed. Check local storage or connection and retry.";}
+                      }catch(e){if(current()){const message=String(e?.message||"");const known=["Protected corpus unavailable","Unexpected corpus response","Corpus hash mismatch","Corpus byte count mismatch","Invalid or foreign evidence source","Invalid source directory","Unsafe candidate record","Selected source exceeds offline page limit","Offline factory storage full; remove saved references","IndexedDB required","Offline revision conflict","Offline evidence integrity mismatch"];this.factoryOfflineStatus="Failed: "+(known.includes(message)?message:e?.name==="QuotaExceededError"?"Device storage quota exceeded":"Local storage or module loading failed");this.factoryReferenceError="Offline reference operation failed. Check local storage or connection and retry.";}}
                       finally{if(this.factoryReferenceRun===run)this.factoryReferenceBusy=false;}
                     },
                     async loadProjectFactoryRelationships(project){

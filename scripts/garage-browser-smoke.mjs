@@ -249,6 +249,30 @@ async function run(name,launcher){
   await panel.getByRole("alert").filter({hasText:"Structured evidence unavailable"}).waitFor({state:"visible"});
   assert.equal(await app(page,a=>a.factoryReference),null);
  }finally{factoryDenied=false;}
+ phase="explicit offline factory references";
+ const offlinePanel=panel.locator("details").filter({has:panel.getByText("Offline factory references",{exact:true})});
+ await panel.getByText("Offline factory references",{exact:true}).click();
+ await offlinePanel.getByRole("button",{name:"Save offline",exact:true}).click();
+ await offlinePanel.getByText("Saved on this device.",{exact:true}).waitFor({state:"visible"});
+ await offlinePanel.getByRole("button",{name:"Save offline",exact:true}).click();
+ await offlinePanel.getByText("Already saved.",{exact:true}).waitFor({state:"visible"});
+ await context.setOffline(true);
+ try{
+  await offlinePanel.getByRole("button",{name:"Open saved",exact:true}).click();
+  await panel.getByText("Saved offline candidate · not freshly verified · review required",{exact:true}).waitFor({state:"visible"});
+  assert.equal(await app(page,a=>a.factoryReference.offline),true);
+  assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
+  await panel.getByText("Cross-references",{exact:true}).waitFor({state:"hidden"});
+  // Reopen through a new store instance and verify vehicle-specific keys.
+  assert.deepEqual(await page.evaluate(async()=>{const {createFactoryCandidateStore}=await import("/factory-candidate-store.mjs");const store=createFactoryCandidateStore();return [(await store.list("scion-xb")).length,(await store.list("subaru-crosstrek")).length];}),[1,0]);
+  await offlinePanel.getByRole("button",{name:"Remove saved",exact:true}).click();
+  await offlinePanel.getByText("Saved copy removed.",{exact:true}).waitFor({state:"visible"});
+  await offlinePanel.getByRole("button",{name:"Open saved",exact:true}).click();
+  await offlinePanel.getByText("No saved copy for this source.",{exact:true}).waitFor({state:"visible"});
+  assert.equal(await app(page,a=>a.factoryReference),null);
+ }finally{await context.setOffline(false);}
+ assert.deepEqual(await factoryOwnerState(),ownerBefore,"Offline reference actions must not change owner state");
+ console.log(name,"explicit offline reference IndexedDB lifecycle passed");
  // Exercise the existing guided screen on an ephemeral copy, never persisted.
  await app(page,a=>{const p=JSON.parse(JSON.stringify(a.selectedProject));p.repairPlan={vehicleId:"scion-xb",scope:"Synthetic",sections:["Fixture"],documents:[{id:"fixture-doc",title:"Synthetic factory reference",role:"component",route:"#/v/1/0/1270",sourcePath:"/v/1/0/1270"}],parts:[],tools:[],warnings:[],unavailable:[]};p.guidedExecution={completed:{scope:"fixture"}};a.openProjectGuided(p);});
  const guidedFactory=page.locator('[x-show="modals.projectGuided"]');

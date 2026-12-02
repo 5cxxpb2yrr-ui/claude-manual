@@ -1732,6 +1732,21 @@
 						</div>
 					</div>
 
+					<details class="glass-panel garage-section p-4 space-y-3" data-factory-storage @toggle="if($el.open)refreshFactoryStorageInventory()">
+						<summary><span class="block text-sm font-bold text-white">Offline factory storage</span><span class="text-xs text-zinc-400">All vehicles · this device</span></summary>
+						<p class="text-xs text-zinc-400">Saved candidate evidence only. This budget is separate from Garage records, attachments and browser disk usage.</p>
+						<button type="button" class="border border-zinc-700 rounded-lg px-3 py-2 text-xs" :disabled="factoryStorageBusy" @click="refreshFactoryStorageInventory()">Refresh storage inventory</button>
+						<p role="status" x-show="factoryStorageBusy" class="text-xs text-zinc-400">Checking saved evidence…</p>
+						<p role="alert" x-show="factoryStorageError" class="text-xs text-amber-300" x-text="factoryStorageError"></p>
+						<template x-if="factoryStorageInventory"><div class="space-y-3">
+							<p class="font-bold text-sm" x-text="factoryStorageInventory.count+' / '+factoryStorageInventory.maxCount+' references · '+(factoryStorageInventory.bytes/1048576).toFixed(2)+' / '+(factoryStorageInventory.maxBytes/1048576)+' MiB'"></p>
+							<progress class="w-full" :value="Math.min(factoryStorageInventory.bytes,factoryStorageInventory.maxBytes)" :max="factoryStorageInventory.maxBytes" aria-label="Factory evidence storage used"></progress>
+							<p class="text-xs text-zinc-400" x-text="factoryStorageInventory.remainingCount+' reference slots · '+(factoryStorageInventory.remainingBytes/1048576).toFixed(2)+' MiB remaining'"></p>
+							<div class="grid grid-cols-3 gap-2 text-xs"><template x-for="status in ['healthy','damaged','obsolete']" :key="status"><div class="rounded-lg border border-zinc-700 p-2"><span class="capitalize" x-text="status"></span><b class="block" x-text="factoryStorageInventory.entries.filter(e=>e.status===status).length"></b></div></template></div>
+							<p class="text-xs text-zinc-400" x-show="!factoryStorageInventory.count">No saved factory references on this device.</p>
+							<template x-for="(entry,index) in factoryStorageInventory.entries" :key="index"><div class="border-t border-zinc-800 pt-2 space-y-1"><p class="text-sm break-words" x-text="entry.title||String(entry.sourceId)"></p><p class="text-xs text-zinc-400" x-text="(entry.vehicleId==='scion-xb'?'Scion xB':entry.vehicleId==='subaru-crosstrek'?'Subaru Crosstrek':String(entry.vehicleId))+' · '+Math.ceil(entry.bytes/1024)+' KiB'"></p><p class="text-xs capitalize" :class="entry.status==='healthy'?'text-emerald-300':'text-amber-300'" x-text="entry.status"></p><p class="text-xs break-all text-zinc-400" x-show="entry.status==='obsolete'" x-text="'Revision '+String(entry.revision)"></p></div></template>
+						</div></template>
+					</details>
 					<div class="glass-panel p-5 space-y-3">
 						<h3 class="font-bold text-white">Recovery & Migration</h3>
 						<p class="text-xs text-zinc-400">Before destructive imports or schema migrations, MotorNote keeps a safety snapshot. Use repair only after reviewing the findings.</p>
@@ -3071,7 +3086,7 @@
 					selectedRepair: {},
 					selectedProject: {},
                     projectDetailView: 'overview',
-                    factoryOfflineSavedIds:null,factoryOfflineSavedVehicle:"",factoryOfflineListRun:0,factoryOfflineListError:"",factoryOfflineObsolete:[],factoryOfflineObsoleteStatus:"",factoryOfflineSourceId:"",factoryOfflineStatus:"",factoryReference:null,factoryReferenceBusy:false,factoryReferenceError:"",factoryReferenceRun:0,factoryRelationships:[],factoryRelationshipsLoaded:false,factoryRelationshipNext:null,factoryDiagnosticSelection:{decisionId:'',branchIndex:-1},
+                    factoryStorageInventory:null,factoryStorageBusy:false,factoryStorageError:"",factoryOfflineSavedIds:null,factoryOfflineSavedVehicle:"",factoryOfflineListRun:0,factoryOfflineListError:"",factoryOfflineObsolete:[],factoryOfflineObsoleteStatus:"",factoryOfflineSourceId:"",factoryOfflineStatus:"",factoryReference:null,factoryReferenceBusy:false,factoryReferenceError:"",factoryReferenceRun:0,factoryRelationships:[],factoryRelationshipsLoaded:false,factoryRelationshipNext:null,factoryDiagnosticSelection:{decisionId:'',branchIndex:-1},
 					projectTaskDraft: '',
 					projectDependencyDrafts: {},
 					projectMilestoneDraft: '',
@@ -3654,6 +3669,15 @@
                     },
                     factoryOfflineIsSaved(project,id){
                       return this.factoryOfflineSavedVehicle===project?.vehicleId&&Array.isArray(this.factoryOfflineSavedIds)&&this.factoryOfflineSavedIds.includes(id);
+                    },
+                    async refreshFactoryStorageInventory(){
+                      if(this.factoryStorageBusy)return;
+                      this.factoryStorageBusy=true;this.factoryStorageError="";this.factoryStorageInventory=null;
+                      try{
+                        const {createFactoryCandidateStore}=await import("/factory-candidate-store.mjs");
+                        this.factoryStorageInventory=await createFactoryCandidateStore().inventory();
+                      }catch(e){this.factoryStorageError="Could not inspect saved factory evidence on this device.";}
+                      finally{this.factoryStorageBusy=false;}
                     },
                     async refreshOfflineFactorySaved(project){
                       const vehicle=project?.vehicleId;if(!["scion-xb","subaru-crosstrek"].includes(vehicle))return;

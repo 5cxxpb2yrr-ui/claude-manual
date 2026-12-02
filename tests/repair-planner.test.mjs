@@ -22,7 +22,12 @@ test("missing supporting sources do not produce a prescriptive oxygen sensor seq
 test("Garage guided phases persist, lock later phases and roll back failed saves",async()=>{
  const code=garage.slice(garage.indexOf("inventoryMatchKey(value) {"),garage.indexOf("guidedRepairProgress(entry) {"));
  const mock={...new Function("window","return ({"+code+"})")({MotorNoteRepairPlanner:planner}),selectedProject:{repairPlan:plan},modals:{},guidedSaving:false,saveToStorage:async()=>true};
+ const offlineRefreshes=[];
+ // The guided-method fixture excludes the IndexedDB reference helpers; verify the handoff without opening browser storage.
+ mock.refreshOfflineFactorySaved=project=>{offlineRefreshes.push(project);};
  mock.openProjectGuided(mock.selectedProject);
+ assert.equal(offlineRefreshes.length,1);
+ assert.equal(offlineRefreshes[0],mock.selectedProject);
  assert.equal(mock.projectGuidedCanOpen(mock.selectedProject,1),false);
  await mock.completeGuidedPhase();
  assert.equal(mock.guidedPhaseIndex,1);
@@ -38,6 +43,8 @@ test("Garage guided phases persist, lock later phases and roll back failed saves
  assert.ok(mock.guidedError);
  mock.selectedProject=JSON.parse(JSON.stringify(mock.selectedProject));
  mock.openProjectGuided(mock.selectedProject);
+ assert.equal(offlineRefreshes.length,2);
+ assert.equal(offlineRefreshes[1],mock.selectedProject);
  assert.equal(mock.guidedPhaseIndex,1);
 });
 

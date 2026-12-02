@@ -1,3 +1,4 @@
+import { serveFactoryCorpus } from "./factory-corpus-gateway.mjs";
 import { resolveManualRootPath, resolveScionPageKey } from "./manual-link-repairs.mjs";
 import { PDF_READER_FILES } from "./pdf-reader-data.mjs";
 
@@ -147,6 +148,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (url.pathname.startsWith("/api/factory-corpus/")) return serveFactoryCorpus(request,env);
     if (url.pathname.startsWith("/garage-ui-v1/")) return serveGarageUi(request,env);
     if (url.pathname.startsWith("/receipt-ocr-v6/")) return serveReceiptOcr(request,env);
     if (url.pathname.startsWith("/api/receipt-pdf/4.10.38/") || url.pathname.startsWith("/vendor/pdfjs/")) {

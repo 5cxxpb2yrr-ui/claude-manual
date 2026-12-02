@@ -1744,7 +1744,7 @@
 							<p class="text-xs text-zinc-400" x-text="factoryStorageInventory.remainingCount+' reference slots · '+(factoryStorageInventory.remainingBytes/1048576).toFixed(2)+' MiB remaining'"></p>
 							<div class="grid grid-cols-3 gap-2 text-xs"><template x-for="status in ['healthy','damaged','obsolete']" :key="status"><div class="rounded-lg border border-zinc-700 p-2"><span class="capitalize" x-text="status"></span><b class="block" x-text="factoryStorageInventory.entries.filter(e=>e.status===status).length"></b></div></template></div>
 							<p class="text-xs text-zinc-400" x-show="!factoryStorageInventory.count">No saved factory references on this device.</p>
-							<template x-for="(entry,index) in factoryStorageInventory.entries" :key="index"><div class="border-t border-zinc-800 pt-2 space-y-1"><p class="text-sm break-words" x-text="entry.title||String(entry.sourceId)"></p><p class="text-xs text-zinc-400" x-text="(entry.vehicleId==='scion-xb'?'Scion xB':entry.vehicleId==='subaru-crosstrek'?'Subaru Crosstrek':String(entry.vehicleId))+' · '+Math.ceil(entry.bytes/1024)+' KiB'"></p><p class="text-xs capitalize" :class="entry.status==='healthy'?'text-emerald-300':'text-amber-300'" x-text="entry.status"></p><p class="text-xs break-all text-zinc-400" x-show="entry.status==='obsolete'" x-text="'Revision '+String(entry.revision)"></p></div></template>
+							<template x-for="(entry,index) in factoryStorageInventory.entries" :key="index"><div class="border-t border-zinc-800 pt-2 space-y-1"><p class="text-sm break-words" x-text="entry.title||String(entry.sourceId)"></p><p class="text-xs text-zinc-400" x-text="(entry.vehicleId==='scion-xb'?'Scion xB':entry.vehicleId==='subaru-crosstrek'?'Subaru Crosstrek':String(entry.vehicleId))+' · '+Math.ceil(entry.bytes/1024)+' KiB'"></p><p class="text-xs capitalize" :class="entry.status==='healthy'?'text-emerald-300':'text-amber-300'" x-text="entry.status"></p><p class="text-xs break-all text-zinc-400" x-show="entry.status==='obsolete'" x-text="'Revision '+String(entry.revision)"></p><button type="button" class="border border-zinc-700 rounded-lg px-3 py-2 text-xs text-amber-300" :disabled="factoryStorageBusy" @click="removeFactoryStorageEntry(entry)">Remove saved copy</button></div></template>
 						</div></template>
 					</details>
 					<div class="glass-panel p-5 space-y-3">
@@ -3669,6 +3669,19 @@
                     },
                     factoryOfflineIsSaved(project,id){
                       return this.factoryOfflineSavedVehicle===project?.vehicleId&&Array.isArray(this.factoryOfflineSavedIds)&&this.factoryOfflineSavedIds.includes(id);
+                    },
+                    async removeFactoryStorageEntry(entry){
+                      if(this.factoryStorageBusy||!this.factoryStorageInventory?.entries.some(e=>e.revision===entry.revision&&e.vehicleId===entry.vehicleId&&e.sourceId===entry.sourceId))return;
+                      if(!window.confirm("Remove this saved factory reference from this device? Projects, inventory and service history will not change."))return;
+                      this.factoryStorageBusy=true;this.factoryStorageError="";
+                      try{
+                        const {createFactoryCandidateStore}=await import("/factory-candidate-store.mjs");
+                        const store=createFactoryCandidateStore();
+                        await store.removeEntry(entry.revision,entry.vehicleId,entry.sourceId);
+                        this.factoryOfflineListRun++;this.factoryOfflineSavedIds=null;this.factoryOfflineSavedVehicle="";
+                        this.factoryStorageInventory=await store.inventory();
+                      }catch(e){this.factoryStorageInventory=null;this.factoryStorageError="Could not complete or verify removal. Refresh storage inventory and retry if needed.";}
+                      finally{this.factoryStorageBusy=false;}
                     },
                     async refreshFactoryStorageInventory(){
                       if(this.factoryStorageBusy)return;

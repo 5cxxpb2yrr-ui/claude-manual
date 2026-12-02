@@ -29,8 +29,8 @@ test("preview credentials stay scoped and all asset checks retain exact verifica
  assert.ok(step.includes('BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"'));
  assert.ok(step.includes("for vehicle in scion-xb subaru-crosstrek; do"));
  assert.ok(step.includes("Anonymous corpus access denied"));
- assert.ok(step.includes("Shard integrity mismatch"));
- assert.ok(step.includes("Vehicle isolation check failed"));
+ assert.ok(step.includes('node scripts/verify-factory-preview.mjs manifest "$CHECK_DIR/manifest.json"'));
+ assert.ok(step.includes('node scripts/verify-factory-preview.mjs shard "$CHECK_DIR/manifest.json" "$CHECK_DIR/shard.json" "$vehicle"'));
  assert.doesNotMatch(step,/curl[^\n]*(?:--location(?:\s|$)| -L(?:\s|$))/);
  assert.match(step,/cmp -s \/tmp\/pdf-asset/);assert.match(step,/cmp "\/tmp\/ocr-asset"/);const ui=step.slice(step.indexOf("for asset in garage.css alpine.min.js; do"),step.indexOf("# Confirm live private R2"));
  assert.match(ui,/expected="public\/garage-ui-v1\/\$asset"/);
@@ -41,4 +41,13 @@ test("preview credentials stay scoped and all asset checks retain exact verifica
  assert.match(ui,/verify=\$GITHUB_SHA-\$attempt/);
  assert.match(step,/anonymous-check=\$GITHUB_SHA/);
  assert.doesNotMatch(workflow.slice(0,workflow.indexOf("  deploy-preview:")),/MOTORNOTE_ACCESS_CLIENT_/);
+});
+
+test("complete preview shell parses before deployment",()=>{
+ const start=step.indexOf("          test -n ");
+ assert.ok(start>=0);
+ const shell=step.slice(start).split("\n").map(line=>line.startsWith("          ")?line.slice(10):line).join("\n");
+ const result=spawnSync("bash",["-n"],{input:shell,encoding:"utf8"});
+ assert.equal(result.status,0,result.stderr);
+ assert.doesNotMatch(result.stderr,/here-document/);
 });

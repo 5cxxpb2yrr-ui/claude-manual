@@ -305,32 +305,10 @@ jobs:
             esac
             status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 60 -o "$CHECK_DIR/manifest.json" -w '%{http_code}' "$CORPUS/manifest.json")
             test "$status" = 200 || { echo "::error::Authenticated manifest retrieval failed ($status)"; exit 1; }
-            node --input-type=module - "$CHECK_DIR/manifest.json" <<'JS'
-            import fs from "node:fs";
-            import {validManifest} from "./factory-corpus-gateway.mjs";
-            const m=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
-            if(!validManifest(m)) throw Error("Pinned manifest rejected");
-            for(const vehicle of ["scion-xb","subaru-crosstrek"]){
-              const files=m.vehicles[vehicle].files;
-              if(!files.some(f=>f.path==="evidence-0000.json")) throw Error("Missing initial evidence shard");
-              const oversized=files.filter(f=>f.bytes>32*1024*1024);
-              console.log(vehicle+" manifest entries: "+files.length+"; oversized: "+oversized.length);
-            }
-            JS
+            node scripts/verify-factory-preview.mjs manifest "$CHECK_DIR/manifest.json"
             for vehicle in scion-xb subaru-crosstrek; do
               status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 90 -o "$CHECK_DIR/shard.json" -w '%{http_code}' "$CORPUS/$vehicle/evidence-0000.json")
               test "$status" = 200 || { echo "::error::Authenticated shard retrieval failed ($status): $vehicle"; exit 1; }
-              node --input-type=module - "$CHECK_DIR/manifest.json" "$CHECK_DIR/shard.json" "$vehicle" <<'JS'
-            import fs from "node:fs";
-            import {createHash} from "node:crypto";
-            const [manifest,shard,vehicle]=process.argv.slice(2);
-            const m=JSON.parse(fs.readFileSync(manifest,"utf8"));
-            const e=m.vehicles[vehicle].files.find(f=>f.path==="evidence-0000.json");
-            const raw=fs.readFileSync(shard);
-            if(raw.length!==e.bytes||createHash("sha256").update(raw).digest("hex")!==e.sha256) throw Error("Shard integrity mismatch");
-            const rows=JSON.parse(raw);
-            if(!Array.isArray(rows)||!rows.length||rows.some(r=>!r.source?.id?.startsWith(vehicle+":page:"))) throw Error("Vehicle isolation check failed");
-            console.log("Verified "+vehicle+" evidence shard: "+rows.length+" sources");
-            JS
+              node scripts/verify-factory-preview.mjs shard "$CHECK_DIR/manifest.json" "$CHECK_DIR/shard.json" "$vehicle"
             done
           fi

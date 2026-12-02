@@ -271,6 +271,8 @@ async function run(name,launcher){
   await offlinePanel.getByText("No saved copy for this source.",{exact:true}).waitFor({state:"visible"});
   assert.equal(await app(page,a=>a.factoryReference),null);
  }finally{await context.setOffline(false);}
+ await offlinePanel.getByRole("button",{name:"Save offline",exact:true}).click();
+ await offlinePanel.getByText("Saved on this device.",{exact:true}).waitFor({state:"visible"});
  assert.deepEqual(await factoryOwnerState(),ownerBefore,"Offline reference actions must not change owner state");
  console.log(name,"explicit offline reference IndexedDB lifecycle passed");
  // Exercise the existing guided screen on an ephemeral copy, never persisted.
@@ -662,6 +664,21 @@ async function run(name,launcher){
   assert.equal(await app(page,(a,id)=>a.projects.find(p=>p.id===id).attachments[0].dataUrl,ids.p),payload);
   assert.equal(await app(page,async a=>{a.openNewPartModal();Object.assign(a.newPartForm,{description:"Cold offline fixture",partNumber:"COLD-OFFLINE-1",quantity:1,unitCost:4,vehicleCompatibility:"Universal"});return await a.saveNewPart();}),true);
   await saved(page);
+  // Reopen the explicitly saved reference in a fresh, offline document.
+  const coldOwnerBefore=await factoryOwnerState();
+  await app(page,a=>{const p=JSON.parse(JSON.stringify(a.projects.find(p=>p.vehicleId==="scion-xb")));p.id="factory-cold-fixture";p.procedures=[{id:"fixture-source",route:"#/v/1/0/1270",title:"Synthetic factory reference"}];p.repairPlan=null;a.openProjectDetail(p);a.projectDetailView="manual";});
+  const coldPanel=page.locator("[data-factory-intelligence]:visible");
+  await coldPanel.getByText("Offline factory references",{exact:true}).click();
+  const coldOffline=coldPanel.locator("details").filter({has:page.getByText("Offline factory references",{exact:true})});
+  await coldOffline.getByRole("button",{name:"Open saved",exact:true}).click();
+  await coldPanel.getByText("Saved offline candidate · not freshly verified · review required",{exact:true}).waitFor({state:"visible"});
+  assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
+  await coldOffline.getByRole("button",{name:"Remove saved",exact:true}).click();
+  await coldOffline.getByText("Saved copy removed.",{exact:true}).waitFor({state:"visible"});
+  await coldOffline.getByRole("button",{name:"Open saved",exact:true}).click();
+  await coldOffline.getByText("No saved copy for this source.",{exact:true}).waitFor({state:"visible"});
+  assert.deepEqual(await factoryOwnerState(),coldOwnerBefore,"Cold reference actions must not mutate owner state");
+  console.log(name,"cold offline factory reference lifecycle passed");
   const beforeReload=await page.evaluate(()=>performance.timeOrigin);
   const reloadBlockedStart=blockedPaths.length;
   const reloadResponse=await navigate("offline durable save reload",()=>page.reload());

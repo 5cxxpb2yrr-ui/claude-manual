@@ -9,7 +9,9 @@ function fixture(){return {...methods,manualLibrary:{vehicles:{"scion-xb":{idx:1
 test("factory evidence panel remains in existing Manual tab and uses text bindings",()=>{
  const panel=html.slice(html.indexOf("data-factory-intelligence"),html.indexOf("Search factory manuals for this project"));
  assert.match(panel,/Review required/);assert.match(panel,/x-text="record.evidence"/);assert.doesNotMatch(panel,/x-html|saveToStorage|completeGuidedPhase/);
- assert.match(html,/openProjectDetail\(proj\) \{\s*this.resetFactoryReference\(\)/);
+ assert.match(html,/openProjectDetail\(proj\) \{\s*this.projectDetailView = 'overview';\s*this.resetFactoryReference\(\)/);
+ const manual=html.slice(html.indexOf('<section data-project-view="manual"'),html.indexOf('</section>',html.indexOf('<section data-project-view="manual"')));
+ assert.match(manual,/data-factory-intelligence/);assert.match(manual,/open source \/ cart/);assert.match(manual,/Attached repair procedures/);
 });
 test("project source selection is exact, vehicle-isolated and deduplicated",()=>{
  const a=fixture(),p={vehicleId:"scion-xb",procedures:[{route:"#/v/1/0/1270",title:"Example"},{route:"#/v/0/0/1270"},{route:"#/v/1/1/1270"}],repairPlan:{documents:[{route:"#/v/1/0/1270"},{route:"#/v/1/0/1272"}]}};

@@ -2552,7 +2552,7 @@
 					<div x-show="selectedProject.status === 'Completed'" class="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-emerald-300"><strong>Project completed</strong><p class="text-[11px] text-zinc-400 mt-1">A service-history record has been created for this project.</p></div>
 					</section>
  <section data-project-view="manual" x-show="projectDetailView==='manual'" class="space-y-3">
- <section data-factory-intelligence class="rounded-xl border border-amber-500/30 bg-zinc-950 p-3 space-y-3" aria-label="Structured factory reference">
+ <div role="region" data-factory-intelligence class="rounded-xl border border-amber-500/30 bg-zinc-950 p-3 space-y-3" aria-label="Structured factory reference">
   <div class="flex items-center justify-between gap-2"><strong class="text-sm text-white">Factory intelligence</strong><span class="text-[10px] text-amber-300">Review required</span></div>
   <p class="text-xs text-zinc-400">Read structured evidence from the linked manual pages. Confirm exact vehicle configuration, fastener, conditions and full factory instructions before service.</p>
   <p x-show="!factoryProjectSources(selectedProject).length" class="text-xs text-zinc-400">Attach a factory document or prepare a repair plan to view its structured evidence here.</p>
@@ -2571,7 +2571,7 @@
     <details class="border border-zinc-800 rounded-lg p-2"><summary class="font-bold">Cross-references</summary><button type="button" class="w-full border border-zinc-700 rounded-lg p-3 mt-2 text-amber-300" :disabled="factoryReferenceBusy" @click="loadProjectFactoryRelationships(selectedProject)" x-show="!factoryRelationshipsLoaded||factoryRelationshipNext!==null" x-text="factoryRelationshipsLoaded?'Load more relationships':'Find related factory sources'"></button><p class="text-xs text-zinc-400" x-show="factoryRelationshipsLoaded&&!factoryRelationships.length&&factoryRelationshipNext===null">No indexed relationships for this page.</p><template x-for="(rel,i) in factoryRelationships" :key="i"><div class="border-t border-zinc-800 py-2"><p class="text-xs text-zinc-300" x-text="rel.status||rel.kind||'Candidate relationship'"></p><template x-for="id in factoryRelatedSourceIds(rel,factoryReference.id)" :key="id"><a class="block text-xs text-amber-300 underline" :href="factoryRelatedSourceUrl(id,selectedProject.vehicleId)" target="_blank" rel="noopener noreferrer" x-text="'Open related source #'+id.split(':').at(-1)+' ↗'"></a></template></div></template></details>
    </div>
   </template>
- </section>
+ </div>
  <a :href="manualSearchLink(selectedProject.title,selectedProject.vehicleId)" class="mn-project-link">Search factory manuals for this project →</a>
  <a :href="manualProjectLink(selectedProject)" class="mn-project-link">Browse vehicle manuals →</a>
  <p class="text-xs text-zinc-400">Use manual search and the Repair Workspace to find and attach source documents. Saved references below remain part of the project record.</p><p class="text-xs text-zinc-400">Manual pages are reference material. Start or resume project guided repair from Work.</p><template x-for="entry in guidedRepairEntries(selectedProject)" :key="entry.route"><div class="border border-zinc-800 rounded-lg p-2 space-y-1"><a :href="repairCartManualLink(entry)" class="block text-xs font-bold text-amber-300" x-text="entry.title+' · open source / cart →'"></a><p x-show="entry.execution" class="text-xs text-zinc-400" x-text="'Saved manual-page progress: '+guidedRepairProgress(entry)"></p></div></template><template x-for="cart in repairCartsForProject(selectedProject).filter(c=>!guidedRepairRoute(c))" :key="cart.cartKey"><a :href="repairCartManualLink(cart)" class="block text-xs text-amber-300 underline" x-text="cart.procedure || 'Saved procedure'"></a></template>
@@ -5188,8 +5188,8 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 					},
 
 					openProjectDetail(proj) {
-                        this.resetFactoryReference();
                         this.projectDetailView = 'overview';
+                        this.resetFactoryReference();
  this.existingGuidedDraft=null;this.existingGuidedError='';this.existingGuidedScope=String(proj.repairPlan?.scope||proj.title||'');
 						this.selectedProject = proj;
 						this.projectTaskDraft = '';

@@ -98,3 +98,36 @@ test("factory SST reconciliation uses exact stored tool numbers and refuses fore
  assert.equal(a.factoryReferenceToolRows(p,{...ref,executionEnabled:true},record).length,0);
  assert.equal(JSON.stringify(a.toolInventory),before);
 });
+
+test("torque review binds exact phase source and ordered step without inventing fastener or conditions",()=>{
+ const a=fixture(),id="scion-xb:page:1270",proc=id+":procedure",step=id+":dom:0.0",p={id:"p",vehicleId:"scion-xb"};
+ const doc={id:"d",title:"Synthetic reference",sourceLabel:"Factory #1270",route:"#/v/1/0/1270"},phase={id:"reassemble",documents:[doc]};
+ a.guidedTorquePhase=phase=>["install","reassemble","manual-work"].includes(phase?.id);
+ a.guidedDraft={torqueTarget:"",torqueSpec:"",torqueSource:"",torqueVerified:false};
+ const record={id:id+":technical:0",sourceId:id,kind:"torque",review:"candidate",executionEnabled:false,procedureId:proc,stepId:step,evidence:"Synthetic evidence only",values:[{value:10,unit:"N·m"},{value:"10",unit:"N·m"},{value:20,unit:""}],fastener:null,applicability:null};
+ const ref={id,vehicleId:p.vehicleId,executionEnabled:false,procedure:{id:proc,blocks:[{kind:"ordered-list",children:[{kind:"item",id:step,children:[{kind:"text",text:"Synthetic step"}]}]}]},technicalRecords:[record,{...record,id:"foreign",sourceId:"subaru-crosstrek:page:1270"},{...record,id:"executable",executionEnabled:true},{...record,id:"wrong-kind",kind:"tool"}],figureTorqueRecords:[{...record,id:"figure"}]};
+ const before=JSON.stringify({p,ref,phase,draft:a.guidedDraft}),rows=a.factoryTorqueReviewRows(p,phase,ref);
+ assert.equal(rows.length,1);assert.equal(rows[0].source,"Factory #1270 · Synthetic reference");
+ assert.equal(rows[0].step,"Synthetic step");assert.equal(JSON.stringify(rows[0].values),JSON.stringify(["10 N·m"]));
+ assert.equal(rows[0].fastener,"");assert.equal(rows[0].applicability,"");
+ const loose={...ref,technicalRecords:[{...record,stepId:"unknown",fastener:{text:"Literal fixture fastener"},applicability:"Literal fixture condition"}]};
+ const unassigned=a.factoryTorqueReviewRows(p,phase,loose)[0];
+ assert.equal(unassigned.step,"");assert.equal(unassigned.fastener,"Literal fixture fastener");assert.equal(unassigned.applicability,"Literal fixture condition");
+ assert.equal(a.factoryTorqueReviewRows(p,phase,{...loose,technicalRecords:[{...record,procedureId:"wrong"}]})[0].step,"");
+ assert.equal(a.factoryTorqueReviewRows(p,{...phase,id:"readiness"},ref).length,0);
+ assert.equal(a.factoryTorqueReviewRows(p,{...phase,documents:[{...doc,route:"#/v/1/0/1271"}]},ref).length,0);
+ assert.equal(a.factoryTorqueReviewRows(p,{...phase,documents:[doc,{...doc,id:"duplicate"}]},ref).length,0);
+ assert.equal(a.factoryTorqueReviewRows({...p,vehicleId:"subaru-crosstrek"},phase,ref).length,0);
+ assert.equal(a.factoryTorqueReviewRows(p,phase,{...ref,executionEnabled:true}).length,0);
+ assert.equal(JSON.stringify({p,ref,phase,draft:a.guidedDraft}),before);
+});
+test("torque review remains read-only and source changes invalidate manual confirmation",()=>{
+ const start=html.indexOf("data-factory-torque-review"),end=html.indexOf("I applied the verified specification",start);
+ assert.ok(start>=0&&end>start);
+ const panel=html.slice(start,end);
+ assert.match(panel,/No values or fasteners are entered automatically/);
+ assert.match(panel,/Fastener not established/);
+ assert.match(panel,/Applicability and conditions not established/);
+ assert.doesNotMatch(panel,/x-model="guidedDraft.torque(?:Target|Spec)"|saveGuidedEvidence|saveToStorage/);
+ assert.match(html,/<select x-model="guidedDraft.torqueSource" @change="guidedDraft.torqueVerified=false"/);
+});

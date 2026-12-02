@@ -24,3 +24,22 @@ test("readiness still requires explicit confirmation and source review",async()=
  assert.equal(m.projectReadiness(p).ready,true);
  p.repairPlan.unavailable=[{page:1}];assert.equal(m.projectReadiness(p).ready,false);
 });
+
+test("preparation follows reviewed requirements and excludes dismissed factory candidates",()=>{
+ const m=mock(),p=project();p.partRequirements[0].status="Cancelled";p.partRequirements[0].quantity=0;p.partRequirements[0].reserved=false;
+ p.partRequirements[1].displayDescription="Reviewed filter";
+ const rows=m.projectReadiness(p).items;
+ assert.equal(rows.some(r=>r.id==="part-0"),false);
+ assert.equal(rows.find(r=>r.id==="requirement-manual").requirementId,"manual");
+});
+test("stock coverage excludes converted sets and incompatible units even when factory quantity lacks a unit",()=>{
+ const m=mock(),p=project();delete p.partRequirements[0].unit;delete p.partRequirements[1].unit;
+ m.inventory[0].unit="box";assert.equal(m.projectReadiness(p).matched,0);
+ m.inventory[0].unit="each";m.inventory[0].componentConversion={};assert.equal(m.projectReadiness(p).matched,0);
+});
+test("preparation review opens the exact existing requirement without making new records",()=>{
+ const m=mock(),p=project();let opened;
+ Object.assign(m,{selectedProject:p,modals:{projectGuided:true},projectReviewEligible:()=>true,openProjectRequirementReview:(project,req)=>opened=[project.id,req.id]});
+ m.guidedReviewPurchases("manual");assert.deepEqual(opened,["p","manual"]);assert.equal(m.projectDetailView,"parts");assert.equal(m.modals.projectGuided,false);assert.equal(p.partRequirements.length,2);
+ opened=null;m.guidedReviewPurchases("missing");assert.equal(opened,null);
+});

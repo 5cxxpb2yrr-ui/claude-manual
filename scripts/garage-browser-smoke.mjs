@@ -368,7 +368,13 @@ async function run(name,launcher){
  await detail.getByRole("textbox",{name:"Requirement description",exact:true}).waitFor({state:"visible"});
  await detail.getByRole("button",{name:"Close",exact:true}).click();
  await detail.getByRole("textbox",{name:"Requirement description",exact:true}).waitFor({state:"hidden"});
- await reviewButton.click();
+ // Start from guided preparation and open the existing requirement directly.
+ await app(page,a=>{const p=a.selectedProject;p.repairPlan={vehicleId:"scion-xb",scope:"Fixture",sections:["Fixture"],documents:[{id:"d",title:"Fixture",role:"component",route:"#/v/1/0/1270",sourcePath:"/v/1/0/1270"}],parts:[],tools:[],warnings:[],unavailable:[]};p.guidedExecution={completed:{scope:"fixture"}};a.openProjectGuided(p);});
+ const preparation=page.locator('[x-show="modals.projectGuided"]');
+ await preparation.getByRole("heading",{name:"Prepare parts and equipment",exact:true}).waitFor({state:"visible"});
+ await preparation.getByRole("button",{name:"Review / link stock →",exact:true}).click();
+ await detail.getByRole("textbox",{name:"Requirement description",exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.projectReviewDraft.id),"review-fixture");
  await detail.getByRole("checkbox",{name:"Browse all compatible stock"}).check();
  await detail.getByRole("button",{name:/Fixture filter.*Confirm & link/}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).selectedProject.partRequirements[0].status==="In inventory",selector);await saved(page);

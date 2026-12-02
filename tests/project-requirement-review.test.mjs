@@ -91,3 +91,23 @@ test("legacy maintenance stock, reservations, and conflicting links still block 
  plan.parts=[];plan.vehicleId="wrong";assert.match(app.projectReviewBlocker(project,req),/conflicts/);
  plan.vehicleId=project.vehicleId;plan.projectId="other";assert.equal(app.projectReviewEligible(project,req),false);
 });
+
+test("closing review keeps a safe form model and clears only the active requirement identity",()=>{
+ const {app,project,req}=fixture();
+ app.openProjectRequirementReview(project,req);
+ assert.equal(app.projectReviewCandidates(project,req).length,1);
+ app.closeProjectRequirementReview();
+ assert.deepEqual(app.projectReviewCandidates(project,req),[]);
+ assert.equal(app.projectReviewDraft.id,null);
+ assert.equal(app.projectReviewDraft.projectId,null);
+ for(const field of ["description","partNumber","quantity","unit","search","showAll"])assert.ok(Object.hasOwn(app.projectReviewDraft,field));
+ app.openProjectRequirementReview(project,req);
+ assert.equal(app.projectReviewCandidates(project,req).length,1);
+});
+test("review cleanup preserves safe Alpine model after a successful save",async()=>{
+ const {app,project,req,stock}=fixture();
+ app.openProjectRequirementReview(project,req);
+ assert.equal(await app.applyProjectRequirementReview(project,req.id,"link",stock.id),true);
+ assert.equal(app.projectReviewDraft.id,null);assert.deepEqual(app.projectReviewCandidates(project,project.partRequirements[0]),[]);
+ assert.doesNotMatch(html,/projectReviewDraft\s*=\s*null/);
+});

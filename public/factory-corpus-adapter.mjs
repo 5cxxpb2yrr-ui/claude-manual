@@ -26,7 +26,7 @@ function checkManifest(m){
   const x=m.vehicles[v];assert(x?.manualRoot===ROOTS[v]&&array(x.files),"Invalid vehicle root");
   const names=new Set();
   for(const f of x.files){
-   assert(typeof f?.path==="string"&&/^(?:evidence-\d{4}|table-alias-candidates|component-scope-index|source-warnings|relationship-validation|relationship-candidates|dtc-index)\.json$/.test(f.path)&&hex.test(f.sha256||"")&&Number.isSafeInteger(f.bytes)&&f.bytes>0&&!names.has(f.path),"Invalid manifest entry");
+   assert(typeof f?.path==="string"&&/^(?:evidence-\d{4}|table-alias-candidates|component-scope-index|source-warnings|relationship-validation|relationship-candidates|relationships-\d{4}|source-directory|dtc-index)\.json$/.test(f.path)&&hex.test(f.sha256||"")&&Number.isSafeInteger(f.bytes)&&f.bytes>0&&!names.has(f.path),"Invalid manifest entry");
    names.add(f.path);
   }
   assert(names.has("evidence-0000.json")&&names.has("component-scope-index.json")&&names.has("dtc-index.json"),"Missing lookup files");
@@ -77,6 +77,7 @@ export function buildCandidateReference(vehicle,row){
 }
 export function createFactoryCorpusAdapter({fetcher=(url,opts)=>globalThis.fetch(url,opts)}={}){
  let manifestPromise=null;
+ const directories=new Map();
  async function get(path,max,entry){
   const response=await fetcher("/api/factory-corpus/"+path,{method:"GET",credentials:"same-origin",redirect:"error",cache:"no-store",headers:{Accept:"application/json"}});
   const raw=await readBytes(response,max,entry?.bytes);
@@ -113,10 +114,65 @@ export function createFactoryCorpusAdapter({fetcher=(url,opts)=>globalThis.fetch
   }
   return result;
  }
+ // Directory entries are manifest-hashed and exact source identities.
+ async function directory(vehicle){
+  const m=await manifest(),files=m.vehicles[vehicle].files;
+  if(!files.some(f=>f.path==="source-directory.json"))return null;
+  if(!directories.has(vehicle)){
+   directories.set(vehicle,file(vehicle,"source-directory.json").then(dir=>{
+    assert(dir?.schemaVersion===1&&dir.vehicleId===vehicle&&dir.review==="candidate"&&dir.executionEnabled===false&&Number.isSafeInteger(dir.relationshipCount)&&dir.relationshipCount>=0&&dir.sources&&typeof dir.sources==="object"&&!array(dir.sources),"Invalid source directory");
+    const listed=new Map(files.map(f=>[f.path,f]));
+    for(const [id,row] of Object.entries(dir.sources)){
+     assert(sourceNumber(vehicle,id)!==null&&row&&/^evidence-\d{4}\.json$/.test(row.evidence)&&listed.has(row.evidence)&&array(row.relationships)&&new Set(row.relationships).size===row.relationships.length&&row.relationships.every(n=>/^relationships-\d{4}\.json$/.test(n)&&listed.has(n)&&listed.get(n).bytes<=2*1024*1024),"Invalid source directory entry");
+    }
+    if(Number.isSafeInteger(m.vehicles[vehicle].counts?.pages))assert(Object.keys(dir.sources).length===m.vehicles[vehicle].counts.pages,"Incomplete source directory");
+    return dir;
+   }).catch(e=>{directories.delete(vehicle);throw e;}));
+  }
+  return directories.get(vehicle);
+ }
+ function relationshipSources(vehicle,r){
+  assert(r&&typeof r.sourceId==="string"&&sourceNumber(vehicle,r.sourceId)!==null&&r.executionEnabled!==true,"Invalid relationship source");
+  const ids=[r.sourceId];
+  if(r.targetId!==undefined){assert(sourceNumber(vehicle,r.targetId)!==null,"Foreign relationship target");ids.push(r.targetId);}
+  const procedureSource=p=>{
+   assert(typeof p==="string"&&p.endsWith(":procedure"),"Invalid procedure identity");
+   const id=p.slice(0,-":procedure".length);assert(sourceNumber(vehicle,id)!==null,"Foreign procedure identity");return id;
+  };
+  if(r.candidateProcedureIds!==undefined){assert(array(r.candidateProcedureIds),"Invalid procedure candidates");for(const p of r.candidateProcedureIds)ids.push(procedureSource(p));}
+  if(r.operationCandidates!==undefined){assert(array(r.operationCandidates),"Invalid operation candidates");for(const op of r.operationCandidates){assert(op&&op.executionEnabled===false,"Unsafe operation candidate");ids.push(procedureSource(op.procedureId));}}
+  return ids;
+ }
+ // Bounded, explicitly paged cross-reference retrieval. No legacy whole-index download.
+ async function loadRelationships(vehicle,id,{partitionOffset=0,partitionLimit=1}={}){
+  assert(known(vehicle)&&sourceNumber(vehicle,id)!==null,"Invalid or foreign source ID");
+  assert(Number.isSafeInteger(partitionOffset)&&partitionOffset>=0&&Number.isSafeInteger(partitionLimit)&&partitionLimit>=1&&partitionLimit<=2,"Invalid relationship page");
+  const dir=await directory(vehicle);
+  if(!dir)return {status:"partitioned-release-required",executionEnabled:false,records:[],nextOffset:null};
+  const entry=Object.hasOwn(dir.sources,id)?dir.sources[id]:null;
+  if(!entry)return {status:"source-not-found",executionEnabled:false,records:[],nextOffset:null};
+  const records=[];
+  for(const name of entry.relationships.slice(partitionOffset,partitionOffset+partitionLimit)){
+   const rows=await file(vehicle,name);assert(array(rows),"Invalid relationship partition");
+   for(const r of rows){
+    const ids=relationshipSources(vehicle,r);
+    assert(ids.every(s=>Object.hasOwn(dir.sources,s)),"Dangling relationship identity");
+    if(ids.includes(id))records.push({...copy(r),executionEnabled:false,review:"candidate"});
+   }
+  }
+  const next=partitionOffset+partitionLimit;
+  return {status:"review-required",executionEnabled:false,records,nextOffset:next<entry.relationships.length?next:null,partitionCount:entry.relationships.length};
+ }
  async function findSource(vehicle,id){
   assert(known(vehicle),"Unknown vehicle");
   const page=sourceNumber(vehicle,id);assert(page!==null,"Invalid or foreign source ID");
   const m=await manifest();
+  const dir=await directory(vehicle);
+  if(dir){
+   if(!Object.hasOwn(dir.sources,id))return null;
+   const shard=dir.sources[id].evidence,rows=checkRows(vehicle,await file(vehicle,shard)),row=rows.find(r=>r.source.id===id);
+   assert(row,"Source directory evidence mismatch");return {row,shard};
+  }
   const shards=m.vehicles[vehicle].files.filter(f=>/^evidence-\d{4}\.json$/.test(f.path)).map(f=>f.path).sort();
   assert(shards.length>0&&shards.every((s,i)=>s==="evidence-"+String(i).padStart(4,"0")+".json"),"Noncontiguous evidence shard catalog");
   // Compiler sorts numeric pages before batching; binary search tolerates missing page numbers.
@@ -140,5 +196,5 @@ export function createFactoryCorpusAdapter({fetcher=(url,opts)=>globalThis.fetch
   const m=await manifest(),entry=m.vehicles[vehicle].files.find(f=>f.path===found.shard);
   return {schemaVersion:1,corpusRevision:CORPUS_REVISION,vehicleId:vehicle,sourceId:id,shard:found.shard,shardSha256:entry.sha256,row:copy(found.row),status:"review-required",executionEnabled:false};
  }
- return Object.freeze({manifest:async()=>copy(await manifest()),lookupScope:(vehicle,scope)=>lookup(vehicle,"scope",scope),lookupDtc:(vehicle,code)=>lookup(vehicle,"dtc",code),loadSource,prepareOfflineSource});
+ return Object.freeze({manifest:async()=>copy(await manifest()),lookupScope:(vehicle,scope)=>lookup(vehicle,"scope",scope),lookupDtc:(vehicle,code)=>lookup(vehicle,"dtc",code),loadSource,prepareOfflineSource,loadRelationships});
 }

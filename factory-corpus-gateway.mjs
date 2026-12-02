@@ -2,7 +2,7 @@
 export const REVISION="50a60feab004afb5984d48ce4d27bec05e752186";
 export const PREFIX="knowledge/v22/candidates/"+REVISION+"/46787352186-1/";
 const VEHICLES=["scion-xb","subaru-crosstrek"];
-const FILE=/^(?:evidence-\d{4}|table-alias-candidates|component-scope-index|source-warnings|relationship-validation|relationship-candidates|dtc-index)\.json$/;
+const FILE=/^(?:evidence-\d{4}|table-alias-candidates|component-scope-index|source-warnings|relationship-validation|relationship-candidates|relationships-\d{4}|source-directory|dtc-index)\.json$/;
 const HEADERS={"content-type":"application/json; charset=utf-8","cache-control":"private, no-store","x-content-type-options":"nosniff","cross-origin-resource-policy":"same-origin"};
 const fail=(status)=>new Response(null,{status,headers:HEADERS});
 const decode=s=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/").padEnd(Math.ceil(s.length/4)*4,"=")),c=>c.charCodeAt(0));

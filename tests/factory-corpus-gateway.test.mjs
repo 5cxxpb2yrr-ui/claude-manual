@@ -111,3 +111,13 @@ test("preview build probe is bounded, no corpus reads, disabled outside preview"
  assert.equal((await serveFactoryCorpus(new Request("https://abcdef12-claude-manual.phillipstg.workers.dev/api/factory-corpus/build"),{...env,FACTORY_ACCESS_DIAGNOSTICS:"false"})).status,404);
  assert.deepEqual(env.calls,[]);
 });
+
+test("gateway allows only manifest-listed partition and directory paths under the pinned release",async()=>{
+ const entries=["source-directory.json","relationships-0000.json"].map(path=>({...file,path}));
+ const m={...manifest,vehicles:{...manifest.vehicles,"scion-xb":{files:[file,...entries]}}};
+ const env={calls:[],MANUALS:{get:async k=>{env.calls.push(k);return k===PREFIX+"manifest.json"?pack(new TextEncoder().encode(JSON.stringify(m))):entries.some(e=>k===PREFIX+"scion-xb/"+e.path)?pack(bytes):null;}}};
+ for(const e of entries)assert.equal((await serveFactoryCorpus(request("scion-xb/"+e.path),env,allowed)).status,200);
+ assert.equal((await serveFactoryCorpus(request("subaru-crosstrek/relationships-0000.json"),env,allowed)).status,404);
+ assert.equal((await serveFactoryCorpus(request("scion-xb/relationships-9999.json"),env,allowed)).status,404);
+ assert.equal((await serveFactoryCorpus(request("scion-xb/relationships-0000.json","POST"),env,allowed)).status,405);
+});

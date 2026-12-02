@@ -48,3 +48,37 @@ test("adapter rejects foreign rows even when byte digest is valid",async()=>{
  Object.assign(f.m.vehicles[V].files.find(x=>x.path===name),{bytes:Buffer.byteLength(raw),sha256:createHash("sha256").update(raw).digest("hex")});
  await assert.rejects(createFactoryCorpusAdapter({fetcher:f.fetcher}).loadSource(V,V+":page:600"),/foreign/);
 });
+
+function targetedFixture(){
+ const f=fixture();
+ const ids=[1,20,300,600,900,999];
+ for(const v of [V,S]){
+  const a=v+":page:600",b=v+":page:1";
+  const sources=Object.fromEntries(ids.map((n,i)=>[v+":page:"+n,{evidence:"evidence-"+String(Math.floor(i/2)).padStart(4,"0")+".json",relationships:n===600||n===1?["relationships-0000.json","relationships-0001.json"]:[]}]));
+  f.add(v,"relationships-0000.json",[{sourceId:b,targetId:a,status:"page-resolved"},{sourceId:v+":page:20",targetId:v+":page:300",status:"page-resolved"}]);
+  f.add(v,"relationships-0001.json",[{sourceId:b,candidateProcedureIds:[a+":procedure"],operationCandidates:[],status:"exact-scope-candidate"}]);
+  f.add(v,"source-directory.json",{schemaVersion:1,vehicleId:v,review:"candidate",executionEnabled:false,relationshipCount:3,sources});
+ }
+ return f;
+}
+test("partitioned lookup loads exactly one evidence shard and paginates incoming candidate relationships",async()=>{
+ const f=targetedFixture(),a=createFactoryCorpusAdapter({fetcher:f.fetcher}),id=V+":page:600";
+ assert.equal((await a.loadSource(V,id)).source.page,600);
+ assert.deepEqual(f.calls.filter(x=>x.includes("evidence-")),[V+"/evidence-0001.json"]);
+ assert.equal(await a.loadSource(V,V+":page:601"),null);
+ const first=await a.loadRelationships(V,id);
+ assert.equal(first.records.length,1);assert.equal(first.records[0].sourceId,V+":page:1");assert.equal(first.nextOffset,1);
+ const second=await a.loadRelationships(V,id,{partitionOffset:first.nextOffset});
+ assert.equal(second.records.length,1);assert.equal(second.records[0].executionEnabled,false);assert.equal(second.nextOffset,null);
+ assert.equal(f.calls.filter(x=>x.endsWith("source-directory.json")).length,1);
+});
+test("legacy release explicitly reports unavailable partitioned relationships",async()=>{
+ const f=fixture(),a=createFactoryCorpusAdapter({fetcher:f.fetcher});
+ assert.equal((await a.loadRelationships(V,V+":page:600")).status,"partitioned-release-required");
+ assert.deepEqual(f.calls,["manifest.json"]);
+});
+test("partitioned adapter fails closed on foreign relationship identity",async()=>{
+ const f=targetedFixture(),name="relationships-0000.json",raw=JSON.stringify([{sourceId:V+":page:1",targetId:S+":page:1"}]);
+ f.data.set(V+"/"+name,raw);Object.assign(f.m.vehicles[V].files.find(x=>x.path===name),{bytes:Buffer.byteLength(raw),sha256:createHash("sha256").update(raw).digest("hex")});
+ await assert.rejects(createFactoryCorpusAdapter({fetcher:f.fetcher}).loadRelationships(V,V+":page:600"),/Foreign relationship target/);
+});

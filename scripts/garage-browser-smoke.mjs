@@ -283,6 +283,43 @@ async function run(name,launcher){
  await offlinePanel.getByText("Saved on this device.",{exact:true}).waitFor({state:"visible"});
  assert.deepEqual(await factoryOwnerState(),ownerBefore,"Offline reference actions must not change owner state");
  console.log(name,"explicit offline reference IndexedDB lifecycle passed");
+ phase="offline reference corruption and recovery";
+ // Damage only the synthetic candidate cache; never alter owner storage.
+ const damageCandidate=mode=>page.evaluate(async mode=>{
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open("motornote_factory_candidates_v1",1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+  try{await new Promise((resolve,reject)=>{
+   const tx=db.transaction("sources","readwrite"),store=tx.objectStore("sources"),req=store.getAll();
+   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error("Fixture transaction aborted"));tx.onerror=()=>reject(tx.error);
+   req.onsuccess=()=>{const row=req.result.find(x=>x.vehicleId==="scion-xb"&&x.sourceId==="scion-xb:page:1270");if(!row){tx.abort();return;}row.json+=" ";if(mode==="conflict")row.localSha256="f".repeat(64);store.put(row);};
+  });}finally{db.close();}
+ },mode);
+ const checkDamaged=async()=>{
+  await app(page,a=>a.refreshOfflineFactorySaved(a.selectedProject));
+  await offlinePanel.getByText("0 / 1 saved",{exact:true}).waitFor({state:"visible"});
+  await offlinePanel.getByText("Not saved",{exact:true}).waitFor({state:"visible"});
+  await offlinePanel.getByRole("button",{name:"Open saved",exact:true}).click();
+  await offlinePanel.getByText("Failed: Offline evidence integrity mismatch",{exact:true}).waitFor({state:"visible"});
+  assert.equal(await app(page,a=>a.factoryReference),null);
+ };
+ await damageCandidate("recoverable");
+ await checkDamaged();
+ await offlinePanel.getByRole("button",{name:"Save offline",exact:true}).click();
+ await offlinePanel.getByText("Saved on this device.",{exact:true}).waitFor({state:"visible"});
+ await offlinePanel.getByText("1 / 1 saved",{exact:true}).waitFor({state:"visible"});
+ await offlinePanel.getByRole("button",{name:"Open saved",exact:true}).click();
+ await panel.getByText("Saved offline candidate · not freshly verified · review required",{exact:true}).waitFor({state:"visible"});
+ await damageCandidate("conflict");
+ await checkDamaged();
+ await offlinePanel.getByRole("button",{name:"Save offline",exact:true}).click();
+ await offlinePanel.getByText("Failed: Offline revision conflict",{exact:true}).waitFor({state:"visible"});
+ await offlinePanel.getByRole("button",{name:"Remove saved",exact:true}).click();
+ await offlinePanel.getByText("Saved copy removed.",{exact:true}).waitFor({state:"visible"});
+ await offlinePanel.getByRole("button",{name:"Save offline",exact:true}).click();
+ await offlinePanel.getByText("Saved on this device.",{exact:true}).waitFor({state:"visible"});
+ await offlinePanel.getByText("1 / 1 saved",{exact:true}).waitFor({state:"visible"});
+ assert.deepEqual(await factoryOwnerState(),ownerBefore,"Corruption and explicit recovery must not alter owner state");
+ console.log(name,"offline corruption rejection, saved indicator integrity, verified repair and conflict recovery passed");
+
  // Exercise the existing guided screen on an ephemeral copy, never persisted.
  await app(page,a=>{const p=JSON.parse(JSON.stringify(a.selectedProject));p.repairPlan={vehicleId:"scion-xb",scope:"Synthetic",sections:["Fixture"],documents:[{id:"fixture-doc",title:"Synthetic factory reference",role:"component",route:"#/v/1/0/1270",sourcePath:"/v/1/0/1270"}],parts:[],tools:[],warnings:[],unavailable:[]};p.guidedExecution={completed:{scope:"fixture"}};a.openProjectGuided(p);});
  const guidedFactory=page.locator('[x-show="modals.projectGuided"]');

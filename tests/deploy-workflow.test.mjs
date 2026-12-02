@@ -48,3 +48,11 @@ test('CI uses version-matched preinstalled browsers and dependencies without ski
   assert.doesNotMatch(validate, /path:[^\n]*node_modules/);
   assert.doesNotMatch(workflow.slice(workflow.indexOf('  deploy:')), /image: mcr\.microsoft\.com\/playwright/);
 });
+
+test('container recovery trusts only the checked-out workspace before Git operations', () => {
+  const recovery = workflow.slice(workflow.indexOf('      - name: Build pinned V9 recovery baseline'), workflow.indexOf('      - name: Run isolated mobile browser lifecycle'));
+  const trust = recovery.indexOf('git config --global --add safe.directory "$GITHUB_WORKSPACE"');
+  assert.ok(trust >= 0 && trust < recovery.indexOf('git fetch --no-tags'));
+  assert.doesNotMatch(workflow, /safe\.directory\s+['"]?\*/);
+  assert.ok(recovery.includes('git archive 4a2d43c5cdc8e6e98c72e03a57871a0ace4a5334'));
+});

@@ -73,6 +73,8 @@ jobs:
       - name: Build pinned V9 recovery baseline for compatibility test
         run: |
           set -euo pipefail
+          # Container UID differs from the mounted checkout owner. Trust this checkout only.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --no-tags --depth=1 origin 4a2d43c5cdc8e6e98c72e03a57871a0ace4a5334
           RECOVERY_ROOT="$(mktemp -d "$RUNNER_TEMP/motornote-recovery.XXXXXX")"
           git archive 4a2d43c5cdc8e6e98c72e03a57871a0ace4a5334 | tar -x -C "$RECOVERY_ROOT"

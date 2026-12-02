@@ -25,18 +25,26 @@ test('deploy uses the repository Wrangler configuration', () => {
   assert.match(workflow, /wrangler@4 deploy --config wrangler\.jsonc/);
 });
 
-test('CI caches version-matched browser binaries and npm downloads without skipping OS dependencies or browser tests', () => {
+test('CI uses version-matched preinstalled browsers and dependencies without skipping any tests', () => {
   const validate = workflow.slice(workflow.indexOf('  validate:'), workflow.indexOf('  deploy:'));
-  assert.ok(validate.includes('PLAYWRIGHT_VERSION: "1.51.1"'));
+  const version = validate.match(/PLAYWRIGHT_VERSION: "([^"]+)"/)?.[1];
+  assert.equal(version, '1.51.1');
+  assert.ok(validate.includes('image: mcr.microsoft.com/playwright:v'+version+'-noble'));
   assert.ok(validate.includes('runs-on: ubuntu-24.04'));
+  assert.ok(validate.includes('options: --ipc=host'));
+  assert.ok(validate.includes('shell: bash'));
+  assert.ok(validate.includes('PLAYWRIGHT_BROWSERS_PATH: /ms-playwright'));
+  assert.ok(validate.includes('PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"'));
   assert.ok(validate.includes('path: ~/.npm/_cacache'));
-  assert.ok(validate.includes('path: ~/.cache/ms-playwright'));
-  assert.ok(validate.includes('motornote-playwright-v1-ubuntu-24.04-'));
-  assert.ok(validate.includes('install-deps chromium webkit'));
-  assert.ok(validate.includes('playwright install chromium webkit'));
+  assert.ok(validate.includes('playwright@$PLAYWRIGHT_VERSION'));
   assert.ok(validate.includes('engine.launch({headless:true})'));
   assert.ok(validate.includes('node scripts/garage-browser-smoke.mjs'));
+  assert.ok(validate.includes('Build pinned V9 recovery baseline'));
+  assert.ok(validate.includes('npm test'));
+  assert.ok(validate.includes('deploy --dry-run'));
   assert.ok(validate.includes('timeout-minutes: 40'));
+  assert.doesNotMatch(validate, /install-deps|playwright install chromium|\.cache\/ms-playwright/);
   assert.doesNotMatch(validate, /if:[^\n]*cache-hit/);
   assert.doesNotMatch(validate, /path:[^\n]*node_modules/);
+  assert.doesNotMatch(workflow.slice(workflow.indexOf('  deploy:')), /image: mcr\.microsoft\.com\/playwright/);
 });

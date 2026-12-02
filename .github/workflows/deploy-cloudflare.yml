@@ -201,7 +201,7 @@ jobs:
           if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then
             test -n "$MOTORNOTE_ACCESS_CLIENT_ID" && test -n "$MOTORNOTE_ACCESS_CLIENT_SECRET" || { echo "::error::V22 requires preview Access service credentials"; exit 1; }
             export MOTORNOTE_PREVIEW_ACCESS_REQUIRED=true
-            npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS" --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:825cfa27069769c01937a798cabde16f4ef0d8c5c7ec71f77b50d52938528f1a'
+            npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS" --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:825cfa27069769c01937a798cabde16f4ef0d8c5c7ec71f77b50d52938528f1a' --var 'FACTORY_ACCESS_DIAGNOSTICS:true'
           else
             npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS"
           fi
@@ -303,8 +303,16 @@ jobs:
               302|303|307|308|401|403) echo "Anonymous corpus access denied ($status)" ;;
               *) echo "::error::Anonymous corpus access not blocked ($status)"; exit 1 ;;
             esac
-            status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 60 -o "$CHECK_DIR/manifest.json" -w '%{http_code}' "$CORPUS/manifest.json")
-            test "$status" = 200 || { echo "::error::Authenticated manifest retrieval failed ($status)"; exit 1; }
+            status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 60 -D "$CHECK_DIR/auth-headers" -o "$CHECK_DIR/manifest.json" -w '%{http_code}' "$CORPUS/manifest.json")
+            test "$status" = 200 || { grep -Ei '^x-motornote-corpus-auth: (configuration|missing-assertion|malformed-assertion|algorithm-or-key-id|issuer-mismatch|audience-mismatch|expiry-invalid|issued-at-invalid|not-before-invalid|key-fetch-failed|key-response-invalid|key-not-found|signature-invalid|signature-check-failed)\r?
+            node scripts/verify-factory-preview.mjs manifest "$CHECK_DIR/manifest.json"
+            for vehicle in scion-xb subaru-crosstrek; do
+              status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 90 -o "$CHECK_DIR/shard.json" -w '%{http_code}' "$CORPUS/$vehicle/evidence-0000.json")
+              test "$status" = 200 || { echo "::error::Authenticated shard retrieval failed ($status): $vehicle"; exit 1; }
+              node scripts/verify-factory-preview.mjs shard "$CHECK_DIR/manifest.json" "$CHECK_DIR/shard.json" "$vehicle"
+            done
+          fi
+ "$CHECK_DIR/auth-headers" || true; echo "::error::Authenticated manifest retrieval failed ($status)"; exit 1; }
             node scripts/verify-factory-preview.mjs manifest "$CHECK_DIR/manifest.json"
             for vehicle in scion-xb subaru-crosstrek; do
               status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 90 -o "$CHECK_DIR/shard.json" -w '%{http_code}' "$CORPUS/$vehicle/evidence-0000.json")

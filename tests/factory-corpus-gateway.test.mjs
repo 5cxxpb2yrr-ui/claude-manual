@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {REVISION,PREFIX,serveFactoryCorpus,verifyCorpusAccess} from "../factory-corpus-gateway.mjs";
+import {REVISION,PREFIX,serveFactoryCorpus,verifyCorpusAccess,corpusAccessResult} from "../factory-corpus-gateway.mjs";
 const bytes=new TextEncoder().encode("[]");
 const sha=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
 const file={path:"evidence-0000.json",bytes:bytes.length,sha256:sha};
@@ -29,4 +29,34 @@ test("reject arbitrary paths, writes, revision mismatch and altered bytes",async
  assert.equal((await serveFactoryCorpus(request("scion-xb/evidence-9999.json"),env,allowed)).status,404);
  assert.equal((await serveFactoryCorpus(request("manifest.json"),fixture({...manifest,corpusRevision:"wrong"}),allowed)).status,503);
  assert.equal((await serveFactoryCorpus(request("scion-xb/evidence-0000.json"),fixture(manifest,new TextEncoder().encode("{}")),allowed)).status,503);
+});
+
+test("JWT diagnostics remain bounded and preview-only; no R2 read on rejection",async()=>{
+ const env={...fixture(),FACTORY_ACCESS_ISSUER:"https://example.cloudflareaccess.com",FACTORY_ACCESS_AUD:"aud",FACTORY_ACCESS_DIAGNOSTICS:"true"};
+ assert.equal(await corpusAccessResult(request("manifest.json"),env),"missing-assertion");
+ const preview=new Request("https://preview-v22-factory-intelligence-claude-manual.phillipstg.workers.dev/api/factory-corpus/manifest.json");
+ const res=await serveFactoryCorpus(preview,env);
+ assert.equal(res.status,403);assert.equal(res.headers.get("x-motornote-corpus-auth"),"missing-assertion");
+ assert.equal((await serveFactoryCorpus(request("manifest.json"),env)).headers.get("x-motornote-corpus-auth"),null);
+ assert.deepEqual(env.calls,[]);
+});
+test("real signed JWT validates; wrong claims, missing key and bad signature fail closed",async()=>{
+ const pair=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
+ const key=await crypto.subtle.exportKey("jwk",pair.publicKey);key.kid="fixture";
+ const env={FACTORY_ACCESS_ISSUER:"https://example.cloudflareaccess.com",FACTORY_ACCESS_AUD:"aud"};
+ const now=1700000000,claims={iss:env.FACTORY_ACCESS_ISSUER,aud:["aud"],iat:now-10,exp:now+100};
+ const enc=v=>Buffer.from(JSON.stringify(v)).toString("base64url");
+ const fetcher=async()=>Response.json({keys:[key]});
+ async function req(overrides={},tamper=false){
+  const content=enc({alg:"RS256",kid:"fixture"})+"."+enc({...claims,...overrides});
+  const sig=new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5",pair.privateKey,new TextEncoder().encode(content)));
+  if(tamper)sig[0]^=1;
+  return new Request("https://example.test",{headers:{"Cf-Access-Jwt-Assertion":content+"."+Buffer.from(sig).toString("base64url")}});
+ }
+ assert.equal(await corpusAccessResult(await req(),env,fetcher,now),"ok");
+ assert.equal(await corpusAccessResult(await req({aud:["other"]}),env,fetcher,now),"audience-mismatch");
+ assert.equal(await corpusAccessResult(await req({iss:"https://other.cloudflareaccess.com"}),env,fetcher,now),"issuer-mismatch");
+ assert.equal(await corpusAccessResult(await req({exp:now}),env,fetcher,now),"expiry-invalid");
+ assert.equal(await corpusAccessResult(await req(),env,async()=>Response.json({keys:[]}),now),"key-not-found");
+ assert.equal(await corpusAccessResult(await req({},true),env,fetcher,now),"signature-invalid");
 });

@@ -24,3 +24,19 @@ test('deployment requires explicit Cloudflare credentials', () => {
 test('deploy uses the repository Wrangler configuration', () => {
   assert.match(workflow, /wrangler@4 deploy --config wrangler\.jsonc/);
 });
+
+test('CI caches version-matched browser binaries and npm downloads without skipping OS dependencies or browser tests', () => {
+  const validate = workflow.slice(workflow.indexOf('  validate:'), workflow.indexOf('  deploy:'));
+  assert.ok(validate.includes('PLAYWRIGHT_VERSION: "1.51.1"'));
+  assert.ok(validate.includes('runs-on: ubuntu-24.04'));
+  assert.ok(validate.includes('path: ~/.npm/_cacache'));
+  assert.ok(validate.includes('path: ~/.cache/ms-playwright'));
+  assert.ok(validate.includes('motornote-playwright-v1-ubuntu-24.04-'));
+  assert.ok(validate.includes('install-deps chromium webkit'));
+  assert.ok(validate.includes('playwright install chromium webkit'));
+  assert.ok(validate.includes('engine.launch({headless:true})'));
+  assert.ok(validate.includes('node scripts/garage-browser-smoke.mjs'));
+  assert.ok(validate.includes('timeout-minutes: 40'));
+  assert.doesNotMatch(validate, /if:[^\n]*cache-hit/);
+  assert.doesNotMatch(validate, /path:[^\n]*node_modules/);
+});

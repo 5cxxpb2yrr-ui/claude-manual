@@ -40,3 +40,21 @@ test("guided structured evidence is read-only and separate from execution",()=>{
  assert.doesNotMatch(panel,/x-html|saveToStorage|completeGuidedPhase|recordGuidedDocumentStep|setProjectReadiness/);
  assert.match(html,/resetGuidedDraft\(\)\{this.resetFactoryReference\?\.\(\)/);
 });
+
+test("factory material reconciliation is read-only, uses exact material mentions and preserves conditional scope",()=>{
+ const a=fixture(),id="scion-xb:page:1270";
+ const record={id:id+":technical:1",sourceId:id,kind:"consumable",review:"candidate",executionEnabled:false,mentions:["Lithium soap base glycol grease"]};
+ const ref={id,vehicleId:"scion-xb",executionEnabled:false,technicalRecords:[record]};
+ const p={id:"p",vehicleId:"scion-xb",partRequirements:[{id:"r",description:"Lithium soap base glycol grease (if servicing wheel cylinder)",status:"Needs review"},{id:"g",description:"Grease",status:"Required"},{id:"dismissed",description:"Lithium soap base glycol grease",status:"Cancelled"}]};
+ a.vehicles=[{id:p.vehicleId,name:"Scion"}];a.inventory=[{id:"s",description:"Lithium soap base glycol grease",vehicleCompatibility:"Universal",unit:"oz",quantity:4},{id:"wrong",description:"Lithium soap base glycol grease",vehicleCompatibility:"Subaru",quantity:9}];a.projectReceiptAvailable=x=>x.quantity;
+ const before=JSON.stringify({p,stock:a.inventory}),out=a.factoryMaterialReconciliation(p,ref,record);
+ assert.equal(JSON.stringify(out.requirements.map(r=>r.id)),JSON.stringify(["r"]));assert.equal(JSON.stringify(out.stock.map(r=>r.id)),JSON.stringify(["s"]));
+ assert.equal(out.stock[0].unit,"oz");assert.equal(JSON.stringify({p,stock:a.inventory}),before);
+ assert.equal(a.factoryMaterialReconciliation({...p,vehicleId:"subaru-crosstrek"},ref,record).requirements.length,0);
+});
+test("replacement language without a named part only proposes same-source existing requirements",()=>{
+ const a=fixture(),id="scion-xb:page:1270",record={id:id+":technical:0",sourceId:id,kind:"replacement-part",review:"candidate",executionEnabled:false,evidence:"Replace if necessary"};
+ const ref={id,vehicleId:"scion-xb",executionEnabled:false,technicalRecords:[record]};
+ const p={vehicleId:"scion-xb",repairPlan:{documents:[{route:"#/v/1/0/1270",sourceLabel:"Factory #1270"}]},partRequirements:[{id:"one",description:"Shoe",source:"Factory #1270"},{id:"two",description:"Drum",source:"Factory #1272"}]};
+ const out=a.factoryMaterialReconciliation(p,ref,record);assert.equal(out.mentions.length,0);assert.equal(out.requirements.length,1);assert.equal(out.requirements[0].id,"one");assert.match(out.requirements[0].reason,/verify identity/);
+});

@@ -39,7 +39,7 @@ for(const [v,manualRoot] of [["scion-xb","scion-service-manual/2006 Scion xB Sta
  const row=(n,title)=>({source:{id:v+":page:"+n,page:n,path:"pages/"+n+".html",sha256:"a".repeat(64),title,scope:["Brakes","Fixture"],breadcrumbs:[],review:"candidate",links:[],diagrams:[],anchors:[]},tables:[],passages:[]});
  const main=row(1270,"Synthetic factory source"),linked=row(1272,"Related synthetic factory source");
  main.source.procedure={...candidate,id:id+":procedure",orderedItems:1,blocks:[{kind:"ordered-list",id:id+":dom:0",children:[{kind:"item",id:id+":dom:0.0",children:[{kind:"text",text:"Synthetic ordered operation"}]}]}]};
- main.source.technicalRecords=[{...candidate,id:id+":technical:0",kind:"torque",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic torque evidence — not a service specification",fastener:null,applicability:null},{...candidate,id:id+":technical:1",kind:"tool",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic tool evidence",toolNumbers:["00000-00000"]}];
+ main.source.technicalRecords=[{...candidate,id:id+":technical:0",kind:"torque",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic torque evidence — not a service specification",fastener:null,applicability:null},{...candidate,id:id+":technical:1",kind:"tool",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic tool evidence",toolNumbers:["00000-00000"]},{...candidate,id:id+":technical:2",kind:"consumable",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic material evidence",mentions:["Fixture filter"],quantity:null}];
  add("evidence-0000.json",[main,linked]);add("component-scope-index.json",[]);add("dtc-index.json",[]);
  add("relationships-0000.json",[{sourceId:id,targetId:other,status:"page-resolved"}]);
  add("source-directory.json",{schemaVersion:1,vehicleId:v,review:"candidate",executionEnabled:false,relationshipCount:1,sources:{[id]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]},[other]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]}}});
@@ -377,7 +377,11 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>a.inventoryView),"tools");
  await app(page,a=>a.openProjectGuided(a.selectedProject));
  await preparation.getByRole("heading",{name:"Prepare parts and equipment",exact:true}).waitFor({state:"visible"});
- await preparation.getByRole("button",{name:"Review / link stock →",exact:true}).click();
+ const prepEvidence=preparation.locator("[data-guided-factory-evidence]");
+ await prepEvidence.getByText("Structured factory evidence",{exact:true}).click();
+ await prepEvidence.getByRole("button",{name:"Fixture · #1270",exact:true}).click();
+ await prepEvidence.getByText("Synthetic material evidence",{exact:true}).waitFor({state:"visible"});
+ await prepEvidence.getByRole("button",{name:/Fixture filter.*Review existing requirement/}).click();
  await detail.getByRole("textbox",{name:"Requirement description",exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.projectReviewDraft.id),"review-fixture");
  await detail.getByRole("checkbox",{name:"Browse all compatible stock"}).check();

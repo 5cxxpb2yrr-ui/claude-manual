@@ -355,6 +355,25 @@ async function run(name,launcher){
  await detail.waitFor({state:"visible"});assert.equal(await detail.locator('[data-project-view="parts"]').isVisible(),true);
  await detail.getByRole("button",{name:"Close project",exact:true}).click();
  console.log(name,"project stock picker remains attached to Parts workspace");
+ phase="maintenance-linked project requirement review";
+ const stockReviewBefore=await app(page,a=>JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger}));
+ await app(page,async a=>{
+  const p={id:"maintenance-review-fixture",vehicleId:"scion-xb",title:"Maintenance-linked brake fixture",status:"Planned",tasks:[],procedures:[],partRequirements:[{id:"review-fixture",description:"Fixture filter",quantity:1,status:"Needs review",unitCost:0}],maintenancePlanId:"maintenance-review-plan",purchaseOrders:[],costEntries:[],attachments:[]};
+  a.projects.push(p);a.maintenancePlans.push({id:p.maintenancePlanId,projectId:p.id,vehicleId:p.vehicleId,title:p.title,status:"Planned",parts:[],tasks:[]});
+  if(!await a.saveToStorage("Synthetic linked project fixture"))throw Error("Fixture save failed");
+  a.openProjectDetail(a.projects.find(x=>x.id===p.id));a.projectDetailView="parts";
+ });
+ await detail.getByRole("button",{name:"Review / link stock →",exact:true}).click();
+ await detail.getByRole("checkbox",{name:"Browse all compatible stock"}).check();
+ await detail.getByRole("button",{name:/Fixture filter.*Confirm & link/}).click();
+ await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).selectedProject.partRequirements[0].status==="In inventory",selector);await saved(page);
+ const linkedReview=await app(page,a=>{const p=a.selectedProject,plan=a.maintenancePlans.find(x=>x.id===p.maintenancePlanId);return {count:p.partRequirements.length,inventoryId:p.partRequirements[0].inventoryId,expectedId:a.inventory.find(x=>x.partNumber==="FIX-1").id,planParts:plan.parts,planProject:plan.projectId};});
+ assert.equal(linkedReview.count,1);assert.equal(linkedReview.inventoryId,linkedReview.expectedId);assert.deepEqual(linkedReview.planParts,[]);assert.equal(linkedReview.planProject,"maintenance-review-fixture");
+ assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger})),stockReviewBefore);
+ await detail.getByRole("button",{name:"Close project",exact:true}).click();
+ await app(page,async a=>{a.projects=a.projects.filter(p=>p.id!=="maintenance-review-fixture");a.maintenancePlans=a.maintenancePlans.filter(p=>p.id!=="maintenance-review-plan");if(!await a.saveToStorage("Remove synthetic fixture"))throw Error("Fixture cleanup failed");});await saved(page);
+ console.log(name,"maintenance-linked project requirement can review and link stock without changing reservations");
+
 
 
  phase="guided execution";

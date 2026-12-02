@@ -5438,7 +5438,11 @@ projectReviewBlocker(project,req){
  if(req.inventoryId!=null&&String(req.inventoryId)!=="")return "Already linked to stock. Use the existing stock controls.";
  if(req.reserved||req.used||Number(req.reservedQuantity||0)>0||Number(req.consumedQuantity||0)>0||(req.consumptionHistory||[]).length)return "Reservation or usage history protects this requirement.";
  if(req.purchaseOrderId||req.inventoryAddedAt)return "This requirement is linked to purchasing or received stock. Review the linked record.";
- if(project.maintenancePlanId||(this.maintenancePlans||[]).some(p=>String(p.projectId)===String(project.id)))return "Linked maintenance requirements must be reviewed through their maintenance record.";
+ // The linked project owns its requirements; a scheduling link alone is not a stock lock.
+ const same=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
+ const plans=(this.maintenancePlans||[]).filter(p=>same(p.id,project.maintenancePlanId)||same(p.projectId,project.id));
+ if(plans.some(p=>p.projectId!=null&&String(p.projectId)!==""&&!same(p.projectId,project.id)||p.vehicleId!=null&&!same(p.vehicleId,project.vehicleId)))return "Maintenance link conflicts with another project or vehicle. Review the link.";
+ if(plans.some(p=>(p.parts||[]).some(r=>r.reserved||Number(r.reservedQuantity||0)>0||!r.used&&!/^(used|installed|cancelled|canceled)$/i.test(r.status||""))))return "Separate maintenance stock requirements or reservations exist. Reconcile those records before changing project requirements.";
  const key="project:"+project.id+":"+req.id;
  if((project.purchaseOrders||[]).some(o=>(o.lines||[]).some(l=>String(l.requirementId)===String(req.id)))||(this.vendorOrders||[]).some(o=>(o.lines||[]).some(l=>l.demandKey===key)))return "A purchase record is linked. Review the order before changing this requirement.";
  return "";

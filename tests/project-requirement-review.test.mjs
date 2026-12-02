@@ -64,3 +64,30 @@ test("Parts view has an explicit per-requirement stock action and picker is a se
  assert.match(html,/Review \/ link stock/);assert.match(html,/Browse all compatible stock/);assert.match(html,/data-project-stock-picker role="dialog"/);
  assert.match(html,/!modals.projectPartsPicker&&!\\?\$event.target.closest/);
 });
+
+test("maintenance schedule link alone does not block project requirement review or stock linking",async()=>{
+ const {app,project,req,stock}=fixture();
+ const plan={id:"m",projectId:project.id,vehicleId:project.vehicleId,status:"Planned",parts:[]};
+ project.maintenancePlanId=plan.id;app.maintenancePlans=[plan];
+ const before=JSON.stringify(plan);
+ assert.equal(app.projectReviewEligible(project,req),true);
+ app.openProjectRequirementReview(project,req);
+ assert.equal(await app.applyProjectRequirementReview(project,req.id,"link",stock.id),true);
+ assert.equal(project.partRequirements.length,1);assert.equal(project.partRequirements[0].inventoryId,stock.id);
+ assert.equal(project.maintenancePlanId,plan.id);assert.equal(JSON.stringify(plan),before);
+ assert.equal(stock.quantity,1);assert.equal(stock.reservedQuantity,0);
+});
+test("reverse-only maintenance link and historical used rows do not lock new project requirements",()=>{
+ const {app,project,req}=fixture();
+ app.maintenancePlans=[{id:"m",projectId:project.id,vehicleId:project.vehicleId,parts:[{status:"Used",used:true,reserved:false}]}];
+ assert.equal(app.projectReviewEligible(project,req),true);
+});
+test("legacy maintenance stock, reservations, and conflicting links still block review",()=>{
+ const {app,project,req}=fixture();
+ project.maintenancePlanId="m";
+ const plan={id:"m",projectId:project.id,vehicleId:project.vehicleId,parts:[{inventoryId:"i",quantity:1}]};app.maintenancePlans=[plan];
+ assert.match(app.projectReviewBlocker(project,req),/Separate maintenance stock/);
+ plan.parts=[{used:true,status:"Used",reserved:true}];assert.equal(app.projectReviewEligible(project,req),false);
+ plan.parts=[];plan.vehicleId="wrong";assert.match(app.projectReviewBlocker(project,req),/conflicts/);
+ plan.vehicleId=project.vehicleId;plan.projectId="other";assert.equal(app.projectReviewEligible(project,req),false);
+});

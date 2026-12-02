@@ -58,7 +58,8 @@ function checkRows(vehicle,rows){
  return rows;
 }
 // DOM evidence identifiers are compiler identities, not native HTML anchors.
-function buildReference(vehicle,row){
+export function buildCandidateReference(vehicle,row){
+ checkRows(vehicle,[row]);
  const s=row.source;
  const proc=s.procedure??null,diag=s.diagnostic??null;
  const checkRecord=r=>assert(r?.sourceId===s.id&&r.review==="candidate"&&r.executionEnabled===false&&typeof r.id==="string"&&r.id.startsWith(s.id+":"),"Unsafe candidate record");
@@ -112,7 +113,7 @@ export function createFactoryCorpusAdapter({fetcher=(url,opts)=>globalThis.fetch
   }
   return result;
  }
- async function loadSource(vehicle,id){
+ async function findSource(vehicle,id){
   assert(known(vehicle),"Unknown vehicle");
   const page=sourceNumber(vehicle,id);assert(page!==null,"Invalid or foreign source ID");
   const m=await manifest();
@@ -125,9 +126,19 @@ export function createFactoryCorpusAdapter({fetcher=(url,opts)=>globalThis.fetch
    const mid=Math.floor((lo+hi)/2),rows=checkRows(vehicle,await file(vehicle,shards[mid]));
    if(page<rows[0].source.page){hi=mid-1;continue;}
    if(page>rows.at(-1).source.page){lo=mid+1;continue;}
-   const row=rows.find(r=>r.source.id===id);return row?buildReference(vehicle,row):null;
+   const row=rows.find(r=>r.source.id===id);return row?{row,shard:shards[mid]}:null;
   }
   return null;
  }
- return Object.freeze({manifest:async()=>copy(await manifest()),lookupScope:(vehicle,scope)=>lookup(vehicle,"scope",scope),lookupDtc:(vehicle,code)=>lookup(vehicle,"dtc",code),loadSource});
+ async function loadSource(vehicle,id){
+  const found=await findSource(vehicle,id);return found?buildCandidateReference(vehicle,found.row):null;
+ }
+ // Explicit offline preparation: retain only the selected source, not the downloaded shard.
+ async function prepareOfflineSource(vehicle,id){
+  const found=await findSource(vehicle,id);if(!found)return null;
+  buildCandidateReference(vehicle,found.row);
+  const m=await manifest(),entry=m.vehicles[vehicle].files.find(f=>f.path===found.shard);
+  return {schemaVersion:1,corpusRevision:CORPUS_REVISION,vehicleId:vehicle,sourceId:id,shard:found.shard,shardSha256:entry.sha256,row:copy(found.row),status:"review-required",executionEnabled:false};
+ }
+ return Object.freeze({manifest:async()=>copy(await manifest()),lookupScope:(vehicle,scope)=>lookup(vehicle,"scope",scope),lookupDtc:(vehicle,code)=>lookup(vehicle,"dtc",code),loadSource,prepareOfflineSource});
 }

@@ -22,7 +22,9 @@ export async function corpusAccessResult(request,env,fetcher=fetch,now=Date.now(
  }catch{return "malformed-assertion";}
  if(header.alg!=="RS256"||typeof header.kid!=="string")return "algorithm-or-key-id";
  if(claims.iss!==issuer)return "issuer-mismatch";
- if(!Array.isArray(claims.aud)||!claims.aud.includes(aud))return "audience-mismatch";
+ // JWT aud may be a single string or an array of strings. Never accept substrings or coercion.
+ const audiences=typeof claims.aud==="string"?[claims.aud]:claims.aud;
+ if(!Array.isArray(audiences)||!audiences.every(value=>typeof value==="string")||!audiences.includes(aud))return "audience-mismatch";
  if(!Number.isFinite(claims.exp)||claims.exp<=now)return "expiry-invalid";
  if(!Number.isFinite(claims.iat)||claims.iat>now+60)return "issued-at-invalid";
  if(claims.nbf!==undefined&&(!Number.isFinite(claims.nbf)||claims.nbf>now))return "not-before-invalid";

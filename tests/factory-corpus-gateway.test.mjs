@@ -54,6 +54,11 @@ test("real signed JWT validates; wrong claims, missing key and bad signature fai
   return new Request("https://example.test",{headers:{"Cf-Access-Jwt-Assertion":content+"."+Buffer.from(sig).toString("base64url")}});
  }
  assert.equal(await corpusAccessResult(await req(),env,fetcher,now),"ok");
+ assert.equal(await corpusAccessResult(await req({aud:"aud"}),env,fetcher,now),"ok");
+ assert.equal(await corpusAccessResult(await req({aud:"prefix-aud"}),env,fetcher,now),"audience-mismatch");
+ assert.equal(await corpusAccessResult(await req({aud:"other"}),env,fetcher,now),"audience-mismatch");
+ assert.equal(await corpusAccessResult(await req({aud:["aud",42]}),env,fetcher,now),"audience-mismatch");
+ assert.equal(await corpusAccessResult(await req({aud:null}),env,fetcher,now),"audience-mismatch");
  assert.equal(await corpusAccessResult(await req({aud:["other"]}),env,fetcher,now),"audience-mismatch");
  assert.equal(await corpusAccessResult(await req({iss:"https://other.cloudflareaccess.com"}),env,fetcher,now),"issuer-mismatch");
  assert.equal(await corpusAccessResult(await req({exp:now}),env,fetcher,now),"expiry-invalid");

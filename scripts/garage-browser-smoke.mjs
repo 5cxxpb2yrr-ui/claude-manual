@@ -211,7 +211,16 @@ async function run(name,launcher){
  }
  // Exercise the real UI with an ephemeral project copy; no owner data mutation.
  phase="structured factory reference panel";
- const ownerBefore=await app(page,a=>JSON.stringify(a.getPersistableState()));
+ await saved(page);
+ // getPersistableState stamps each newly generated snapshot; compare all
+ // owner fields except that generated timestamp, and compare the committed
+ // IndexedDB record (including its original timestamp) without exclusions.
+ const factoryOwnerState=()=>app(page,async a=>{
+  const {savedAt,...owner}=a.getPersistableState();
+  return {owner,committed:await a.loadGarageState(),lastSavedAt:a.lastSavedAt};
+ });
+ const ownerBefore=await factoryOwnerState();
+ assert.ok(ownerBefore.committed,"Expected committed owner record before reference review");
  await app(page,a=>{const p=JSON.parse(JSON.stringify(a.selectedProject));p.id="factory-panel-fixture";p.procedures=[{id:"fixture-source",route:"#/v/1/0/1270",title:"Synthetic factory reference"}];p.repairPlan=null;a.openProjectDetail(p);a.projectDetailView="manual";});
  const panel=detail.locator("[data-factory-intelligence]");
  await panel.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
@@ -232,7 +241,7 @@ async function run(name,launcher){
  }finally{factoryDenied=false;}
  await app(page,(a,id)=>a.openProjectDetail(a.projects.find(p=>p.id===id)),ids.p);
  assert.equal(await app(page,a=>a.factoryReference),null);
- assert.equal(await app(page,a=>JSON.stringify(a.getPersistableState())),ownerBefore);
+ assert.deepEqual(await factoryOwnerState(),ownerBefore,"Factory reference review must not alter or resave owner data");
  console.log(name,"structured factory evidence, cross-references, denial and owner isolation passed");
  phase="order and receiving";
  await detail.getByRole("button",{name:"Overview",exact:true}).click();

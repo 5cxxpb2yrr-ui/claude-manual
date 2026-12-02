@@ -232,7 +232,7 @@ async function run(name,launcher){
  await panel.getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
  const materialReview=panel.locator("[data-factory-material-review]");
  await materialReview.getByRole("button",{name:/Fixture filter \(if applicable\)/}).waitFor({state:"visible"});
- await materialReview.getByText("Exact material name candidate · Needs review",{exact:true}).waitFor({state:"visible"});
+ await materialReview.getByRole("button",{name:/Fixture filter \(if applicable\)/}).getByText("Exact material name candidate · Needs review",{exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.selectedProject.partRequirements.filter(r=>r.id==="fixture-material-requirement").length),1);
  await panel.getByText("Diagnostic evidence",{exact:true}).click();
  const diagReview=panel.locator("[data-factory-diagnostic-review]");
@@ -313,7 +313,7 @@ async function run(name,launcher){
   await guidedEvidence.locator("[data-guided-offline-source]").getByText("✓ Saved offline",{exact:true}).waitFor({state:"visible"});
   const offlineMaterial=guidedEvidence.locator("[data-factory-material-review]");
   await offlineMaterial.getByRole("button",{name:/Fixture filter \(if applicable\)/}).waitFor({state:"visible"});
-  await offlineMaterial.getByText("Exact material name candidate · Needs review",{exact:true}).waitFor({state:"visible"});
+  await offlineMaterial.getByRole("button",{name:/Fixture filter \(if applicable\)/}).getByText("Exact material name candidate · Needs review",{exact:true}).waitFor({state:"visible"});
   assert.equal(await app(page,a=>a.selectedProject.partRequirements.filter(r=>r.id==="fixture-material-requirement").length),1);
   assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
   await guidedFactory.getByRole("button",{name:"Exit",exact:true}).click();

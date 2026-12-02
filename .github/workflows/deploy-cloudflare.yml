@@ -97,7 +97,7 @@ jobs:
   deploy-preview:
     name: Deploy isolated preview Worker
     needs: validate
-    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation' || github.event.pull_request.head.ref == 'feat/v21-intelligent-capture' || github.event.pull_request.head.ref == 'fix/v21-project-management' || github.event.pull_request.head.ref == 'feat/v21-1-project-matching' || github.event.pull_request.head.ref == 'feat/v21-1-receiving' || github.event.pull_request.head.ref == 'feat/v21-1-next-action' || github.event.pull_request.head.ref == 'feat/v21-1-inventory-intelligence'))
+    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation' || github.event.pull_request.head.ref == 'feat/v21-intelligent-capture' || github.event.pull_request.head.ref == 'fix/v21-project-management' || github.event.pull_request.head.ref == 'feat/v21-1-project-matching' || github.event.pull_request.head.ref == 'feat/v21-1-receiving' || github.event.pull_request.head.ref == 'feat/v21-1-next-action' || github.event.pull_request.head.ref == 'feat/v21-1-inventory-intelligence' || github.event.pull_request.head.ref == 'feat/v22-factory-intelligence'))
     runs-on: ubuntu-latest
     environment: preview
     steps:
@@ -156,13 +156,21 @@ jobs:
             feat/v21-1-receiving) ALIAS=preview-v21-1-receiving ;;
             feat/v21-1-next-action) ALIAS=preview-v21-1-next-action ;;
             feat/v21-1-inventory-intelligence) ALIAS=preview-v21-1-intelligence ;;
+            feat/v22-factory-intelligence) ALIAS=preview-v22-factory-intelligence ;;
             *) echo "Unexpected preview branch"; exit 1 ;;
           esac
           test -s node_modules/pdfjs-dist/legacy/build/pdf.mjs
           test -s node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs
           echo "UI asset hashes before Wrangler build:"
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
-          npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS"
+          # Only the V22 preview version receives the corpus audience.
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then
+            test -n "$MOTORNOTE_ACCESS_CLIENT_ID" && test -n "$MOTORNOTE_ACCESS_CLIENT_SECRET" || { echo "::error::V22 requires preview Access service credentials"; exit 1; }
+            export MOTORNOTE_PREVIEW_ACCESS_REQUIRED=true
+            npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS" --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:825cfa27069769c01937a798cabde16f4ef0d8c5c7ec71f77b50d52938528f1a'
+          else
+            npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS"
+          fi
           echo "UI asset hashes after Wrangler build:"
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
           BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"
@@ -248,4 +256,47 @@ jobs:
               302|303|307|308|401|403) echo "Anonymous preview access denied ($status)" ;;
               *) echo "::error::Anonymous preview request was not blocked (HTTP $status)"; exit 1 ;;
             esac
+          fi
+
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then
+            # Private content stays in temporary files; never log bodies or upload artifacts.
+            umask 077
+            CHECK_DIR="$(mktemp -d)"
+            trap 'rm -rf "$CHECK_DIR"' EXIT
+            CORPUS="$BASE/api/factory-corpus"
+            status=$(curl --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' "$CORPUS/manifest.json")
+            case "$status" in
+              302|303|307|308|401|403) echo "Anonymous corpus access denied ($status)" ;;
+              *) echo "::error::Anonymous corpus access not blocked ($status)"; exit 1 ;;
+            esac
+            status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 60 -o "$CHECK_DIR/manifest.json" -w '%{http_code}' "$CORPUS/manifest.json")
+            test "$status" = 200 || { echo "::error::Authenticated manifest retrieval failed ($status)"; exit 1; }
+            node --input-type=module - "$CHECK_DIR/manifest.json" <<'JS'
+            import fs from "node:fs";
+            import {validManifest} from "./factory-corpus-gateway.mjs";
+            const m=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
+            if(!validManifest(m)) throw Error("Pinned manifest rejected");
+            for(const vehicle of ["scion-xb","subaru-crosstrek"]){
+              const files=m.vehicles[vehicle].files;
+              if(!files.some(f=>f.path==="evidence-0000.json")) throw Error("Missing initial evidence shard");
+              const oversized=files.filter(f=>f.bytes>32*1024*1024);
+              console.log(vehicle+" manifest entries: "+files.length+"; oversized: "+oversized.length);
+            }
+            JS
+            for vehicle in scion-xb subaru-crosstrek; do
+              status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 90 -o "$CHECK_DIR/shard.json" -w '%{http_code}' "$CORPUS/$vehicle/evidence-0000.json")
+              test "$status" = 200 || { echo "::error::Authenticated shard retrieval failed ($status): $vehicle"; exit 1; }
+              node --input-type=module - "$CHECK_DIR/manifest.json" "$CHECK_DIR/shard.json" "$vehicle" <<'JS'
+            import fs from "node:fs";
+            import {createHash} from "node:crypto";
+            const [manifest,shard,vehicle]=process.argv.slice(2);
+            const m=JSON.parse(fs.readFileSync(manifest,"utf8"));
+            const e=m.vehicles[vehicle].files.find(f=>f.path==="evidence-0000.json");
+            const raw=fs.readFileSync(shard);
+            if(raw.length!==e.bytes||createHash("sha256").update(raw).digest("hex")!==e.sha256) throw Error("Shard integrity mismatch");
+            const rows=JSON.parse(raw);
+            if(!Array.isArray(rows)||!rows.length||rows.some(r=>!r.source?.id?.startsWith(vehicle+":page:"))) throw Error("Vehicle isolation check failed");
+            console.log("Verified "+vehicle+" evidence shard: "+rows.length+" sources");
+            JS
+            done
           fi

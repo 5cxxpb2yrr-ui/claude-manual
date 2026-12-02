@@ -222,7 +222,7 @@ async function run(name,launcher){
  });
  const ownerBefore=await factoryOwnerState();
  assert.ok(ownerBefore.committed,"Expected committed owner record before reference review");
- await app(page,a=>{const p=JSON.parse(JSON.stringify(a.selectedProject));p.id="factory-panel-fixture";p.procedures=[{id:"fixture-source",route:"#/v/1/0/1270",title:"Synthetic factory reference"}];p.repairPlan=null;a.openProjectDetail(p);a.projectDetailView="manual";});
+ await app(page,a=>{const p=JSON.parse(JSON.stringify(a.selectedProject));p.id="factory-panel-fixture";p.partRequirements=[...(p.partRequirements||[]),{id:"fixture-material-requirement",description:"Fixture filter (if applicable)",quantity:1,unit:"each",status:"Needs review"}];p.procedures=[{id:"fixture-source",route:"#/v/1/0/1270",title:"Synthetic factory reference"}];p.repairPlan=null;a.openProjectDetail(p);a.projectDetailView="manual";});
  const panel=detail.locator("[data-factory-intelligence]");
  await panel.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
  await panel.getByText("Synthetic factory source",{exact:true}).waitFor({state:"visible"});
@@ -230,6 +230,10 @@ async function run(name,launcher){
  await panel.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
  await panel.getByText("Technical evidence · torque, tools, materials & parts",{exact:true}).click();
  await panel.getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
+ const materialReview=panel.locator("[data-factory-material-review]");
+ await materialReview.getByRole("button",{name:/Fixture filter \(if applicable\)/}).waitFor({state:"visible"});
+ await materialReview.getByText("Exact material name candidate · Needs review",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.selectedProject.partRequirements.filter(r=>r.id==="fixture-material-requirement").length),1);
  await panel.getByText("Diagnostic evidence",{exact:true}).click();
  const diagReview=panel.locator("[data-factory-diagnostic-review]");
  await diagReview.getByText("Synthetic diagnostic question?",{exact:true}).waitFor({state:"visible"});
@@ -285,6 +289,8 @@ async function run(name,launcher){
  await guidedFactory.getByRole("heading",{name:"Prepare parts and equipment",exact:true}).waitFor({state:"visible"});
  const guidedEvidence=guidedFactory.locator("[data-guided-factory-evidence]");
  await guidedEvidence.getByText("Structured factory evidence",{exact:true}).click();
+ await guidedEvidence.getByText("1 / 1 saved",{exact:true}).waitFor({state:"visible"});
+ await guidedEvidence.locator("[data-guided-offline-source]").getByText("✓ Saved offline",{exact:true}).waitFor({state:"visible"});
  await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
  await guidedEvidence.getByText("Synthetic tool evidence",{exact:true}).waitFor({state:"visible"});
  phase="guided offline reference lifecycle";
@@ -303,6 +309,12 @@ async function run(name,launcher){
   await guidedEvidence.getByText(/Saved offline candidate · not freshly verified/).waitFor({state:"visible"});
   await guidedEvidence.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
   await guidedEvidence.getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
+  await guidedEvidence.getByText("1 / 1 saved",{exact:true}).waitFor({state:"visible"});
+  await guidedEvidence.locator("[data-guided-offline-source]").getByText("✓ Saved offline",{exact:true}).waitFor({state:"visible"});
+  const offlineMaterial=guidedEvidence.locator("[data-factory-material-review]");
+  await offlineMaterial.getByRole("button",{name:/Fixture filter \(if applicable\)/}).waitFor({state:"visible"});
+  await offlineMaterial.getByText("Exact material name candidate · Needs review",{exact:true}).waitFor({state:"visible"});
+  assert.equal(await app(page,a=>a.selectedProject.partRequirements.filter(r=>r.id==="fixture-material-requirement").length),1);
   assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
   await guidedFactory.getByRole("button",{name:"Exit",exact:true}).click();
   assert.equal(await app(page,a=>a.factoryReference),null);

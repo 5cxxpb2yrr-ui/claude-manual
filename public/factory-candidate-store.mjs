@@ -32,6 +32,7 @@ async function transaction(factory,mode,fn){
  });}finally{db.close();}
 }
 async function decode(record){
+ assert(typeof record?.json==="string"&&record.json.length<=MAX_SOURCE&&Number.isSafeInteger(record.bytes)&&record.bytes>0&&record.bytes<=MAX_SOURCE&&hex.test(record.localSha256||""),"Offline evidence integrity mismatch");
  const {size,hash}=await digest(record.json);
  assert(size===record.bytes&&size<=MAX_SOURCE&&hash===record.localSha256,"Offline evidence integrity mismatch");
  const pack=JSON.parse(record.json),ref=validate(pack);
@@ -48,7 +49,14 @@ export function createFactoryCandidateStore({indexedDB=globalThis.indexedDB}={})
    const req=s.getAll();
    req.onsuccess=()=>{
     const all=req.result,existing=all.find(x=>x.corpusRevision===record.corpusRevision&&x.vehicleId===record.vehicleId&&x.sourceId===record.sourceId);
-    if(existing){if(existing.localSha256!==hash){fail(Error("Offline revision conflict"));return;}done({sourceId:record.sourceId,alreadySaved:true});return;}
+    if(existing){
+     // An explicit verified download can repair damage only when the stored hash or payload matches.
+     if(existing.localSha256!==hash&&existing.json!==json){fail(Error("Offline revision conflict"));return;}
+     if(existing.localSha256===hash&&existing.json===json&&existing.bytes===size&&existing.title===record.title){done({sourceId:record.sourceId,alreadySaved:true});return;}
+     const otherBytes=all.filter(x=>x!==existing).reduce((n,x)=>n+x.bytes,0);
+     if(otherBytes+size>MAX_TOTAL){fail(Error("Offline factory storage full; remove saved references"));return;}
+     const repair=s.put(record);repair.onsuccess=()=>done({sourceId:record.sourceId,alreadySaved:false});return;
+    }
     if(all.length>=MAX_COUNT||all.reduce((n,x)=>n+x.bytes,0)+size>MAX_TOTAL){fail(Error("Offline factory storage full; remove saved references"));return;}
     const add=s.add(record);add.onsuccess=()=>done({sourceId:record.sourceId,alreadySaved:false});
    };
@@ -62,12 +70,18 @@ export function createFactoryCandidateStore({indexedDB=globalThis.indexedDB}={})
  }
  async function list(vehicle){
   const all=await transaction(indexedDB,"readonly",(s,done)=>{const r=s.getAll();r.onsuccess=()=>done(r.result);});
-  return all.filter(x=>x.corpusRevision===CORPUS_REVISION&&x.vehicleId===vehicle).map(({sourceId,title,bytes})=>({sourceId,title,bytes}));
+  // Do not advertise unreadable or tampered entries as saved. Keep them removable by key.
+  const valid=[];
+  for(const record of all.filter(x=>x.corpusRevision===CORPUS_REVISION&&x.vehicleId===vehicle)){
+   try{const {ref}=await decode(record);valid.push({sourceId:ref.id,title:ref.source.title,bytes:record.bytes});}catch{/* Explicit removal or verified redownload is required. */}
+  }
+  return valid;
  }
  async function remove(vehicle,sourceId){return transaction(indexedDB,"readwrite",(s,done)=>{const r=s.delete(keyOf(vehicle,sourceId));r.onsuccess=()=>done(true);});}
  // Deliberate download only. No automatic fallback on 401/403 or integrity failure.
  async function download(adapter,vehicle,sourceId){
   const pack=await adapter.prepareOfflineSource(vehicle,sourceId);if(!pack)return null;
+  assert(pack.vehicleId===vehicle&&pack.sourceId===sourceId,"Offline source identity mismatch");
   return save(pack);
  }
  return Object.freeze({download,read,list,remove});

@@ -1,6 +1,6 @@
 // Candidate-only adapter for the staged V22 compiler output.
 // No owner data writes, no executable plans, no whole-corpus downloads.
-export const CORPUS_REVISION="50a60feab004afb5984d48ce4d27bec05e752186";
+export const CORPUS_REVISION="70d788ce5f08a97b009edb80148b02ef01805f7b";
 const ROOTS=Object.freeze({"scion-xb":"scion-service-manual/2006 Scion xB Standard","subaru-crosstrek":"subaru-service-manual/2019 Subaru Crosstrek Limited"});
 const LIMIT=32*1024*1024;
 const hex=/^[a-f0-9]{64}$/;

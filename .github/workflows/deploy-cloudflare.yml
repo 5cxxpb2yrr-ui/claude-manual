@@ -335,6 +335,11 @@ jobs:
               status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 90 -o "$CHECK_DIR/shard.json" -w '%{http_code}' "$CORPUS/$vehicle/evidence-0000.json")
               test "$status" = 200 || { echo "::error::Authenticated shard retrieval failed ($status): $vehicle"; exit 1; }
               node scripts/verify-factory-preview.mjs shard "$CHECK_DIR/manifest.json" "$CHECK_DIR/shard.json" "$vehicle"
+              for name in source-directory.json relationships-0000.json; do
+                status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 90 -o "$CHECK_DIR/targeted.json" -w '%{http_code}' "$CORPUS/$vehicle/$name")
+                test "$status" = 200 || { echo "::error::Authenticated targeted retrieval failed ($status): $vehicle/$name"; exit 1; }
+                node scripts/verify-factory-preview.mjs targeted "$CHECK_DIR/manifest.json" "$CHECK_DIR/targeted.json" "$vehicle" "$name"
+              done
             done
             echo 'Immutable corpus verification passed'
             test "$ALIAS_OK" = true || { echo '::error::Preview alias still does not serve the verified build'; exit 1; }

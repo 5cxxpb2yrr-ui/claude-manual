@@ -17,13 +17,15 @@ test("preview Access credential gate supports transition and fails closed when r
 test("preview credentials stay scoped and all asset checks retain exact verification",()=>{
  assert.ok(step.includes("CF-Access-Client-Id"));assert.ok(step.includes("CF-Access-Client-Secret"));
  const calls=step.split("\n").filter(line=>line.includes('curl "${ACCESS_HEADERS[@]}"'));
- assert.equal(calls.length,7);
+ assert.equal(calls.length,8);
  const legacy=calls.filter(line=>!line.includes("$CORPUS/")&&!line.includes("$IDENTITY_BASE/"));
  const corpus=calls.filter(line=>line.includes("$CORPUS/"));
  assert.equal(legacy.length,4);
- assert.equal(corpus.length,2);
+ assert.equal(corpus.length,3);
  assert.ok(corpus.some(line=>line.includes('"$CORPUS/manifest.json"')));
  assert.ok(corpus.some(line=>line.includes('"$CORPUS/$vehicle/evidence-0000.json"')));
+ assert.ok(corpus.some(line=>line.includes('"$CORPUS/$vehicle/$name"')));
+ assert.ok(step.includes("for name in source-directory.json relationships-0000.json; do"));
  assert.ok(calls.every(line=>line.includes('"$BASE')||line.includes('"$CORPUS/')||line.includes('"$IDENTITY_BASE/api/factory-corpus/build?verify=$BUILD_ID"')));
  assert.ok(step.includes('CORPUS="$BASE/api/factory-corpus"'));
  assert.ok(step.includes('BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"'));

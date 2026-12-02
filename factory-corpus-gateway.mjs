@@ -1,6 +1,6 @@
 // Candidate corpus gateway. Disabled until an Access issuer and audience are configured.
-export const REVISION="50a60feab004afb5984d48ce4d27bec05e752186";
-export const PREFIX="knowledge/v22/candidates/"+REVISION+"/46787352186-1/";
+export const REVISION="70d788ce5f08a97b009edb80148b02ef01805f7b";
+export const PREFIX="knowledge/v22/candidates/"+REVISION+"/46877002463-1/";
 const VEHICLES=["scion-xb","subaru-crosstrek"];
 const FILE=/^(?:evidence-\d{4}|table-alias-candidates|component-scope-index|source-warnings|relationship-validation|relationship-candidates|relationships-\d{4}|source-directory|dtc-index)\.json$/;
 const HEADERS={"content-type":"application/json; charset=utf-8","cache-control":"private, no-store","x-content-type-options":"nosniff","cross-origin-resource-policy":"same-origin"};

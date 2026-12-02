@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - main
+      - feat/universal-record-links
       - preview/repair-cart-scion-dedupe-20261125
       - preview/scion-torque-sibling-fix-20261125
   workflow_dispatch:

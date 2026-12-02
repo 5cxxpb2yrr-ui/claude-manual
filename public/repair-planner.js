@@ -18,7 +18,8 @@ function resolveSections(tree,scope,scionRearBrakes=false){
  if(/\bDTC\b/i.test(component)||(scionRearBrakes&&!rearBrakeComponent(component)))continue;
  const corpus=cn.replace(/s\b/g,""),matches=words.filter(w=>corpus.includes(w));
  if(!matches.length||matches.length<Math.min(2,words.length))continue;
- if(/\b(front|upstream)\b/.test(query)&&/\brear\b/.test(cn)||/\b(rear|downstream)\b/.test(query)&&/\bfront\b/.test(cn))continue;
+ const front=/\b(front|upstream)\b/.test(query),rear=/\b(rear|downstream)\b/.test(query);
+ if(front&&!rear&&/\brear\b/.test(cn)||rear&&!front&&/\bfront\b/.test(cn))continue;
  if(/tumble generator/i.test(component))continue;
  const key=JSON.stringify(path.map(norm)),score=matches.length*10+(words.every(w=>corpus.includes(w))?20:0)+(leaf.includes("removal")||leaf.includes("installation")?2:0);
  let g=sections.get(key);if(!g){g={component,path,score,pages:[]};sections.set(key,g);}
@@ -54,16 +55,24 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
   const route="#/v/"+cfg.vi+"/0/"+p.page;
   try{const html=mainHtml(await(await get(url)).text()),facts=engine.extractProcedure(html);
    if(!facts.title||facts.title==="Manual procedure")throw Error("Missing factory title");
+   // Compare explicit component-operation titles when the navigation contains one.
+   // Generic index labels and supporting-link captions are not document identities.
+   if(role==="component"&&String(p.title).includes(":")&&norm(p.title)!==norm(facts.title))throw Error("Factory page title does not match navigation: "+p.title+" / "+facts.title);
    const steps=engine.extractFactoryListSteps?.(html)||[];
    const requiresSteps=scionRearBrakes&&role==="component"&&/disassembly|inspection|reassembly/i.test(p.title);
    if(requiresSteps&&!steps.length)unavailable.push({page:p.page,title:p.title,reason:"Complete numbered factory outline could not be extracted; consult full source."});
    pages.set(p.page,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,title:facts.title,component,role,route,sourcePath:route.slice(1),sourceLabel:"Factory manual #"+p.page,url,facts,steps:steps.map(s=>({number:s.number,title:s.title})),links:supportingLinks(html,scionRearBrakes)});
   }catch(e){unavailable.push({page:p.page,title:p.title,reason:e.message});}
  };
- for(const section of sections)for(const p of section.pages.filter(p=>scionRearBrakes||!/disassembly|reassembly|:\s*assembly$/i.test(p.title)).slice(0,8))await read(p,"component",section.component);
- if(scionRearBrakes)for(const kind of ["disassembly","inspection","reassembly"])if(![...pages.values()].some(p=>p.role==="component"&&new RegExp(": "+kind+"$","i").test(p.title)))unavailable.push({title:"Rear brake "+kind,reason:"Required factory document not found."});
- const refs=[...new Map([...pages.values()].flatMap(p=>p.links).map(p=>[p.page,p])).values()].filter(p=>!pages.has(p.page)).slice(0,12);
- for(const p of refs)await read(p,"support","Supporting procedure");
+ for(const section of sections){
+  const selected=section.pages.slice(0,24);
+  for(const p of selected)await read(p,"component",section.component);
+  for(const p of section.pages.slice(selected.length))unavailable.push({page:p.page,title:p.title,reason:"Additional component reference requires review; automatic document limit reached."});
+ }
+ if(scionRearBrakes)for(const kind of ["components","disassembly","inspection","reassembly"])if(![...pages.values()].some(p=>p.role==="component"&&new RegExp(": "+kind+"$","i").test(p.title)))unavailable.push({title:"Rear brake "+kind,reason:"Required factory document not found."});
+ const refs=[...new Map([...pages.values()].flatMap(p=>p.links).map(p=>[p.page,p])).values()].filter(p=>!pages.has(p.page));
+ for(const p of refs.slice(0,12))await read(p,"support","Supporting procedure");
+ for(const p of refs.slice(12))unavailable.push({page:p.page,title:p.title,reason:"Additional supporting reference requires review; automatic document limit reached."});
  if(!pages.size)throw Error("No factory procedure could be loaded. No plan was generated.");
  const docs=[...pages.values()],parts=[],tools=new Map(),warnings=[],specs=[];
  const replacement=/\b(replac\w*|chang\w*|new)\b/i.test(text);
@@ -101,7 +110,14 @@ function buildGuidedPhases(plan){
  const docs=plan.documents,component=docs.filter(d=>d.role==="component"),support=docs.filter(d=>d.role==="support");
  const match=(arr,re)=>arr.filter(d=>re.test(d.title));
  const phase=(id,title,detail,refs,critical=false)=>({id,title,detail,critical,documents:[...new Map(refs.map(d=>[d.id,d])).values()]});
- const phases=[phase("scope","Confirm repair scope","Confirm the diagnosis, selected components and VIN-specific fitment. Do not buy or replace parts based on search matches alone.",match(component,/inspection|testing/i),true),
+ // Scope identification for Scion rear drum brakes uses the factory component diagram.
+ const rearDrum=plan.vehicleId==="scion-xb"&&rearBrakeScope(plan.scope)&&component.some(d=>rearBrakeComponent(String(d.title||"").split(":")[0]));
+ const diagrams=component.filter(d=>/:\s*components$/i.test(d.title)&&(!rearDrum||rearBrakeComponent(String(d.title||"").split(":")[0])));
+ // Prefer component identification per component; retain inspection for those with no diagram.
+ const titleGroup=d=>norm(String(d.title||"").split(":")[0]);
+ const covered=new Set(diagrams.map(titleGroup));
+ const scopeRefs=[...diagrams,...match(component,/inspection|testing/i).filter(d=>!covered.has(titleGroup(d)))];
+ const phases=[phase("scope","Confirm repair scope","Confirm the diagnosis, selected components and VIN-specific fitment. Do not buy or replace parts based on search matches alone.",scopeRefs,true),
  phase("readiness","Prepare parts and equipment","Verify all required parts and tools are available. Read all applicable warnings and supporting procedures before starting.",docs,true)];
  const oxygen=plan.vehicleId==="subaru-crosstrek"&&plan.sections?.length&&plan.sections.every(n=>/oxygen.*sensor/i.test(n));
  const battery=match(support,/note: battery/i),access=match(support,/under cover.*removal/i),close=match(support,/under cover.*installation/i);

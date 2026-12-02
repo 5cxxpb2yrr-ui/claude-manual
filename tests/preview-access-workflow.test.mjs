@@ -62,3 +62,9 @@ test("V22 verifies immutable version and alias build identity before corpus requ
  assert.ok(step.includes('Anonymous identity access not blocked'));
  assert.ok(step.indexOf('BASE="$VERSION_BASE"')<step.indexOf('CORPUS="$BASE/api/factory-corpus"'));
 });
+
+test("alias mismatch cannot suppress immutable corpus checks and still fails release",()=>{
+ assert.ok(step.includes("ALIAS_OK=false; continue"));
+ assert.ok(step.indexOf("Immutable corpus verification passed")<step.indexOf('test "$ALIAS_OK" = true'));
+ assert.ok(step.indexOf('node scripts/verify-factory-preview.mjs shard')<step.indexOf('test "$ALIAS_OK" = true'));
+});

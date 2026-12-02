@@ -213,12 +213,18 @@ jobs:
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
           BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"
           if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then
-            # Verify both origins before transferring any corpus content.
+            # Verify the immutable origin first; alias failures remain a release gate.
+            ALIAS_OK=true
             for IDENTITY_BASE in "$VERSION_BASE" "$BASE"; do
               status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 30 -H 'Cache-Control: no-cache' -D /tmp/corpus-build-headers -o /dev/null -w '%{http_code}' "$IDENTITY_BASE/api/factory-corpus/build?verify=$BUILD_ID")
-              test "$status" = 204 || { echo "::error::Worker identity endpoint failed ($status): $IDENTITY_BASE"; exit 1; }
-              tr -d '\r' < /tmp/corpus-build-headers | grep -Fxi "x-motornote-corpus-build: $BUILD_ID" || { echo "::error::Worker build identity mismatch: $IDENTITY_BASE"; exit 1; }
-              tr -d '\r' < /tmp/corpus-build-headers | grep -Fxi 'x-motornote-corpus-implementation: jwks-v2' || { echo "::error::Worker implementation mismatch: $IDENTITY_BASE"; exit 1; }
+              if [[ "$status" != 204 ]]; then
+                if [[ "$IDENTITY_BASE" == "$VERSION_BASE" ]]; then echo "::error::Immutable identity failed ($status)"; exit 1; fi
+                echo "::warning::Alias identity failed ($status)"; ALIAS_OK=false; continue
+              fi
+              if ! tr -d '\r' < /tmp/corpus-build-headers | grep -Fxi "x-motornote-corpus-build: $BUILD_ID" || ! tr -d '\r' < /tmp/corpus-build-headers | grep -Fxi 'x-motornote-corpus-implementation: jwks-v2'; then
+                if [[ "$IDENTITY_BASE" == "$VERSION_BASE" ]]; then echo "::error::Immutable build mismatch"; exit 1; fi
+                echo "::warning::Alias build mismatch"; ALIAS_OK=false; continue
+              fi
               status=$(curl --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' "$IDENTITY_BASE/api/factory-corpus/build?anonymous-check=$BUILD_ID")
               case "$status" in
                 302|303|307|308|401|403) echo "Anonymous identity access denied ($status)" ;;
@@ -330,4 +336,6 @@ jobs:
               test "$status" = 200 || { echo "::error::Authenticated shard retrieval failed ($status): $vehicle"; exit 1; }
               node scripts/verify-factory-preview.mjs shard "$CHECK_DIR/manifest.json" "$CHECK_DIR/shard.json" "$vehicle"
             done
+            echo 'Immutable corpus verification passed'
+            test "$ALIAS_OK" = true || { echo '::error::Preview alias still does not serve the verified build'; exit 1; }
           fi

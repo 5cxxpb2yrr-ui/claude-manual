@@ -319,6 +319,46 @@ async function run(name,launcher){
  await offlinePanel.getByText("1 / 1 saved",{exact:true}).waitFor({state:"visible"});
  assert.deepEqual(await factoryOwnerState(),ownerBefore,"Corruption and explicit recovery must not alter owner state");
  console.log(name,"offline corruption rejection, saved indicator integrity, verified repair and conflict recovery passed");
+ phase="obsolete corpus revision isolation and cleanup";
+ // Seed old-revision synthetic copies of a current fixture, including another vehicle.
+ const oldRevision="synthetic-old-revision",otherRevision="synthetic-other-revision";
+ await page.evaluate(async ({oldRevision,otherRevision})=>{
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open("motornote_factory_candidates_v1",1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+  try{await new Promise((resolve,reject)=>{
+   const tx=db.transaction("sources","readwrite"),store=tx.objectStore("sources"),req=store.getAll();
+   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error("Revision fixture aborted"));tx.onerror=()=>reject(tx.error);
+   req.onsuccess=()=>{const row=req.result.find(x=>x.vehicleId==="scion-xb"&&x.sourceId==="scion-xb:page:1270");if(!row){tx.abort();return;}
+    store.put({...row,corpusRevision:oldRevision});store.put({...row,corpusRevision:oldRevision,sourceId:"scion-xb:page:1272"});
+    store.put({...row,corpusRevision:otherRevision});store.put({...row,corpusRevision:oldRevision,vehicleId:"subaru-crosstrek",sourceId:"subaru-crosstrek:page:1270"});
+   };
+  });}finally{db.close();}
+ },{oldRevision,otherRevision});
+ const revisionState=()=>page.evaluate(async()=>{
+  const {createFactoryCandidateStore}=await import("/factory-candidate-store.mjs"),{CORPUS_REVISION}=await import("/factory-corpus-adapter.mjs"),store=createFactoryCandidateStore();
+  let refused=false;try{await store.removeObsolete("scion-xb",CORPUS_REVISION);}catch(e){refused=/current corpus/.test(e.message);}
+  return {refused,current:(await store.list("scion-xb")).map(x=>x.sourceId),old:(await store.listObsolete("scion-xb")).map(x=>[x.revision,x.count]),other:(await store.listObsolete("subaru-crosstrek")).map(x=>[x.revision,x.count]),oldOnly:await store.read("scion-xb","scion-xb:page:1272")};
+ });
+ assert.deepEqual(await revisionState(),{refused:true,current:["scion-xb:page:1270"],old:[[oldRevision,2],[otherRevision,1]],other:[[oldRevision,1]],oldOnly:null});
+ await app(page,a=>a.refreshOfflineFactorySaved(a.selectedProject));
+ const revisionPanel=offlinePanel.locator("[data-factory-obsolete-revisions]");
+ await revisionPanel.getByText("Outdated saved references",{exact:true}).waitFor({state:"visible"});
+ const oldGroup=revisionPanel.locator("div.border-t").filter({has:page.getByText("Revision "+oldRevision,{exact:true})});
+ await oldGroup.getByText(/2 outdated copies/).waitFor({state:"visible"});
+ await offlinePanel.getByText("1 / 1 saved",{exact:true}).waitFor({state:"visible"});
+ const dialogCount=dialogs.length;
+ await oldGroup.getByRole("button",{name:"Remove this outdated revision",exact:true}).click();
+ await offlinePanel.getByText("2 outdated saved references removed.",{exact:true}).waitFor({state:"visible"});
+ await oldGroup.waitFor({state:"hidden"});
+ assert.equal(dialogs.length,dialogCount+1);assert.match(dialogs.at(-1),/Remove 2 outdated saved references/);
+ assert.deepEqual(await revisionState(),{refused:true,current:["scion-xb:page:1270"],old:[[otherRevision,1]],other:[[oldRevision,1]],oldOnly:null});
+ await page.evaluate(async({oldRevision,otherRevision})=>{const {createFactoryCandidateStore}=await import("/factory-candidate-store.mjs"),store=createFactoryCandidateStore();await store.removeObsolete("scion-xb",otherRevision);await store.removeObsolete("subaru-crosstrek",oldRevision);},{oldRevision,otherRevision});
+ await app(page,a=>a.refreshOfflineFactorySaved(a.selectedProject));
+ await revisionPanel.waitFor({state:"hidden"});
+ await offlinePanel.getByText("1 / 1 saved",{exact:true}).waitFor({state:"visible"});
+ assert.deepEqual(await revisionState(),{refused:true,current:["scion-xb:page:1270"],old:[],other:[],oldOnly:null});
+ assert.deepEqual(await factoryOwnerState(),ownerBefore,"Revision cleanup must not alter owner state");
+ console.log(name,"obsolete revision isolation, confirmation, scoped cleanup and current revision protection passed");
+
 
  // Exercise the existing guided screen on an ephemeral copy, never persisted.
  await app(page,a=>{const p=JSON.parse(JSON.stringify(a.selectedProject));p.repairPlan={vehicleId:"scion-xb",scope:"Synthetic",sections:["Fixture"],documents:[{id:"fixture-doc",title:"Synthetic factory reference",role:"component",route:"#/v/1/0/1270",sourcePath:"/v/1/0/1270"}],parts:[],tools:[],warnings:[],unavailable:[]};p.guidedExecution={completed:{scope:"fixture"}};a.openProjectGuided(p);});

@@ -243,17 +243,17 @@ async function run(name,launcher){
  await app(page,a=>{const p=JSON.parse(JSON.stringify(a.selectedProject));p.repairPlan={vehicleId:"scion-xb",scope:"Synthetic",sections:["Fixture"],documents:[{id:"fixture-doc",title:"Synthetic factory reference",role:"component",route:"#/v/1/0/1270",sourcePath:"/v/1/0/1270"}],parts:[],tools:[],warnings:[],unavailable:[]};p.guidedExecution={completed:{scope:"fixture"}};a.openProjectGuided(p);});
  const guidedFactory=page.locator('[x-show="modals.projectGuided"]');
  await guidedFactory.getByRole("heading",{name:"Prepare parts and equipment",exact:true}).waitFor({state:"visible"});
- const evidence=guidedFactory.locator("[data-guided-factory-evidence]");
- await evidence.getByText("Structured factory evidence",{exact:true}).click();
- await evidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
- await evidence.getByText("Synthetic tool evidence",{exact:true}).waitFor({state:"visible"});
+ const guidedEvidence=guidedFactory.locator("[data-guided-factory-evidence]");
+ await guidedEvidence.getByText("Structured factory evidence",{exact:true}).click();
+ await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
+ await guidedEvidence.getByText("Synthetic tool evidence",{exact:true}).waitFor({state:"visible"});
  await app(page,a=>{a.selectedProject.guidedExecution.completed.readiness="fixture";a.goGuidedPhase(2);});
  await guidedFactory.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.factoryReference),null);
- if(!await evidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).isVisible())await evidence.getByText("Structured factory evidence",{exact:true}).click();
- await evidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
- await evidence.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
- await evidence.getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
+ if(!await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Structured factory evidence",{exact:true}).click();
+ await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
+ await guidedEvidence.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
+ await guidedEvidence.getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
  await guidedFactory.getByRole("button",{name:"Exit",exact:true}).click();
  await app(page,(a,id)=>a.openProjectDetail(a.projects.find(p=>p.id===id)),ids.p);
  assert.equal(await app(page,a=>a.factoryReference),null);
@@ -344,6 +344,18 @@ async function run(name,launcher){
  await receiptPreview.getByRole("button",{name:"Close",exact:true}).click();
  await receiptPreview.waitFor({state:"hidden"});
  console.log(name,"received order receipt reprocessing preserves purchase and inventory history");
+ phase="project requirement stock picker";
+ // Browse existing stock and return to the same project without changing its records.
+ await app(page,(a,id)=>{a.openProjectDetail(a.projects.find(p=>p.id===id));a.projectDetailView="parts";},ids.p);
+ await detail.getByRole("button",{name:/Browse & add inventory parts/}).click();
+ const picker=page.getByRole("dialog",{name:"Add project parts",exact:true});
+ await picker.waitFor({state:"visible"});await picker.getByRole("searchbox").fill("FIX-1");
+ await picker.getByText("Fixture filter",{exact:true}).waitFor({state:"visible"});
+ await picker.getByRole("button",{name:"Cancel",exact:true}).click();await picker.waitFor({state:"hidden"});
+ await detail.waitFor({state:"visible"});assert.equal(await detail.locator('[data-project-view="parts"]').isVisible(),true);
+ await detail.getByRole("button",{name:"Close project",exact:true}).click();
+ console.log(name,"project stock picker remains attached to Parts workspace");
+
 
  phase="guided execution";
  await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");if(!await a.reserveProjectPart(p,ids.r))throw Error("reserve failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,2);

@@ -42,3 +42,25 @@ test("consolidation blocks different part numbers and purchase references",()=>{
  assert.equal(app.projectRequirementMergePlan(project),null);
  project.partRequirements[1].partNumber="A";app.vendorOrders=[{lines:[{demandKey:"project:p:g"}]}];assert.equal(app.projectRequirementMergePlan(project),null);
 });
+
+test("unlinked reviewed requirements can explicitly browse compatible stock without adding duplicates",async()=>{
+ const {app,project,req,stock}=fixture();req.status="Required";req.description="Rear brake shoe set";
+ stock.description="Brake shoes fixture";app.inventory.push({...stock,id:"wrong-vehicle",vehicleCompatibility:"Subaru"});
+ assert.equal(app.projectReviewEligible(project,req),true);
+ assert.deepEqual(app.projectReviewStock(project,req),[]);
+ app.openProjectRequirementReview(project,req);app.projectReviewDraft.showAll=true;
+ assert.deepEqual(app.projectReviewStock(project,req,"",1,"each",true).map(p=>p.id),["i"]);
+ assert.equal(await app.applyProjectRequirementReview(project,"f","link","i"),true);
+ assert.equal(project.partRequirements.length,1);assert.equal(project.partRequirements[0].inventoryId,"i");assert.equal(stock.quantity,1);assert.equal(stock.reservedQuantity,0);
+});
+test("brake fluid and grease remain distinct candidate supplies; incompatible units and protected records stay blocked",()=>{
+ const {app,project,req,stock}=fixture();req.description="Brake Fluid";stock.description="Grease";stock.vehicleCompatibility="Universal";
+ assert.equal(app.projectReviewKind(req),"supply");assert.deepEqual(app.projectReviewStock(project,req),[]);
+ stock.unit="oz";assert.deepEqual(app.projectReviewStock(project,req,"",1,"each",true),[]);
+ assert.deepEqual(app.projectReviewStock(project,req,"",1,"oz",true).map(x=>x.id),["i"]);
+ app.vendorOrders=[{lines:[{demandKey:"project:p:f"}]}];assert.match(app.projectReviewBlocker(project,req),/purchase record/);
+});
+test("Parts view has an explicit per-requirement stock action and picker is a separate accessible dialog",()=>{
+ assert.match(html,/Review \/ link stock/);assert.match(html,/Browse all compatible stock/);assert.match(html,/data-project-stock-picker role="dialog"/);
+ assert.match(html,/!modals.projectPartsPicker&&!\\?\$event.target.closest/);
+});

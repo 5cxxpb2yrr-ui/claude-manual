@@ -6,8 +6,8 @@ import {runInNewContext} from "node:vm";
 const source=readFileSync(new URL("../scripts/garage-sw.template.js",import.meta.url),"utf8");
 const paths=JSON.parse(source.match(/const ASSETS = (\[[\s\S]*?\]);/)[1]);
 const version="a".repeat(64),origin="https://example.test",query="?garage-offline="+version;
-const html="<html>garageApp()"+paths.slice(1).map(p=>p.endsWith(".css")?'<link href="'+p+'">':'<script src="'+p+'"></script>').join("")+"</html>";
-const body=Object.fromEntries(paths.map(p=>[p,p==="/garage"?html:"fixture:"+p]));
+const html="<html>garageApp()"+paths.slice(1).map(p=>p.endsWith(".mjs")?'<script>import("'+p+'")</script>':p.endsWith(".css")?'<link href="'+p+'">':'<script src="'+p+'"></script>').join("")+"</html>";
+const body=Object.fromEntries(paths.map(p=>[p,p==="/garage"?html:p==="/factory-candidate-store.mjs"?'import {buildCandidateReference} from "./factory-corpus-adapter.mjs";':"fixture:"+p]));
 const digests=Object.fromEntries(paths.map(p=>[p,createHash("sha256").update(body[p]).digest("hex")]));
 function harness(){
  const handlers={},stores=new Map(),requests=[];
@@ -25,7 +25,7 @@ test("offline shell is pinned to one verified build and never mixes live resourc
  h.offline(true);
  const page=await h.request("/garage?project=1","navigate");
  const cachedHtml=await page.text();
- for(const path of paths.slice(1)){assert.ok(cachedHtml.includes(path+query));assert.equal(await (await h.request(path+query)).text(),body[path]);assert.equal(h.request(path),undefined);}
+ for(const path of paths.slice(1)){assert.ok(cachedHtml.includes(path+query));assert.equal(await (await h.request(path+query)).text(),path==="/factory-candidate-store.mjs"?body[path].replace("./factory-corpus-adapter.mjs","./factory-corpus-adapter.mjs"+query):body[path]);assert.equal(h.request(path),undefined);}
  assert.equal((await h.request(paths[1]+"?garage-offline=old")).status,503);
  assert.equal(h.request("/m/protected/pages/1.html","navigate"),undefined);
  assert.equal(h.request("/api/navigation/scion-repair.json"),undefined);

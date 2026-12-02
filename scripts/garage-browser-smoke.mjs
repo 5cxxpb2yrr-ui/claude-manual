@@ -250,7 +250,7 @@ async function run(name,launcher){
   assert.equal(await app(page,a=>a.factoryReference),null);
  }finally{factoryDenied=false;}
  phase="explicit offline factory references";
- const offlinePanel=panel.locator("details").filter({has:panel.getByText("Offline factory references",{exact:true})});
+ const offlinePanel=panel.locator("details").filter({has:page.getByText("Offline factory references",{exact:true})});
  await panel.getByText("Offline factory references",{exact:true}).click();
  await offlinePanel.getByRole("button",{name:"Save offline",exact:true}).click();
  await offlinePanel.getByText("Saved on this device.",{exact:true}).waitFor({state:"visible"});

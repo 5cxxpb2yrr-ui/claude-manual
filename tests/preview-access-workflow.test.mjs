@@ -16,7 +16,21 @@ test("preview Access credential gate supports transition and fails closed when r
 });
 test("preview credentials stay scoped and all asset checks retain exact verification",()=>{
  assert.ok(step.includes("CF-Access-Client-Id"));assert.ok(step.includes("CF-Access-Client-Secret"));
- assert.equal((step.match(/curl "\$\{ACCESS_HEADERS\[@\]\}"/g)||[]).length,4);
+ const calls=step.split("\n").filter(line=>line.includes('curl "${ACCESS_HEADERS[@]}"'));
+ assert.equal(calls.length,6);
+ const legacy=calls.filter(line=>!line.includes("$CORPUS/"));
+ const corpus=calls.filter(line=>line.includes("$CORPUS/"));
+ assert.equal(legacy.length,4);
+ assert.equal(corpus.length,2);
+ assert.ok(corpus.some(line=>line.includes('"$CORPUS/manifest.json"')));
+ assert.ok(corpus.some(line=>line.includes('"$CORPUS/$vehicle/evidence-0000.json"')));
+ assert.ok(calls.every(line=>line.includes('"$BASE')||line.includes('"$CORPUS/')));
+ assert.ok(step.includes('CORPUS="$BASE/api/factory-corpus"'));
+ assert.ok(step.includes('BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"'));
+ assert.ok(step.includes("for vehicle in scion-xb subaru-crosstrek; do"));
+ assert.ok(step.includes("Anonymous corpus access denied"));
+ assert.ok(step.includes("Shard integrity mismatch"));
+ assert.ok(step.includes("Vehicle isolation check failed"));
  assert.doesNotMatch(step,/curl[^\n]*(?:--location(?:\s|$)| -L(?:\s|$))/);
  assert.match(step,/cmp -s \/tmp\/pdf-asset/);assert.match(step,/cmp "\/tmp\/ocr-asset"/);const ui=step.slice(step.indexOf("for asset in garage.css alpine.min.js; do"),step.indexOf("# Confirm live private R2"));
  assert.match(ui,/expected="public\/garage-ui-v1\/\$asset"/);

@@ -128,11 +128,25 @@ export function createFactoryCandidateStore({indexedDB=globalThis.indexedDB}={})
    };
   });
  }
+ // Device-wide inventory, including damaged and obsolete rows. Never return raw evidence.
+ async function inventory(){
+  const rows=await transaction(indexedDB,"readonly",(s,done)=>{const r=s.getAll();r.onsuccess=()=>done(r.result);});
+  const entries=[];
+  for(const row of rows){
+   let status="obsolete",title="";
+   if(row.corpusRevision===CORPUS_REVISION){
+    try{const {ref}=await decode(row);status="healthy";title=ref.source.title;}catch{status="damaged";}
+   }
+   entries.push({revision:row.corpusRevision,vehicleId:row.vehicleId,sourceId:row.sourceId,title,status,bytes:accountedBytes(row)});
+  }
+  const bytes=totalBytes(rows);
+  return {entries,count:rows.length,bytes,maxCount:MAX_COUNT,maxBytes:MAX_TOTAL,remainingCount:Math.max(0,MAX_COUNT-rows.length),remainingBytes:Math.max(0,MAX_TOTAL-bytes)};
+ }
  // Deliberate download only. No automatic fallback on 401/403 or integrity failure.
  async function download(adapter,vehicle,sourceId){
   const pack=await adapter.prepareOfflineSource(vehicle,sourceId);if(!pack)return null;
   assert(pack.vehicleId===vehicle&&pack.sourceId===sourceId,"Offline source identity mismatch");
   return save(pack);
  }
- return Object.freeze({download,read,list,remove,listObsolete,removeObsolete,usage});
+ return Object.freeze({download,read,list,remove,listObsolete,removeObsolete,usage,inventory});
 }

@@ -201,13 +201,37 @@ jobs:
           if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then
             test -n "$MOTORNOTE_ACCESS_CLIENT_ID" && test -n "$MOTORNOTE_ACCESS_CLIENT_SECRET" || { echo "::error::V22 requires preview Access service credentials"; exit 1; }
             export MOTORNOTE_PREVIEW_ACCESS_REQUIRED=true
-            npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS" --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:825cfa27069769c01937a798cabde16f4ef0d8c5c7ec71f77b50d52938528f1a' --var 'FACTORY_ACCESS_DIAGNOSTICS:true'
+            BUILD_ID="$(git rev-parse HEAD)"
+            [[ "$BUILD_ID" =~ ^[a-f0-9]{40}$ ]] || exit 1
+            UPLOAD_LOG="$(mktemp)"
+            trap 'rm -f "$UPLOAD_LOG"' EXIT
+            npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS" --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:825cfa27069769c01937a798cabde16f4ef0d8c5c7ec71f77b50d52938528f1a' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID" | tee "$UPLOAD_LOG"
+            VERSION_ID="$(sed -nE 's/^Worker Version ID: ([a-f0-9-]{36})[[:space:]]*$/\1/p' "$UPLOAD_LOG")"
+            [[ "$VERSION_ID" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || { echo "::error::Unable to establish immutable Worker version"; exit 1; }
+            VERSION_BASE="https://${VERSION_ID:0:8}-claude-manual.phillipstg.workers.dev"
+            rm -f "$UPLOAD_LOG"
+            trap - EXIT
           else
             npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS"
           fi
           echo "UI asset hashes after Wrangler build:"
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
           BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then
+            # Verify both origins before transferring any corpus content.
+            for IDENTITY_BASE in "$VERSION_BASE" "$BASE"; do
+              status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 30 -H 'Cache-Control: no-cache' -D /tmp/corpus-build-headers -o /dev/null -w '%{http_code}' "$IDENTITY_BASE/api/factory-corpus/build?verify=$BUILD_ID")
+              test "$status" = 204 || { echo "::error::Worker identity endpoint failed ($status): $IDENTITY_BASE"; exit 1; }
+              tr -d '\r' < /tmp/corpus-build-headers | grep -Fxi "x-motornote-corpus-build: $BUILD_ID" || { echo "::error::Worker build identity mismatch: $IDENTITY_BASE"; exit 1; }
+              tr -d '\r' < /tmp/corpus-build-headers | grep -Fxi 'x-motornote-corpus-implementation: jwks-v2' || { echo "::error::Worker implementation mismatch: $IDENTITY_BASE"; exit 1; }
+              status=$(curl --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' "$IDENTITY_BASE/api/factory-corpus/build?anonymous-check=$BUILD_ID")
+              case "$status" in
+                302|303|307|308|401|403) echo "Anonymous identity access denied ($status)" ;;
+                *) echo "::error::Anonymous identity access not blocked ($status)"; exit 1 ;;
+              esac
+            done
+            BASE="$VERSION_BASE"
+          fi
           for asset in pdf.mjs pdf.worker.mjs; do
             verified=false
             for attempt in 1 2 3 4 5 6; do

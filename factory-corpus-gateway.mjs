@@ -83,11 +83,16 @@ export function validManifest(m){
 }
 export async function serveFactoryCorpus(request,env,{authorize=verifyCorpusAccess}={}){
  if(!["GET","HEAD"].includes(request.method))return new Response(null,{status:405,headers:{...HEADERS,Allow:"GET, HEAD"}});
+ const hostname=new URL(request.url).hostname;
+ const previewHost=hostname==="preview-v22-factory-intelligence-claude-manual.phillipstg.workers.dev"||/^[a-f0-9]{8}-claude-manual\.phillipstg\.workers\.dev$/.test(hostname);
+ const diagnostic=env.FACTORY_ACCESS_DIAGNOSTICS==="true"&&previewHost;
+ const build=diagnostic&&typeof env.FACTORY_BUILD_ID==="string"&&/^[a-f0-9]{40}$/.test(env.FACTORY_BUILD_ID)?env.FACTORY_BUILD_ID:null;
+ // Identity contains no corpus or credentials; the outer Access gate still applies.
+ if(new URL(request.url).pathname==="/api/factory-corpus/build")return build?new Response(null,{status:204,headers:{...HEADERS,"x-motornote-corpus-build":build,"x-motornote-corpus-implementation":"jwks-v2"}}):fail(404);
  const result=authorize===verifyCorpusAccess?await corpusAccessResult(request,env):(await authorize(request,env)?"ok":"denied");
  if(result!=="ok"){
   // Only an explicitly enabled preview version emits a bounded reason code.
-  const diagnostic=env.FACTORY_ACCESS_DIAGNOSTICS==="true"&&new URL(request.url).hostname==="preview-v22-factory-intelligence-claude-manual.phillipstg.workers.dev";
-  return new Response(null,{status:403,headers:diagnostic?{...HEADERS,"x-motornote-corpus-auth":result}:HEADERS});
+  return new Response(null,{status:403,headers:diagnostic?{...HEADERS,"x-motornote-corpus-auth":result,...(build?{"x-motornote-corpus-build":build,"x-motornote-corpus-implementation":"jwks-v2"}:{})}:HEADERS});
  }
  const path=new URL(request.url).pathname.slice("/api/factory-corpus/".length);
  const parts=path.split("/");

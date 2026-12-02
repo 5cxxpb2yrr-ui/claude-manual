@@ -17,14 +17,14 @@ test("preview Access credential gate supports transition and fails closed when r
 test("preview credentials stay scoped and all asset checks retain exact verification",()=>{
  assert.ok(step.includes("CF-Access-Client-Id"));assert.ok(step.includes("CF-Access-Client-Secret"));
  const calls=step.split("\n").filter(line=>line.includes('curl "${ACCESS_HEADERS[@]}"'));
- assert.equal(calls.length,6);
- const legacy=calls.filter(line=>!line.includes("$CORPUS/"));
+ assert.equal(calls.length,7);
+ const legacy=calls.filter(line=>!line.includes("$CORPUS/")&&!line.includes("$IDENTITY_BASE/"));
  const corpus=calls.filter(line=>line.includes("$CORPUS/"));
  assert.equal(legacy.length,4);
  assert.equal(corpus.length,2);
  assert.ok(corpus.some(line=>line.includes('"$CORPUS/manifest.json"')));
  assert.ok(corpus.some(line=>line.includes('"$CORPUS/$vehicle/evidence-0000.json"')));
- assert.ok(calls.every(line=>line.includes('"$BASE')||line.includes('"$CORPUS/')));
+ assert.ok(calls.every(line=>line.includes('"$BASE')||line.includes('"$CORPUS/')||line.includes('"$IDENTITY_BASE/api/factory-corpus/build?verify=$BUILD_ID"')));
  assert.ok(step.includes('CORPUS="$BASE/api/factory-corpus"'));
  assert.ok(step.includes('BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"'));
  assert.ok(step.includes("for vehicle in scion-xb subaru-crosstrek; do"));
@@ -50,4 +50,15 @@ test("complete preview shell parses before deployment",()=>{
  const result=spawnSync("bash",["-n"],{input:shell,encoding:"utf8"});
  assert.equal(result.status,0,result.stderr);
  assert.doesNotMatch(result.stderr,/here-document/);
+});
+
+test("V22 verifies immutable version and alias build identity before corpus requests",()=>{
+ assert.ok(step.includes('BUILD_ID="$(git rev-parse HEAD)"'));
+ assert.ok(step.includes('--var "FACTORY_BUILD_ID:$BUILD_ID"'));
+ assert.ok(step.includes('VERSION_BASE="https://${VERSION_ID:0:8}-claude-manual.phillipstg.workers.dev"'));
+ assert.ok(step.includes('for IDENTITY_BASE in "$VERSION_BASE" "$BASE"; do'));
+ assert.ok(step.includes('x-motornote-corpus-build: $BUILD_ID'));
+ assert.ok(step.includes('x-motornote-corpus-implementation: jwks-v2'));
+ assert.ok(step.includes('Anonymous identity access not blocked'));
+ assert.ok(step.indexOf('BASE="$VERSION_BASE"')<step.indexOf('CORPUS="$BASE/api/factory-corpus"'));
 });

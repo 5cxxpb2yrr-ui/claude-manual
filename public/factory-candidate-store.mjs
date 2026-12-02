@@ -78,11 +78,43 @@ export function createFactoryCandidateStore({indexedDB=globalThis.indexedDB}={})
   return valid;
  }
  async function remove(vehicle,sourceId){return transaction(indexedDB,"readwrite",(s,done)=>{const r=s.delete(keyOf(vehicle,sourceId));r.onsuccess=()=>done(true);});}
+ // Old revisions remain quarantined by their distinct storage keys. Return metadata only.
+ function requireVehicle(vehicle){assert(["scion-xb","subaru-crosstrek"].includes(vehicle),"Unknown factory vehicle");}
+ async function listObsolete(vehicle){
+  requireVehicle(vehicle);
+  return transaction(indexedDB,"readonly",(s,done)=>{
+   const r=s.getAll();r.onsuccess=()=>{
+    const groups=new Map();
+    for(const row of r.result){
+     if(row.vehicleId!==vehicle||row.corpusRevision===CORPUS_REVISION||typeof row.corpusRevision!=="string")continue;
+     const revision=row.corpusRevision,group=groups.get(revision)||{revision,count:0,bytes:0};
+     group.count++;group.bytes+=Number.isSafeInteger(row.bytes)&&row.bytes>0?row.bytes:0;
+     groups.set(revision,group);
+    }
+    done([...groups.values()].sort((a,b)=>a.revision.localeCompare(b.revision)));
+   };
+  });
+ }
+ // Explicit, revision-scoped cleanup. Never remove the pinned revision or the other vehicle.
+ async function removeObsolete(vehicle,revision){
+  requireVehicle(vehicle);
+  assert(typeof revision==="string"&&revision.length>0&&revision!==CORPUS_REVISION,"Cannot remove current corpus as obsolete");
+  return transaction(indexedDB,"readwrite",(s,done)=>{
+   const r=s.openCursor();let removed=0;
+   r.onsuccess=()=>{
+    const cursor=r.result;
+    if(!cursor){done({removed});return;}
+    const row=cursor.value;
+    if(row.vehicleId===vehicle&&row.corpusRevision===revision){cursor.delete();removed++;}
+    cursor.continue();
+   };
+  });
+ }
  // Deliberate download only. No automatic fallback on 401/403 or integrity failure.
  async function download(adapter,vehicle,sourceId){
   const pack=await adapter.prepareOfflineSource(vehicle,sourceId);if(!pack)return null;
   assert(pack.vehicleId===vehicle&&pack.sourceId===sourceId,"Offline source identity mismatch");
   return save(pack);
  }
- return Object.freeze({download,read,list,remove});
+ return Object.freeze({download,read,list,remove,listObsolete,removeObsolete});
 }

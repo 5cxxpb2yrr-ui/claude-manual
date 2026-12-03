@@ -239,6 +239,16 @@ export function reconcileFactoryReview(vehicle,references,{relationships=[],tool
  const location=r=>({sourceId:r.sourceId??null,recordId:r.recordId??null,procedureId:r.procedureId??null,stepId:r.stepId??null,diagramId:r.diagramId??null});
  if(!references.length)add("coverage","no-sources","No factory sources supplied",[]);
  if(!procedure.procedures.length)add("coverage","no-procedures","No ordered procedure evidence supplied",[]);
+
+ // A resolved link is not proof that its target was included in this review.
+ const includedSources=new Set(references.map(r=>r.id));
+ for(const ref of references){
+  for(const link of array(ref.references)){
+   if(link?.targetExists===true&&string(link.targetId)&&link.targetId.startsWith(vehicle+":page:")&&!includedSources.has(link.targetId)){
+    add("coverage","linked-source-not-reviewed","Linked factory source not included in this review",[location({sourceId:ref.id}),location({sourceId:link.targetId})]);
+   }
+  }
+ }
  for(const b of procedure.blockers)add("procedure","procedure-review",b.reason,b.sourceId?[location(b)]:[]);
  for(const u of procedure.unassigned)add("procedure","unassigned-evidence",u.reason,[location(u)]);
  for(const [category,rows] of [["torque",torque.rows],["cross-source-torque",crossSourceTorque.rows],["tools",tools.rows],["materials",materials.rows],["illustrations",illustrations.rows],["figure-torque",illustrations.figureEvidence]]){
@@ -267,7 +277,10 @@ export function reconcileFactoryReview(vehicle,references,{relationships=[],tool
   const a=candidates[i],b=candidates[j];
   if(a.key!==b.key||![...a.procs].some(id=>b.procs.has(id)))continue;
   if(a.row.stepId&&b.row.stepId&&a.row.stepId!==b.row.stepId)continue;
-  if(Math.max(a.min,b.min)/Math.min(a.max,b.max)<=1.06)continue;
+  if(Math.max(a.min,b.min)/Math.min(a.max,b.max)<=1.06){
+   if(a.row.sourceId!==b.row.sourceId)add("torque","potential-duplicate-evidence","Related scalar torque candidates agree within comparison tolerance; retain both original sources and verify whether they describe the same operation",[location(a.row),location(b.row)]);
+   continue;
+  }
   add("torque","potential-value-conflict","Related scalar torque candidates differ; verify operation, tightening stage and original factory conditions before choosing a value",[location(a.row),location(b.row)]);
  }
  return {vehicleId:vehicle,corpusRevision:CORPUS_REVISION,status:"review-required",executionEnabled:false,sourceCount:references.length,findings,procedure,torque,crossSourceTorque,tools,materials,illustrations};

@@ -17,7 +17,17 @@ function fixture(save=true){
  return {app,project,plan};
 }
 test("overview contains summary, Work owns launch, Manual owns page references",()=>{
- const view=name=>html.slice(html.indexOf('<section data-project-view="'+name+'"'),html.indexOf('</section>',html.indexOf('<section data-project-view="'+name+'"')));
+ // Bound the workspace view by the next sibling view marker, not the first
+ // closing section: the overview and other views may contain nested regions.
+ const view=name=>{
+  const marker='<section data-project-view="',start=html.indexOf(marker+name+'"');
+  assert.ok(start>=0,"Missing project view: "+name);
+  const next=html.indexOf(marker,start+marker.length);
+  assert.ok(next>start,"Missing following project view: "+name);
+  return html.slice(start,next);
+ };
+ assert.match(view("overview"),/Original observation/);
+ assert.match(view("overview"),/Open original reminder/);
  assert.match(view("overview"),/Open Work/);
  assert.doesNotMatch(view("overview"),/guidedRepairLink|openProjectGuided\(selectedProject\)/);
  assert.match(view("work"),/openProjectGuided\(selectedProject\)/);

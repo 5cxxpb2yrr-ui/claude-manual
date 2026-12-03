@@ -1,4 +1,5 @@
 // Pure candidate ranking over the manifest-verified scope index; no document fetches.
+import {CORPUS_REVISION,createFactoryCorpusAdapter} from "./factory-corpus-adapter.mjs";
 const vehicles=new Set(["scion-xb","subaru-crosstrek"]);
 const words=s=>s.normalize("NFKC").toLowerCase().match(/[a-z0-9]+/g)||[];
 const stop=new Set(["replace","replacement","replacing","remove","removal","install","installation","repair","service","check","inspect","inspection","the","a","an","my","new","old","and","with","for","of","on","in","to","combined","job"]);
@@ -12,11 +13,12 @@ export function discoveryFacets(objective){
   const tokens=words(piece).filter(w=>!stop.has(w));
   if(!tokens.length)continue;
   // Explicit conservative vocabulary expansions, not vehicle fitment assertions.
-  if(phrase(tokens,["alternator"])||phrase(tokens,["generator"]))facets.push({label:"Alternator",terms:["alternator","generator"]});
-  if(phrase(tokens,["drive","belt"])||phrase(tokens,["serpentine","belt"]))facets.push({label:"Drive belt",terms:["drive belt","serpentine belt"]});
-  const remainder=tokens.filter(w=>!["alternator","generator","drive","serpentine","belt"].includes(w));
-  if(remainder.length===tokens.length||remainder.length&&tokens.some(w=>["alternator","generator","drive","serpentine","belt"].includes(w)))facets.push({label:remainder.join(" "),terms:[remainder.join(" ")]});
-  else if(!facets.length||(!tokens.includes("alternator")&&!tokens.includes("generator")&&!phrase(tokens,["drive","belt"])&&!phrase(tokens,["serpentine","belt"])))facets.push({label:tokens.join(" "),terms:[tokens.join(" ")]});
+  const alternator=tokens.includes("alternator")||tokens.includes("generator");
+  const driveBelt=phrase(tokens,["drive","belt"])||phrase(tokens,["serpentine","belt"]);
+  if(alternator)facets.push({label:"Alternator",terms:["alternator","generator"]});
+  if(driveBelt)facets.push({label:"Drive belt",terms:["drive belt","serpentine belt"]});
+  const remainder=tokens.filter(w=>!(alternator&&["alternator","generator"].includes(w))&&!(driveBelt&&["drive","serpentine","belt"].includes(w)));
+  if(remainder.length)facets.push({label:remainder.join(" "),terms:[remainder.join(" ")]});
  }
  const unique=[...new Map(facets.map(f=>[f.label.toLowerCase(),f])).values()];
  requireThat(unique.length>0&&unique.length<=8,"Objective requires one to eight component facets");
@@ -52,4 +54,12 @@ export function rankScopeCandidates(vehicleId,objective,rows,{limit=12}={}){
   }
  }
  return {vehicleId,objective:objective.trim(),status:"review-required",executionEnabled:false,groups:groups.map(g=>({...g,truncated:g.matchedScopeCount>g.candidates.length||g.candidates.some(c=>c.sourceIdsTruncated)})),unmatchedFacets:groups.filter(g=>!g.matchedScopeCount).map(g=>g.label),blockers:["Scope matches are candidate navigation evidence, not proof of applicability or complete repair coverage. Follow source relationships and review original documents, including applicable bulletins."]};
+}
+
+export async function discoverPacketSources({vehicleId,objective,limit=12},{adapter=createFactoryCorpusAdapter()}={}){
+ requireThat(vehicles.has(vehicleId),"Unknown vehicle");
+ discoveryFacets(objective);
+ requireThat(Number.isInteger(limit)&&limit>=1&&limit<=24,"Invalid discovery bounds");
+ const rows=await adapter.loadScopeIndex(vehicleId);
+ return {...rankScopeCandidates(vehicleId,objective,rows,{limit}),corpusRevision:CORPUS_REVISION};
 }

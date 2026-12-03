@@ -183,3 +183,41 @@ export function reconcileFactoryMaterials(vehicle,references,{project=null,inven
  }
  return {vehicleId:vehicle,corpusRevision:CORPUS_REVISION,status:"review-required",executionEnabled:false,rows};
 }
+
+// Only compiler-provided exact illustration relationships can associate a step.
+// Figure torque evidence retains its own locator; no visual proximity inference.
+export function reconcileFactoryIllustrations(vehicle,references){
+ const graph=reconcileFactorySources(vehicle,references),rows=[],unresolved=[],figureEvidence=[];
+ const procedures=new Map(graph.procedures.map(p=>[p.sourceId,p]));
+ for(const ref of references){
+  const proc=procedures.get(ref.id),steps=new Map((proc?.steps??[]).map(s=>[s.id,s]));
+  const diagrams=new Map(),linked=new Map();
+  for(const diagram of array(ref.diagrams)){
+   requireThat(diagram&&string(diagram.id)&&!diagrams.has(diagram.id),"Invalid or duplicate diagram identity");
+   diagrams.set(diagram.id,diagram);linked.set(diagram.id,new Set());
+  }
+  for(const rel of array(ref.illustrationRelationships)){
+   if(rel?.kind!=="procedure-illustration")continue;
+   requireThat(rel.sourceId===ref.id&&rel.review==="candidate"&&rel.executionEnabled===false,"Invalid illustration relationship");
+   if(!diagrams.has(rel.diagramId)||!proc||rel.procedureId!==proc.procedureId||!steps.has(rel.stepId)){
+    unresolved.push({sourceId:ref.id,diagramId:rel.diagramId??null,procedureId:rel.procedureId??null,stepId:rel.stepId??null,reason:"No exact local diagram, procedure and step association"});continue;
+   }
+   linked.get(rel.diagramId).add(rel.stepId);
+  }
+  for(const [id,diagram] of diagrams){
+   const stepIds=[...linked.get(id)].sort((a,b)=>steps.get(a).sourceOrder-steps.get(b).sourceOrder);
+   const issues=["Verify original illustration, component labels and callouts"];
+   if(!stepIds.length)issues.push("No exact procedure step association");
+   if(diagram.assetExists!==true||!string(diagram.url))issues.push("Illustration asset unavailable; consult original source");
+   rows.push({sourceId:ref.id,diagramId:id,procedureId:stepIds.length?proc.procedureId:null,stepIds,diagram:structuredClone(diagram),issues,status:"review-required",executionEnabled:false});
+  }
+  for(const record of array(ref.figureTorqueRecords)){
+   const step=proc&&record.procedureId===proc.procedureId?steps.get(record.stepId):null;
+   // Keep the compiler's figure locator intact, even if no explicit diagram ID exists.
+   const diagramId=record.diagramId;
+   const diagram=string(diagramId)?diagrams.get(diagramId):null;
+   figureEvidence.push({sourceId:ref.id,recordId:record.id,diagramId:diagram?.id??null,procedureId:step?proc.procedureId:null,stepId:step?.id??null,figure:structuredClone(record.figure??null),evidence:structuredClone(record.evidence??null),issues:["Original figure and torque callout require verification",...(!diagram?["No explicit local diagram association"]:[])],status:"review-required",executionEnabled:false});
+  }
+ }
+ return {vehicleId:vehicle,corpusRevision:CORPUS_REVISION,status:"review-required",executionEnabled:false,rows,unresolved,figureEvidence};
+}

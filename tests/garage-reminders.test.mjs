@@ -1,0 +1,47 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+const R=createRequire(import.meta.url)("../public/garage-reminders.js");
+const vehicles=[{id:"fixture-v",name:"Synthetic vehicle",odometer:100000}];
+const now="2026-01-01T12:00:00.000Z",later="2026-01-01T13:00:00.000Z",after="2026-01-01T14:00:00.000Z";
+const context={today:"2026-01-01",localTime:"07:00",now};
+const draft={scope:"vehicle",vehicleId:"fixture-v",title:"Inspect unusual noise",note:"Observation only",priority:"high",dueDate:"",dueTime:"",dueMileage:null};
+const make=(patch={},id="r1")=>R.create([],{...draft,...patch},vehicles,id,now);
+test("new observation is open, scoped, canonical, and does not mutate input or vehicle",()=>{
+ const rows=[],before=JSON.stringify(vehicles),next=R.create(rows,draft,vehicles,"r1",now);
+ assert.deepEqual(rows,[]);assert.equal(JSON.stringify(vehicles),before);assert.equal(next[0].status,"open");
+ assert.equal(next[0].vehicleId,"fixture-v");assert.equal(R.project(next,vehicles,context)[0].due,true);
+ assert.throws(()=>R.create(next,draft,vehicles,"r1",now),/identity/);
+});
+test("date, local time and mileage triggers are independent, with unknown mileage explicit",()=>{
+ const rows=make({dueDate:"2026-01-01",dueTime:"08:00",dueMileage:100001});
+ assert.equal(R.project(rows,vehicles,context)[0].due,false);
+ assert.equal(R.project(rows,vehicles,{...context,localTime:"08:00"})[0].due,true);
+ assert.equal(R.project(rows,[{...vehicles[0],odometer:100001}],context)[0].due,true);
+ const missing=R.project(rows,[{...vehicles[0],odometer:0}],context)[0];
+ assert.equal(missing.mileageUnknown,true);assert.equal(missing.due,false);
+});
+test("snooze hides due action until expiry, editing resumes, resolution and reopening preserve identity",()=>{
+ const initial=make(),snoozed=R.snooze(initial,"r1",after,vehicles,later);
+ assert.equal(R.project(snoozed,vehicles,{...context,now:later})[0].due,false);
+ assert.equal(R.project(snoozed,vehicles,{...context,now:after})[0].due,true);
+ const edited=R.edit(snoozed,"r1",{...draft,title:"Review observation"},vehicles,later);
+ assert.equal(edited[0].snoozedUntil,null);assert.equal(edited[0].createdAt,now);
+ const resolved=R.resolve(edited,"r1",vehicles,after);
+ assert.deepEqual(R.project(resolved,vehicles,{...context,now:after}),[]);
+ assert.equal(initial[0].status,"open");
+ assert.throws(()=>R.snooze(resolved,"r1","2026-01-02T00:00:00.000Z",vehicles,after),/resolved/);
+ assert.equal(R.reopen(resolved,"r1",vehicles,after)[0].status,"open");
+});
+test("invalid vehicle, dates, times, mileage, duplicate IDs and corrupt lifecycle fail closed",()=>{
+ for(const patch of [{vehicleId:"other"},{dueDate:"2026-02-30"},{dueTime:"08:00"},{dueDate:"2026-01-01",dueTime:"25:00"},{dueMileage:-1},{dueMileage:1.5},{title:" "},{scope:"garage",vehicleId:"fixture-v"},{scope:"garage",vehicleId:null,dueMileage:1}])assert.throws(()=>make(patch));
+ const row=make()[0];assert.throws(()=>R.validate([row,row],vehicles),/duplicate/);
+ assert.throws(()=>R.validate([{...row,status:"resolved"}],vehicles),/resolution/);
+ assert.throws(()=>R.snooze([row],"r1",now,vehicles,now),/future/);
+ assert.throws(()=>R.resolve([row],"r1",vehicles,"2025-01-01T00:00:00.000Z"),/timestamp/);
+});
+test("shared garage reminders and due priorities rank without mixing or changing records",()=>{
+ const garage=make({scope:"garage",vehicleId:null,priority:"low"},"g")[0],high=make({priority:"high"},"h")[0],future=make({dueDate:"2026-01-03"},"f")[0];
+ const rows=[garage,high,future],before=JSON.stringify(rows),rank=R.project(rows,vehicles,context);
+ assert.deepEqual(rank.map(x=>x.id),["h","g","f"]);assert.equal(rank[1].location,"Garage");assert.equal(JSON.stringify(rows),before);
+});

@@ -1,0 +1,81 @@
+/* V23 reminders: pure local record lifecycle. No diagnosis, repair, inventory or notification side effects. */
+(function(root){
+"use strict";
+const requireThat=(value,message)=>{if(!value)throw Error(message);};
+const same=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
+const text=(value,max,label,required=false)=>{
+ requireThat(typeof value==="string",label+" must be text.");
+ const out=value.trim();requireThat(out.length<=max&&(!required||out.length>0),label+" is invalid.");return out;
+};
+const day=v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v+"T00:00:00Z").toISOString().slice(0,10)===v;
+const time=v=>typeof v==="string"&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+const instant=v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
+const identifier=v=>typeof v==="string"&&v.trim()===v&&v.length>0&&v.length<=160;
+function fields(d,vehicles){
+ requireThat(d&&typeof d==="object"&&Array.isArray(vehicles),"Invalid reminder context.");
+ requireThat(["vehicle","garage"].includes(d.scope),"Select a reminder scope.");
+ const vehicleId=d.scope==="vehicle"?String(d.vehicleId??""):null;
+ requireThat(d.scope==="garage"?(d.vehicleId==null||d.vehicleId===""):vehicleId&&vehicles.some(v=>same(v.id,vehicleId)),"Select a known vehicle.");
+ requireThat(["low","normal","high"].includes(d.priority),"Invalid reminder priority.");
+ const dueDate=d.dueDate??"",dueTime=d.dueTime??"",dueMileage=d.dueMileage??null;
+ requireThat(dueDate===""||day(dueDate),"Invalid reminder date.");
+ requireThat(dueTime===""||(day(dueDate)&&time(dueTime)),"A reminder time requires a valid date.");
+ requireThat(dueMileage===null||(d.scope==="vehicle"&&Number.isSafeInteger(dueMileage)&&dueMileage>=0),"Mileage requires a vehicle and a nonnegative whole number.");
+ return {scope:d.scope,vehicleId,title:text(d.title,160,"Title",true),note:text(d.note??"",4000,"Note"),priority:d.priority,dueDate,dueTime,dueMileage};
+}
+function validate(rows,vehicles){
+ requireThat(Array.isArray(rows),"Invalid reminder collection.");
+ const ids=new Set();
+ for(const r of rows){
+  requireThat(r&&identifier(r.id)&&!ids.has(r.id),"Missing or duplicate reminder identity.");ids.add(r.id);
+  const f=fields(r,vehicles);
+  requireThat(Object.keys(f).every(k=>r[k]===f[k]),"Noncanonical reminder fields.");
+  requireThat(instant(r.createdAt)&&instant(r.updatedAt)&&r.updatedAt>=r.createdAt,"Invalid reminder timestamps.");
+  requireThat(["open","snoozed","resolved"].includes(r.status),"Invalid reminder state.");
+  requireThat(r.status==="snoozed"?instant(r.snoozedUntil)&&r.snoozedUntil>r.updatedAt:r.snoozedUntil===null,"Invalid snooze state.");
+  requireThat(r.status==="resolved"?instant(r.resolvedAt)&&r.resolvedAt===r.updatedAt:r.resolvedAt===null,"Invalid resolution state.");
+ }
+ return rows;
+}
+function create(rows,draft,vehicles,id,now){
+ validate(rows,vehicles);requireThat(identifier(id)&&!rows.some(r=>r.id===id)&&instant(now),"Invalid new reminder identity or timestamp.");
+ return [...rows,{...fields(draft,vehicles),id,status:"open",createdAt:now,updatedAt:now,snoozedUntil:null,resolvedAt:null}];
+}
+function change(rows,id,vehicles,now,fn){
+ validate(rows,vehicles);const r=rows.find(x=>x.id===id);
+ requireThat(r&&instant(now)&&now>=r.updatedAt,"Reminder not found or invalid change timestamp.");
+ const next=rows.map(x=>x===r?{...fn(r),updatedAt:now}:x);validate(next,vehicles);return next;
+}
+function edit(rows,id,draft,vehicles,now){
+ return change(rows,id,vehicles,now,r=>{
+  requireThat(r.status!=="resolved","Reopen the reminder before editing.");
+  // Editing explicitly resumes the reminder, clearing any old snooze.
+  return {...r,...fields(draft,vehicles),status:"open",snoozedUntil:null};
+ });
+}
+function snooze(rows,id,until,vehicles,now){
+ requireThat(instant(until)&&instant(now)&&until>now,"Choose a future snooze time.");
+ return change(rows,id,vehicles,now,r=>{requireThat(r.status!=="resolved","Cannot snooze a resolved reminder.");return {...r,status:"snoozed",snoozedUntil:until};});
+}
+function resolve(rows,id,vehicles,now){
+ return change(rows,id,vehicles,now,r=>{requireThat(r.status!=="resolved","Reminder is already resolved.");return {...r,status:"resolved",resolvedAt:now,snoozedUntil:null};});
+}
+function reopen(rows,id,vehicles,now){
+ return change(rows,id,vehicles,now,r=>{requireThat(r.status==="resolved","Reminder is not resolved.");return {...r,status:"open",resolvedAt:null};});
+}
+function project(rows,vehicles,{today,localTime,now}={}){
+ validate(rows,vehicles);requireThat(day(today)&&time(localTime)&&instant(now),"Valid local date, time and timestamp required.");
+ return rows.filter(r=>r.status!=="resolved").map(r=>{
+  const vehicle=vehicles.find(v=>same(v.id,r.vehicleId)),odo=vehicle?.odometer;
+  const mileageKnown=typeof odo==="number"&&Number.isSafeInteger(odo)&&odo>0;
+  const dateDue=!!r.dueDate&&(r.dueDate<today||r.dueDate===today&&(!r.dueTime||r.dueTime<=localTime));
+  const mileageDue=r.dueMileage!==null&&mileageKnown&&odo>=r.dueMileage;
+  const snoozed=r.status==="snoozed"&&r.snoozedUntil>now;
+  const unscheduled=!r.dueDate&&r.dueMileage===null;
+  const due=!snoozed&&(dateDue||mileageDue||unscheduled);
+  const rank=snoozed?0:due?({high:94,normal:77,low:55})[r.priority]:({high:48,normal:34,low:20})[r.priority];
+  return {...r,location:r.scope==="garage"?"Garage":vehicle.name,snoozed,due,dateDue,mileageDue,mileageUnknown:r.dueMileage!==null&&!mileageKnown,rank};
+ }).sort((a,b)=>b.rank-a.rank||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
+}
+const api={fields,validate,create,edit,snooze,resolve,reopen,project};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
+})(typeof globalThis!=="undefined"?globalThis:this);

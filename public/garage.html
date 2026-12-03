@@ -296,7 +296,9 @@
  <button type="button" x-show="reminderSuccessor" @click="openReminder(reminderSuccessor.id,reminderReturnToList)" class="garage-tap w-full text-left text-amber-300">Open next occurrence →</button>
  <button type="button" x-show="reminderDraft.previousOccurrenceId" @click="openReminder(reminderDraft.previousOccurrenceId,reminderReturnToList)" class="garage-tap w-full text-left text-amber-300">Open previous occurrence →</button>
  <button type="button" x-show="reminderLinkedProject" @click="convertReminderToProject()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Open linked repair project</button>
- <button type="button" x-show="!reminderLinkedProject&amp;&amp;reminderDraft.status!=='resolved'&amp;&amp;reminderDraft.vehicleId" @click="convertReminderToProject()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Create repair project</button>
+ <button type="button" x-show="!reminderLinkedProject&amp;&amp;!reminderLinkIssue&amp;&amp;reminderDraft.status!=='resolved'&amp;&amp;reminderDraft.vehicleId" @click="convertReminderToProject()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Create repair project</button>
+ <p x-show="reminderLinkIssue" class="text-xs text-rose-300" role="alert">Reminder link requires review. No automatic repair or relinking will occur.</p>
+ <template x-if="reminderLinkState"><div class="text-xs text-zinc-300 space-y-1"><p x-text="'Linked project: '+reminderLinkState.projectStatus"></p><p x-show="reminderLinkState.observationChanged">Observation changed since conversion. Original project evidence retained.</p><p x-show="reminderLinkState.reviewNeeded" class="text-amber-300">Project completed. Review the observation separately before resolving.</p></div></template>
  <p class="text-xs text-zinc-400">Creating a project uses the saved observation; save edits first. It does not resolve the reminder or confirm a diagnosis.</p>
  </div></template>
  <p role="alert" x-show="reminderError" x-text="reminderError" class="text-sm text-rose-300"></p>
@@ -4396,8 +4398,11 @@
  },
  get reminderRecords(){return window.MotorNoteReminders.readVehicles(this.vehicles);},
  get reminderSuccessor(){try{return this.reminderDraft?.id?this.reminderRecords.find(r=>r.previousOccurrenceId===this.reminderDraft.id)||null:null;}catch{return null;}},
- get reminderLinkedProject(){try{return this.reminderDraft?.id?window.MotorNoteReminders.linkedProject(this.projects,this.reminderDraft.id):null;}catch{return null;}},
- reminderOriginAvailable(project){try{return !!project?.reminderOrigin&&this.reminderRecords.some(r=>r.id===project.reminderOrigin.reminderId);}catch{return false;}},
+ get reminderReconciliation(){return window.MotorNoteReminders.reconcile(this.reminderRecords,this.projects||[],this.vehicles);},
+ get reminderLinkState(){try{return this.reminderReconciliation.links.find(l=>l.reminderId===this.reminderDraft?.id)||null;}catch{return null;}},
+ get reminderLinkIssue(){try{return this.reminderReconciliation.issues.some(l=>l.reminderId===this.reminderDraft?.id);}catch{return true;}},
+ get reminderLinkedProject(){try{const link=this.reminderLinkState;return link?this.projects.find(p=>String(p.id)===String(link.projectId))||null:null;}catch{return null;}},
+ reminderOriginAvailable(project){try{return !!project?.reminderOrigin&&this.reminderReconciliation.links.some(l=>String(l.projectId)===String(project.id)&&l.reminderId===project.reminderOrigin.reminderId);}catch{return false;}},
  openOriginReminder(project){if(!this.reminderOriginAvailable(project))return;this.modals.projectDetail=false;this.openReminder(project.reminderOrigin.reminderId);},
  showReminderProject(project){
   this.modals.reminder=false;this.modals.reminderList=false;this.reminderDraft=null;
@@ -4411,6 +4416,8 @@
   this.reminderBusy=true;this.inventorySaving=true;this.reminderError="";let prior=null,changed=false;
   try{
    await this.inventorySaveTail;const engine=window.MotorNoteReminders,rows=this.reminderRecords;
+   const reconciliation=engine.reconcile(rows,this.projects, this.vehicles);
+   if(reconciliation.issues.some(i=>i.reminderId===id))throw Error("Review inconsistent reminder links before creating or opening a project.");
    const existing=engine.linkedProject(this.projects,id);
    if(existing){this.showReminderProject(existing);return true;}
    const source=rows.find(r=>r.id===id),d=this.reminderDraft;
@@ -4535,10 +4542,12 @@
  const history=safe("repair history",()=>vehicles.map(v=>({vehicleId:v.id,vehicleName:v.name,repeatCount:window.MotorNoteHistory.history({logs:this.logs||[],vehicle:v,vehicles}).repeat.length})),[]);
  const consumables=safe("consumable reports",()=>window.MotorNoteConsumables.project({reports:window.MotorNoteConsumables.readVehicles(vehicles),inventory:this.inventory,orders:this.vendorOrders,vehicles,today:this.toolToday()}),[]);
  const reminders=safe("reminders",()=>{const now=new Date(),pad=n=>String(n).padStart(2,"0");return window.MotorNoteReminders.project(this.reminderRecords,vehicles,{today:`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`,localTime:pad(now.getHours())+":"+pad(now.getMinutes()),now:now.toISOString()});},[]);
- return window.MotorNoteMission.build({today:this.toolToday(),predictions,projects,orders,forecast,storage,integrity,intelligence,history,consumables,reminders,tools:this.toolInventory||[],saveError:this.saveState==="error",errors});
+ const reminderLinks=safe("reminder relationships",()=>this.reminderReconciliation,{links:[],issues:[]});
+ return window.MotorNoteMission.build({today:this.toolToday(),predictions,projects,orders,forecast,storage,integrity,intelligence,history,consumables,reminders,reminderLinks,tools:this.toolInventory||[],saveError:this.saveState==="error",errors});
  },
  openGarageMission(item){
  const target=item?.target;if(!target)return;
+ if(target.reminderList){this.openReminderList();return;}
  if(target.reminderId!=null){this.openReminder(target.reminderId);return;}
  if(target.consumableId!=null){this.openConsumable(target.consumableId);return;}
  if(target.vehicleId!=null&&this.vehicles.some(v=>String(v.id)===String(target.vehicleId)))this.switchVehicle(this.vehicles.find(v=>String(v.id)===String(target.vehicleId)).id);

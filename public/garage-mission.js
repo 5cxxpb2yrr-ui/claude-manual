@@ -37,13 +37,16 @@ function build(input={}){
   const verb={refill:"Refill",replenish:"Replenish","verify-stock":"Check stock for","confirm-stock":"Confirm sufficient","waiting":"Check delivery for"}[c.state]||"Review";
   add("consumable:"+c.id,c.group,c.rank,verb+" "+c.name,c.location+" · "+(c.level==="empty"?"Empty":"Low")+" · "+(c.state==="waiting"?(c.overdue?"Delivery overdue":"Awaiting delivery"):c.available===null?"Stock unknown":c.available+" "+(c.unit||"")+" available"),{consumableId:c.id});
  }
+ const links=list(input.reminderLinks?.links),linkIssues=list(input.reminderLinks?.issues);
+ if(linkIssues.length)add("reminder-link-review","Review",96,"Review reminder relationships",linkIssues.length+" inconsistent links · no automatic changes",{reminderList:true});
  for(const r of list(input.reminders)){
   if(r.status==="resolved"||!r.id||!Number.isFinite(r.rank))continue;
   const states={overdue:"Overdue","due-today":"Due today","mileage-due":"Mileage due",unscheduled:"Open observation",upcoming:"Due soon","unknown-mileage":"Mileage not recorded",scheduled:"Scheduled"};
   const state=r.snoozed?"Snoozed until "+r.snoozedUntil:(states[r.scheduleState]||(r.due?(r.dateDue||r.mileageDue?"Due now":"Open observation"):r.mileageUnknown?"Mileage not recorded":"Scheduled"));
   const distance=(n,unit)=>Number.isSafeInteger(n)?n<0?Math.abs(n)+" "+unit+" overdue":n===0?"0 "+unit+" remaining":n+" "+unit+" remaining":"";
   const detail=[r.location,state,!r.snoozed&&distance(r.daysRemaining,"days"),!r.snoozed&&distance(r.milesRemaining,"mi"),!r.snoozed&&r.mileageUnknown&&r.scheduleState!=="unknown-mileage"?"Mileage not recorded":"",r.priority+" priority"].filter(Boolean).join(" · ");
-  add("reminder:"+r.id,r.due&&!r.snoozed?"Execute":"Waiting",r.rank,r.title,detail,{reminderId:r.id},!!r.due&&!r.snoozed);
+  const link=links.find(l=>l.reminderId===r.id);
+  add("reminder:"+r.id,r.due&&!r.snoozed?"Execute":"Waiting",r.rank,r.title,detail+(link?" · Linked project: "+link.projectStatus+(link.reviewNeeded?" · Review observation separately":""):""),{reminderId:r.id},!!r.due&&!r.snoozed);
  }
  for(const o of list(input.orders)){
   // Preserve mixed orders and orders with unrelated lines. Only a vendor

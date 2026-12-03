@@ -136,3 +136,13 @@ test("Mission Control displays countdowns, keeps upcoming reminders nonactionabl
  assert.equal(waiting.actionable,false);
  assert.equal(mission.actionCount,1);
 });
+
+
+test("reconciliation preserves independent lifecycles and original observation evidence",()=>{
+ const rows=make(),p=R.createProject(rows,[],vehicles,"r1","p1",later),projects=[{...p,status:"Completed"}],edited=R.edit(rows,"r1",{...draft,note:"Changed observation"},vehicles,after),before=JSON.stringify([edited,projects]);
+ const result=R.reconcile(edited,projects,vehicles);assert.equal(result.links.length,1);assert.equal(result.links[0].reviewNeeded,true);assert.equal(result.links[0].observationChanged,true);assert.equal(JSON.stringify([edited,projects]),before);
+ assert.equal(R.reconcile(R.resolve(edited,"r1",vehicles,after),projects,vehicles).links[0].reviewNeeded,false);
+ assert.equal(R.reconcile(rows,[p,{...p,id:"p2"}],vehicles).issues[0].kind,"duplicate-link");
+ assert.equal(R.reconcile([],projects,vehicles).issues[0].kind,"missing-reminder");
+ assert.equal(R.reconcile(rows,[{...p,vehicleId:"other"}],vehicles).issues[0].kind,"vehicle-mismatch");
+});

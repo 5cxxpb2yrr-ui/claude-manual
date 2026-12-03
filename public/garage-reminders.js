@@ -168,5 +168,29 @@ function createProject(rows,projects,vehicles,id,projectId,now){
  const origin={reminderId:source.id,vehicleId:source.vehicleId,title:source.title,note:source.note,priority:source.priority,dueDate:source.dueDate,dueTime:source.dueTime,dueMileage:source.dueMileage,observedAt:source.createdAt,sourceUpdatedAt:source.updatedAt,linkedAt:now};
  return {id:projectId,vehicleId:vehicle.id,title:source.title,category:"Inspection / diagnosis",description:[source.note,"Created from an observation. Confirm the symptom, diagnosis and applicable factory procedure before planning repairs."].filter(Boolean).join("\n\n"),budget:0,actualCost:0,status:"Planned",priority:{high:"High",normal:"Medium",low:"Low"}[source.priority],dueDate:source.dueDate,completion:0,tasks:[{id:projectId+"-inspect",name:"Inspect the reported condition and verify diagnosis",done:false}],milestones:[],procedures:[],partRequirements:[],repairPlan:null,purchaseOrders:[],costEntries:[],attachments:[],createdAt:now,updatedAt:now,reminderOrigin:origin};
 }
-const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles,linkedProject,createProject,completeOccurrence};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
+// Read-only reconciliation: an observation and a repair have independent lifecycles.
+function reconcile(rows,projects,vehicles){
+ validate(rows,vehicles);requireThat(Array.isArray(projects),"Invalid project collection.");
+ const byId=new Map(rows.map(r=>[r.id,r])),groups=new Map(),issues=[],links=[];
+ for(const p of projects){
+  if(!p.reminderOrigin)continue;
+  const id=p.reminderOrigin.reminderId;
+  if(!identifier(id)){issues.push({kind:"invalid-origin",projectId:p.id});continue;}
+  if(!groups.has(id))groups.set(id,[]);groups.get(id).push(p);
+ }
+ for(const [id,ps] of groups){
+  const source=byId.get(id);
+  if(ps.length!==1){issues.push({kind:"duplicate-link",reminderId:id,projectIds:ps.map(p=>p.id)});continue;}
+  const p=ps[0];
+  if(!source){issues.push({kind:"missing-reminder",projectId:p.id,reminderId:id});continue;}
+  if(source.scope!=="vehicle"||!same(source.vehicleId,p.vehicleId)||!same(source.vehicleId,p.reminderOrigin.vehicleId)){
+   issues.push({kind:"vehicle-mismatch",projectId:p.id,reminderId:id});continue;
+  }
+  links.push({reminderId:id,projectId:p.id,projectStatus:String(p.status||"Not recorded"),reminderStatus:source.status,
+   observationChanged:source.title!==p.reminderOrigin.title||source.note!==p.reminderOrigin.note,
+   reviewNeeded:source.status!=="resolved"&&/^completed$/i.test(p.status||"")});
+ }
+ return {links,issues};
+}
+const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles,linkedProject,createProject,completeOccurrence,reconcile};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

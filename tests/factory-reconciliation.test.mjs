@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {CORPUS_REVISION} from "../public/factory-corpus-adapter.mjs";
-import {reconcileFactorySources,reconcileFactoryTorque,reconcileCrossSourceTorque} from "../public/factory-reconciliation.mjs";
+import {reconcileFactorySources,reconcileFactoryTorque,reconcileCrossSourceTorque,reconcileFactoryTools} from "../public/factory-reconciliation.mjs";
 
 function fixture(vehicle="scion-xb",page=1){
  const id=vehicle+":page:"+page,proc=id+":procedure",a=id+":dom:1",b=id+":dom:2",c=id+":dom:3";
@@ -164,4 +164,46 @@ test("cross-source relationships reject unauthorized or foreign identities",()=>
   assert.throws(()=>reconcileCrossSourceTorque(vehicle,refs,[relation]),/Invalid candidate relationship|Foreign relationship target|Foreign procedure candidate|Unsafe operation candidate/);
  }
  assert.throws(()=>reconcileCrossSourceTorque(vehicle,[...refs,fixture("subaru-crosstrek")]),/Foreign/);
+});
+
+for(const vehicle of ["scion-xb","subaru-crosstrek"]){
+ test(vehicle+" SST exact identity reconciliation retains source and step",()=>{
+  const a=fixture(vehicle),record=a.technicalRecords[0];
+  record.toolNumbers=["09703-30011","0970330011","09703 30011","499207400","09718-00010"];
+  record.evidence="Synthetic tool reference";
+  const inventory=[{id:"owned",name:"Synthetic SST",specialToolNumber:"09703-30011",storageLocation:"Fixture drawer"},{id:"nine",name:"Synthetic nine-digit SST",specialToolNumber:"499207400"},{id:"wrong",name:"09718-00010",specialToolNumber:"09718-00011"},{id:"name-only",name:"09718-00010"},{id:"multi",specialToolNumber:"09718-00010 / 09703-30011"}];
+  const before=structuredClone({a,inventory}),result=reconcileFactoryTools(vehicle,[a],inventory);
+  assert.equal(result.status,"review-required");assert.equal(result.executionEnabled,false);
+  assert.equal(result.rows.length,1);const row=result.rows[0];
+  assert.equal(row.recordId,record.id);assert.equal(row.sourceId,a.id);assert.equal(row.procedureId,a.procedure.id);assert.equal(row.stepId,record.stepId);
+  assert.deepEqual(row.originalNumbers,record.toolNumbers);assert.equal(row.evidence,record.evidence);
+  assert.deepEqual(row.tools.map(t=>[t.number,t.inventoryMatches.map(m=>m.id),t.identityStatus]),[["0970330011",["owned"],"exact-number-candidate"],["499207400",["nine"],"exact-number-candidate"],["0971800010",[],"not-recorded"]]);
+  assert.ok(row.tools.every(t=>t.accessStatus==="unverified"&&t.substituteApproved===false));
+  assert.equal(row.necessity,"unverified");assert.equal(row.executionEnabled,false);
+  assert.deepEqual({a,inventory},before);
+ });
+}
+test("SST candidates preserve unresolved numbers and never infer tool identity from descriptions",()=>{
+ const a=fixture(),record=a.technicalRecords[0];
+ record.toolNumbers=["SST","09703-3001","09703-30011 extra",null];record.stepId=a.id+":missing";
+ const row=reconcileFactoryTools(a.vehicleId,[a],[{id:"x",name:"SST",specialToolNumber:"09703-30011"}]).rows[0];
+ assert.deepEqual(row.originalNumbers,record.toolNumbers);assert.deepEqual(row.tools,[]);
+ assert.equal(row.stepId,null);assert.equal(row.procedureId,null);
+ assert.ok(row.issues.includes("No exact SST number extracted"));
+ assert.ok(row.issues.includes("Unrecognized tool number format retained for review"));
+ assert.ok(row.issues.includes("No exact source procedure and step association"));
+});
+test("multiple exact owned-tool matches do not establish access or select a preferred tool",()=>{
+ const a=fixture();a.technicalRecords[0].toolNumbers=["09703-30011"];
+ const inventory=[{id:"a",specialToolNumber:"0970330011",available:true},{id:"b",specialToolNumber:"09703 30011",available:false},{specialToolNumber:"09703-30011"}];
+ const tool=reconcileFactoryTools(a.vehicleId,[a],inventory).rows[0].tools[0];
+ assert.deepEqual(tool.inventoryMatches.map(x=>x.id),["a","b"]);
+ assert.equal(tool.accessStatus,"unverified");assert.equal(tool.substituteApproved,false);
+});
+test("SST reconciliation rejects foreign or executable evidence and invalid inventory inputs",()=>{
+ const a=fixture();
+ assert.throws(()=>reconcileFactoryTools("subaru-crosstrek",[a]),/Foreign/);
+ assert.throws(()=>reconcileFactoryTools(a.vehicleId,[a],{}),/Invalid tool inventory/);
+ a.technicalRecords[0].executionEnabled=true;
+ assert.throws(()=>reconcileFactoryTools(a.vehicleId,[a]),/Invalid candidate evidence/);
 });

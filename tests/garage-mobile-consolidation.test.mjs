@@ -111,7 +111,11 @@ test("V20.4 vehicle profile keeps routine specifications in Common Specs and pro
  assert.ok(profile.includes("setSpec(it, $event.target.value)"));
  assert.match(profile,/<details[^>]*data-garage-reset>/);
  assert.doesNotMatch(profile,/<details[^>]*\bopen\b[^>]*data-garage-reset>/);
- assert.equal((profile.match(/resetToDefaultData\(\)/g)||[]).length,1);
+ const reset=profile.slice(profile.indexOf("data-garage-reset"),profile.indexOf("</details>",profile.indexOf("data-garage-reset")));
+ assert.doesNotMatch(profile,/resetToDefaultData\(\)/);
+ assert.match(reset,/@click="exportJSON\(\)"/);
+ assert.match(reset,/Export portable backup/);
+ assert.match(reset,/Database reset is disabled/);
 });
 
 
@@ -137,4 +141,12 @@ test("V20.4 shared header retains vehicle selection and navigation without dupli
  assert.ok(header.includes('aria-label="More"'));
  assert.doesNotMatch(header,/Health:.*dynamicHealth\.overallHealth/);
  assert.ok(html.includes('aria-label="Close more menu"'));
+});
+
+test("V22 legacy reset fails closed without touching storage",()=>{
+ const body=html.match(/resetToDefaultData\(\)\s*\{([^}]+)\}/)?.[1];
+ assert.ok(body);
+ const reset=Function("indexedDB","localStorage","location",body);
+ const forbidden=new Proxy({}, {get(){throw Error("Reset must not access storage or navigation");}});
+ assert.equal(reset(forbidden,forbidden,forbidden),false);
 });

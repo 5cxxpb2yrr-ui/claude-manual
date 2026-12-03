@@ -34,3 +34,30 @@ test("legacy inline data and valid existing storage references still recover",as
  assert.equal(result.logs[0].attachments[0].data,undefined);
  assert.equal(result.projects[0].attachments[0].dataUrl,"data:application/pdf;base64,Yg==");
 });
+
+test("independent inspection reports counts and embedded attachment bytes without changing the backup",async()=>{
+ const backup=await B.portable(fixture(),async()=> "data:application/pdf;base64,YQ==");
+ const before=JSON.stringify(backup);
+ const report=await B.inspect(backup,9,()=>[]);
+ assert.equal(report.portable,true);
+ assert.equal(report.schemaVersion,9);
+ assert.deepEqual(report.counts,{vehicles:1,logs:1,projects:1,inventory:0,inventoryLedger:0,vendorOrders:0,toolInventory:0,maintenancePlans:0,archivedMaintenance:1});
+ assert.equal(report.attachments,2);assert.equal(report.attachmentBytes,2);
+ assert.equal(JSON.stringify(backup),before);
+});
+test("independent inspection rejects incomplete, future-schema and nonportable backups",async()=>{
+ const backup=await B.portable(fixture(),async()=> "data:application/pdf;base64,YQ==");
+ const missing={...backup};delete missing.inventory;
+ await assert.rejects(B.inspect(missing,9,()=>[]),/collection/);
+ await assert.rejects(B.inspect({...backup,schemaVersion:10},9,()=>[]),/schema/);
+ await assert.rejects(B.inspect(fixture(),9,()=>[]),/not portable/);
+ const corrupt=JSON.parse(JSON.stringify(backup));corrupt.logs[0].attachments[0].dataUrl="data:application/pdf;base64,YR==";
+ await assert.rejects(B.inspect(corrupt,9,()=>[]),/encoding/);
+});
+test("independent inspection rejects invalid references, duplicate records and ledger problems",async()=>{
+ const backup=await B.portable(fixture(),async()=> "data:application/pdf;base64,YQ==");
+ await assert.rejects(B.inspect({...backup,logs:[{...backup.logs[0],vehicleId:"missing"}]},9,()=>[]),/Unknown vehicle/);
+ await assert.rejects(B.inspect({...backup,projects:[backup.projects[0],backup.projects[0]]},9,()=>[]),/duplicate/);
+ await assert.rejects(B.inspect({...backup,inventory:[{id:"stock",quantity:1,reservedQuantity:2}]},9,()=>[]),/stock balance/);
+ await assert.rejects(B.inspect({...backup,inventoryLedger:[{id:"entry"}]},9,()=>["Synthetic ledger discrepancy"]),/Synthetic ledger discrepancy/);
+});

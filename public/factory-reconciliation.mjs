@@ -74,3 +74,59 @@ export function reconcileFactoryTorque(vehicle,references){
  }
  return {vehicleId:vehicle,corpusRevision:CORPUS_REVISION,status:"review-required",executionEnabled:false,rows};
 }
+
+// Cross-page suggestions require an explicit source link or compiler procedure candidate.
+// A shared scope alone never establishes applicability, fastener identity, or step order.
+export function reconcileCrossSourceTorque(vehicle,references,relationships=[]){
+ const graph=reconcileFactorySources(vehicle,references),torque=reconcileFactoryTorque(vehicle,references);
+ requireThat(Array.isArray(relationships),"Invalid relationship records");
+ const sources=new Map(references.map(ref=>[ref.id,ref]));
+ const procedures=new Map(graph.procedures.map(proc=>[proc.procedureId,proc]));
+ const validSource=id=>typeof id==="string"&&id.startsWith(vehicle+":page:")&&/^[1-9][0-9]*$/.test(id.slice((vehicle+":page:").length));
+ const validProcedure=id=>typeof id==="string"&&id.endsWith(":procedure")&&validSource(id.slice(0,-":procedure".length));
+ const pairs=new Map();
+ function link(from,to,basis){
+  if(from===to||!sources.has(from)||!sources.has(to))return;
+  const key=JSON.stringify([from,to]);
+  if(!pairs.has(key))pairs.set(key,new Set());
+  pairs.get(key).add(basis);
+ }
+ for(const ref of references){
+  for(const l of array(ref.references)){
+   if(l?.targetExists===true&&validSource(l.targetId))link(ref.id,l.targetId,"manual-page-link");
+  }
+ }
+ const explicit=new Map();
+ for(const r of relationships){
+  requireThat(r?.review==="candidate"&&r.executionEnabled===false&&validSource(r.sourceId),"Invalid candidate relationship");
+  if(r.targetId!==undefined){
+   requireThat(validSource(r.targetId),"Foreign relationship target");
+   if(r.status==="page-resolved")link(r.sourceId,r.targetId,"compiler-page-link");
+  }
+  const candidates=[...array(r.candidateProcedureIds),...array(r.operationCandidates).map(op=>{
+   requireThat(op?.executionEnabled===false,"Unsafe operation candidate");return op.procedureId;
+  })];
+  for(const id of candidates){
+   requireThat(validProcedure(id),"Foreign procedure candidate");
+   if(!procedures.has(id)||!sources.has(r.sourceId))continue;
+   if(!explicit.has(r.sourceId))explicit.set(r.sourceId,new Set());
+   explicit.get(r.sourceId).add(id);
+  }
+ }
+ const rows=[];
+ for(const spec of torque.rows){
+  for(const proc of procedures.values()){
+   if(proc.sourceId===spec.sourceId)continue;
+   const basis=new Set();
+   for(const k of [JSON.stringify([spec.sourceId,proc.sourceId]),JSON.stringify([proc.sourceId,spec.sourceId])]){
+    for(const reason of pairs.get(k)||[])basis.add(reason);
+   }
+   if(explicit.get(spec.sourceId)?.has(proc.procedureId))basis.add("compiler-procedure-candidate");
+   if(!basis.size)continue;
+   const specScope=spec.scope,procedureScope=proc.scope;
+   const sameScope=specScope.length>0&&specScope.length===procedureScope.length&&specScope.every((x,i)=>x===procedureScope[i]);
+   rows.push({sourceId:spec.sourceId,recordId:spec.recordId,procedureSourceId:proc.sourceId,procedureId:proc.procedureId,stepId:null,basis:[...basis],sameScope,fastener:spec.fastener,applicability:spec.applicability,status:"review-required",executionEnabled:false,issues:["Cross-source association is a candidate only; verify exact fastener, component, operation and conditions",...(!sameScope?["Component scope differs or is unresolved"]:[]),...spec.issues]});
+  }
+ }
+ return {vehicleId:vehicle,corpusRevision:CORPUS_REVISION,status:"review-required",executionEnabled:false,rows};
+}

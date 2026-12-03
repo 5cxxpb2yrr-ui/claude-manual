@@ -46,3 +46,31 @@ export function reconcileFactorySources(vehicle,references){
  blockers.push({reason:"Component identity, applicability, cross-source sequence and technical facts require review of original sources"});
  return {vehicleId:vehicle,corpusRevision:CORPUS_REVISION,status:"review-required",executionEnabled:false,scopes,procedures,unassigned,blockers};
 }
+
+// Numeric normalization is for candidate comparison only, never a replacement for the source.
+const torqueUnits=new Map([["N·m",1],["N.m",1],["Nm",1],["N m",1],["kgf·cm",0.0980665],["kgf·m",9.80665],["ft·lbf",1.355817948],["ft-lb",1.355817948],["in·lbf",0.112984829],["in-lb",0.112984829]]);
+export function reconcileFactoryTorque(vehicle,references){
+ const graph=reconcileFactorySources(vehicle,references),rows=[];
+ const stepByRecord=new Map(graph.procedures.flatMap(p=>p.steps.flatMap(s=>s.evidenceIds.map(id=>[id,s]))));
+ for(const ref of references){
+  for(const [origin,records] of [["technical",array(ref.technicalRecords).filter(r=>r.kind==="torque")],["figure",array(ref.figureTorqueRecords)]]){
+   for(const record of records){
+    const step=stepByRecord.get(record.id),issues=[];
+    const values=array(record.values).map(v=>{
+     const factor=torqueUnits.get(v?.unit),valid=typeof v?.value==="number"&&Number.isFinite(v.value)&&v.value>0&&factor!==undefined&&Number.isFinite(v.value*factor);
+     return {original:structuredClone(v),newtonMetres:valid?v.value*factor:null};
+    });
+    if(!values.length||values.some(v=>v.newtonMetres===null))issues.push("Unresolved numerical form or unit");
+    const numeric=values.map(v=>v.newtonMetres).filter(v=>v!==null);
+    if(numeric.length>1&&Math.max(...numeric)/Math.min(...numeric)>1.06)issues.push("Multiple values require distinction between alternate units, ranges or stages");
+    const fastener=string(record.fastener)?record.fastener:null,applicability=string(record.applicability)?record.applicability:null;
+    if(!fastener)issues.push("Fastener identity unresolved");
+    if(!applicability)issues.push("Applicability unresolved");
+    if(!step)issues.push("No exact source procedure and step association");
+    if(origin==="figure")issues.push("Original illustration and callout require verification");
+    rows.push({sourceId:ref.id,recordId:record.id,origin,scope:[...array(ref.source.scope)],procedureId:step?.procedureId??null,stepId:step?.id??null,fastener,applicability,values,evidence:structuredClone(record.evidence??null),figure:structuredClone(record.figure??null),issues,status:"review-required",executionEnabled:false});
+   }
+  }
+ }
+ return {vehicleId:vehicle,corpusRevision:CORPUS_REVISION,status:"review-required",executionEnabled:false,rows};
+}

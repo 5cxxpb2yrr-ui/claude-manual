@@ -158,3 +158,28 @@ export function reconcileFactoryTools(vehicle,references,inventory=[]){
  }
  return {vehicleId:vehicle,corpusRevision:CORPUS_REVISION,status:"review-required",executionEnabled:false,rows};
 }
+
+// Material evidence is read-only. Match existing records without creating requirements,
+// inferring quantities, reserving stock, or treating a replacement mention as mandatory.
+const materialName=value=>typeof value==="string"?value.normalize("NFC").trim().replace(/\s+/g," ").toLowerCase():"";
+export function reconcileFactoryMaterials(vehicle,references,{project=null,inventory=[],vehicleName=null}={}){
+ const graph=reconcileFactorySources(vehicle,references);
+ requireThat(Array.isArray(inventory),"Invalid material inventory");
+ requireThat(project===null||(project?.vehicleId===vehicle&&Array.isArray(project.partRequirements??[])),"Foreign or invalid project");
+ const steps=new Map(graph.procedures.flatMap(p=>p.steps.flatMap(s=>s.evidenceIds.map(id=>[id,s]))));
+ const rows=[];
+ for(const ref of references){
+  for(const record of array(ref.technicalRecords).filter(r=>["consumable","replacement-part"].includes(r.kind))){
+   const step=steps.get(record.id),mentions=array(record.mentions),names=new Set(mentions.map(materialName).filter(Boolean));
+   const named=(...values)=>values.some(v=>names.has(materialName(v)));
+   const requirements=array(project?.partRequirements).filter(r=>r&&r.id!=null&&!r.used&&!/^(used|installed|cancelled|canceled)$/i.test(String(r.status??"").trim())&&named(r.description,r.displayDescription,r.reviewOriginal?.description)).map(r=>({id:r.id,description:r.displayDescription??r.description??null,status:r.status??null,inventoryId:r.inventoryId??null,matchBasis:"exact-material-name-candidate"}));
+   const stock=inventory.filter(p=>p&&p.id!=null&&!p.componentConversion&&(p.vehicleCompatibility==="Universal"||(string(vehicleName)&&p.vehicleCompatibility===vehicleName))&&(!string(p.vehicleId)||p.vehicleId===vehicle)&&named(p.description,p.displayDescription)).map(p=>({id:p.id,description:p.displayDescription??p.description??null,unit:p.unit??null,matchBasis:"exact-material-name-candidate",availability:"unverified"}));
+   const issues=["Verify exact material specification, fitment, necessity, quantity and applicable conditions against the original source"];
+   if(!step)issues.push("No exact source procedure and step association");
+   if(!names.size)issues.push("No explicit material name extracted");
+   if(record.quantity==null)issues.push("Quantity unresolved");
+   rows.push({sourceId:ref.id,recordId:record.id,kind:record.kind,scope:[...array(ref.source.scope)],procedureId:step?.procedureId??null,stepId:step?.id??null,originalMentions:structuredClone(mentions),evidence:structuredClone(record.evidence??null),sourceQuantity:structuredClone(record.quantity??null),applicability:structuredClone(record.applicability??null),necessity:"unverified",requirements,stock,issues,status:"review-required",executionEnabled:false});
+  }
+ }
+ return {vehicleId:vehicle,corpusRevision:CORPUS_REVISION,status:"review-required",executionEnabled:false,rows};
+}

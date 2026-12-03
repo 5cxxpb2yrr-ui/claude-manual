@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - feat/v22-factory-intelligence
+      - feat/v23-complete-repair-intelligence
       - preview/repair-cart-scion-dedupe-20261125
       - preview/scion-torque-sibling-fix-20261125
   workflow_dispatch:

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {CORPUS_REVISION} from "../public/factory-corpus-adapter.mjs";
-import {reconcileFactorySources,reconcileFactoryTorque} from "../public/factory-reconciliation.mjs";
+import {reconcileFactorySources,reconcileFactoryTorque,reconcileCrossSourceTorque} from "../public/factory-reconciliation.mjs";
 
 function fixture(vehicle="scion-xb",page=1){
  const id=vehicle+":page:"+page,proc=id+":procedure",a=id+":dom:1",b=id+":dom:2",c=id+":dom:3";
@@ -103,4 +103,65 @@ test("torque reconciliation rejects foreign vehicles and duplicate source record
  assert.throws(()=>reconcileFactoryTorque(a.vehicleId,[a,a]),/duplicate/);
  a.figureTorqueRecords[0].executionEnabled=true;
  assert.throws(()=>reconcileFactoryTorque(a.vehicleId,[a]),/Invalid candidate evidence/);
+});
+
+function crossSourceFixture(vehicle="scion-xb"){
+ const procedure=fixture(vehicle,10),specification=fixture(vehicle,20),unrelated=fixture(vehicle,30);
+ specification.procedure=null;
+ specification.figureTorqueRecords=[];
+ specification.technicalRecords=[{sourceId:specification.id,id:specification.id+":tech:torque",review:"candidate",executionEnabled:false,kind:"torque",values:[{value:15,unit:"N·m"}],fastener:"Synthetic fastener",applicability:"Synthetic condition"}];
+ procedure.technicalRecords=[];procedure.figureTorqueRecords=[];
+ unrelated.technicalRecords=[];unrelated.figureTorqueRecords=[];
+ return {procedure,specification,unrelated,refs:[procedure,specification,unrelated]};
+}
+for(const vehicle of ["scion-xb","subaru-crosstrek"]){
+ test(vehicle+" cross-page torque requires explicit relationship, not shared component scope",()=>{
+  const {procedure,specification,refs}=crossSourceFixture(vehicle);
+  assert.deepEqual(reconcileCrossSourceTorque(vehicle,refs).rows,[]);
+  procedure.references=[{targetId:specification.id,targetExists:true}];
+  const before=structuredClone(refs),result=reconcileCrossSourceTorque(vehicle,refs);
+  assert.equal(result.status,"review-required");assert.equal(result.executionEnabled,false);
+  assert.equal(result.rows.length,1);
+  const row=result.rows[0];
+  assert.equal(row.sourceId,specification.id);assert.equal(row.recordId,specification.technicalRecords[0].id);
+  assert.equal(row.procedureId,procedure.procedure.id);assert.equal(row.stepId,null);
+  assert.equal(row.sameScope,true);assert.deepEqual(row.basis,["manual-page-link"]);
+  assert.equal(row.fastener,"Synthetic fastener");assert.equal(row.applicability,"Synthetic condition");
+  assert.equal(row.status,"review-required");assert.equal(row.executionEnabled,false);
+  assert.deepEqual(refs,before);
+ });
+}
+test("reverse links and compiler candidates combine without duplicating associations",()=>{
+ const {procedure,specification,refs}=crossSourceFixture(),vehicle=procedure.vehicleId;
+ specification.references=[{targetId:procedure.id,targetExists:true}];
+ const relationship={sourceId:specification.id,targetId:procedure.id,status:"page-resolved",review:"candidate",executionEnabled:false,candidateProcedureIds:[procedure.procedure.id],operationCandidates:[{procedureId:procedure.procedure.id,executionEnabled:false}]};
+ const before=structuredClone(relationship),result=reconcileCrossSourceTorque(vehicle,refs,[relationship,relationship]);
+ assert.equal(result.rows.length,1);
+ assert.deepEqual(new Set(result.rows[0].basis),new Set(["manual-page-link","compiler-page-link","compiler-procedure-candidate"]));
+ assert.equal(result.rows[0].stepId,null);assert.deepEqual(relationship,before);
+});
+test("explicit compiler procedure candidate can link different scopes but requires review",()=>{
+ const {procedure,specification,refs}=crossSourceFixture(),vehicle=procedure.vehicleId;
+ specification.source.scope=["Synthetic specifications"];
+ specification.technicalRecords[0].fastener=null;
+ const result=reconcileCrossSourceTorque(vehicle,refs,[{sourceId:specification.id,review:"candidate",executionEnabled:false,candidateProcedureIds:[procedure.procedure.id]}]);
+ assert.equal(result.rows.length,1);const row=result.rows[0];
+ assert.deepEqual(row.basis,["compiler-procedure-candidate"]);assert.equal(row.sameScope,false);
+ assert.equal(row.fastener,null);assert.equal(row.stepId,null);
+ assert.ok(row.issues.includes("Component scope differs or is unresolved"));
+ assert.ok(row.issues.includes("Fastener identity unresolved"));
+});
+test("unresolved links and unrelated unloaded pages cannot create torque associations",()=>{
+ const {procedure,specification,refs}=crossSourceFixture(),vehicle=procedure.vehicleId;
+ procedure.references=[{targetId:specification.id,targetExists:false},{targetId:vehicle+":page:999",targetExists:true}];
+ const relationships=[{sourceId:specification.id,targetId:procedure.id,status:"unresolved",review:"candidate",executionEnabled:false},{sourceId:specification.id,review:"candidate",executionEnabled:false,candidateProcedureIds:[vehicle+":page:999:procedure"]}];
+ assert.deepEqual(reconcileCrossSourceTorque(vehicle,refs,relationships).rows,[]);
+});
+test("cross-source relationships reject unauthorized or foreign identities",()=>{
+ const {procedure,specification,refs}=crossSourceFixture(),vehicle=procedure.vehicleId;
+ const base={sourceId:specification.id,review:"candidate",executionEnabled:false};
+ for(const relation of [{...base,executionEnabled:true},{...base,review:"approved"},{...base,sourceId:"subaru-crosstrek:page:20"},{...base,targetId:"subaru-crosstrek:page:10"},{...base,candidateProcedureIds:["subaru-crosstrek:page:10:procedure"]},{...base,operationCandidates:[{procedureId:procedure.procedure.id,executionEnabled:true}]}]){
+  assert.throws(()=>reconcileCrossSourceTorque(vehicle,refs,[relation]),/Invalid candidate relationship|Foreign relationship target|Foreign procedure candidate|Unsafe operation candidate/);
+ }
+ assert.throws(()=>reconcileCrossSourceTorque(vehicle,[...refs,fixture("subaru-crosstrek")]),/Foreign/);
 });

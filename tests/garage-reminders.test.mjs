@@ -81,3 +81,23 @@ test("explicit conversion preserves original observation and creates only an unc
  assert.throws(()=>R.createProject(make({scope:"garage",vehicleId:null}),[],vehicles,"r1","p",later),/open vehicle/);
  assert.throws(()=>R.createProject(R.resolve(rows,"r1",vehicles,later),[],vehicles,"r1","p",after),/open vehicle/);
 });
+
+test("recurring calendar completion preserves resolved history, leap day and local due time",()=>{
+ const rows=make({dueDate:"2026-01-01",dueTime:"08:00",repeatKind:"days",repeatEvery:1});
+ const next=R.completeOccurrence(rows,"r1",vehicles,"r2",later,"2028-02-28");
+ assert.equal(next[0].status,"resolved");assert.equal(next[1].dueDate,"2028-02-29");assert.equal(next[1].dueTime,"08:00");assert.equal(next[1].previousOccurrenceId,"r1");assert.equal(rows[0].status,"open");
+ assert.throws(()=>R.reopen(next,"r1",vehicles,after),/successor/);
+ assert.throws(()=>R.completeOccurrence(next,"r1",vehicles,"r3",after,"2028-02-29"),/open recurring/);
+ assert.throws(()=>R.resolve(rows,"r1",vehicles,later),/recurring completion/);
+ assert.deepEqual(R.readVehicles(R.writeVehicles(vehicles,next)),next);
+ const stop=R.edit(next,"r2",{...draft,dueDate:"2028-02-29"},vehicles,after);
+ assert.equal(stop[1].repeatKind,undefined);assert.equal(R.resolve(stop,"r2",vehicles,after)[1].status,"resolved");
+});
+test("mileage recurrence starts from known actual odometer, rejects bad intervals and missing history",()=>{
+ const rows=make({dueMileage:90000,repeatKind:"miles",repeatEvery:500});
+ const next=R.completeOccurrence(rows,"r1",vehicles,"r2",later,"2026-01-01");
+ assert.equal(next[1].dueMileage,100500);
+ assert.throws(()=>R.completeOccurrence(rows,"r1",[{...vehicles[0],odometer:0}],"r2",later,"2026-01-01"),/known current odometer/);
+ assert.throws(()=>R.validate([next[1]],vehicles),/history link/);
+ for(const patch of [{repeatKind:"days",repeatEvery:1},{repeatKind:"miles",repeatEvery:0,dueMileage:100000},{repeatKind:"days",repeatEvery:7,dueDate:"2026-01-01",dueMileage:100000},{repeatKind:"days",repeatEvery:1.5,dueDate:"2026-01-01"}])assert.throws(()=>make(patch));
+});

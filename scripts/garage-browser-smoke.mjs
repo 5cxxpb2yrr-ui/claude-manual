@@ -277,6 +277,27 @@ async function verifyOwnerNeutralStartup(browser,name){
   assert.equal(await app(p,(a,id)=>a.projects.find(p=>p.id===id).reminderOrigin.note,converted.id),"Check before diagnosing");
   assert.equal(await app(p,a=>a.logs.length),1);
   console.log(name,"explicit reminder conversion, two-way navigation, duplicate prevention and reload passed");
+  await app(p,a=>a.openReminder());await editor.waitFor({state:"visible"});
+  await editor.getByLabel("Reminder",{exact:true}).fill("Synthetic recurring inspection");
+  await editor.getByText("Schedule (optional)",{exact:true}).click();
+  await editor.getByLabel("Due date",{exact:true}).fill("2026-01-01");
+  await editor.getByLabel("Repeat",{exact:true}).selectOption("days");
+  await editor.getByLabel("Repeat interval",{exact:true}).fill("7");
+  await editor.getByRole("button",{name:"Save reminder",exact:true}).click();await saved(p);
+  const recurring=await app(p,a=>a.reminderRecords.find(r=>r.title==="Synthetic recurring inspection"));
+  assert.equal(recurring.repeatEvery,7);
+  await app(p,(a,id)=>a.openReminder(id),recurring.id);await editor.waitFor({state:"visible"});
+  p.once("dialog",d=>d.accept());
+  await editor.getByRole("button",{name:"Resolve & repeat",exact:true}).click();await saved(p);
+  const occurrences=await app(p,(a,id)=>a.reminderRecords.filter(r=>r.id===id||r.previousOccurrenceId===id),recurring.id);
+  assert.equal(occurrences.length,2);assert.equal(occurrences.find(r=>r.id===recurring.id).status,"resolved");
+  const successor=occurrences.find(r=>r.previousOccurrenceId===recurring.id);assert.equal(successor.status,"open");
+  const expectedDate=await app(p,a=>{const d=new Date(a.toolToday()+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+7);return d.toISOString().slice(0,10)});
+  assert.equal(successor.dueDate,expectedDate);
+  await p.reload();await saved(p);
+  assert.equal(await app(p,(a,id)=>a.reminderRecords.find(r=>r.previousOccurrenceId===id).id,recurring.id),successor.id);
+  assert.equal(await app(p,a=>a.logs.length),1);
+  console.log(name,"recurring reminder UI, resolved occurrence history and reload passed");
   console.log(name,"universal reminder capture, mobile inbox, edit, snooze, resolve, reopen and reload passed");
 
  }finally{await ctx.close();}

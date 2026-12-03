@@ -279,17 +279,22 @@
  <div class="flex items-center justify-between"><h2 class="font-bold text-amber-300" x-text="reminderDraft.id?'Review reminder':'New reminder'"></h2><button type="button" :disabled="reminderBusy" @click="closeReminder()" class="garage-close" aria-label="Close reminder">✕</button></div>
  <form class="space-y-3" @submit.prevent="saveReminderDraft()"><fieldset :disabled="reminderBusy||reminderDraft.status==='resolved'" class="space-y-3 min-w-0">
  <label class="block text-sm">Reminder<input x-model="reminderDraft.title" required maxlength="160" placeholder="Something to check or do" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
- <label class="block text-sm">Vehicle or garage<select aria-label="Vehicle or garage" x-model="reminderDraft.vehicleId" @change="if(!reminderDraft.vehicleId)reminderDraft.dueMileage=''" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="">Shared garage</option><template x-for="v in vehicles" :key="v.id"><option :value="String(v.id)" x-text="v.name"></option></template></select></label>
+ <label class="block text-sm">Vehicle or garage<select aria-label="Vehicle or garage" x-model="reminderDraft.vehicleId" @change="if(!reminderDraft.vehicleId){reminderDraft.dueMileage='';if(reminderDraft.repeatKind==='miles'){reminderDraft.repeatKind='';reminderDraft.repeatEvery=''}}" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="">Shared garage</option><template x-for="v in vehicles" :key="v.id"><option :value="String(v.id)" x-text="v.name"></option></template></select></label>
  <label class="block text-sm">Observation / notes<textarea x-model="reminderDraft.note" rows="3" maxlength="4000" placeholder="What did you notice? What needs checking?" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></textarea></label>
  <label class="block text-sm">Priority<select aria-label="Priority" x-model="reminderDraft.priority" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="normal">Normal</option><option value="high">High</option><option value="low">Low</option></select></label>
- <details :open="!!(reminderDraft.dueDate||reminderDraft.dueMileage!=='')" class="garage-section border border-zinc-700 rounded-lg px-3 pb-2"><summary class="text-sm font-bold">Schedule (optional)</summary>
+ <details :open="!!(reminderDraft.dueDate||reminderDraft.dueMileage!==''||reminderDraft.repeatKind)" class="garage-section border border-zinc-700 rounded-lg px-3 pb-2"><summary class="text-sm font-bold">Schedule (optional)</summary>
  <div class="space-y-2"><label class="block text-sm">Due date<input type="date" x-model="reminderDraft.dueDate" @change="if(!reminderDraft.dueDate)reminderDraft.dueTime=''" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label><label class="block text-sm" x-show="reminderDraft.dueDate">Due time<input type="time" x-model="reminderDraft.dueTime" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
  <label class="block text-sm" x-show="reminderDraft.vehicleId">Due mileage<input type="number" min="0" step="1" inputmode="numeric" x-model="reminderDraft.dueMileage" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
- <p class="text-xs text-zinc-400">Due when either chosen trigger is reached. Without a schedule, this is an open action.</p></div></details>
+ <label class="block text-sm">Repeat<select aria-label="Repeat" x-model="reminderDraft.repeatKind" @change="if(!reminderDraft.repeatKind)reminderDraft.repeatEvery=''" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="">Does not repeat</option><option value="days">Every N days</option><option value="miles" x-bind:disabled="!reminderDraft.vehicleId">Every N miles</option></select></label>
+ <label class="block text-sm" x-show="reminderDraft.repeatKind">Repeat interval<input aria-label="Repeat interval" type="number" min="1" step="1" inputmode="numeric" x-model="reminderDraft.repeatEvery" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
+ <p class="text-xs text-zinc-400" x-show="reminderDraft.repeatKind">Choose only the matching first due date or mileage. The next occurrence is scheduled from completion date or current recorded odometer. To stop repeating, save with Does not repeat before resolving.</p>
+ <p class="text-xs text-zinc-400" x-show="!reminderDraft.repeatKind">Due when either chosen trigger is reached. Without a schedule, this is an open action.</p></div></details>
  </fieldset><p class="text-xs text-zinc-400">Local reminder only. Recording an observation does not confirm a diagnosis, complete a repair, or change stock. Background notifications are not enabled.</p>
  <button type="submit" x-show="reminderDraft.status!=='resolved'" :disabled="reminderBusy" class="garage-tap w-full rounded-lg bg-amber-500 text-zinc-950 font-bold">Save reminder</button></form>
- <template x-if="reminderDraft.id"><div class="space-y-2 border-t border-zinc-700 pt-2"><template x-if="reminderDraft.status!=='resolved'"><div class="grid grid-cols-2 gap-2"><button type="button" :disabled="reminderBusy" @click="reminderAction('snooze')" class="garage-tap rounded-lg border border-zinc-700 text-sm">Snooze 1 hour</button><button type="button" :disabled="reminderBusy" @click="reminderAction('resolve')" class="garage-tap rounded-lg border border-emerald-600 text-emerald-300 text-sm">Resolve</button></div></template><button type="button" x-show="reminderDraft.status==='resolved'" :disabled="reminderBusy" @click="reminderAction('reopen')" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 text-sm">Reopen reminder</button></div></template>
+ <template x-if="reminderDraft.id"><div class="space-y-2 border-t border-zinc-700 pt-2"><template x-if="reminderDraft.status!=='resolved'"><div class="grid grid-cols-2 gap-2"><button type="button" :disabled="reminderBusy" @click="reminderAction('snooze')" class="garage-tap rounded-lg border border-zinc-700 text-sm">Snooze 1 hour</button><button type="button" :disabled="reminderBusy" @click="reminderAction('resolve')" class="garage-tap rounded-lg border border-emerald-600 text-emerald-300 text-sm" x-text="reminderDraft.repeatKind?'Resolve &amp; repeat':'Resolve'"></button></div></template><button type="button" x-show="reminderDraft.status==='resolved'&amp;&amp;!reminderSuccessor" :disabled="reminderBusy" @click="reminderAction('reopen')" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 text-sm">Reopen reminder</button></div></template>
  <template x-if="reminderDraft.id"><div class="border-t border-zinc-700 pt-2 space-y-2">
+ <button type="button" x-show="reminderSuccessor" @click="openReminder(reminderSuccessor.id,reminderReturnToList)" class="garage-tap w-full text-left text-amber-300">Open next occurrence →</button>
+ <button type="button" x-show="reminderDraft.previousOccurrenceId" @click="openReminder(reminderDraft.previousOccurrenceId,reminderReturnToList)" class="garage-tap w-full text-left text-amber-300">Open previous occurrence →</button>
  <button type="button" x-show="reminderLinkedProject" @click="convertReminderToProject()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Open linked repair project</button>
  <button type="button" x-show="!reminderLinkedProject&amp;&amp;reminderDraft.status!=='resolved'&amp;&amp;reminderDraft.vehicleId" @click="convertReminderToProject()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Create repair project</button>
  <p class="text-xs text-zinc-400">Creating a project uses the saved observation; save edits first. It does not resolve the reminder or confirm a diagnosis.</p>
@@ -4346,7 +4351,7 @@
  },
  reminderSummary(r){
   const v=this.vehicles.find(v=>String(v.id)===r.vehicleId),location=r.scope==="garage"?"Garage":v?.name||"Unknown vehicle";
-  return [location,r.priority,r.status==="resolved"?"Resolved":r.status==="snoozed"&&r.snoozedUntil>new Date().toISOString()?"Snoozed until "+new Date(r.snoozedUntil).toLocaleString():"Open",r.dueDate&&("Due "+r.dueDate+(r.dueTime?" "+r.dueTime:"")),r.dueMileage!==null&&("At "+r.dueMileage.toLocaleString()+" mi")].filter(Boolean).join(" · ");
+  return [location,r.priority,r.status==="resolved"?"Resolved":r.status==="snoozed"&&r.snoozedUntil>new Date().toISOString()?"Snoozed until "+new Date(r.snoozedUntil).toLocaleString():"Open",r.dueDate&&("Due "+r.dueDate+(r.dueTime?" "+r.dueTime:"")),r.dueMileage!==null&&("At "+r.dueMileage.toLocaleString()+" mi"),r.repeatKind&&("Every "+r.repeatEvery+" "+r.repeatKind)].filter(Boolean).join(" · ");
  },
  openReminderList(){
   this.reminderError="";this.reminderListFilter="open";
@@ -4359,7 +4364,7 @@
   try{
    const row=id===null?null:this.reminderRecords.find(r=>r.id===id);
    if(id!==null&&!row)throw Error("Reminder not found.");
-   this.reminderDraft=row?{...row,vehicleId:row.vehicleId??"",dueMileage:row.dueMileage??""}:{id:null,status:"open",vehicleId:String(this.activeVehicle?.id??""),title:"",note:"",priority:"normal",dueDate:"",dueTime:"",dueMileage:""};
+   this.reminderDraft=row?{...row,vehicleId:row.vehicleId??"",dueMileage:row.dueMileage??"",repeatKind:row.repeatKind??"",repeatEvery:row.repeatEvery??""}:{id:null,status:"open",vehicleId:String(this.activeVehicle?.id??""),title:"",note:"",priority:"normal",dueDate:"",dueTime:"",dueMileage:"",repeatKind:"",repeatEvery:""};
    this.modals.reminderList=false;this.modals.reminder=true;
   }catch(e){this.reminderError=e.message;}
  },
@@ -4370,7 +4375,7 @@
  },
  async saveReminderDraft(){
   if(!this.reminderDraft)return false;
-  const d=this.reminderDraft,draft={scope:d.vehicleId?"vehicle":"garage",vehicleId:d.vehicleId||null,title:d.title,note:d.note,priority:d.priority,dueDate:d.dueDate,dueTime:d.dueTime,dueMileage:d.dueMileage===""||d.dueMileage==null?null:Number(d.dueMileage)};
+  const d=this.reminderDraft,draft={scope:d.vehicleId?"vehicle":"garage",vehicleId:d.vehicleId||null,title:d.title,note:d.note,priority:d.priority,dueDate:d.dueDate,dueTime:d.dueTime,dueMileage:d.dueMileage===""||d.dueMileage==null?null:Number(d.dueMileage),repeatKind:d.repeatKind||"",repeatEvery:d.repeatKind&&d.repeatEvery!==""?Number(d.repeatEvery):null};
   const ok=await this.commitReminderChange(d.id?"edit":"create",{id:d.id,draft});
   if(ok)this.closeReminder();
   else if(!this.reminderError)this.reminderError="Storage is busy or unavailable. Try again.";
@@ -4378,13 +4383,19 @@
  },
  async reminderAction(action){
   const id=this.reminderDraft?.id;if(!id)return false;
-  if(action==="resolve"&&!confirm("Resolve this reminder? This does not record a completed service."))return false;
+  if(action==="resolve"){
+   const source=this.reminderRecords.find(r=>r.id===id),d=this.reminderDraft;
+   if(!source)return false;
+   if((source.repeatKind||"")!==(d.repeatKind||"")||(source.repeatEvery??"")!==(d.repeatKind?Number(d.repeatEvery):"")){this.reminderError="Save recurrence edits before resolving.";return false;}
+   if(!confirm(source.repeatKind?"Resolve this occurrence and schedule the next? No service is recorded.":"Resolve this reminder? This does not record a completed service."))return false;
+  }
   const ok=await this.commitReminderChange(action,{id,until:action==="snooze"?new Date(Date.now()+3600000).toISOString():null});
   if(ok)this.closeReminder();
   else if(!this.reminderError)this.reminderError="Storage is busy or unavailable. Try again.";
   return ok;
  },
  get reminderRecords(){return window.MotorNoteReminders.readVehicles(this.vehicles);},
+ get reminderSuccessor(){try{return this.reminderDraft?.id?this.reminderRecords.find(r=>r.previousOccurrenceId===this.reminderDraft.id)||null:null;}catch{return null;}},
  get reminderLinkedProject(){try{return this.reminderDraft?.id?window.MotorNoteReminders.linkedProject(this.projects,this.reminderDraft.id):null;}catch{return null;}},
  reminderOriginAvailable(project){try{return !!project?.reminderOrigin&&this.reminderRecords.some(r=>r.id===project.reminderOrigin.reminderId);}catch{return false;}},
  openOriginReminder(project){if(!this.reminderOriginAvailable(project))return;this.modals.projectDetail=false;this.openReminder(project.reminderOrigin.reminderId);},
@@ -4404,7 +4415,7 @@
    if(existing){this.showReminderProject(existing);return true;}
    const source=rows.find(r=>r.id===id),d=this.reminderDraft;
    if(!source)throw Error("Reminder no longer exists.");
-   const form=engine.fields({scope:d.vehicleId?"vehicle":"garage",vehicleId:d.vehicleId||null,title:d.title,note:d.note,priority:d.priority,dueDate:d.dueDate,dueTime:d.dueTime,dueMileage:d.dueMileage===""||d.dueMileage==null?null:Number(d.dueMileage)},this.vehicles);
+   const form=engine.fields({scope:d.vehicleId?"vehicle":"garage",vehicleId:d.vehicleId||null,title:d.title,note:d.note,priority:d.priority,dueDate:d.dueDate,dueTime:d.dueTime,dueMileage:d.dueMileage===""||d.dueMileage==null?null:Number(d.dueMileage),repeatKind:d.repeatKind||"",repeatEvery:d.repeatKind&&d.repeatEvery!==""?Number(d.repeatEvery):null},this.vehicles);
    if(!Object.keys(form).every(k=>form[k]===source[k]))throw Error("Save reminder edits before creating a project.");
    if(!confirm("Create a repair project from this saved observation? The reminder remains open."))return false;
    prior=this.projects;
@@ -4430,7 +4441,7 @@
      next=engine.edit(rows,id,draft,prior,now);break;
     }
     case "snooze":next=engine.snooze(rows,id,until,prior,now);break;
-    case "resolve":next=engine.resolve(rows,id,prior,now);break;
+    case "resolve":next=rows.find(r=>r.id===id)?.repeatKind?engine.completeOccurrence(rows,id,prior,"reminder-"+crypto.randomUUID(),now,this.toolToday()):engine.resolve(rows,id,prior,now);break;
     case "reopen":next=engine.reopen(rows,id,prior,now);break;
     default:throw Error("Unknown reminder operation.");
    }

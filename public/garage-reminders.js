@@ -21,11 +21,18 @@ function fields(d,vehicles){
  requireThat(dueDate===""||day(dueDate),"Invalid reminder date.");
  requireThat(dueTime===""||(day(dueDate)&&time(dueTime)),"A reminder time requires a valid date.");
  requireThat(dueMileage===null||(d.scope==="vehicle"&&Number.isSafeInteger(dueMileage)&&dueMileage>=0),"Mileage requires a vehicle and a nonnegative whole number.");
- return {scope:d.scope,vehicleId,title:text(d.title,160,"Title",true),note:text(d.note??"",4000,"Note"),priority:d.priority,dueDate,dueTime,dueMileage};
+ const repeatKind=d.repeatKind??"",repeatEvery=d.repeatEvery??null;
+ requireThat(["","days","miles"].includes(repeatKind),"Invalid recurrence type.");
+ if(repeatKind==="")requireThat(repeatEvery===null,"Repeat interval requires a recurrence type.");
+ else{
+  requireThat(Number.isSafeInteger(repeatEvery)&&repeatEvery>=1&&repeatEvery<=(repeatKind==="days"?3650:1000000),"Invalid repeat interval.");
+  requireThat(repeatKind==="days"?!!dueDate&&dueMileage===null:d.scope==="vehicle"&&dueMileage!==null&&!dueDate,"Choose a single matching first due date or mileage for recurrence.");
+ }
+ return {scope:d.scope,vehicleId,title:text(d.title,160,"Title",true),note:text(d.note??"",4000,"Note"),priority:d.priority,dueDate,dueTime,dueMileage,...(repeatKind?{repeatKind,repeatEvery}:{})};
 }
 function validate(rows,vehicles){
  requireThat(Array.isArray(rows),"Invalid reminder collection.");
- const ids=new Set();
+ const ids=new Set(),successors=new Set();
  for(const r of rows){
   requireThat(r&&identifier(r.id)&&!ids.has(r.id),"Missing or duplicate reminder identity.");ids.add(r.id);
   const f=fields(r,vehicles);
@@ -34,6 +41,15 @@ function validate(rows,vehicles){
   requireThat(["open","snoozed","resolved"].includes(r.status),"Invalid reminder state.");
   requireThat(r.status==="snoozed"?instant(r.snoozedUntil)&&r.snoozedUntil>r.updatedAt:r.snoozedUntil===null,"Invalid snooze state.");
   requireThat(r.status==="resolved"?instant(r.resolvedAt)&&r.resolvedAt===r.updatedAt:r.resolvedAt===null,"Invalid resolution state.");
+  if(r.previousOccurrenceId!==undefined){
+   requireThat(identifier(r.previousOccurrenceId)&&r.previousOccurrenceId!==r.id&&!successors.has(r.previousOccurrenceId),"Invalid or duplicate recurring successor.");
+   successors.add(r.previousOccurrenceId);
+  }
+ }
+ const byId=new Map(rows.map(r=>[r.id,r]));
+ for(const r of rows)if(r.previousOccurrenceId!==undefined){
+  const prev=byId.get(r.previousOccurrenceId);
+  requireThat(prev?.status==="resolved"&&!!prev.repeatKind&&prev.resolvedAt===r.createdAt&&prev.createdAt<r.createdAt,"Invalid recurring history link.");
  }
  return rows;
 }
@@ -50,7 +66,8 @@ function edit(rows,id,draft,vehicles,now){
  return change(rows,id,vehicles,now,r=>{
   requireThat(r.status!=="resolved","Reopen the reminder before editing.");
   // Editing explicitly resumes the reminder, clearing any old snooze.
-  return {...r,...fields(draft,vehicles),status:"open",snoozedUntil:null};
+  const {repeatKind,repeatEvery,...rest}=r;
+  return {...rest,...fields(draft,vehicles),status:"open",snoozedUntil:null};
  });
 }
 function snooze(rows,id,until,vehicles,now){
@@ -58,9 +75,28 @@ function snooze(rows,id,until,vehicles,now){
  return change(rows,id,vehicles,now,r=>{requireThat(r.status!=="resolved","Cannot snooze a resolved reminder.");return {...r,status:"snoozed",snoozedUntil:until};});
 }
 function resolve(rows,id,vehicles,now){
- return change(rows,id,vehicles,now,r=>{requireThat(r.status!=="resolved","Reminder is already resolved.");return {...r,status:"resolved",resolvedAt:now,snoozedUntil:null};});
+ return change(rows,id,vehicles,now,r=>{requireThat(r.status!=="resolved","Reminder is already resolved.");requireThat(!r.repeatKind,"Use recurring completion to schedule the next occurrence.");return {...r,status:"resolved",resolvedAt:now,snoozedUntil:null};});
+}
+function completeOccurrence(rows,id,vehicles,nextId,now,today){
+ validate(rows,vehicles);
+ const source=rows.find(r=>r.id===id);
+ requireThat(source&&source.repeatKind&&source.status!=="resolved","An open recurring reminder is required.");
+ requireThat(instant(now)&&now>source.createdAt&&now>=source.updatedAt&&day(today)&&identifier(nextId)&&!rows.some(r=>r.id===nextId),"Invalid recurrence completion context.");
+ let nextDate="",nextMileage=null;
+ if(source.repeatKind==="days"){
+  const date=new Date(today+"T00:00:00Z");date.setUTCDate(date.getUTCDate()+source.repeatEvery);
+  nextDate=date.toISOString().slice(0,10);requireThat(day(nextDate),"Next due date exceeds supported range.");
+ }else{
+  const odo=vehicles.find(v=>same(v.id,source.vehicleId))?.odometer;
+  requireThat(Number.isSafeInteger(odo)&&odo>0,"Record a known current odometer before completing a mileage reminder.");
+  nextMileage=odo+source.repeatEvery;requireThat(Number.isSafeInteger(nextMileage),"Next mileage exceeds supported range.");
+ }
+ const done={...source,status:"resolved",resolvedAt:now,updatedAt:now,snoozedUntil:null};
+ const successor={...fields({...source,dueDate:nextDate,dueMileage:nextMileage},vehicles),id:nextId,status:"open",createdAt:now,updatedAt:now,snoozedUntil:null,resolvedAt:null,previousOccurrenceId:id};
+ const next=[...rows.map(r=>r.id===id?done:r),successor];validate(next,vehicles);return next;
 }
 function reopen(rows,id,vehicles,now){
+ requireThat(!rows.some(r=>r.previousOccurrenceId===id),"This completed occurrence has a successor; edit the current occurrence instead.");
  return change(rows,id,vehicles,now,r=>{requireThat(r.status==="resolved","Reminder is not resolved.");return {...r,status:"open",resolvedAt:null};});
 }
 function project(rows,vehicles,{today,localTime,now}={}){
@@ -125,5 +161,5 @@ function createProject(rows,projects,vehicles,id,projectId,now){
  const origin={reminderId:source.id,vehicleId:source.vehicleId,title:source.title,note:source.note,priority:source.priority,dueDate:source.dueDate,dueTime:source.dueTime,dueMileage:source.dueMileage,observedAt:source.createdAt,sourceUpdatedAt:source.updatedAt,linkedAt:now};
  return {id:projectId,vehicleId:vehicle.id,title:source.title,category:"Inspection / diagnosis",description:[source.note,"Created from an observation. Confirm the symptom, diagnosis and applicable factory procedure before planning repairs."].filter(Boolean).join("\n\n"),budget:0,actualCost:0,status:"Planned",priority:{high:"High",normal:"Medium",low:"Low"}[source.priority],dueDate:source.dueDate,completion:0,tasks:[{id:projectId+"-inspect",name:"Inspect the reported condition and verify diagnosis",done:false}],milestones:[],procedures:[],partRequirements:[],repairPlan:null,purchaseOrders:[],costEntries:[],attachments:[],createdAt:now,updatedAt:now,reminderOrigin:origin};
 }
-const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles,linkedProject,createProject};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
+const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles,linkedProject,createProject,completeOccurrence};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

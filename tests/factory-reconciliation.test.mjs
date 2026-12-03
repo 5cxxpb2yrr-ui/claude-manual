@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {CORPUS_REVISION} from "../public/factory-corpus-adapter.mjs";
-import {reconcileFactorySources,reconcileFactoryTorque,reconcileCrossSourceTorque,reconcileFactoryTools,reconcileFactoryMaterials,reconcileFactoryIllustrations} from "../public/factory-reconciliation.mjs";
+import {reconcileFactorySources,reconcileFactoryTorque,reconcileCrossSourceTorque,reconcileFactoryTools,reconcileFactoryMaterials,reconcileFactoryIllustrations,reconcileFactoryReview} from "../public/factory-reconciliation.mjs";
 
 function fixture(vehicle="scion-xb",page=1){
  const id=vehicle+":page:"+page,proc=id+":procedure",a=id+":dom:1",b=id+":dom:2",c=id+":dom:3";
@@ -342,4 +342,73 @@ test("illustration reconciliation rejects duplicate diagrams and unsafe relation
  }
  const a=illustrationFixture();
  assert.throws(()=>reconcileFactoryIllustrations("subaru-crosstrek",[a]),/Foreign/);
+});
+
+function conflictFixture(vehicle="scion-xb"){
+ const {procedure,specification,refs}=crossSourceFixture(vehicle);
+ const local={...structuredClone(specification.technicalRecords[0]),id:procedure.id+":tech:local-torque",sourceId:procedure.id,procedureId:procedure.procedure.id,stepId:procedure.id+":dom:1",values:[{value:25,unit:"N·m"}]};
+ procedure.technicalRecords=[local];
+ procedure.references=[{targetId:specification.id,targetExists:true}];
+ return {procedure,specification,refs,local};
+}
+for(const vehicle of ["scion-xb","subaru-crosstrek"]){
+ test(vehicle+" unified review flags related scalar torque discrepancies without selecting a value",()=>{
+  const {procedure,specification,refs,local}=conflictFixture(vehicle),before=structuredClone(refs);
+  const report=reconcileFactoryReview(vehicle,refs);
+  assert.equal(report.sourceCount,3);assert.equal(report.executionEnabled,false);assert.equal(report.status,"review-required");
+  const conflicts=report.findings.filter(x=>x.code==="potential-value-conflict");
+  assert.equal(conflicts.length,1);
+  assert.deepEqual(conflicts[0].locations.map(x=>x.recordId),[local.id,specification.technicalRecords[0].id]);
+  assert.ok(report.findings.every(x=>x.executionEnabled===false&&x.status==="review-required"));
+  assert.equal(report.torque.rows.length,2);
+  assert.equal(report.crossSourceTorque.rows.length,1);
+  assert.deepEqual(refs,before);
+ });
+}
+test("equivalent alternate units do not create scalar conflicts",()=>{
+ const {procedure,specification,refs,local}=conflictFixture();
+ local.values=[{value:15,unit:"N·m"},{value:11.1,unit:"ft·lbf"}];
+ const report=reconcileFactoryReview(procedure.vehicleId,refs);
+ assert.equal(report.findings.filter(x=>x.code==="potential-value-conflict").length,0);
+});
+test("different applicability, missing identities, unrelated scopes and unlinked procedures do not produce scalar conflicts",()=>{
+ for(const mutate of [
+  x=>x.local.applicability="Different condition",
+  x=>x.local.fastener=null,
+  x=>x.specification.source.scope=["Different component"],
+  x=>x.procedure.references=[],
+  x=>x.local.values=[{value:25,unit:"N·m"},{value:90,unit:"degree"}]
+ ]){
+  const x=conflictFixture();mutate(x);
+  const report=reconcileFactoryReview(x.procedure.vehicleId,x.refs);
+  assert.equal(report.findings.filter(f=>f.code==="potential-value-conflict").length,0);
+  assert.equal(report.executionEnabled,false);
+ }
+});
+test("distinct repair steps are not treated as the same tightening operation",()=>{
+ const {procedure,refs,local}=conflictFixture();
+ procedure.references=[];
+ procedure.technicalRecords.push({...local,id:procedure.id+":tech:other-step",stepId:procedure.id+":dom:3",values:[{value:15,unit:"N·m"}]});
+ const report=reconcileFactoryReview(procedure.vehicleId,refs);
+ assert.equal(report.findings.filter(x=>x.code==="potential-value-conflict").length,0);
+});
+test("unified report preserves missing coverage and category-specific findings",()=>{
+ const empty=reconcileFactoryReview("scion-xb",[]);
+ assert.ok(empty.findings.some(x=>x.code==="no-sources"));
+ assert.ok(empty.findings.some(x=>x.code==="no-procedures"));
+ const a=illustrationFixture(),material=materialFixture("scion-xb");
+ // Use one source identity and unique record IDs for the mixed evidence fixture.
+ a.technicalRecords.push(...material.technicalRecords);
+ const report=reconcileFactoryReview(a.vehicleId,[a]);
+ for(const category of ["procedure","torque","tools","materials","illustrations","figure-torque"]){
+  assert.ok(report.findings.some(x=>x.category===category),category);
+ }
+ assert.ok(report.findings.some(x=>x.code==="unresolved-relationship"));
+ assert.ok(report.findings.some(x=>x.reason==="Quantity unresolved"));
+ assert.equal(report.executionEnabled,false);
+});
+test("unified review refuses foreign project and unauthorized relationship inputs",()=>{
+ const {procedure,specification,refs}=conflictFixture();
+ assert.throws(()=>reconcileFactoryReview(procedure.vehicleId,refs,{project:{vehicleId:"subaru-crosstrek"}}),/Foreign or invalid project/);
+ assert.throws(()=>reconcileFactoryReview(procedure.vehicleId,refs,{relationships:[{sourceId:specification.id,review:"approved",executionEnabled:true}]}),/Invalid candidate relationship/);
 });

@@ -141,6 +141,32 @@ async function verifyManualIsolation(browser,name){
   console.log(name,"manual default fit-width, incremental zoom, reset and next-page fit passed");
  }finally{await ctx.close();}
 }
+async function verifyOwnerNeutralStartup(browser,name){
+ const ctx=await browser.newContext({viewport:{width:390,height:844}});
+ try{
+  const p=await ctx.newPage();
+  await p.goto(origin+"/garage");await saved(p);
+  const fresh=await app(p,async a=>{const s=await a.loadGarageState();return {vehicles:s.vehicles.map(v=>({odometer:v.odometer,vin:v.vin})),counts:[s.logs.length,s.projects.length,s.inventory.length,s.vendorOrders.length,s.toolInventory.length],version:s.maintenanceSetupVersion};});
+  assert.ok(fresh.vehicles.length>0,"Vehicle templates available");
+  assert.ok(fresh.vehicles.every(v=>v.odometer===0&&v.vin===""),"Templates contain no owner identifiers");
+  assert.deepEqual(fresh.counts,[0,0,0,0,0]);
+  assert.equal(fresh.version,2);
+  // Persist synthetic owner data using the normal storage path, then reopen
+  // with the older setup marker to exercise the former mileage overwrite.
+  await app(p,async a=>{
+   const v=a.vehicles[0];v.odometer=123456;v.vin="SYNTHETIC-TEST-VIN";
+   a.logs.push({id:"privacy-log",vehicleId:v.id,vehicle:v.name,mileage:123450,date:"2025-01-01",serviceType:"Synthetic privacy check",attachments:[],history:[]});
+   a.projects.push({id:"privacy-project",vehicleId:v.id,title:"Synthetic preservation project",tasks:[],milestones:[],procedures:[],attachments:[],partRequirements:[],purchaseOrders:[],costEntries:[]});
+   a.inventory.push({id:"privacy-stock",partNumber:"SYNTHETIC-ONLY",description:"Synthetic stock",quantity:2,reservedQuantity:0,unitCost:3});
+   a.maintenanceSetupVersion=0;
+   if(!await a.saveToStorage("Synthetic privacy fixture"))throw Error("Fixture save failed");
+  });await saved(p);
+  await p.reload();await saved(p);
+  const restored=await app(p,async a=>{const s=await a.loadGarageState();return {odometer:s.vehicles[0].odometer,vin:s.vehicles[0].vin,logs:s.logs.map(l=>l.id),projects:s.projects.map(x=>x.id),inventory:s.inventory.map(x=>[x.id,x.quantity]),version:s.maintenanceSetupVersion};});
+  assert.deepEqual(restored,{odometer:123456,vin:"SYNTHETIC-TEST-VIN",logs:["privacy-log"],projects:["privacy-project"],inventory:[["privacy-stock",2]],version:2});
+  console.log(name,"owner-neutral fresh startup and existing synthetic data preservation passed");
+ }finally{await ctx.close();}
+}
 async function run(name,launcher){
  const browser=await launcher.launch({headless:true}),context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:name==="webkit",hasTouch:true,acceptDownloads:true}),page=await context.newPage(),errors=[],dialogs=[],external=[];
  page.setDefaultTimeout(15000);
@@ -1139,6 +1165,7 @@ async function run(name,launcher){
 
 
  assert.deepEqual(external,[],"Unexpected external requests");assert.deepEqual(errors,[],"Browser runtime errors");assert.deepEqual(runtimeDetails,[],"Browser runtime diagnostics");
+ await verifyOwnerNeutralStartup(browser,name);
  await verifyManualIsolation(browser,name);
  }catch(e){await mkdir("browser-diagnostics",{recursive:true});await page.screenshot({path:"browser-diagnostics/"+name+".png",fullPage:true}).catch(()=>{});await writeFile("browser-diagnostics/"+name+".json",JSON.stringify({error:String(e),errors,runtimeDetails,consoleDetails,navigationRetries,dialogs,external,url:page.url(),state:await app(page,a=>({saveState:a.saveState,lastSaveError:a.lastSaveError,projects:a.projects.map(p=>({id:p.id,title:p.title,attachments:(p.attachments||[]).map(x=>({id:x.id,storageKey:x.storageKey,name:x.name,hydrated:!!x.data}))}))})).catch(()=>null)},null,2));throw e;}
  finally{await context.close();await browser.close();}

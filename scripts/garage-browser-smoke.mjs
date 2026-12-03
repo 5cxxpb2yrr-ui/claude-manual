@@ -253,7 +253,23 @@ async function run(name,launcher){
  await unified.getByText("Review required · not executable",{exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.factoryReview.sourceCount),1);
  assert.equal(await app(page,a=>a.factoryReview.executionEnabled),false);
- await unified.getByText("Fastener identity unresolved",{exact:true}).waitFor({state:"visible"});
+ const torqueGroup=unified.locator("[data-factory-review-groups] > details").filter({has:page.locator("summary").filter({hasText:/^torque · /})});
+ const torqueFinding=torqueGroup.getByText("Fastener identity unresolved",{exact:true});
+ await torqueGroup.locator("summary").waitFor({state:"visible"});
+ assert.equal(await torqueGroup.evaluate(el=>el.open),false,"Non-conflict torque group starts collapsed");
+ await torqueFinding.waitFor({state:"hidden"});
+ await torqueGroup.locator("summary").click();
+ await torqueFinding.waitFor({state:"visible"});
+ await torqueGroup.locator("summary").click();
+ await torqueFinding.waitFor({state:"hidden"});
+ await torqueGroup.locator("summary").click();
+ await torqueFinding.waitFor({state:"visible"});
+ const coverageGroup=unified.locator("[data-factory-review-groups] > details").filter({has:page.locator("summary").filter({hasText:/^coverage · /})});
+ if(await app(page,a=>a.factoryReview.findings.some(f=>f.code==="linked-source-not-reviewed"))){
+  await coverageGroup.locator("summary").waitFor({state:"visible"});
+  assert.equal(await coverageGroup.evaluate(el=>el.open),true,"Missing linked source automatically expands coverage");
+  await coverageGroup.getByText("Linked factory source not included in this review",{exact:true}).first().waitFor({state:"visible"});
+ }
  await app(page,a=>{a.selectedProject.procedures.push({id:"fixture-related",route:"#/v/1/0/1272",title:"Related synthetic factory reference"});});
  await unified.getByRole("button",{name:"Review attached project sources",exact:true}).click();
  await unified.getByText(/2 of 2 attached sources reviewed/).waitFor({state:"visible"});

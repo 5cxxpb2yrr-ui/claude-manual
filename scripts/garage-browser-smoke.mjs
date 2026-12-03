@@ -247,6 +247,20 @@ async function run(name,launcher){
  await panel.getByRole("button",{name:"Find related factory sources"}).click();
  await panel.getByRole("link",{name:"Open related source #1272 ↗"}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
+ const unified=panel.locator("[data-factory-unified-review]");
+ await unified.locator("summary").click();
+ await unified.getByRole("button",{name:"Review selected source",exact:true}).click();
+ await unified.getByText("Review required · not executable",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.factoryReview.sourceCount),1);
+ assert.equal(await app(page,a=>a.factoryReview.executionEnabled),false);
+ await unified.getByText("Fastener identity unresolved",{exact:true}).waitFor({state:"visible"});
+ await app(page,a=>{a.selectedProject.procedures.push({id:"fixture-related",route:"#/v/1/0/1272",title:"Related synthetic factory reference"});});
+ await unified.getByRole("button",{name:"Review attached project sources",exact:true}).click();
+ await unified.getByText(/2 of 2 attached sources reviewed/).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.factoryReview.sourceCount),2);
+ assert.equal(await app(page,a=>a.factoryReview.executionEnabled),false);
+ await app(page,a=>{a.selectedProject.procedures=a.selectedProject.procedures.filter(p=>p.id!=="fixture-related");});
+ assert.deepEqual(await factoryOwnerState(),ownerBefore,"Unified review must not mutate owner state");
  factoryDenied=true;
  try{
   await panel.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
@@ -269,6 +283,10 @@ async function run(name,launcher){
   assert.equal(await app(page,a=>a.factoryReference.offline),true);
   assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
   await panel.getByText("Cross-references",{exact:true}).waitFor({state:"hidden"});
+  await panel.locator("[data-factory-unified-review] summary").click();
+  await panel.locator("[data-factory-unified-review]").getByRole("button",{name:"Review saved sources only",exact:true}).click();
+  await panel.locator("[data-factory-unified-review]").getByText(/1 of 1 saved sources reviewed/).waitFor({state:"visible"});
+  assert.equal(await app(page,a=>a.factoryReview.executionEnabled),false);
   // Reopen through a new store instance and verify vehicle-specific keys.
   assert.deepEqual(await page.evaluate(async()=>{const {createFactoryCandidateStore}=await import("/factory-candidate-store.mjs");const store=createFactoryCandidateStore();return [(await store.list("scion-xb")).length,(await store.list("subaru-crosstrek")).length];}),[1,0]);
   await offlinePanel.getByRole("button",{name:"Remove saved",exact:true}).click();
@@ -378,7 +396,13 @@ async function run(name,launcher){
   await guidedEvidence.getByText("Synthetic tool evidence",{exact:true}).waitFor({state:"visible"});
   assert.equal(await app(page,a=>a.factoryReference.offline),true);
   assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
+  const guidedReview=guidedEvidence.locator("[data-guided-unified-review]");
+  await guidedReview.locator("summary").click();
+  await guidedReview.getByRole("button",{name:"Review saved sources only",exact:true}).click();
+  await guidedReview.getByText(/1 of 1 saved sources reviewed/).waitFor({state:"visible"});
+  assert.equal(await app(page,a=>a.factoryReview.executionEnabled),false);
   await app(page,a=>{a.selectedProject.guidedExecution.completed.readiness="fixture";a.goGuidedPhase(2);});
+  assert.equal(await app(page,a=>a.factoryReview),null);
   await guidedFactory.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor({state:"visible"});
   assert.equal(await app(page,a=>a.factoryReference),null);
   if(!await guidedEvidence.getByRole("button",{name:"Open saved Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Structured factory evidence",{exact:true}).click();
@@ -835,6 +859,11 @@ async function run(name,launcher){
   await coldOffline.getByRole("button",{name:"Open saved",exact:true}).click();
   await coldPanel.getByText("Saved offline candidate · not freshly verified · review required",{exact:true}).waitFor({state:"visible"});
   assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
+  const coldReview=coldPanel.locator("[data-factory-unified-review]");
+  await coldReview.locator("summary").click();
+  await coldReview.getByRole("button",{name:"Review saved sources only",exact:true}).click();
+  await coldReview.getByText(/1 of 1 saved sources reviewed/).waitFor({state:"visible"});
+  assert.equal(await app(page,a=>a.factoryReview.executionEnabled),false);
   await coldOffline.getByRole("button",{name:"Remove saved",exact:true}).click();
   await coldOffline.getByText("Saved copy removed.",{exact:true}).waitFor({state:"visible"});
   await coldOffline.getByRole("button",{name:"Open saved",exact:true}).click();

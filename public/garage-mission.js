@@ -39,7 +39,10 @@ function build(input={}){
  }
  for(const r of list(input.reminders)){
   if(r.status==="resolved"||!r.id||!Number.isFinite(r.rank))continue;
-  const detail=[r.location,r.snoozed?"Snoozed until "+r.snoozedUntil:r.due?(r.dateDue||r.mileageDue?"Due now":"Open observation"):r.mileageUnknown?"Mileage not recorded":"Scheduled",r.priority+" priority"].filter(Boolean).join(" · ");
+  const states={overdue:"Overdue","due-today":"Due today","mileage-due":"Mileage due",unscheduled:"Open observation",upcoming:"Due soon","unknown-mileage":"Mileage not recorded",scheduled:"Scheduled"};
+  const state=r.snoozed?"Snoozed until "+r.snoozedUntil:(states[r.scheduleState]||(r.due?(r.dateDue||r.mileageDue?"Due now":"Open observation"):r.mileageUnknown?"Mileage not recorded":"Scheduled"));
+  const distance=(n,unit)=>Number.isSafeInteger(n)?n<0?Math.abs(n)+" "+unit+" overdue":n===0?"0 "+unit+" remaining":n+" "+unit+" remaining":"";
+  const detail=[r.location,state,!r.snoozed&&distance(r.daysRemaining,"days"),!r.snoozed&&distance(r.milesRemaining,"mi"),!r.snoozed&&r.mileageUnknown&&r.scheduleState!=="unknown-mileage"?"Mileage not recorded":"",r.priority+" priority"].filter(Boolean).join(" · ");
   add("reminder:"+r.id,r.due&&!r.snoozed?"Execute":"Waiting",r.rank,r.title,detail,{reminderId:r.id},!!r.due&&!r.snoozed);
  }
  for(const o of list(input.orders)){

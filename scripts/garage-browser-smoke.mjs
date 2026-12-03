@@ -307,9 +307,9 @@ async function verifyOwnerNeutralStartup(browser,name){
   const plan=await app(p,(a,id)=>a.maintenancePlans.find(x=>x.reminderOrigin?.reminderId===id),successor.id);
   assert.equal(plan.status,"Planned");assert.equal(plan.scheduleId,null);assert.deepEqual(plan.parts,[]);
   assert.deepEqual(await app(p,a=>({logs:a.logs,inventory:a.inventory,records:a.reminderRecords})),beforePlan);
-  const planCard=p.locator('[data-garage-search-target="plan:'+plan.id+'"]');
-  await planCard.getByRole("button",{name:"Open original reminder →"}).click();await editor.waitFor({state:"visible"});
-  await editor.getByRole("button",{name:"Open linked maintenance plan",exact:true}).click();await planCard.waitFor({state:"visible"});
+  const reminderPlanCard=p.locator('[data-garage-search-target="plan:'+plan.id+'"]');
+  await reminderPlanCard.getByRole("button",{name:"Open original reminder →"}).click();await editor.waitFor({state:"visible"});
+  await editor.getByRole("button",{name:"Open linked maintenance plan",exact:true}).click();await reminderPlanCard.waitFor({state:"visible"});
   assert.equal(await app(p,(a,id)=>a.maintenancePlans.filter(x=>x.reminderOrigin?.reminderId===id).length,successor.id),1);
   await p.reload();await saved(p);
   assert.equal(await app(p,(a,id)=>a.maintenancePlans.find(x=>x.id===id).reminderOrigin.reminderId,plan.id),successor.id);

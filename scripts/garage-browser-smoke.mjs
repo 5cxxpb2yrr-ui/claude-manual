@@ -230,6 +230,9 @@ async function verifyOwnerNeutralStartup(browser,name){
   p.once("dialog",d=>d.accept());
   await editor.getByRole("button",{name:"Resolve",exact:true}).click();await saved(p);
   await inbox.getByLabel("Show").selectOption("resolved");
+  const resolvedSearch=await app(p,a=>a.searchGarageRecords('type:reminder status:resolved "Check before diagnosing"').map(r=>({id:r.data.id,group:r.group,target:r.target})));
+  assert.equal(resolvedSearch.length,1);assert.equal(resolvedSearch[0].group,"Reminders");
+  assert.equal(resolvedSearch[0].target.reminderId,resolvedSearch[0].id);
   await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
   await editor.getByRole("button",{name:"Reopen reminder",exact:true}).click();await saved(p);
   await inbox.getByLabel("Show").selectOption("open");
@@ -238,6 +241,20 @@ async function verifyOwnerNeutralStartup(browser,name){
   await p.reload();await saved(p);
   assert.equal(await app(p,a=>a.reminderRecords.find(r=>r.title==="Synthetic edited observation").status),"open");
   assert.equal(await app(p,a=>a.logs.length),1,"Reminder lifecycle must not create service history");
+  // Search observation text rather than title and reopen the exact reminder.
+  await p.getByRole("button",{name:"Search Garage",exact:true}).click();
+  const reminderSearch=p.getByRole("dialog",{name:"Garage search"});
+  await reminderSearch.getByRole("searchbox",{name:"Search Garage"}).fill('type:reminder status:open "Check before diagnosing"');
+  await reminderSearch.getByRole("group",{name:"Result categories"}).getByRole("button",{name:/^Reminders \(1\)/}).click();
+  await reminderSearch.getByRole("region",{name:"Reminders",exact:true}).getByRole("button",{name:/Synthetic edited observation/}).click();
+  await editor.waitFor({state:"visible"});
+  assert.equal(await editor.getByLabel("Reminder",{exact:true}).inputValue(),"Synthetic edited observation");
+  assert.equal(await editor.getByLabel("Observation / notes").inputValue(),"Check before diagnosing");
+  await editor.getByRole("button",{name:"Close reminder",exact:true}).click();
+  assert.equal(await app(p,a=>a.searchGarageRecords("type:reminder status:resolved").length),0);
+  assert.equal(await app(p,a=>a.searchGarageRecords("type:reminder vehicle:nonexistent").length),0);
+  assert.equal(await app(p,a=>a.searchGarageRecords("type:reminder cost:>0").length),0);
+  console.log(name,"reminder search notes, status and exact editor routing passed");
   console.log(name,"universal reminder capture, mobile inbox, edit, snooze, resolve, reopen and reload passed");
 
  }finally{await ctx.close();}

@@ -1819,7 +1819,7 @@
  <template x-if="modals.smartSearch"><div role="dialog" aria-modal="true" aria-label="Garage search" class="fixed inset-0 z-50 bg-black/80 flex items-start justify-center p-3 pt-8" @click.self="modals.smartSearch=false" @keydown.escape.window="modals.smartSearch=false">
  <div class="w-full max-w-xl max-h-[85dvh] overflow-y-auto bg-zinc-900 border border-amber-500/30 rounded-2xl p-3 space-y-3">
  <div class="flex justify-between items-center"><h2 class="text-base font-bold text-white">Universal search</h2><button type="button" @click="modals.smartSearch=false" class="garage-close" aria-label="Close search">✕</button></div>
- <input type="search" aria-label="Search Garage" x-model.debounce.150ms="smartQuery" @input="garageSearchCategory='All';garageSearchExpanded={}" x-init="$nextTick(()=>$el.focus())" placeholder="Parts, projects, tools, receipts, service…" class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-3 text-sm text-white">
+ <input type="search" aria-label="Search Garage" x-model.debounce.150ms="smartQuery" @input="garageSearchCategory='All';garageSearchExpanded={}" x-init="$nextTick(()=>$el.focus())" placeholder="Reminders, parts, projects, tools, service…" class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-3 text-sm text-white">
  <p class="text-[10px] text-zinc-400">Search both vehicles and shared garage records. Use filters such as vehicle:scion, type:tool, status:ordered.</p>
  <template x-if="smartQuery.trim()"><div class="space-y-3">
  <div role="group" aria-label="Result categories" class="flex flex-wrap gap-1"><button type="button" @click="garageSearchCategory='All'" :aria-pressed="garageSearchCategory==='All'" class="border border-zinc-700 rounded-full px-2 py-1 text-xs" :class="garageSearchCategory==='All'?'text-amber-300 border-amber-400':'text-zinc-300'" x-text="'All ('+smartSearchResults.length+')'"></button><template x-for="g in garageSearchGroups" :key="g.name"><button type="button" @click="garageSearchCategory=g.name" :aria-pressed="garageSearchCategory===g.name" class="border border-zinc-700 rounded-full px-2 py-1 text-xs" :class="garageSearchCategory===g.name?'text-amber-300 border-amber-400':'text-zinc-300'" x-text="g.name+' ('+g.rows.length+')'"></button></template></div>
@@ -5331,12 +5331,21 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
  if(!archived&&p.status==="Cancelled")continue;
  add("Maintenance","Maintenance Plan",p,p.title||p.serviceName,text(vehicleName(p.vehicleId),archived?"Archived":p.status),text(p.notes,p.priority,list(p.tasks).map(t=>t.name),list(p.parts).map(t=>text(t.description,t.partNumber))),{key:(archived?"archive:":"plan:")+p.id,vehicle:vehicleText(p.vehicleId),status:archived?"Archived":p.status,date:p.targetDate,cost:p.actualCost,mileage:p.targetMileage,target:{vehicleId:p.vehicleId,planId:p.id,archived}});
  }
+ // Search reminder records directly, including resolved history and shared garage items.
+ // An expired snooze is effectively open; never infer a completed service.
+ let reminders=[];try{reminders=window.MotorNoteReminders.readVehicles(vehicles);}catch{}
+ const reminderNow=new Date().toISOString();
+ for(const r of reminders){
+  const location=r.scope==="garage"?"Garage":vehicleName(r.vehicleId);
+  const status=r.status==="snoozed"&&r.snoozedUntil<=reminderNow?"open":r.status;
+  add("Reminders","Reminder",r,r.title,this.reminderSummary(r),text(r.note,r.priority,r.dueDate,r.dueTime,r.dueMileage,location,status),{vehicle:r.scope==="garage"?"Garage":vehicleText(r.vehicleId),status,category:"Observation",date:r.dueDate||r.createdAt,mileage:r.dueMileage,target:{reminderId:r.id}});
+ }
  let reports=[];try{reports=window.MotorNoteConsumables.readVehicles(vehicles);}catch{}
  for(const p of reports.filter(p=>p.status==="open"))add("Consumables","Consumable",p,p.name,text(p.scope==="garage"?"Garage":vehicleName(p.vehicleId),p.level),text(p.unit,p.level,p.status,p.scope),{vehicle:vehicleText(p.vehicleId),status:text(p.status,p.level),date:p.updatedAt,target:{consumableId:p.id}});
  return rows.sort((a,b)=>b.score-a.score||b.date.localeCompare(a.date)||a.title.localeCompare(b.title)||a.id.localeCompare(b.id));
  },
  get garageSearchGroups(){
- const groups=["Vehicles","Projects","Maintenance","Service history","Inventory","Tools","Purchasing","Consumables","Documents & receipts"];
+ const groups=["Vehicles","Reminders","Projects","Maintenance","Service history","Inventory","Tools","Purchasing","Consumables","Documents & receipts"];
  const rows=this.smartSearchResults;
  return groups.map(name=>({name,rows:rows.filter(r=>r.group===name)})).filter(g=>g.rows.length);
  },
@@ -6321,6 +6330,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  },
  handleSmartSearchResult(res){
  const t=res.target||{};this.modals.smartSearch=false;
+ if(t.reminderId!=null){this.openReminder(t.reminderId);return;}
  if(t.vehicleId!=null){const v=this.vehicles.find(v=>String(v.id)===String(t.vehicleId));if(v)this.switchVehicle(v.id);}
  if(t.logId!=null){const l=this.logs.find(l=>String(l.id)===String(t.logId));if(l)this.openRepairDetail(l);return;}
  if(t.projectId!=null){const p=this.projects.find(p=>String(p.id)===String(t.projectId));if(p){this.currentTab="projects";this.openProjectDetail(p);if(t.projectView)this.projectDetailView=t.projectView;}return;}

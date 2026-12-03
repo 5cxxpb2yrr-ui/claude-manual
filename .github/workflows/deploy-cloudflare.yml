@@ -204,7 +204,11 @@ jobs:
             [[ "$BUILD_ID" =~ ^[a-f0-9]{40}$ ]] || exit 1
             UPLOAD_LOG="$(mktemp)"
             trap 'rm -f "$UPLOAD_LOG"' EXIT
-            npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS" --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:825cfa27069769c01937a798cabde16f4ef0d8c5c7ec71f77b50d52938528f1a' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID" | tee "$UPLOAD_LOG"
+            # V23 uses the immutable Version URL; the registered human-readable alias
+            # repeatedly returned 404 despite the uploaded version working.
+            PREVIEW_ALIAS_ARGS=()
+            if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then PREVIEW_ALIAS_ARGS=(--preview-alias "$ALIAS"); fi
+            npx --yes wrangler@4 versions upload --config wrangler.jsonc "${PREVIEW_ALIAS_ARGS[@]}" --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:825cfa27069769c01937a798cabde16f4ef0d8c5c7ec71f77b50d52938528f1a' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID" | tee "$UPLOAD_LOG"
             VERSION_ID="$(sed -nE 's/^Worker Version ID: ([a-f0-9-]{36})[[:space:]]*$/\1/p' "$UPLOAD_LOG")"
             [[ "$VERSION_ID" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || { echo "::error::Unable to establish immutable Worker version"; exit 1; }
             VERSION_BASE="https://${VERSION_ID:0:8}-claude-manual.phillipstg.workers.dev"
@@ -219,7 +223,9 @@ jobs:
           if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" ]]; then
             # Verify the immutable origin first; alias failures remain a release gate.
             ALIAS_OK=true
-            for IDENTITY_BASE in "$VERSION_BASE" "$BASE"; do
+            IDENTITY_BASES=("$VERSION_BASE")
+            if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then IDENTITY_BASES+=("$BASE"); fi
+            for IDENTITY_BASE in "${IDENTITY_BASES[@]}"; do
               # Alias routing can briefly serve a previous version after upload.
               # Retry only the alias, keeping the immutable version and auth gates strict.
               attempts=1
@@ -358,5 +364,10 @@ jobs:
             if [[ "$BRANCH" == "feat/v23-complete-repair-intelligence" ]]; then
               MOTORNOTE_AUDIT_BASE="$VERSION_BASE" node scripts/audit-scion-repair-packet.mjs
             fi
-            test "$ALIAS_OK" = true || { echo '::error::Preview alias still does not serve the verified build'; exit 1; }
+            if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then
+              test "$ALIAS_OK" = true || { echo '::error::Preview alias still does not serve the verified build'; exit 1; }
+            else
+              echo "Verified V23 immutable preview: $VERSION_BASE/garage"
+              echo "V23 verified version preview: $VERSION_BASE/garage" >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi

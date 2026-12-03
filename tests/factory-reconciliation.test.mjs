@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {CORPUS_REVISION} from "../public/factory-corpus-adapter.mjs";
-import {reconcileFactorySources,reconcileFactoryTorque,reconcileCrossSourceTorque,reconcileFactoryTools} from "../public/factory-reconciliation.mjs";
+import {reconcileFactorySources,reconcileFactoryTorque,reconcileCrossSourceTorque,reconcileFactoryTools,reconcileFactoryMaterials} from "../public/factory-reconciliation.mjs";
 
 function fixture(vehicle="scion-xb",page=1){
  const id=vehicle+":page:"+page,proc=id+":procedure",a=id+":dom:1",b=id+":dom:2",c=id+":dom:3";
@@ -206,4 +206,75 @@ test("SST reconciliation rejects foreign or executable evidence and invalid inve
  assert.throws(()=>reconcileFactoryTools(a.vehicleId,[a],{}),/Invalid tool inventory/);
  a.technicalRecords[0].executionEnabled=true;
  assert.throws(()=>reconcileFactoryTools(a.vehicleId,[a]),/Invalid candidate evidence/);
+});
+
+function materialFixture(vehicle="scion-xb"){
+ const a=fixture(vehicle),step=a.procedure.blocks[0].children[0].id;
+ const candidate={sourceId:a.id,review:"candidate",executionEnabled:false,procedureId:a.procedure.id,stepId:step};
+ a.technicalRecords=[
+  {...candidate,id:a.id+":material:1",kind:"consumable",mentions:["Synthetic fluid","Synthetic grease (if servicing cylinder)"],quantity:null,applicability:"Conditional service",evidence:"Synthetic materials evidence"},
+  {...candidate,id:a.id+":material:2",kind:"replacement-part",mentions:["Synthetic replacement"],quantity:2,applicability:"If damaged",evidence:"Synthetic replacement evidence"},
+  {...candidate,id:a.id+":material:3",kind:"replacement-part",mentions:[],quantity:null,stepId:a.id+":missing"}
+ ];
+ a.figureTorqueRecords=[];
+ return a;
+}
+for(const vehicle of ["scion-xb","subaru-crosstrek"]){
+ test(vehicle+" material reconciliation matches exact existing requirements and compatible stock read-only",()=>{
+  const a=materialFixture(vehicle),vehicleName=vehicle==="scion-xb"?"2006 Scion xB":"2019 Subaru Crosstrek Limited",other=vehicle==="scion-xb"?"subaru-crosstrek":"scion-xb";
+  const project={vehicleId:vehicle,partRequirements:[
+   {id:"fluid",description:" synthetic  FLUID ",status:"Required",inventoryId:"stock-fluid"},
+   {id:"replacement",displayDescription:"Synthetic replacement",status:"Ordered"},
+   {id:"conditional",description:"Synthetic grease (if servicing cylinder)"},
+   {id:"short",description:"Synthetic grease"},
+   {id:"used",description:"Synthetic fluid",used:true},
+   {id:"installed",description:"Synthetic fluid",status:"Installed"},
+   {id:"cancelled",description:"Synthetic fluid",status:"Cancelled"},
+   {id:"partial",description:"Synthetic fluid extra"}
+  ]};
+  const inventory=[
+   {id:"stock-fluid",description:"Synthetic fluid",vehicleCompatibility:"Universal",quantity:3,reservedQuantity:2,unit:"L"},
+   {id:"vehicle-stock",description:"Synthetic replacement",vehicleCompatibility:vehicleName,vehicleId:vehicle,quantity:4},
+   {id:"foreign",description:"Synthetic fluid",vehicleCompatibility:"Universal",vehicleId:other},
+   {id:"wrong-compat",description:"Synthetic fluid",vehicleCompatibility:"Other vehicle"},
+   {id:"unknown-compat",description:"Synthetic fluid"},
+   {id:"conversion",description:"Synthetic fluid",vehicleCompatibility:"Universal",componentConversion:true},
+   {id:"partial-stock",description:"Synthetic fluid extra",vehicleCompatibility:"Universal"}
+  ];
+  const before=structuredClone({a,project,inventory}),result=reconcileFactoryMaterials(vehicle,[a],{project,inventory,vehicleName});
+  assert.equal(result.status,"review-required");assert.equal(result.executionEnabled,false);
+  assert.equal(result.rows.length,3);
+  const [fluid,replacement,unknown]=result.rows;
+  assert.equal(fluid.stepId,a.technicalRecords[0].stepId);assert.equal(fluid.procedureId,a.procedure.id);
+  assert.equal(fluid.sourceId,a.id);assert.equal(fluid.recordId,a.technicalRecords[0].id);
+  assert.deepEqual(fluid.originalMentions,a.technicalRecords[0].mentions);
+  assert.deepEqual(fluid.requirements.map(r=>r.id),["fluid","conditional"]);
+  assert.deepEqual(fluid.stock.map(p=>p.id),["stock-fluid"]);
+  assert.equal(fluid.stock[0].availability,"unverified");assert.equal(fluid.requirements[0].inventoryId,"stock-fluid");
+  assert.equal(fluid.sourceQuantity,null);assert.equal(fluid.applicability,"Conditional service");
+  assert.ok(fluid.issues.includes("Quantity unresolved"));
+  assert.deepEqual(replacement.requirements.map(r=>r.id),["replacement"]);
+  assert.deepEqual(replacement.stock.map(p=>p.id),["vehicle-stock"]);
+  assert.equal(replacement.sourceQuantity,2);assert.equal(replacement.applicability,"If damaged");
+  assert.equal(unknown.stepId,null);assert.equal(unknown.procedureId,null);
+  assert.deepEqual(unknown.requirements,[]);assert.deepEqual(unknown.stock,[]);
+  assert.ok(unknown.issues.includes("No explicit material name extracted"));
+  assert.ok(unknown.issues.includes("No exact source procedure and step association"));
+  assert.ok(result.rows.every(r=>r.necessity==="unverified"&&r.executionEnabled===false&&r.status==="review-required"));
+  assert.deepEqual({a,project,inventory},before);
+ });
+}
+test("material evidence can be reviewed without a project or inventory",()=>{
+ const a=materialFixture(),result=reconcileFactoryMaterials(a.vehicleId,[a]);
+ assert.equal(result.rows.length,3);
+ assert.ok(result.rows.every(r=>r.requirements.length===0&&r.stock.length===0));
+});
+test("material reconciliation rejects foreign projects, unauthorized sources and invalid inventory",()=>{
+ const a=materialFixture();
+ assert.throws(()=>reconcileFactoryMaterials(a.vehicleId,[a],{project:{vehicleId:"subaru-crosstrek"}}),/Foreign or invalid project/);
+ assert.throws(()=>reconcileFactoryMaterials(a.vehicleId,[a],{project:{vehicleId:a.vehicleId,partRequirements:{}}}),/Foreign or invalid project/);
+ assert.throws(()=>reconcileFactoryMaterials(a.vehicleId,[a],{inventory:{}}),/Invalid material inventory/);
+ assert.throws(()=>reconcileFactoryMaterials("subaru-crosstrek",[a]),/Foreign/);
+ a.technicalRecords[0].executionEnabled=true;
+ assert.throws(()=>reconcileFactoryMaterials(a.vehicleId,[a]),/Invalid candidate evidence/);
 });

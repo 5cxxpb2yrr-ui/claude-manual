@@ -3031,8 +3031,8 @@
 
 					// Data Models
 					vehicles: [
-						{ id: 'scion-xb', name: '2006 Scion xB', odometer: 219634, engine: '1.5L 1NZ-FE I4', oilType: '5W-30 Synthetic', oilCapacity: '3.9 qts', sparkPlugs: 'NGK BKR5EYA-11', oilFilter: 'OEM Toyota 90915-YZZF2', vin: 'JTLKT324564019283' },
-						{ id: 'subaru-crosstrek', name: '2019 Subaru Crosstrek', odometer: 141265, engine: '2.0L FB20D H4', oilType: '0W-20 Synthetic', oilCapacity: '4.7 qts', sparkPlugs: 'NGK SILZKAR7B11', oilFilter: 'OEM Subaru 15208AA15A', vin: 'JF2GTAC68KH284910' }
+						{ id: 'scion-xb', name: '2006 Scion xB', odometer: 0, engine: '1.5L 1NZ-FE I4', oilType: '5W-30 Synthetic', oilCapacity: '3.9 qts', sparkPlugs: 'NGK BKR5EYA-11', oilFilter: 'OEM Toyota 90915-YZZF2', vin: '' },
+						{ id: 'subaru-crosstrek', name: '2019 Subaru Crosstrek', odometer: 0, engine: '2.0L FB20D H4', oilType: '0W-20 Synthetic', oilCapacity: '4.7 qts', sparkPlugs: 'NGK SILZKAR7B11', oilFilter: 'OEM Subaru 15208AA15A', vin: '' }
 					],
 
 					schedules: [
@@ -3083,7 +3083,7 @@
 					],
 
 					advisorChat: [
-						{ sender: 'assistant', text: 'Hello Travis! I am your AI Garage Advisor. I have full context on your 2006 Scion xB and 2019 Subaru Crosstrek. Ask me anything!' }
+						{ sender: 'assistant', text: 'Welcome to your Garage Advisor. Select a vehicle and ask a question about its maintenance or repair.' }
 					],
 
 					// Active Selections / Form States
@@ -3101,7 +3101,7 @@
 					projectPurchaseOrderDraft: { vendor: 'Amazon', orderNumber: '', orderedDate: new Date().toISOString().split('T')[0], expectedDate: '' },
 					selectedProjectPurchasePartIds: [],
 					editRepairForm: { id: null, vehicle: '', mileage: 0, date: '', serviceType: '', cost: 0, notes: '', attachments: [] },
-					newRepairForm: { vehicle: '2006 Scion xB', mileage: 212000, date: new Date().toISOString().split('T')[0], serviceTitle: '', category: 'Scheduled Maintenance', cost: 0, notes: '', procedureReference: null },
+					newRepairForm: { vehicle: '', mileage: 0, date: new Date().toISOString().split('T')[0], serviceTitle: '', category: 'Scheduled Maintenance', cost: 0, notes: '', procedureReference: null },
 					newProjectForm: { title: '', budget: 200, priority: 'Medium', dueDate: '', description: '', category: 'General' },
 					editingInventoryId:null,projectStockBusy:false,inventorySaving:false,inventoryError:"",newPartForm: { partNumber: '', vendor: '', description: '', quantity: 1, unitCost: 10.00 },
 					maintenancePlanForm: { scheduleId: '', vehicleId: '', title: '', priority: 'Medium', targetMileage: 0, targetDate: '', estimatedMin: 0, estimatedMax: 0, notes: '', parts: [] },
@@ -4895,8 +4895,6 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 						const version = Number(this.maintenanceSetupVersion || 0);
 						this.archivedMaintenance = Array.isArray(this.archivedMaintenance) ? this.archivedMaintenance : [];
 						if (version < 1) {
-							const readings = { 'scion-xb': 219634, 'subaru-crosstrek': 141265 };
-							this.vehicles = (this.vehicles || []).map(vehicle => readings[vehicle.id] ? { ...vehicle, odometer: readings[vehicle.id] } : vehicle);
 							this.vehicles.forEach(vehicle => {
 								this.predictiveForVehicle(vehicle, true).filter(item => item.status === 'Red' && item.hasHistory).forEach(item => {
 									if (this.isMaintenanceArchived(vehicle.id, item.id)) return;

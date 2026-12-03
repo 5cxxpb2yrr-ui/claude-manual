@@ -101,3 +101,38 @@ test("mileage recurrence starts from known actual odometer, rejects bad interval
  assert.throws(()=>R.validate([next[1]],vehicles),/history link/);
  for(const patch of [{repeatKind:"days",repeatEvery:1},{repeatKind:"miles",repeatEvery:0,dueMileage:100000},{repeatKind:"days",repeatEvery:7,dueDate:"2026-01-01",dueMileage:100000},{repeatKind:"days",repeatEvery:1.5,dueDate:"2026-01-01"}])assert.throws(()=>make(patch));
 });
+
+test("reminder scheduling states and countdowns project without mutating history",()=>{
+ const project=(patch,ctx=context,vs=vehicles)=>R.project(make(patch),vs,ctx)[0];
+ assert.equal(project({dueDate:"2025-12-30"}).scheduleState,"overdue");
+ assert.equal(project({dueDate:"2025-12-30"}).daysRemaining,-2);
+ assert.equal(project({dueDate:"2026-01-01"}).scheduleState,"due-today");
+ assert.equal(project({dueDate:"2026-01-01",dueTime:"06:59"}).scheduleState,"overdue");
+ assert.equal(project({dueDate:"2026-01-01",dueTime:"08:00"}).scheduleState,"upcoming");
+ assert.equal(project({dueDate:"2026-01-08"}).scheduleState,"upcoming");
+ assert.equal(project({dueDate:"2026-01-09"}).scheduleState,"scheduled");
+ assert.equal(project({dueMileage:100250}).scheduleState,"upcoming");
+ assert.equal(project({dueMileage:100250}).milesRemaining,250);
+ assert.equal(project({dueMileage:100251}).scheduleState,"scheduled");
+ assert.equal(project({dueMileage:100000}).scheduleState,"mileage-due");
+ assert.equal(project({dueMileage:99999}).scheduleState,"overdue");
+ assert.equal(project({dueMileage:100250},context,[{...vehicles[0],odometer:0}]).scheduleState,"unknown-mileage");
+ assert.equal(project({}).scheduleState,"unscheduled");
+ const rows=R.snooze(make({dueDate:"2025-12-30"}),"r1",after,vehicles,later);
+ const p=R.project(rows,vehicles,{...context,now:later})[0];
+ assert.equal(p.scheduleState,"snoozed");assert.equal(p.rank,0);assert.equal(p.due,false);
+ assert.equal(R.project(rows,vehicles,{...context,now:after})[0].scheduleState,"overdue");
+});
+test("Mission Control displays countdowns, keeps upcoming reminders nonactionable and opens the original record",()=>{
+ const M=createRequire(import.meta.url)("../public/garage-mission.js");
+ const rows=R.create(make({dueDate:"2025-12-30"}),{...draft,dueMileage:100250},vehicles,"r2",now);
+ const reminders=R.project(rows,vehicles,context);
+ const mission=M.build({today:context.today,reminders});
+ assert.equal(mission.next.id,"reminder:r1");
+ assert.match(mission.next.detail,/Overdue.*2 days overdue/);
+ assert.deepEqual(mission.next.target,{reminderId:"r1"});
+ const waiting=mission.groups.find(g=>g.name==="Waiting").rows.find(r=>r.id==="reminder:r2");
+ assert.match(waiting.detail,/Due soon.*250 mi remaining/);
+ assert.equal(waiting.actionable,false);
+ assert.equal(mission.actionCount,1);
+});

@@ -169,7 +169,7 @@ async function run(name,launcher){
  await context.addInitScript(()=>{const describe=value=>{try{return {name:value?.name,message:value?.message,stack:value?.stack,text:String(value),properties:JSON.stringify(value,Object.getOwnPropertyNames(value??{}))};}catch{return {text:String(value)};}};
  window.addEventListener("error",event=>{void window.__garageRuntimeDiagnostic({kind:"error",message:event.message,filename:event.filename,line:event.lineno,column:event.colno,error:describe(event.error)}).catch(()=>{});});
  window.addEventListener("unhandledrejection",event=>{void window.__garageRuntimeDiagnostic({kind:"unhandledrejection",reason:describe(event.reason)}).catch(()=>{});});
- });page.on("dialog",async d=>{dialogs.push(d.message());await d.accept();});
+ });let cancelFactoryCleanup=false;page.on("dialog",async d=>{dialogs.push(d.message());if(cancelFactoryCleanup&&/saved factory references? from this device/.test(d.message()))await d.dismiss();else await d.accept();});
  await page.route("**/*",route=>{const url=route.request().url();if(url.startsWith(origin+"/")||url.startsWith("data:")||url.startsWith("blob:"))return route.continue();external.push(url);return route.abort();});
  try{
  await context.addInitScript(({state,cart,origin})=>{if(location.origin!==origin)return;if(!sessionStorage.getItem("fixture-seeded")){localStorage.setItem("motornote_pro_app_state",JSON.stringify(state));localStorage.setItem("lifeos.repair.project-draft.v1",JSON.stringify({id:"fixture-draft",cart}));sessionStorage.setItem("fixture-seeded","1");}},{state:fixture,cart,origin});
@@ -411,6 +411,49 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>a.factoryReference),null);
  assert.deepEqual(await factoryOwnerState(),ownerBefore,"Factory reference review must not alter or resave owner data");
  console.log(name,"structured factory evidence, cross-references, denial and owner isolation passed");
+ phase="device-wide factory storage cleanup";
+ await detail.getByRole("button",{name:"Close project",exact:true}).click();
+ await app(page,a=>{a.currentTab="database";});
+ await tab(page,"database");
+ const storage=page.locator("[data-factory-storage]");
+ await storage.getByText("Offline factory storage",{exact:true}).click();
+ await storage.getByText(/1 \/ 128 references/).waitFor({state:"visible"});
+ const inspectStorage=()=>page.evaluate(async()=>{const {createFactoryCandidateStore}=await import("/factory-candidate-store.mjs");return createFactoryCandidateStore().inventory();});
+ const originalStorage=await inspectStorage();
+ assert.equal(originalStorage.count,1);assert.equal(originalStorage.entries[0].status,"healthy");
+ // Seed two distinct obsolete keys without modifying the pinned source.
+ await page.evaluate(async()=>{
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open("motornote_factory_candidates_v1",1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+  try{await new Promise((resolve,reject)=>{
+   const tx=db.transaction("sources","readwrite"),store=tx.objectStore("sources"),req=store.getAll();
+   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error("Cleanup fixture aborted"));tx.onerror=()=>reject(tx.error);
+   req.onsuccess=()=>{const row=req.result[0];if(!row){tx.abort();return;}store.put({...row,corpusRevision:"cleanup-fixture-old"});store.put({...row,corpusRevision:"cleanup-fixture-old",vehicleId:"subaru-crosstrek",sourceId:"subaru-crosstrek:page:1270"});};
+  });}finally{db.close();}
+ });
+ await storage.getByRole("button",{name:"Refresh storage inventory",exact:true}).click();
+ await storage.getByText(/3 \/ 128 references/).waitFor({state:"visible"});
+ const seeded=await inspectStorage();assert.equal(seeded.entries.filter(e=>e.status==="obsolete").length,2);
+ cancelFactoryCleanup=true;
+ try{
+  await storage.getByRole("button",{name:"Remove all saved copies",exact:true}).click();
+  assert.deepEqual(await inspectStorage(),seeded);
+ }finally{cancelFactoryCleanup=false;}
+ const subaruRow=storage.locator("div.border-t").filter({has:page.getByText(/Subaru Crosstrek ·/)}); 
+ await subaruRow.getByRole("button",{name:"Remove saved copy",exact:true}).click();
+ await storage.getByText(/2 \/ 128 references/).waitFor({state:"visible"});
+ assert.equal((await inspectStorage()).entries.some(e=>e.vehicleId==="subaru-crosstrek"),false);
+ await storage.getByRole("button",{name:"Remove outdated copies",exact:true}).click();
+ await storage.getByText(/1 \/ 128 references/).waitFor({state:"visible"});
+ assert.deepEqual(await inspectStorage(),originalStorage);
+ await storage.getByRole("button",{name:"Remove all saved copies",exact:true}).click();
+ await storage.getByText("No saved factory references on this device.",{exact:true}).waitFor({state:"visible"});
+ const emptyStorage=await inspectStorage();assert.equal(emptyStorage.count,0);assert.equal(emptyStorage.bytes,0);assert.equal(emptyStorage.remainingCount,128);assert.equal(emptyStorage.remainingBytes,16*1024*1024);
+ // Restore only the verified fixture needed by the later cold-start test.
+ await page.evaluate(async()=>{const {createFactoryCandidateStore}=await import("/factory-candidate-store.mjs"),{createFactoryCorpusAdapter}=await import("/factory-corpus-adapter.mjs");await createFactoryCandidateStore().download(createFactoryCorpusAdapter(),"scion-xb","scion-xb:page:1270");});
+ assert.deepEqual(await inspectStorage(),originalStorage);
+ assert.deepEqual(await factoryOwnerState(),ownerBefore,"Device-wide cleanup must not mutate owner state");
+ await app(page,(a,id)=>{a.currentTab="projects";a.openProjectDetail(a.projects.find(p=>p.id===id));},ids.p);
+ console.log(name,"device-wide cleanup cancellation, exact-key removal, bulk scopes and capacity passed");
  phase="order and receiving";
  await detail.getByRole("button",{name:"Overview",exact:true}).click();
  await detail.locator('[data-project-view="overview"]').waitFor({state:"visible"});

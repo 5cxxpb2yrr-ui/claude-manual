@@ -2745,12 +2745,13 @@
 				x-transition.opacity
 			>
 				<div
-					class="w-full max-w-sm bg-zinc-900 border border-amber-500/30 rounded-2xl p-6 shadow-2xl space-y-3"
-					@click.away="modals.importExport = false"
+					role="dialog" aria-label="Backup and export" class="w-full max-w-sm max-h-[90dvh] overflow-y-auto bg-zinc-900 border border-amber-500/30 rounded-2xl p-4 shadow-2xl space-y-3"
+					@click.away="if(!backupInspectBusy)modals.importExport = false"
 				>
 					<h3 class="text-base font-bold text-white">
-						Backup & Sync
+						Backup & Export
 					</h3>
+                    <button type="button" class="garage-tap w-full rounded-lg border border-zinc-700 text-xs" :disabled="backupInspectBusy" @click="modals.importExport=false">Close</button>
 					<button
 						@click="exportJSON()"
 						class="w-full py-3 bg-amber-500 text-zinc-950 font-bold text-xs rounded-xl shadow-md shadow-amber-500/20"
@@ -2768,6 +2769,20 @@
 							accept=".json"
 						/>
 					</label>
+                    <section data-backup-inspection class="border-t border-zinc-700 pt-3 space-y-2">
+                      <h4 class="text-sm font-bold text-white">Verify portable backup</h4>
+                      <p class="text-xs text-zinc-400">Choose an exported JSON file. Inspection reads the file only and never restores or changes Garage data.</p>
+                      <input aria-label="Select backup to verify" type="file" accept=".json,application/json" :disabled="backupInspectBusy" @change="inspectBackupFile($event)" class="w-full text-xs">
+                      <p x-show="backupInspectBusy" class="text-xs text-amber-300" role="status">Inspecting backup…</p>
+                      <p x-show="backupInspectError" class="text-xs text-rose-300" role="alert" x-text="backupInspectError"></p>
+                      <template x-if="backupInspectReport"><div class="space-y-2 text-xs" data-backup-inspection-report>
+                        <p class="font-bold text-emerald-400" role="status">Portable backup structure passed inspection.</p>
+                        <p x-text="'Schema version '+backupInspectReport.schemaVersion"></p>
+                        <template x-for="[key,count] in Object.entries(backupInspectReport.counts)" :key="key"><div class="flex justify-between"><span x-text="key.replace(/([A-Z])/g,' $1')"></span><span x-text="count"></span></div></template>
+                        <p x-text="backupInspectReport.attachments+' embedded attachments · '+backupInspectReport.attachmentBytes.toLocaleString()+' decoded bytes'"></p>
+                        <p class="text-amber-300">This does not prove that the backup matches current records, authenticate file contents, or guarantee recovery. Reset remains disabled.</p>
+                      </div></template>
+                    </section>
 				</div>
 			</div>
 
@@ -2938,7 +2953,7 @@
 					garageDB: null,
 					usageDraft:null,usageError:'',usageBusy:false,consumableDraft:null,consumableError:'',consumableBusy:false,consumableQuantity:'',
                     serviceImportRows: [], serviceImportError: '', serviceImportBusy: false, serviceImportSummary: '',
-                    saveState: 'saved', lastSaveError:'', backupBusy:false, startupReadFailed:false,
+                    saveState: 'saved', lastSaveError:'', backupBusy:false, startupReadFailed:false, backupInspectBusy:false,backupInspectReport:null,backupInspectError:'',
 					lastSavedAt: null,
 					databaseHealth: { status: 'checking', issues: [], warnings: [], counts: {}, indexedDB: false, schemaVersion: 0, lastCheckedAt: null },
 
@@ -6343,6 +6358,18 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  if(!blob)return null;
  return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error||Error("Attachment read failed"));r.readAsDataURL(blob);});
  });
+ },
+ async inspectBackupFile(event){
+ const file=event.target.files?.[0];event.target.value="";
+ if(!file||this.backupInspectBusy)return false;
+ this.backupInspectBusy=true;this.backupInspectReport=null;this.backupInspectError="";
+ try{
+ if(file.size>64*1024*1024)throw Error("Backup exceeds the 64 MiB inspection limit.");
+ const input=JSON.parse(await file.text());
+ this.backupInspectReport=await window.MotorNoteBackup.inspect(input,this.appSchemaVersion,window.MotorNoteInventoryEngine.audit);
+ return true;
+ }catch(e){this.backupInspectError="Inspection rejected: "+(e.message||"Invalid backup.");return false;}
+ finally{this.backupInspectBusy=false;}
  },
  async exportJSON(){
  if(this.backupBusy||this.startupReadFailed)return false;this.backupBusy=true;

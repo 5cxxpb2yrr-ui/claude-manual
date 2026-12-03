@@ -130,3 +130,31 @@ export function reconcileCrossSourceTorque(vehicle,references,relationships=[]){
  }
  return {vehicleId:vehicle,corpusRevision:CORPUS_REVISION,status:"review-required",executionEnabled:false,rows};
 }
+
+// Exact SST identity only. Ownership, access, compatibility and necessity are independent.
+function normalizedToolNumber(value){
+ if(typeof value!=="string")return null;
+ const v=value.trim();
+ return /^(?:\d{5}[- ]?\d{5}|\d{9})$/.test(v)?v.replace(/[- ]/g,""):null;
+}
+export function reconcileFactoryTools(vehicle,references,inventory=[]){
+ const graph=reconcileFactorySources(vehicle,references);
+ requireThat(Array.isArray(inventory),"Invalid tool inventory");
+ const steps=new Map(graph.procedures.flatMap(p=>p.steps.flatMap(s=>s.evidenceIds.map(id=>[id,s]))));
+ const rows=[];
+ for(const ref of references){
+  for(const record of array(ref.technicalRecords).filter(r=>r.kind==="tool")){
+   const step=steps.get(record.id),numbers=array(record.toolNumbers),validNumbers=[...new Set(numbers.map(normalizedToolNumber).filter(Boolean))];
+   const issues=["Tool necessity, alternatives, vehicle applicability and actual access require review"];
+   if(!step)issues.push("No exact source procedure and step association");
+   if(!validNumbers.length)issues.push("No exact SST number extracted");
+   if(numbers.some(n=>!normalizedToolNumber(n)))issues.push("Unrecognized tool number format retained for review");
+   const tools=validNumbers.map(number=>{
+    const matches=inventory.filter(t=>t&&t.id!=null&&normalizedToolNumber(t.specialToolNumber)===number);
+    return {number,inventoryMatches:matches.map(t=>({id:t.id,name:string(t.name)?t.name:null,storageLocation:string(t.storageLocation)?t.storageLocation:null})),identityStatus:matches.length?"exact-number-candidate":"not-recorded",accessStatus:"unverified",substituteApproved:false};
+   });
+   rows.push({sourceId:ref.id,recordId:record.id,scope:[...array(ref.source.scope)],procedureId:step?.procedureId??null,stepId:step?.id??null,originalNumbers:structuredClone(numbers),evidence:structuredClone(record.evidence??null),tools,issues,necessity:"unverified",status:"review-required",executionEnabled:false});
+  }
+ }
+ return {vehicleId:vehicle,corpusRevision:CORPUS_REVISION,status:"review-required",executionEnabled:false,rows};
+}

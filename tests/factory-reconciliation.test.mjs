@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {CORPUS_REVISION} from "../public/factory-corpus-adapter.mjs";
-import {reconcileFactorySources,reconcileFactoryTorque,reconcileCrossSourceTorque,reconcileFactoryTools,reconcileFactoryMaterials} from "../public/factory-reconciliation.mjs";
+import {reconcileFactorySources,reconcileFactoryTorque,reconcileCrossSourceTorque,reconcileFactoryTools,reconcileFactoryMaterials,reconcileFactoryIllustrations} from "../public/factory-reconciliation.mjs";
 
 function fixture(vehicle="scion-xb",page=1){
  const id=vehicle+":page:"+page,proc=id+":procedure",a=id+":dom:1",b=id+":dom:2",c=id+":dom:3";
@@ -277,4 +277,69 @@ test("material reconciliation rejects foreign projects, unauthorized sources and
  assert.throws(()=>reconcileFactoryMaterials("subaru-crosstrek",[a]),/Foreign/);
  a.technicalRecords[0].executionEnabled=true;
  assert.throws(()=>reconcileFactoryMaterials(a.vehicleId,[a]),/Invalid candidate evidence/);
+});
+
+function illustrationFixture(vehicle="scion-xb"){
+ const a=fixture(vehicle),id=a.id,proc=a.procedure.id;
+ const first=id+":dom:1",last=id+":dom:3";
+ a.diagrams=[
+  {id:id+":diagram:1",label:"Synthetic shared diagram",assetExists:true,url:"/synthetic/diagram.png"},
+  {id:id+":diagram:2",label:"Synthetic missing asset",assetExists:false,url:null},
+  {id:id+":diagram:3",label:"Synthetic unassigned diagram",assetExists:true,url:"/synthetic/unassigned.png"}
+ ];
+ const link=(diagramId,stepId)=>({kind:"procedure-illustration",sourceId:id,review:"candidate",executionEnabled:false,procedureId:proc,stepId,diagramId});
+ a.illustrationRelationships=[link(a.diagrams[0].id,last),link(a.diagrams[0].id,first),link(a.diagrams[0].id,first),link(a.diagrams[1].id,last),link(a.diagrams[2].id,id+":missing"),link(id+":diagram:missing",first)];
+ Object.assign(a.figureTorqueRecords[0],{diagramId:a.diagrams[0].id,figure:{caption:"Synthetic figure",callout:"A"},evidence:"Synthetic figure torque evidence"});
+ return a;
+}
+for(const vehicle of ["scion-xb","subaru-crosstrek"]){
+ test(vehicle+" illustration reconciliation preserves exact shared step associations and missing assets",()=>{
+  const a=illustrationFixture(vehicle),before=structuredClone(a),r=reconcileFactoryIllustrations(vehicle,[a]);
+  assert.equal(r.status,"review-required");assert.equal(r.executionEnabled,false);
+  assert.equal(r.rows.length,3);assert.equal(r.unresolved.length,2);
+  const [shared,missing,unassigned]=r.rows;
+  assert.deepEqual(shared.stepIds,[a.id+":dom:1",a.id+":dom:3"]);
+  assert.equal(shared.procedureId,a.procedure.id);assert.equal(shared.sourceId,a.id);
+  assert.deepEqual(shared.diagram,a.diagrams[0]);
+  assert.deepEqual(missing.stepIds,[a.id+":dom:3"]);
+  assert.ok(missing.issues.includes("Illustration asset unavailable; consult original source"));
+  assert.deepEqual(unassigned.stepIds,[]);assert.equal(unassigned.procedureId,null);
+  assert.ok(unassigned.issues.includes("No exact procedure step association"));
+  assert.ok(r.rows.every(row=>row.executionEnabled===false&&row.status==="review-required"));
+  const figure=r.figureEvidence[0];
+  assert.equal(figure.diagramId,a.diagrams[0].id);assert.equal(figure.stepId,a.id+":dom:3");
+  assert.deepEqual(figure.figure,a.figureTorqueRecords[0].figure);
+  assert.ok(figure.issues.includes("Original figure and torque callout require verification"));
+  assert.equal(figure.executionEnabled,false);assert.deepEqual(a,before);
+ });
+}
+test("figure locators do not imply diagram or step identities",()=>{
+ const a=illustrationFixture();
+ delete a.figureTorqueRecords[0].diagramId;
+ a.figureTorqueRecords[0].stepId=a.id+":missing";
+ const r=reconcileFactoryIllustrations(a.vehicleId,[a]),figure=r.figureEvidence[0];
+ assert.equal(figure.diagramId,null);assert.equal(figure.stepId,null);assert.equal(figure.procedureId,null);
+ assert.deepEqual(figure.figure,a.figureTorqueRecords[0].figure);
+ assert.ok(figure.issues.includes("No explicit local diagram association"));
+});
+test("illustrations cannot be associated through foreign procedure or diagram IDs",()=>{
+ const a=illustrationFixture(),b=illustrationFixture();
+ b.id=b.vehicleId+":page:2";
+ const rel=a.illustrationRelationships[0];
+ a.illustrationRelationships=[{...rel,procedureId:b.id+":procedure"},{...rel,diagramId:b.id+":diagram:1"}];
+ const r=reconcileFactoryIllustrations(a.vehicleId,[a]);
+ assert.equal(r.unresolved.length,2);assert.ok(r.rows.every(row=>row.stepIds.length===0));
+});
+test("illustration reconciliation rejects duplicate diagrams and unsafe relationships",()=>{
+ for(const mutate of [
+  a=>a.diagrams.push(a.diagrams[0]),
+  a=>a.illustrationRelationships[0].sourceId="subaru-crosstrek:page:1",
+  a=>a.illustrationRelationships[0].executionEnabled=true,
+  a=>a.illustrationRelationships[0].review="approved"
+ ]){
+  const a=illustrationFixture();mutate(a);
+  assert.throws(()=>reconcileFactoryIllustrations(a.vehicleId,[a]),/Invalid or duplicate diagram|Invalid illustration relationship/);
+ }
+ const a=illustrationFixture();
+ assert.throws(()=>reconcileFactoryIllustrations("subaru-crosstrek",[a]),/Foreign/);
 });

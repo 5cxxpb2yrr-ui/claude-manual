@@ -960,9 +960,22 @@ async function run(name,launcher){
  await context.setOffline(true);
  const offlineSaved=await app(page,async a=>{a.openNewPartModal();Object.assign(a.newPartForm,{description:"Offline fixture",partNumber:"OFFLINE-1",quantity:1,unitCost:3,vehicleCompatibility:"Universal"});return await a.saveNewPart();});
  assert.equal(offlineSaved,true);await saved(page);
+ // Exercise the real reminder save path while offline, not an in-memory fixture.
+ const reminderDraft={scope:"vehicle",vehicleId:"scion-xb",title:"Synthetic reminder: inspect noise",note:"Observation only",priority:"high",dueDate:"",dueTime:"",dueMileage:null};
+ const reminderResult=await app(page,async(a,d)=>{
+  const before=JSON.stringify({logs:a.logs,projects:a.projects,inventory:a.inventory,ledger:a.inventoryLedger});
+  if(!await a.commitReminderChange("create",{draft:d}))throw Error(a.reminderError||"Offline reminder save failed");
+  const row=a.reminderRecords.find(r=>r.title===d.title);
+  const stored=window.MotorNoteReminders.readVehicles((await a.loadGarageState()).vehicles).find(r=>r.id===row.id);
+  return {id:row.id,stored,unchanged:before===JSON.stringify({logs:a.logs,projects:a.projects,inventory:a.inventory,ledger:a.inventoryLedger})};
+ },reminderDraft);
+ assert.equal(reminderResult.unchanged,true);assert.equal(reminderResult.stored.status,"open");assert.equal(reminderResult.stored.note,reminderDraft.note);
+ const reminderId=reminderResult.id;
+ await saved(page);
  phase="reconnection and reload";
  await context.setOffline(false);await page.reload();await saved(page);
  assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="OFFLINE-1")?.quantity),1);
+ assert.deepEqual(await app(page,(a,id)=>a.reminderRecords.find(r=>r.id===id),reminderId),reminderResult.stored);
  console.log(name,"offline local save and subsequent reload passed");
  phase="offline cold startup";
  await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
@@ -983,12 +996,18 @@ async function run(name,launcher){
   if(name==="chromium")assert.equal(response.fromServiceWorker(),true,"Chromium cold response must come from the service worker");
   await saved(page);
   const pinned=await page.evaluate(()=>[...document.querySelectorAll('script[src],link[rel="stylesheet"][href]')].map(el=>new URL(el.src||el.href,location.href).searchParams.get("garage-offline")));
-  assert.equal(pinned.length,13,"All essential Garage resources must be version pinned");
+  assert.equal(pinned.length,14,"All essential Garage resources including reminders must be version pinned");
+  assert.equal(await page.locator('script[src^="/garage-reminders.js?garage-offline="]').count(),1);
+  assert.equal(await page.evaluate(()=>typeof window.MotorNoteReminders?.readVehicles),"function");
   assert.ok(pinned.every(version=>/^[a-f0-9]{64}$/.test(version||"")&&version===pinned[0]),"Offline document must load a single coherent version");
   assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="OFFLINE-1")?.quantity),1);
   assert.equal(await app(page,(a,id)=>a.projects.find(p=>p.id===id).attachments[0].dataUrl,ids.p),payload);
   assert.equal(await app(page,async a=>{a.openNewPartModal();Object.assign(a.newPartForm,{description:"Cold offline fixture",partNumber:"COLD-OFFLINE-1",quantity:1,unitCost:4,vehicleCompatibility:"Universal"});return await a.saveNewPart();}),true);
   await saved(page);
+  assert.deepEqual(await app(page,(a,id)=>a.reminderRecords.find(r=>r.id===id),reminderId),reminderResult.stored);
+  assert.equal(await app(page,(a,id)=>a.commitReminderChange("snooze",{id,until:new Date(Date.now()+3600000).toISOString()}),reminderId),true);
+  await saved(page);
+  assert.equal(await app(page,(a,id)=>a.reminderRecords.find(r=>r.id===id).status,reminderId),"snoozed");
   // Reopen the explicitly saved reference in a fresh, offline document.
   const coldOwnerBefore=await factoryOwnerState();
   await app(page,a=>{const p=JSON.parse(JSON.stringify(a.projects.find(p=>p.vehicleId==="scion-xb")));p.id="factory-cold-fixture";p.procedures=[{id:"fixture-source",route:"#/v/1/0/1270",title:"Synthetic factory reference"}];p.repairPlan=null;a.openProjectDetail(p);a.projectDetailView="manual";});
@@ -1022,11 +1041,29 @@ async function run(name,launcher){
   await saved(page);
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('script[src],link[rel="stylesheet"][href]')].map(el=>new URL(el.src||el.href,location.href).searchParams.get("garage-offline"))),pinned,"Reload must preserve the coherent cached shell");
   assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="COLD-OFFLINE-1")?.quantity),1);
+  assert.equal(await app(page,(a,id)=>a.reminderRecords.find(r=>r.id===id).status,reminderId),"snoozed");
+  assert.equal(await app(page,(a,id)=>a.commitReminderChange("resolve",{id}),reminderId),true);await saved(page);
   assert.ok(blockedRequests>blockedBefore,"Actual origin transport failure verified");
  } finally {networkBlocked=false;}
  await page.reload();await saved(page);
  assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="COLD-OFFLINE-1")?.quantity),1);
  console.log(name,"offline cold startup, attachment access and durable save passed");
+ phase="reminder backup and recovery";
+ const reminderBackup=await app(page,a=>a.portableGarageState());
+ assert.equal(await app(page,(a,id)=>a.reminderRecords.find(r=>r.id===id).status,reminderId),"resolved");
+ assert.equal(await app(page,async(a,b)=>(await window.MotorNoteBackup.inspect(b,a.appSchemaVersion,window.MotorNoteInventoryEngine.audit)).reminderCount,reminderBackup),1);
+ assert.equal(await app(page,(a,id)=>a.commitReminderChange("reopen",{id}),reminderId),true);await saved(page);
+ const failedChange=await app(page,async(a,id)=>{
+  const before=JSON.stringify(a.reminderRecords),save=a.saveToStorage;
+  a.saveToStorage=async()=>false;
+  try{return {ok:await a.commitReminderChange("resolve",{id}),unchanged:before===JSON.stringify(a.reminderRecords)};}
+  finally{a.saveToStorage=save;}
+ },reminderId);
+ assert.deepEqual(failedChange,{ok:false,unchanged:true});
+ assert.equal(await app(page,(a,b)=>a.recoverGarageState(b),reminderBackup),true);await saved(page);
+ await page.reload();await saved(page);
+ assert.equal(await app(page,(a,id)=>a.reminderRecords.find(r=>r.id===id).status,reminderId),"resolved");
+ console.log(name,"offline reminder creation, reload, snooze, resolution, failed-save rollback and portable restore passed");
  phase="specification preview";
  await app(page,a=>{a.activeVehicleId="scion-xb";a.currentTab="profile";});await tab(page,"profile");
  const beforeTabs=context.pages().length;
@@ -1093,6 +1130,7 @@ async function run(name,launcher){
  const beforeRollback=await snapshot();
  assert.equal(beforeRollback.stored.schemaVersion,9);
  assert.equal(beforeRollback.stored.vehicles.flatMap(v=>v.motorNoteConsumablesV1||[]).length,2,"Both consumable reports must survive rollback");
+ assert.equal(beforeRollback.stored.vehicles.flatMap(v=>v.motorNoteRemindersV1||[]).length,1,"Reminder record must survive recovery build round trip");
  assert.ok(beforeRollback.stored.inventoryLedger.length>0);
  assert.equal(beforeRollback.stored.vendorOrders.length,3);
  assert.ok(beforeRollback.stored.toolInventory.some(t=>t.id==="rollback-tool"));
@@ -1164,7 +1202,7 @@ async function run(name,launcher){
    assert.equal(diagnostic.controlled,true);
    assert.equal(diagnostic.activeController,true,"Offline probe must use the fully activated controller");
    assert.deepEqual(diagnostic.caches,[prefix+version]);
-   const expectedAssets=version===recoveryShell?12:13;
+   const expectedAssets=version===recoveryShell?12:14;
    assert.equal(diagnostic.pinned.length,expectedAssets);
    assert.deepEqual(diagnostic.pinned,Array(expectedAssets).fill(version),"Offline resources must all use the selected build");
    if(name==="chromium")assert.equal(response.fromServiceWorker(),true);

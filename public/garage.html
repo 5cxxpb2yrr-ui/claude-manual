@@ -4480,10 +4480,12 @@
  const intelligence=safe("inventory intelligence",()=>this.buildInventoryIntelligence(forecast,storage,integrity),null);
  const history=safe("repair history",()=>vehicles.map(v=>({vehicleId:v.id,vehicleName:v.name,repeatCount:window.MotorNoteHistory.history({logs:this.logs||[],vehicle:v,vehicles}).repeat.length})),[]);
  const consumables=safe("consumable reports",()=>window.MotorNoteConsumables.project({reports:window.MotorNoteConsumables.readVehicles(vehicles),inventory:this.inventory,orders:this.vendorOrders,vehicles,today:this.toolToday()}),[]);
- return window.MotorNoteMission.build({today:this.toolToday(),predictions,projects,orders,forecast,storage,integrity,intelligence,history,consumables,tools:this.toolInventory||[],saveError:this.saveState==="error",errors});
+ const reminders=safe("reminders",()=>{const now=new Date(),pad=n=>String(n).padStart(2,"0");return window.MotorNoteReminders.project(this.reminderRecords,vehicles,{today:`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`,localTime:pad(now.getHours())+":"+pad(now.getMinutes()),now:now.toISOString()});},[]);
+ return window.MotorNoteMission.build({today:this.toolToday(),predictions,projects,orders,forecast,storage,integrity,intelligence,history,consumables,reminders,tools:this.toolInventory||[],saveError:this.saveState==="error",errors});
  },
  openGarageMission(item){
  const target=item?.target;if(!target)return;
+ if(target.reminderId!=null){this.openReminder(target.reminderId);return;}
  if(target.consumableId!=null){this.openConsumable(target.consumableId);return;}
  if(target.vehicleId!=null&&this.vehicles.some(v=>String(v.id)===String(target.vehicleId)))this.switchVehicle(this.vehicles.find(v=>String(v.id)===String(target.vehicleId)).id);
  if(target.tab==="inventory"&&target.view){this.inventoryView=target.view;if(target.view==="shopping")this.inventoryForecastHorizon=20;}

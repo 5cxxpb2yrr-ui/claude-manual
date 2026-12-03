@@ -209,6 +209,13 @@ async function verifyOwnerNeutralStartup(browser,name){
   await editor.getByLabel("Priority",{exact:true}).selectOption("high");
   await editor.getByRole("button",{name:"Save reminder",exact:true}).click();
   await editor.waitFor({state:"hidden"});await saved(p);
+  const projected=await app(p,a=>a.mission.groups.find(g=>g.name==="Execute").rows.find(r=>r.title==="Synthetic UI observation"));
+  assert.ok(projected?.target?.reminderId,"Open observation must appear in Execute now");
+  await p.locator('[data-group="Execute"]').click();
+  await p.getByRole("dialog",{name:"Mission Control items"}).getByRole("button",{name:/Synthetic UI observation/}).click();
+  await editor.waitFor({state:"visible"});
+  assert.equal(await editor.getByLabel("Reminder",{exact:true}).inputValue(),"Synthetic UI observation");
+  await editor.getByRole("button",{name:"Close reminder",exact:true}).click();
   await p.getByRole("button",{name:/Reminders & observations/}).click();
   const inbox=p.getByRole("dialog",{name:"Reminders",exact:true});
   await inbox.getByRole("button",{name:/Synthetic UI observation/}).click();

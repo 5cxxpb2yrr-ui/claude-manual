@@ -37,6 +37,11 @@ function build(input={}){
   const verb={refill:"Refill",replenish:"Replenish","verify-stock":"Check stock for","confirm-stock":"Confirm sufficient","waiting":"Check delivery for"}[c.state]||"Review";
   add("consumable:"+c.id,c.group,c.rank,verb+" "+c.name,c.location+" · "+(c.level==="empty"?"Empty":"Low")+" · "+(c.state==="waiting"?(c.overdue?"Delivery overdue":"Awaiting delivery"):c.available===null?"Stock unknown":c.available+" "+(c.unit||"")+" available"),{consumableId:c.id});
  }
+ for(const r of list(input.reminders)){
+  if(r.status==="resolved"||!r.id||!Number.isFinite(r.rank))continue;
+  const detail=[r.location,r.snoozed?"Snoozed until "+r.snoozedUntil:r.due?(r.dateDue||r.mileageDue?"Due now":"Open observation"):r.mileageUnknown?"Mileage not recorded":"Scheduled",r.priority+" priority"].filter(Boolean).join(" · ");
+  add("reminder:"+r.id,r.due&&!r.snoozed?"Execute":"Waiting",r.rank,r.title,detail,{reminderId:r.id},!!r.due&&!r.snoozed);
+ }
  for(const o of list(input.orders)){
   // Preserve mixed orders and orders with unrelated lines. Only a vendor
   // order fully represented by explicit waiting consumable links is redundant.

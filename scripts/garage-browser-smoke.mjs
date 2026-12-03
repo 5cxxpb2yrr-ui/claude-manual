@@ -198,6 +198,40 @@ async function verifyOwnerNeutralStartup(browser,name){
   assert.equal(await stale.locator("[data-maintenance-plan-progress]").textContent(),"50%");
   assert.equal(await app(p,a=>a.maintenancePlans.find(x=>x.id==="layout-stale-progress").tasks[0].done),true);
   console.log(name,"maintenance plan cards fit 320/390px, legacy progress and saved task toggles passed");
+  // Drive the actual reminder UI on the narrow viewport.
+  await app(p,a=>{a.currentTab="dashboard";});await tab(p,"dashboard");
+  await p.getByRole("button",{name:"Capture",exact:true}).click();
+  await p.getByRole("button",{name:"Reminder / observation",exact:true}).click();
+  const editor=p.getByRole("dialog",{name:"Reminder editor"});
+  await editor.waitFor({state:"visible"});
+  await editor.getByLabel("Reminder",{exact:true}).fill("Synthetic UI observation");
+  await editor.getByLabel("Observation / notes").fill("Check before diagnosing");
+  await editor.getByLabel("Priority",{exact:true}).selectOption("high");
+  await editor.getByRole("button",{name:"Save reminder",exact:true}).click();
+  await editor.waitFor({state:"hidden"});await saved(p);
+  await p.getByRole("button",{name:/Reminders & observations/}).click();
+  const inbox=p.getByRole("dialog",{name:"Reminders",exact:true});
+  await inbox.getByRole("button",{name:/Synthetic UI observation/}).click();
+  await editor.waitFor({state:"visible"});
+  assert.equal(await editor.getByLabel("Observation / notes").inputValue(),"Check before diagnosing");
+  await editor.getByLabel("Reminder",{exact:true}).fill("Synthetic edited observation");
+  await editor.getByRole("button",{name:"Save reminder",exact:true}).click();await saved(p);
+  await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
+  await editor.getByRole("button",{name:"Snooze 1 hour",exact:true}).click();await saved(p);
+  await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
+  // Resolve requires explicit confirmation, not a maintenance-complete action.
+  p.once("dialog",d=>d.accept());
+  await editor.getByRole("button",{name:"Resolve",exact:true}).click();await saved(p);
+  await inbox.getByLabel("Show").selectOption("resolved");
+  await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
+  await editor.getByRole("button",{name:"Reopen reminder",exact:true}).click();await saved(p);
+  await inbox.getByLabel("Show").selectOption("open");
+  await inbox.getByRole("button",{name:/Synthetic edited observation/}).waitFor({state:"visible"});
+  await inbox.getByRole("button",{name:"Close reminders"}).click();
+  await p.reload();await saved(p);
+  assert.equal(await app(p,a=>a.reminderRecords.find(r=>r.title==="Synthetic edited observation").status),"open");
+  assert.equal(await app(p,a=>a.logs.length),1,"Reminder lifecycle must not create service history");
+  console.log(name,"universal reminder capture, mobile inbox, edit, snooze, resolve, reopen and reload passed");
 
  }finally{await ctx.close();}
 }

@@ -266,7 +266,30 @@
  </div></div>
  <template x-if="modals.captureMenu"><div class="fixed inset-0 z-[60] bg-black/75 flex items-end justify-center" @click.self="modals.captureMenu=false" @keydown.escape.window="modals.captureMenu=false" role="dialog" aria-modal="true" aria-label="Capture menu"><div class="w-full max-w-md bg-zinc-900 rounded-t-2xl border border-zinc-800 p-3 space-y-2 overflow-y-auto max-h-[85dvh]" style="padding-bottom:max(12px,env(safe-area-inset-bottom))">
  <div class="flex items-center justify-between"><h2 class="text-base font-bold text-amber-300">Capture</h2><button type="button" @click="modals.captureMenu=false" class="garage-close text-zinc-300" aria-label="Close capture">✕</button></div>
- <details class="rounded-lg border border-amber-500/30 p-3 space-y-2"><summary class="font-bold text-sm text-amber-300">Scan or upload document</summary><p class="text-xs text-zinc-400">Read a PDF, photo or text file locally (up to 2 MB), or paste recognized text. Nothing is saved automatically.</p><label class="block text-xs text-amber-300">Choose document<input type="file" accept="application/pdf,image/*,.txt,.csv,.tsv" @change="readIntakeDocument($event)" :disabled="intakeBusy||captureBusy" class="block w-full text-xs mt-1"></label><label class="block text-xs text-amber-300">Take photo<input type="file" accept="image/*" capture="environment" @change="readIntakeDocument($event)" :disabled="intakeBusy||captureBusy" class="block w-full text-xs mt-1"></label><p x-show="intakeBusy" x-text="intakeProgress||'Reading local document…'" role="status" class="text-xs text-amber-300"></p><div x-show="intakeSource" class="flex justify-between gap-2 text-xs"><span x-text="intakeSource?.name"></span><button type="button" :disabled="intakeBusy" @click="intakeSource=null;intakeText='';intakeKind='';intakeError=''" class="text-rose-300">Remove document</button></div><p x-show="intakeError" x-text="intakeError" role="alert" class="text-xs text-rose-300"></p><button type="button" x-show="intakeError&&duplicateVendorOrder" @click="openRecordedVendorOrder(duplicateVendorOrder.id)" class="garage-tap text-xs text-amber-300 font-bold">Open existing purchase order</button><p class="text-xs text-zinc-400">Identify document from text</p><textarea x-model="intakeText" :disabled="intakeBusy" @input="intakeKind='';intakeError=''" rows="4" maxlength="50000" aria-label="Document text" placeholder="Paste receipt, service invoice, insurance or warranty text" class="w-full bg-zinc-950 rounded p-2 text-sm"></textarea><button type="button" @click="intakeKind=window.MotorNoteCapture.classifyDocument(intakeText)" :disabled="intakeBusy||!intakeText.trim()" class="garage-tap text-amber-300 text-sm font-bold">Identify document</button><template x-if="intakeKind"><div class="space-y-2"><p class="text-xs" x-text="({purchase:'Suggested: purchase receipt',service:'Suggested: service record',insurance:'Suggested: insurance document — dedicated filing not available yet',warranty:'Suggested: warranty document — dedicated filing not available yet',unknown:'No clear match. Choose the correct record type manually.'})[intakeKind]"></p><button type="button" x-show="intakeKind==='purchase'||intakeKind==='unknown'" :disabled="intakeBusy" @click="reviewCapturedText('purchase')" class="garage-tap text-amber-300 font-bold">Review purchase</button><button type="button" x-show="intakeKind==='service'||intakeKind==='unknown'" :disabled="intakeBusy" @click="reviewCapturedText('service')" class="garage-tap text-amber-300 font-bold">Review service record</button><p x-show="intakeSource&amp;&amp;(intakeKind==='service'||intakeKind==='unknown')" class="text-xs text-zinc-400">Service review transfers text only; original file is not attached.</p></div></template></details><template x-for="entry in [{id:'purchase',label:'Import receipt / record order'},{id:'service',label:'Log service / repair'},{id:'project',label:'New repair project'},{id:'part',label:'Add inventory part'},{id:'consumable',label:'Report low / empty consumable'},{id:'usage',label:'Record stock used'},{id:'mileage',label:'Update odometer'}]" :key="entry.id"><button type="button" @click="openCaptureDestination(entry.id)" class="garage-tap w-full text-left flex items-center justify-between rounded-lg border border-zinc-800 px-3 text-sm font-semibold"><span x-text="entry.label"></span><span class="text-amber-300" aria-hidden="true">→</span></button></template>
+ <details class="rounded-lg border border-amber-500/30 p-3 space-y-2"><summary class="font-bold text-sm text-amber-300">Scan or upload document</summary><p class="text-xs text-zinc-400">Read a PDF, photo or text file locally (up to 2 MB), or paste recognized text. Nothing is saved automatically.</p><label class="block text-xs text-amber-300">Choose document<input type="file" accept="application/pdf,image/*,.txt,.csv,.tsv" @change="readIntakeDocument($event)" :disabled="intakeBusy||captureBusy" class="block w-full text-xs mt-1"></label><label class="block text-xs text-amber-300">Take photo<input type="file" accept="image/*" capture="environment" @change="readIntakeDocument($event)" :disabled="intakeBusy||captureBusy" class="block w-full text-xs mt-1"></label><p x-show="intakeBusy" x-text="intakeProgress||'Reading local document…'" role="status" class="text-xs text-amber-300"></p><div x-show="intakeSource" class="flex justify-between gap-2 text-xs"><span x-text="intakeSource?.name"></span><button type="button" :disabled="intakeBusy" @click="intakeSource=null;intakeText='';intakeKind='';intakeError=''" class="text-rose-300">Remove document</button></div><p x-show="intakeError" x-text="intakeError" role="alert" class="text-xs text-rose-300"></p><button type="button" x-show="intakeError&&duplicateVendorOrder" @click="openRecordedVendorOrder(duplicateVendorOrder.id)" class="garage-tap text-xs text-amber-300 font-bold">Open existing purchase order</button><p class="text-xs text-zinc-400">Identify document from text</p><textarea x-model="intakeText" :disabled="intakeBusy" @input="intakeKind='';intakeError=''" rows="4" maxlength="50000" aria-label="Document text" placeholder="Paste receipt, service invoice, insurance or warranty text" class="w-full bg-zinc-950 rounded p-2 text-sm"></textarea><button type="button" @click="intakeKind=window.MotorNoteCapture.classifyDocument(intakeText)" :disabled="intakeBusy||!intakeText.trim()" class="garage-tap text-amber-300 text-sm font-bold">Identify document</button><template x-if="intakeKind"><div class="space-y-2"><p class="text-xs" x-text="({purchase:'Suggested: purchase receipt',service:'Suggested: service record',insurance:'Suggested: insurance document — dedicated filing not available yet',warranty:'Suggested: warranty document — dedicated filing not available yet',unknown:'No clear match. Choose the correct record type manually.'})[intakeKind]"></p><button type="button" x-show="intakeKind==='purchase'||intakeKind==='unknown'" :disabled="intakeBusy" @click="reviewCapturedText('purchase')" class="garage-tap text-amber-300 font-bold">Review purchase</button><button type="button" x-show="intakeKind==='service'||intakeKind==='unknown'" :disabled="intakeBusy" @click="reviewCapturedText('service')" class="garage-tap text-amber-300 font-bold">Review service record</button><p x-show="intakeSource&amp;&amp;(intakeKind==='service'||intakeKind==='unknown')" class="text-xs text-zinc-400">Service review transfers text only; original file is not attached.</p></div></template></details><template x-for="entry in [{id:'reminder',label:'Reminder / observation'},{id:'purchase',label:'Import receipt / record order'},{id:'service',label:'Log service / repair'},{id:'project',label:'New repair project'},{id:'part',label:'Add inventory part'},{id:'consumable',label:'Report low / empty consumable'},{id:'usage',label:'Record stock used'},{id:'mileage',label:'Update odometer'}]" :key="entry.id"><button type="button" @click="openCaptureDestination(entry.id)" class="garage-tap w-full text-left flex items-center justify-between rounded-lg border border-zinc-800 px-3 text-sm font-semibold"><span x-text="entry.label"></span><span class="text-amber-300" aria-hidden="true">→</span></button></template>
+ </div></div></template>
+ <template x-if="modals.reminderList"><div class="fixed inset-0 z-[60] bg-black/75 flex items-end justify-center" role="dialog" aria-modal="true" aria-label="Reminders" @keydown.escape.window="modals.reminderList=false"><div class="w-full max-w-md min-w-0 bg-zinc-900 rounded-t-2xl border border-zinc-800 p-4 space-y-3 max-h-[85dvh] overflow-y-auto" style="padding-bottom:max(16px,env(safe-area-inset-bottom))">
+ <div class="flex items-center justify-between"><h2 class="font-bold text-amber-300">Reminders &amp; observations</h2><button type="button" @click="modals.reminderList=false" class="garage-close" aria-label="Close reminders">✕</button></div>
+ <button type="button" class="garage-tap w-full rounded-lg bg-amber-500 text-zinc-950 font-bold" @click="openReminder(null,true)">+ New reminder</button>
+ <label class="block text-xs text-zinc-300">Show<select x-model="reminderListFilter" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="open">Open and snoozed</option><option value="resolved">Resolved</option></select></label>
+ <template x-for="r in reminderListRows" :key="r.id"><button type="button" :data-reminder-id="r.id" @click="openReminder(r.id,true)" class="mn-mission-row"><span class="min-w-0"><strong x-text="r.title"></strong><small x-text="reminderSummary(r)"></small></span><span aria-hidden="true">→</span></button></template>
+ <p class="text-xs text-zinc-400" x-show="!reminderListRows.length">No reminders in this view.</p><p role="alert" x-show="reminderError" x-text="reminderError" class="text-sm text-rose-300"></p>
+ </div></div></template>
+ <template x-if="modals.reminder &amp;&amp; reminderDraft"><div class="fixed inset-0 z-[60] bg-black/75 flex items-end justify-center" role="dialog" aria-modal="true" aria-label="Reminder editor" @keydown.escape.window="closeReminder()"><div class="w-full max-w-md min-w-0 bg-zinc-900 rounded-t-2xl border border-zinc-800 p-4 space-y-3 max-h-[85dvh] overflow-y-auto" style="padding-bottom:max(16px,env(safe-area-inset-bottom))">
+ <div class="flex items-center justify-between"><h2 class="font-bold text-amber-300" x-text="reminderDraft.id?'Review reminder':'New reminder'"></h2><button type="button" :disabled="reminderBusy" @click="closeReminder()" class="garage-close" aria-label="Close reminder">✕</button></div>
+ <form class="space-y-3" @submit.prevent="saveReminderDraft()"><fieldset :disabled="reminderBusy||reminderDraft.status==='resolved'" class="space-y-3 min-w-0">
+ <label class="block text-sm">Reminder<input x-model="reminderDraft.title" required maxlength="160" placeholder="Something to check or do" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
+ <label class="block text-sm">Vehicle or garage<select x-model="reminderDraft.vehicleId" @change="if(!reminderDraft.vehicleId)reminderDraft.dueMileage=''" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="">Shared garage</option><template x-for="v in vehicles" :key="v.id"><option :value="String(v.id)" x-text="v.name"></option></template></select></label>
+ <label class="block text-sm">Observation / notes<textarea x-model="reminderDraft.note" rows="3" maxlength="4000" placeholder="What did you notice? What needs checking?" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></textarea></label>
+ <label class="block text-sm">Priority<select x-model="reminderDraft.priority" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="normal">Normal</option><option value="high">High</option><option value="low">Low</option></select></label>
+ <details :open="!!(reminderDraft.dueDate||reminderDraft.dueMileage!=='')" class="garage-section border border-zinc-700 rounded-lg px-3 pb-2"><summary class="text-sm font-bold">Schedule (optional)</summary>
+ <div class="space-y-2"><label class="block text-sm">Due date<input type="date" x-model="reminderDraft.dueDate" @change="if(!reminderDraft.dueDate)reminderDraft.dueTime=''" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label><label class="block text-sm" x-show="reminderDraft.dueDate">Due time<input type="time" x-model="reminderDraft.dueTime" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
+ <label class="block text-sm" x-show="reminderDraft.vehicleId">Due mileage<input type="number" min="0" step="1" inputmode="numeric" x-model="reminderDraft.dueMileage" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
+ <p class="text-xs text-zinc-400">Due when either chosen trigger is reached. Without a schedule, this is an open action.</p></div></details>
+ </fieldset><p class="text-xs text-zinc-400">Local reminder only. Recording an observation does not confirm a diagnosis, complete a repair, or change stock. Background notifications are not enabled.</p>
+ <button type="submit" x-show="reminderDraft.status!=='resolved'" :disabled="reminderBusy" class="garage-tap w-full rounded-lg bg-amber-500 text-zinc-950 font-bold">Save reminder</button></form>
+ <template x-if="reminderDraft.id"><div class="space-y-2 border-t border-zinc-700 pt-2"><template x-if="reminderDraft.status!=='resolved'"><div class="grid grid-cols-2 gap-2"><button type="button" :disabled="reminderBusy" @click="reminderAction('snooze')" class="garage-tap rounded-lg border border-zinc-700 text-sm">Snooze 1 hour</button><button type="button" :disabled="reminderBusy" @click="reminderAction('resolve')" class="garage-tap rounded-lg border border-emerald-600 text-emerald-300 text-sm">Resolve</button></div></template><button type="button" x-show="reminderDraft.status==='resolved'" :disabled="reminderBusy" @click="reminderAction('reopen')" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 text-sm">Reopen reminder</button></div></template>
+ <p role="alert" x-show="reminderError" x-text="reminderError" class="text-sm text-rose-300"></p>
  </div></div></template>
  <template x-if="modals.consumables && consumableDraft"><div class="fixed inset-0 z-[60] bg-black/75 flex items-end justify-center" role="dialog" aria-modal="true" aria-label="Consumable replenishment"><div class="w-full max-w-md bg-zinc-900 rounded-t-2xl border border-zinc-800 p-4 space-y-3 max-h-[85dvh] overflow-y-auto" style="padding-bottom:max(16px,env(safe-area-inset-bottom))">
  <div class="flex items-center justify-between"><h2 class="font-bold text-amber-300">Consumable replenishment</h2><button type="button" class="garage-close" :disabled="consumableBusy" @click="modals.consumables=false" aria-label="Close consumable">✕</button></div>
@@ -296,6 +319,7 @@
  <div class="mn-mission-heading"><div><p class="mn-eyebrow">MotorNote</p><h1>Mission Control</h1></div><span>All vehicles</span></div>
  <template x-if="mission.next"><button type="button" @click="openGarageMission(mission.next)" class="glass-panel mn-next w-full text-left px-4 py-3 flex items-center justify-between gap-3"><span class="min-w-0"><span class="block text-[10px] font-black uppercase tracking-wide text-amber-300">Next best action</span><span class="block font-bold text-white mt-1" x-text="mission.next.title"></span><span class="block text-xs text-zinc-400 mt-1" x-text="mission.next.detail"></span></span><span class="text-amber-300 shrink-0">→</span></button></template>
  <template x-if="!mission.next"><div class="glass-panel p-3"><p class="text-[10px] font-bold uppercase text-amber-300">Next best action</p><p class="text-sm" x-text="mission.incomplete?'Some data unavailable':'No actionable items in the current records'"></p><p class="text-xs text-zinc-400">This is a record-based review, not a mechanical safety assessment.</p></div></template>
+ <button type="button" @click="openReminderList()" class="glass-panel garage-tap w-full px-3 py-2 flex items-center justify-between gap-2 text-left"><span class="min-w-0"><strong class="block text-sm">Reminders &amp; observations</strong><span class="block text-xs text-zinc-400" x-text="reminderOpenCount+' open reminders'"></span></span><span class="text-amber-300" aria-hidden="true">→</span></button>
  <p x-show="mission.incomplete" class="text-xs text-amber-300">Some source data could not be evaluated. Review the listed data issues.</p>
  <section x-show="mission.consumables?.length" class="glass-panel p-3 space-y-2" aria-label="Consumables needing attention"><div class="flex justify-between items-center"><h2 class="font-bold text-sm">Consumables</h2><span class="text-xs text-amber-300" x-text="(mission.consumables||[]).length+' open'"></span></div><template x-for="item in (mission.consumables||[]).filter(row=>row.id!==mission.next?.id)" :key="item.id"><button type="button" class="mn-mission-row" @click="openGarageMission(item)"><span><strong x-text="item.title"></strong><small x-text="item.detail"></small></span><span>→</span></button></template><p x-show="mission.next?.id?.startsWith('consumable:') && mission.consumables.length===1" class="text-xs text-zinc-400">Shown in Next Best Action above.</p><button type="button" @click="openConsumable()" class="garage-tap w-full text-left text-xs text-amber-300">+ Report consumable</button></section>
  <div class="mn-mission-grid" aria-label="Mission Control summaries">
@@ -3042,6 +3066,7 @@
  },
  openCaptureDestination(kind){
  this.modals.captureMenu=false;
+ if(kind==="reminder")this.openReminder();
  if(kind==="purchase")this.openVendorDraft();
  if(kind==="service")this.openNewRepairModal();
  if(kind==="project"){this.currentTab="projects";this.modals.newProject=true;}
@@ -3056,7 +3081,7 @@
 
 					// Modals
 					modals: {
-				mobileSearch:false,navMenu:false,captureMenu:false,consumables:false,usage:false,
+				mobileSearch:false,navMenu:false,captureMenu:false,consumables:false,usage:false,reminder:false,reminderList:false,
 						smartSearch: false,
 						newRepair: false,
 						repairDetail: false,
@@ -4304,7 +4329,52 @@
  return {...d,inventoryId:p?String(p.id):null,unit:p?(p.unit||"each"):null,targetQuantity:d.scope==="garage"&&d.targetQuantity!==""&&d.targetQuantity!=null?Number(d.targetQuantity):null};
  },
  // Reminder mutations share the existing save queue and inventory mutation lock.
- reminderBusy:false,reminderError:"",
+ reminderBusy:false,reminderError:"",reminderDraft:null,reminderReturnToList:false,reminderListFilter:"open",
+ get reminderOpenCount(){try{return this.reminderRecords.filter(r=>r.status!=="resolved").length;}catch{return "Unavailable ·";}},
+ get reminderListRows(){
+  try{return this.reminderRecords.filter(r=>this.reminderListFilter==="resolved"?r.status==="resolved":r.status!=="resolved").sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));}
+  catch{return [];}
+ },
+ reminderSummary(r){
+  const v=this.vehicles.find(v=>String(v.id)===r.vehicleId),location=r.scope==="garage"?"Garage":v?.name||"Unknown vehicle";
+  return [location,r.priority,r.status==="resolved"?"Resolved":r.status==="snoozed"&&r.snoozedUntil>new Date().toISOString()?"Snoozed until "+new Date(r.snoozedUntil).toLocaleString():"Open",r.dueDate&&("Due "+r.dueDate+(r.dueTime?" "+r.dueTime:"")),r.dueMileage!==null&&("At "+r.dueMileage.toLocaleString()+" mi")].filter(Boolean).join(" · ");
+ },
+ openReminderList(){
+  this.reminderError="";this.reminderListFilter="open";
+  try{void this.reminderRecords;}catch(e){this.reminderError=e.message;}
+  this.modals.reminderList=true;
+ },
+ openReminder(id=null,fromList=false){
+  if(this.reminderBusy)return;
+  this.reminderError="";this.reminderReturnToList=fromList;
+  try{
+   const row=id===null?null:this.reminderRecords.find(r=>r.id===id);
+   if(id!==null&&!row)throw Error("Reminder not found.");
+   this.reminderDraft=row?{...row,vehicleId:row.vehicleId??"",dueMileage:row.dueMileage??""}:{id:null,status:"open",vehicleId:String(this.activeVehicle?.id??""),title:"",note:"",priority:"normal",dueDate:"",dueTime:"",dueMileage:""};
+   this.modals.reminderList=false;this.modals.reminder=true;
+  }catch(e){this.reminderError=e.message;}
+ },
+ closeReminder(){
+  if(this.reminderBusy)return;
+  this.modals.reminder=false;this.reminderDraft=null;
+  if(this.reminderReturnToList)this.modals.reminderList=true;
+ },
+ async saveReminderDraft(){
+  if(!this.reminderDraft)return false;
+  const d=this.reminderDraft,draft={scope:d.vehicleId?"vehicle":"garage",vehicleId:d.vehicleId||null,title:d.title,note:d.note,priority:d.priority,dueDate:d.dueDate,dueTime:d.dueTime,dueMileage:d.dueMileage===""||d.dueMileage==null?null:Number(d.dueMileage)};
+  const ok=await this.commitReminderChange(d.id?"edit":"create",{id:d.id,draft});
+  if(ok)this.closeReminder();
+  else if(!this.reminderError)this.reminderError="Storage is busy or unavailable. Try again.";
+  return ok;
+ },
+ async reminderAction(action){
+  const id=this.reminderDraft?.id;if(!id)return false;
+  if(action==="resolve"&&!confirm("Resolve this reminder? This does not record a completed service."))return false;
+  const ok=await this.commitReminderChange(action,{id,until:action==="snooze"?new Date(Date.now()+3600000).toISOString():null});
+  if(ok)this.closeReminder();
+  else if(!this.reminderError)this.reminderError="Storage is busy or unavailable. Try again.";
+  return ok;
+ },
  get reminderRecords(){return window.MotorNoteReminders.readVehicles(this.vehicles);},
  async commitReminderChange(action,{id=null,draft=null,until=null}={}){
   if(this.reminderBusy||this.inventorySaving||this.vendorBusy||this.backupBusy||this.startupReadFailed)return false;

@@ -412,3 +412,25 @@ test("unified review refuses foreign project and unauthorized relationship input
  assert.throws(()=>reconcileFactoryReview(procedure.vehicleId,refs,{project:{vehicleId:"subaru-crosstrek"}}),/Foreign or invalid project/);
  assert.throws(()=>reconcileFactoryReview(procedure.vehicleId,refs,{relationships:[{sourceId:specification.id,review:"approved",executionEnabled:true}]}),/Invalid candidate relationship/);
 });
+
+test("unified review flags missing linked sources without claiming completeness",()=>{
+ const {procedure,specification,refs}=conflictFixture();
+ const report=reconcileFactoryReview(procedure.vehicleId,[procedure]);
+ const missing=report.findings.filter(x=>x.code==="linked-source-not-reviewed");
+ assert.equal(missing.length,1);
+ assert.deepEqual(missing[0].locations.map(x=>x.sourceId),[procedure.id,specification.id]);
+ assert.equal(missing[0].executionEnabled,false);
+ assert.equal(reconcileFactoryReview(procedure.vehicleId,refs).findings.filter(x=>x.code==="linked-source-not-reviewed").length,0);
+});
+test("equivalent cross-source torque evidence is flagged but never collapsed or approved",()=>{
+ const {procedure,specification,refs,local}=conflictFixture();
+ local.values=structuredClone(specification.technicalRecords[0].values);
+ const before=structuredClone(refs);
+ const report=reconcileFactoryReview(procedure.vehicleId,refs);
+ const repeated=report.findings.filter(x=>x.code==="potential-duplicate-evidence");
+ assert.equal(repeated.length,1);
+ assert.deepEqual(repeated[0].locations.map(x=>x.recordId),[local.id,specification.technicalRecords[0].id]);
+ assert.equal(report.torque.rows.length,2);
+ assert.equal(repeated[0].executionEnabled,false);
+ assert.deepEqual(refs,before);
+});

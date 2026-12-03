@@ -289,6 +289,11 @@
  </fieldset><p class="text-xs text-zinc-400">Local reminder only. Recording an observation does not confirm a diagnosis, complete a repair, or change stock. Background notifications are not enabled.</p>
  <button type="submit" x-show="reminderDraft.status!=='resolved'" :disabled="reminderBusy" class="garage-tap w-full rounded-lg bg-amber-500 text-zinc-950 font-bold">Save reminder</button></form>
  <template x-if="reminderDraft.id"><div class="space-y-2 border-t border-zinc-700 pt-2"><template x-if="reminderDraft.status!=='resolved'"><div class="grid grid-cols-2 gap-2"><button type="button" :disabled="reminderBusy" @click="reminderAction('snooze')" class="garage-tap rounded-lg border border-zinc-700 text-sm">Snooze 1 hour</button><button type="button" :disabled="reminderBusy" @click="reminderAction('resolve')" class="garage-tap rounded-lg border border-emerald-600 text-emerald-300 text-sm">Resolve</button></div></template><button type="button" x-show="reminderDraft.status==='resolved'" :disabled="reminderBusy" @click="reminderAction('reopen')" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 text-sm">Reopen reminder</button></div></template>
+ <template x-if="reminderDraft.id"><div class="border-t border-zinc-700 pt-2 space-y-2">
+ <button type="button" x-show="reminderLinkedProject" @click="convertReminderToProject()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Open linked repair project</button>
+ <button type="button" x-show="!reminderLinkedProject&amp;&amp;reminderDraft.status!=='resolved'&amp;&amp;reminderDraft.vehicleId" @click="convertReminderToProject()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Create repair project</button>
+ <p class="text-xs text-zinc-400">Creating a project uses the saved observation; save edits first. It does not resolve the reminder or confirm a diagnosis.</p>
+ </div></template>
  <p role="alert" x-show="reminderError" x-text="reminderError" class="text-sm text-rose-300"></p>
  </div></div></template>
  <template x-if="modals.consumables && consumableDraft"><div class="fixed inset-0 z-[60] bg-black/75 flex items-end justify-center" role="dialog" aria-modal="true" aria-label="Consumable replenishment"><div class="w-full max-w-md bg-zinc-900 rounded-t-2xl border border-zinc-800 p-4 space-y-3 max-h-[85dvh] overflow-y-auto" style="padding-bottom:max(16px,env(safe-area-inset-bottom))">
@@ -2599,6 +2604,10 @@
  <div class="mn-project-tabs" role="group" aria-label="Project workspace views"><template x-for="view in [{id:'overview',label:'Overview'},{id:'work',label:'Work'},{id:'parts',label:'Parts'},{id:'manual',label:'Manual'},{id:'records',label:'Records'}]" :key="view.id"><button type="button" @click="projectDetailView=view.id;$el.closest('.mn-project-panel').scrollTop=0" :aria-pressed="projectDetailView===view.id" x-text="view.label"></button></template></div>
  </div>
  <section data-project-view="overview" x-show="projectDetailView==='overview'" class="space-y-3">
+ <template x-if="selectedProject.reminderOrigin"><section class="rounded-xl border border-amber-500/30 bg-zinc-950 p-3 space-y-2" aria-label="Original observation">
+ <strong class="text-amber-300">Original observation</strong><p class="font-bold break-words" x-text="selectedProject.reminderOrigin.title"></p><p class="whitespace-pre-wrap break-words text-zinc-300" x-text="selectedProject.reminderOrigin.note||'No additional notes'"></p>
+ <p class="text-zinc-400">Saved observation at conversion · not a confirmed diagnosis.</p><button type="button" x-show="reminderOriginAvailable(selectedProject)" @click="openOriginReminder(selectedProject)" class="garage-tap w-full text-left text-amber-300">Open original reminder →</button><p x-show="!reminderOriginAvailable(selectedProject)" class="text-zinc-400">Original record unavailable; saved observation retained.</p>
+ </section></template>
 					<div class="space-y-1 text-zinc-300">
 						<div class="rounded-xl border border-zinc-800 bg-zinc-950 p-3 space-y-1">
 							<div class="flex items-center justify-between gap-2"><strong class="text-zinc-300">Project health</strong><span :class="projectHealth(selectedProject).tone" class="font-bold" x-text="projectHealth(selectedProject).label"></span></div>
@@ -4376,6 +4385,36 @@
   return ok;
  },
  get reminderRecords(){return window.MotorNoteReminders.readVehicles(this.vehicles);},
+ get reminderLinkedProject(){try{return this.reminderDraft?.id?window.MotorNoteReminders.linkedProject(this.projects,this.reminderDraft.id):null;}catch{return null;}},
+ reminderOriginAvailable(project){try{return !!project?.reminderOrigin&&this.reminderRecords.some(r=>r.id===project.reminderOrigin.reminderId);}catch{return false;}},
+ openOriginReminder(project){if(!this.reminderOriginAvailable(project))return;this.modals.projectDetail=false;this.openReminder(project.reminderOrigin.reminderId);},
+ showReminderProject(project){
+  this.modals.reminder=false;this.modals.reminderList=false;this.reminderDraft=null;
+  const vehicle=this.vehicles.find(v=>String(v.id)===String(project.vehicleId));
+  if(vehicle)this.switchVehicle(vehicle.id);
+  this.currentTab="projects";this.openProjectDetail(project);
+ },
+ async convertReminderToProject(){
+  if(this.reminderBusy||this.inventorySaving||this.vendorBusy||this.backupBusy||this.startupReadFailed)return false;
+  const id=this.reminderDraft?.id;if(!id)return false;
+  this.reminderBusy=true;this.inventorySaving=true;this.reminderError="";let prior=null,changed=false;
+  try{
+   await this.inventorySaveTail;const engine=window.MotorNoteReminders,rows=this.reminderRecords;
+   const existing=engine.linkedProject(this.projects,id);
+   if(existing){this.showReminderProject(existing);return true;}
+   const source=rows.find(r=>r.id===id),d=this.reminderDraft;
+   if(!source)throw Error("Reminder no longer exists.");
+   const form=engine.fields({scope:d.vehicleId?"vehicle":"garage",vehicleId:d.vehicleId||null,title:d.title,note:d.note,priority:d.priority,dueDate:d.dueDate,dueTime:d.dueTime,dueMileage:d.dueMileage===""||d.dueMileage==null?null:Number(d.dueMileage)},this.vehicles);
+   if(!Object.keys(form).every(k=>form[k]===source[k]))throw Error("Save reminder edits before creating a project.");
+   if(!confirm("Create a repair project from this saved observation? The reminder remains open."))return false;
+   prior=this.projects;
+   const project=engine.createProject(rows,prior,this.vehicles,id,"project-reminder-"+crypto.randomUUID(),new Date().toISOString());
+   this.projects=[project,...prior];changed=true;
+   if(!await this.saveToStorage("Create project from reminder"))throw Error(this.lastSaveError||"Project could not be saved.");
+   changed=false;this.showReminderProject(project);return true;
+  }catch(e){if(changed)this.projects=prior;this.reminderError=e.message;return false;}
+  finally{this.reminderBusy=false;this.inventorySaving=false;}
+ },
  async commitReminderChange(action,{id=null,draft=null,until=null}={}){
   if(this.reminderBusy||this.inventorySaving||this.vendorBusy||this.backupBusy||this.startupReadFailed)return false;
   this.reminderBusy=true;this.inventorySaving=true;this.reminderError="";let prior=null,changed=false;
@@ -4385,7 +4424,11 @@
    let next;
    switch(action){
     case "create":next=engine.create(rows,draft,prior,"reminder-"+crypto.randomUUID(),now);break;
-    case "edit":next=engine.edit(rows,id,draft,prior,now);break;
+    case "edit":{
+     const linked=engine.linkedProject(this.projects,id),current=rows.find(r=>r.id===id);
+     if(linked&&current&&(draft.scope!==current.scope||String(draft.vehicleId)!==String(current.vehicleId)))throw Error("A linked project exists. Keep this reminder assigned to its original vehicle.");
+     next=engine.edit(rows,id,draft,prior,now);break;
+    }
     case "snooze":next=engine.snooze(rows,id,until,prior,now);break;
     case "resolve":next=engine.resolve(rows,id,prior,now);break;
     case "reopen":next=engine.reopen(rows,id,prior,now);break;

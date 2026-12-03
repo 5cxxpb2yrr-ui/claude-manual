@@ -109,5 +109,21 @@ function writeVehicles(vehicles,rows){
  requireThat(readVehicles(next).length===rows.length,"Reminder storage lost a record.");
  return next;
 }
-const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
+function linkedProject(projects,id){
+ requireThat(Array.isArray(projects),"Invalid project collection.");
+ const matches=projects.filter(p=>p.reminderOrigin?.reminderId===id);
+ requireThat(matches.length<=1,"Multiple projects reference this reminder; review existing links.");
+ return matches[0]||null;
+}
+function createProject(rows,projects,vehicles,id,projectId,now){
+ validate(rows,vehicles);
+ const source=rows.find(r=>r.id===id);
+ requireThat(source&&source.scope==="vehicle"&&source.status!=="resolved","Select an open vehicle reminder before creating a repair project.");
+ requireThat(!linkedProject(projects,id),"A project already exists for this reminder.");
+ requireThat(identifier(projectId)&&instant(now)&&now>=source.updatedAt&&!projects.some(p=>same(p.id,projectId)),"Invalid project identity or timestamp.");
+ const vehicle=vehicles.find(v=>same(v.id,source.vehicleId));
+ const origin={reminderId:source.id,vehicleId:source.vehicleId,title:source.title,note:source.note,priority:source.priority,dueDate:source.dueDate,dueTime:source.dueTime,dueMileage:source.dueMileage,observedAt:source.createdAt,sourceUpdatedAt:source.updatedAt,linkedAt:now};
+ return {id:projectId,vehicleId:vehicle.id,title:source.title,category:"Inspection / diagnosis",description:[source.note,"Created from an observation. Confirm the symptom, diagnosis and applicable factory procedure before planning repairs."].filter(Boolean).join("\n\n"),budget:0,actualCost:0,status:"Planned",priority:{high:"High",normal:"Medium",low:"Low"}[source.priority],dueDate:source.dueDate,completion:0,tasks:[{id:projectId+"-inspect",name:"Inspect the reported condition and verify diagnosis",done:false}],milestones:[],procedures:[],partRequirements:[],repairPlan:null,purchaseOrders:[],costEntries:[],attachments:[],createdAt:now,updatedAt:now,reminderOrigin:origin};
+}
+const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles,linkedProject,createProject};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

@@ -67,3 +67,17 @@ test("storage rejects corrupt collections, cross-vehicle records and duplicate r
  assert.throws(()=>R.readVehicles([{...vehicles[0],motorNoteRemindersV1:[row,row]}]),/duplicate/);
  assert.throws(()=>R.writeVehicles(vehicles,[{...row,vehicleId:"other"}]),/known vehicle/);
 });
+
+test("explicit conversion preserves original observation and creates only an unconfirmed inspection project",()=>{
+ const rows=make({dueMileage:101000}),before=JSON.stringify(rows);
+ const p=R.createProject(rows,[],vehicles,"r1","project-fixture",later);
+ assert.equal(p.status,"Planned");assert.equal(p.reminderOrigin.reminderId,"r1");
+ assert.equal(p.reminderOrigin.note,draft.note);assert.equal(p.reminderOrigin.dueMileage,101000);
+ assert.deepEqual(p.partRequirements,[]);assert.deepEqual(p.procedures,[]);
+ assert.equal(p.tasks[0].done,false);assert.equal(JSON.stringify(rows),before);
+ assert.equal(R.linkedProject([p],"r1"),p);
+ assert.throws(()=>R.createProject(rows,[p],vehicles,"r1","other",after),/already exists/);
+ assert.throws(()=>R.linkedProject([p,{...p,id:"other"}],"r1"),/Multiple/);
+ assert.throws(()=>R.createProject(make({scope:"garage",vehicleId:null}),[],vehicles,"r1","p",later),/open vehicle/);
+ assert.throws(()=>R.createProject(R.resolve(rows,"r1",vehicles,later),[],vehicles,"r1","p",after),/open vehicle/);
+});

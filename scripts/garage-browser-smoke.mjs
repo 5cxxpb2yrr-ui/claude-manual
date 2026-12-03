@@ -255,6 +255,28 @@ async function verifyOwnerNeutralStartup(browser,name){
   assert.equal(await app(p,a=>a.searchGarageRecords("type:reminder vehicle:nonexistent").length),0);
   assert.equal(await app(p,a=>a.searchGarageRecords("type:reminder cost:>0").length),0);
   console.log(name,"reminder search notes, status and exact editor routing passed");
+  const original=await app(p,a=>a.reminderRecords.find(r=>r.title==="Synthetic edited observation"));
+  await app(p,(a,id)=>a.openReminder(id),original.id);
+  await editor.waitFor({state:"visible"});
+  p.once("dialog",d=>d.accept());
+  await editor.getByRole("button",{name:"Create repair project",exact:true}).click();
+  const projectDialog=p.getByRole("dialog",{name:"Project detail",exact:true});
+  await projectDialog.waitFor({state:"visible"});await saved(p);
+  const observation=projectDialog.getByRole("region",{name:"Original observation"});
+  await observation.getByText("Check before diagnosing",{exact:true}).waitFor({state:"visible"});
+  const converted=await app(p,(a,id)=>a.projects.find(p=>p.reminderOrigin?.reminderId===id),original.id);
+  assert.equal(converted.status,"Planned");assert.deepEqual(converted.partRequirements,[]);
+  assert.deepEqual(await app(p,(a,id)=>a.reminderRecords.find(r=>r.id===id),original.id),original);
+  await observation.getByRole("button",{name:"Open original reminder →"}).click();
+  await editor.waitFor({state:"visible"});
+  await editor.getByRole("button",{name:"Open linked repair project",exact:true}).click();
+  await projectDialog.waitFor({state:"visible"});
+  assert.equal(await app(p,(a,id)=>a.projects.filter(p=>p.reminderOrigin?.reminderId===id).length,original.id),1);
+  await projectDialog.getByRole("button",{name:"Close project",exact:true}).click();
+  await p.reload();await saved(p);
+  assert.equal(await app(p,(a,id)=>a.projects.find(p=>p.id===id).reminderOrigin.note,converted.id),"Check before diagnosing");
+  assert.equal(await app(p,a=>a.logs.length),1);
+  console.log(name,"explicit reminder conversion, two-way navigation, duplicate prevention and reload passed");
   console.log(name,"universal reminder capture, mobile inbox, edit, snooze, resolve, reopen and reload passed");
 
  }finally{await ctx.close();}

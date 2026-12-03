@@ -1687,12 +1687,12 @@
 					</details>
 
 					<details class="glass-panel garage-section px-3 py-2 space-y-3" data-garage-reset>
-						<summary class="text-xs font-bold text-zinc-400">Advanced · Garage Data Reset</summary><p class="text-xs text-rose-300">Resetting replaces current Garage state with seed data. Back up your records before proceeding.</p>
+						<summary class="text-xs font-bold text-zinc-400">Advanced · Garage Data Reset</summary><p class="text-xs text-amber-300">Database reset is disabled until independent backup verification and recovery are available. Export a portable backup to preserve your records and attachments. Exporting does not delete anything.</p>
 						<button
-							@click="resetToDefaultData()"
+							@click="exportJSON()" :disabled="backupBusy||startupReadFailed"
 							class="w-full py-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-xs font-bold text-rose-400 border border-rose-500/30 transition"
 						>
-							Reset State & Reload Seed Data
+							Export portable backup
 						</button>
 					</details>
 				</div></template>
@@ -6459,13 +6459,11 @@ async captureReceipt(){alert('Receipt capture workflow initialized. Connect came
 quickMileageAdd(amount=100){this.tempMileage=(Number(this.activeVehicle.odometer)||0)+amount;},
 runStorageDiagnostics(){const raw=JSON.stringify(this.getPersistableState());this.storageDiagnostics={used:raw.length,status:raw.length>4_000_000?'warning':'healthy'};return this.storageDiagnostics;},
 resetToDefaultData() {
-						if (confirm('Are you sure you want to reset all garage data to factory defaults?')) {
-							localStorage.removeItem('motornote_pro_app_state');
-							if (this.garageDB) this.garageDB.close();
-							const req = indexedDB.deleteDatabase('motornote_pro_db');
-							req.onsuccess = req.onerror = req.onblocked = () => location.reload();
-						}
-					}
+                        // A snapshot in the database being deleted is not a recoverable backup.
+                        // Until independent backup verification and reset recovery are available,
+                        // fail closed even if this legacy action is invoked directly.
+                        return false;
+                    }
 				};
 			}
 		</script>

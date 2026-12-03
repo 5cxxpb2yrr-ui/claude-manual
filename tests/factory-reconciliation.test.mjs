@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {CORPUS_REVISION} from "../public/factory-corpus-adapter.mjs";
-import {reconcileFactorySources} from "../public/factory-reconciliation.mjs";
+import {reconcileFactorySources,reconcileFactoryTorque} from "../public/factory-reconciliation.mjs";
 
 function fixture(vehicle="scion-xb",page=1){
  const id=vehicle+":page:"+page,proc=id+":procedure",a=id+":dom:1",b=id+":dom:2",c=id+":dom:3";
@@ -57,4 +57,50 @@ test("missing procedures and extracted count mismatches remain unresolved",()=>{
  assert.ok(reconcileFactorySources("scion-xb",[b]).blockers.some(x=>/item count/.test(x.reason)));
  b.procedure.blocks=[];b.procedure.orderedItems=0;
  assert.ok(reconcileFactorySources("scion-xb",[b]).blockers.some(x=>/No ordered/.test(x.reason)));
+});
+
+for(const vehicle of ["scion-xb","subaru-crosstrek"]){
+ test(vehicle+" torque evidence preserves original values, scope, and exact step links",()=>{
+  const a=fixture(vehicle),id=a.id;
+  Object.assign(a.figureTorqueRecords[0],{values:[{value:15,unit:"N·m"},{value:11.1,unit:"ft·lbf"},{value:153,unit:"kgf·cm"}],fastener:"Synthetic fastener A",applicability:"Synthetic condition A",figure:{caption:"Synthetic diagram"},evidence:"Synthetic evidence"});
+  const before=structuredClone(a),r=reconcileFactoryTorque(vehicle,[a]),row=r.rows.find(x=>x.origin==="figure");
+  assert.equal(r.status,"review-required");assert.equal(r.executionEnabled,false);
+  assert.equal(row.executionEnabled,false);assert.equal(row.sourceId,id);assert.equal(row.stepId,id+":dom:3");assert.equal(row.procedureId,a.procedure.id);
+  assert.equal(row.fastener,"Synthetic fastener A");assert.equal(row.applicability,"Synthetic condition A");
+  assert.deepEqual(row.values.map(v=>v.original),a.figureTorqueRecords[0].values);
+  assert.ok(row.values.every(v=>Math.abs(v.newtonMetres-15)<0.1));
+  assert.deepEqual(row.issues,["Original illustration and callout require verification"]);
+  assert.deepEqual(row.figure,a.figureTorqueRecords[0].figure);
+  assert.deepEqual(a,before);
+ });
+}
+test("unresolved torque identities cannot inherit associations from neighboring records",()=>{
+ const a=fixture(),r=reconcileFactoryTorque(a.vehicleId,[a]),row=r.rows.find(x=>x.origin==="technical");
+ assert.equal(row.fastener,null);assert.equal(row.applicability,null);assert.equal(row.stepId,null);assert.equal(row.procedureId,null);
+ assert.ok(row.issues.includes("Fastener identity unresolved"));assert.ok(row.issues.includes("Applicability unresolved"));assert.ok(row.issues.includes("No exact source procedure and step association"));
+ assert.equal(r.rows.length,2);
+});
+test("torque ranges, stages and numerical differences remain unresolved rather than averaged",()=>{
+ const a=fixture(),record=a.technicalRecords[1];
+ record.values=[{value:10,unit:"N·m"},{value:20,unit:"N·m"},{value:90,unit:"degree"}];
+ const row=reconcileFactoryTorque(a.vehicleId,[a]).rows[0];
+ assert.deepEqual(row.values.map(v=>v.newtonMetres),[10,20,null]);
+ assert.ok(row.issues.some(x=>x.includes("ranges or stages")));
+ assert.ok(row.issues.includes("Unresolved numerical form or unit"));
+ assert.equal(row.executionEnabled,false);
+});
+test("invalid or unsupported numerical forms are preserved but not normalized",()=>{
+ const a=fixture(),record=a.technicalRecords[1];
+ record.values=[{value:0,unit:"N·m"},{value:-1,unit:"N·m"},{value:"10",unit:"N·m"},{value:10,unit:"unknown"},{value:Infinity,unit:"N·m"},{value:12,unit:"in·lbf"}];
+ const row=reconcileFactoryTorque(a.vehicleId,[a]).rows[0];
+ assert.deepEqual(row.values.map(v=>v.original),record.values);
+ assert.deepEqual(row.values.slice(0,5).map(v=>v.newtonMetres),[null,null,null,null,null]);
+ assert.ok(Math.abs(row.values[5].newtonMetres-1.355817948)<1e-9);
+});
+test("torque reconciliation rejects foreign vehicles and duplicate source records",()=>{
+ const a=fixture();
+ assert.throws(()=>reconcileFactoryTorque("subaru-crosstrek",[a]),/Foreign/);
+ assert.throws(()=>reconcileFactoryTorque(a.vehicleId,[a,a]),/duplicate/);
+ a.figureTorqueRecords[0].executionEnabled=true;
+ assert.throws(()=>reconcileFactoryTorque(a.vehicleId,[a]),/Invalid candidate evidence/);
 });

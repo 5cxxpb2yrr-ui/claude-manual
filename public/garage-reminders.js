@@ -109,8 +109,15 @@ function project(rows,vehicles,{today,localTime,now}={}){
   const snoozed=r.status==="snoozed"&&r.snoozedUntil>now;
   const unscheduled=!r.dueDate&&r.dueMileage===null;
   const due=!snoozed&&(dateDue||mileageDue||unscheduled);
-  const rank=snoozed?0:due?({high:94,normal:77,low:55})[r.priority]:({high:48,normal:34,low:20})[r.priority];
-  return {...r,location:r.scope==="garage"?"Garage":vehicle.name,snoozed,due,dateDue,mileageDue,mileageUnknown:r.dueMileage!==null&&!mileageKnown,rank};
+  const daysRemaining=r.dueDate?Math.round((Date.parse(r.dueDate)-Date.parse(today))/86400000):null;
+  const milesRemaining=r.dueMileage!==null&&mileageKnown?r.dueMileage-odo:null;
+  const overdue=(daysRemaining!==null&&(daysRemaining<0||daysRemaining===0&&!!r.dueTime&&r.dueTime<localTime))||(milesRemaining!==null&&milesRemaining<0);
+  const mileageUnknown=r.dueMileage!==null&&!mileageKnown;
+  const dueToday=dateDue&&!overdue;
+  const upcoming=!due&&(daysRemaining!==null&&daysRemaining<=7||milesRemaining!==null&&milesRemaining<=250);
+  const scheduleState=snoozed?"snoozed":overdue?"overdue":dueToday?"due-today":mileageDue?"mileage-due":unscheduled?"unscheduled":upcoming?"upcoming":mileageUnknown?"unknown-mileage":"scheduled";
+  const rank=snoozed?0:due?Math.min(94,({high:94,normal:77,low:55})[r.priority]+(overdue?5:0)):({high:48,normal:34,low:20})[r.priority]+(upcoming?5:0);
+  return {...r,location:r.scope==="garage"?"Garage":vehicle.name,snoozed,due,dateDue,mileageDue,mileageUnknown,rank,scheduleState,daysRemaining,milesRemaining};
  }).sort((a,b)=>b.rank-a.rank||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
 }
 // Use a versioned extension within the existing portable vehicle collection.

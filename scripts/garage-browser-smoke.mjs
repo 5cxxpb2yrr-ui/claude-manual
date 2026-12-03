@@ -165,6 +165,40 @@ async function verifyOwnerNeutralStartup(browser,name){
   const restored=await app(p,async a=>{const s=await a.loadGarageState();return {odometer:s.vehicles[0].odometer,vin:s.vehicles[0].vin,logs:s.logs.map(l=>l.id),projects:s.projects.map(x=>x.id),inventory:s.inventory.map(x=>[x.id,x.quantity]),version:s.maintenanceSetupVersion};});
   assert.deepEqual(restored,{odometer:123456,vin:"SYNTHETIC-TEST-VIN",logs:["privacy-log"],projects:["privacy-project"],inventory:[["privacy-stock",2]],version:2});
   console.log(name,"owner-neutral fresh startup and existing synthetic data preservation passed");
+  // Long factory-derived task names must stay within the mobile viewport.
+  // Exercise legacy plans without completion plus a stale saved percentage.
+  await app(p,async a=>{
+   const v=a.vehicles[0];a.activeVehicleId=v.id;
+   a.maintenancePlans.push({id:"layout-many-tasks",vehicleId:v.id,title:"Synthetic generator and drive belt replacement",status:"Planned",priority:"Medium",parts:[],tasks:Array.from({length:7},(_,i)=>({name:i===0?"Confirm diagnosis and fitment":("Review applicable factory procedure: "+("LongComponentName".repeat(6))+" "+i),done:i===0}))});
+   a.maintenancePlans.push({id:"layout-stale-progress",vehicleId:v.id,title:"Synthetic rear brake service",status:"Planned",priority:"Medium",completion:99,parts:[],tasks:[{name:"Inspect",done:false},{name:"Review",done:false}]});
+   a.maintenancePlans.push({id:"layout-empty-tasks",vehicleId:v.id,title:"Synthetic empty plan",status:"Planned",priority:"Medium",parts:[],tasks:[]});
+   if(!await a.saveToStorage("Synthetic maintenance layout fixture"))throw Error("Fixture save failed");
+   a.currentTab="maintenance";
+  });await saved(p);await tab(p,"maintenance");
+  const planCard=id=>p.locator('[data-garage-search-target="plan:'+id+'"]');
+  const many=planCard("layout-many-tasks"),stale=planCard("layout-stale-progress"),empty=planCard("layout-empty-tasks");
+  await many.waitFor({state:"visible"});
+  assert.equal(await many.locator("[data-maintenance-plan-progress]").textContent(),"14%");
+  assert.equal(await stale.locator("[data-maintenance-plan-progress]").textContent(),"0%");
+  assert.equal(await empty.locator("[data-maintenance-plan-progress]").textContent(),"No tasks");
+  assert.equal(await many.locator("details").evaluate(e=>e.open),false);
+  await many.locator("summary").click();
+  await stale.locator("summary").click();
+  for(const width of [390,320]){
+   await p.setViewportSize({width,height:844});
+   const layout=await p.locator("[data-maintenance-plan-card]").evaluateAll(cards=>cards.map(card=>{
+    const r=card.getBoundingClientRect(),buttons=[...card.querySelectorAll("[data-maintenance-plan-tasks] button")].filter(b=>b.getClientRects().length).map(b=>({rect:b.getBoundingClientRect(),overflow:b.scrollWidth-b.clientWidth}));
+    return {cardFits:r.left>=-1&&r.right<=innerWidth+1,cardOverflow:card.scrollWidth-card.clientWidth,buttonsFit:buttons.every(b=>b.rect.left>=r.left-1&&b.rect.right<=r.right+1&&b.rect.height>=44&&b.overflow<=1),vertical:buttons.every((b,i)=>i===0||b.rect.top>=buttons[i-1].rect.bottom-1)};
+   }));
+   assert.ok(layout.every(x=>x.cardFits&&x.cardOverflow<=1&&x.buttonsFit&&x.vertical),"Maintenance cards and vertical tasks must fit "+width+"px: "+JSON.stringify(layout));
+  }
+  await stale.locator("[data-maintenance-plan-tasks] button").first().click();await saved(p);
+  assert.equal(await stale.locator("[data-maintenance-plan-progress]").textContent(),"50%");
+  await p.reload();await saved(p);await app(p,a=>{a.currentTab="maintenance";});await tab(p,"maintenance");
+  assert.equal(await stale.locator("[data-maintenance-plan-progress]").textContent(),"50%");
+  assert.equal(await app(p,a=>a.maintenancePlans.find(x=>x.id==="layout-stale-progress").tasks[0].done),true);
+  console.log(name,"maintenance plan cards fit 320/390px, legacy progress and saved task toggles passed");
+
  }finally{await ctx.close();}
 }
 async function run(name,launcher){

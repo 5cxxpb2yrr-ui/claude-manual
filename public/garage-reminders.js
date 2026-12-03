@@ -77,5 +77,37 @@ function project(rows,vehicles,{today,localTime,now}={}){
   return {...r,location:r.scope==="garage"?"Garage":vehicle.name,snoozed,due,dateDue,mileageDue,mileageUnknown:r.dueMileage!==null&&!mileageKnown,rank};
  }).sort((a,b)=>b.rank-a.rank||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
 }
-const api={fields,validate,create,edit,snooze,resolve,reopen,project};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
+// Use a versioned extension within the existing portable vehicle collection.
+// A garage-wide record has no vehicle identity; the carrier is storage only.
+const storageField="motorNoteRemindersV1";
+function readVehicles(vehicles){
+ requireThat(Array.isArray(vehicles),"Invalid reminder vehicle collection.");
+ const rows=[];
+ for(const v of vehicles){
+  if(!Object.hasOwn(v,storageField))continue;
+  const ext=v[storageField];
+  requireThat(Array.isArray(ext),"Invalid stored reminder collection.");
+  for(const r of ext){
+   requireThat(r&&((r.scope==="vehicle"&&same(r.vehicleId,v.id))||(r.scope==="garage"&&r.vehicleId===null)),"Reminder storage scope mismatch.");
+   rows.push(r);
+  }
+ }
+ validate(rows,vehicles);
+ return JSON.parse(JSON.stringify(rows));
+}
+function writeVehicles(vehicles,rows){
+ requireThat(Array.isArray(vehicles)&&vehicles.length>0,"At least one vehicle is required for reminder storage.");
+ readVehicles(vehicles);validate(rows,vehicles);
+ const ids=vehicles.map(v=>String(v.id??""));
+ requireThat(ids.every(Boolean)&&new Set(ids).size===ids.length,"Invalid vehicle identities.");
+ const carrier=[...ids].sort()[0];
+ const next=vehicles.map(v=>{
+  const n={...v},assigned=rows.filter(r=>r.scope==="garage"?String(v.id)===carrier:same(v.id,r.vehicleId));
+  if(assigned.length)n[storageField]=JSON.parse(JSON.stringify(assigned));else delete n[storageField];
+  return n;
+ });
+ requireThat(readVehicles(next).length===rows.length,"Reminder storage lost a record.");
+ return next;
+}
+const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

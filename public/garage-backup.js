@@ -27,8 +27,15 @@ function validateAttachments(state){
   if(value!=null&&(typeof value!=="string"||value.length>50000||!order.receiptSource||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)))throw Error("Invalid recognized receipt text.");
  }
 }
+function validateReminders(state){
+ const vehicles=state.vehicles;
+ if(!Array.isArray(vehicles)||!vehicles.some(v=>v&&Object.hasOwn(v,"motorNoteRemindersV1")))return 0;
+ if(!root.MotorNoteReminders)throw Error("Reminder validation unavailable.");
+ return root.MotorNoteReminders.readVehicles(vehicles).length;
+}
 async function portable(state,read){
  const out=copy(state);
+ validateReminders(out);
  validateAttachments(out);
  for(const a of attachments(out)){
  const inline=a.dataUrl||a.data;
@@ -56,6 +63,7 @@ function candidate(base,input,audit){
  if(r.vehicleId==null||r.vehicleId===""){const n=String(r.vehicle||"").trim().toLowerCase(),matches=out.vehicles.filter(x=>n&&String(x.name||"").trim().toLowerCase()===n);if(matches.length===1)r.vehicleId=matches[0].id;}
  if(!v.has(String(r.vehicleId)))throw Error("Unknown vehicle on record "+r.id+".");
  }
+ validateReminders(out);
  validateAttachments(out);
  for(const p of out.inventory){const q=Number(p.quantity),r=Number(p.reservedQuantity||0),c=Number(p.unitCost??0);if(![q,r,c].every(Number.isFinite)||q<0||r<0||r>q||c<0)throw Error("Invalid stock balance or cost.");}
  if(out.inventoryLedger.length){const issues=audit(out.inventoryLedger,out.inventory);if(issues.length)throw Error(issues.join("; "));}
@@ -79,7 +87,7 @@ async function inspect(input,maxSchemaVersion,audit){
   if(!decoded.length||btoa(decoded)!==encoded)throw Error("Invalid attachment encoding.");
   attachmentBytes+=decoded.length;
  }
- return {schemaVersion:input.schemaVersion,counts:Object.fromEntries(keys.map(k=>[k,checked[k].length])),attachments:files.length,attachmentBytes,portable:true};
+ return {schemaVersion:input.schemaVersion,counts:Object.fromEntries(keys.map(k=>[k,checked[k].length])),attachments:files.length,attachmentBytes,reminderCount:validateReminders(checked),portable:true};
 }
 const api={portable,candidate,attachments,validData,inspect};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

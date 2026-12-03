@@ -61,3 +61,17 @@ test("independent inspection rejects invalid references, duplicate records and l
  await assert.rejects(B.inspect({...backup,inventory:[{id:"stock",quantity:1,reservedQuantity:2}]},9,()=>[]),/stock balance/);
  await assert.rejects(B.inspect({...backup,inventoryLedger:[{id:"entry"}]},9,()=>["Synthetic ledger discrepancy"]),/Synthetic ledger discrepancy/);
 });
+
+test("reminder extensions survive portable export, restore and independent inspection",async()=>{
+ const engine={exports:{}};new Function("module",readFileSync(new URL("../public/garage-reminders.js",import.meta.url),"utf8"))(engine);const R=engine.exports;
+ const f=fixture(),draft={scope:"vehicle",vehicleId:"v",title:"Synthetic inspection",note:"",priority:"high",dueDate:"",dueTime:"",dueMileage:null};
+ f.vehicles=R.writeVehicles(f.vehicles,R.create([],draft,f.vehicles,"fixture-r","2026-01-01T00:00:00.000Z"));
+ const portable=await B.portable(f,async()=>"data:application/pdf;base64,YQ==");
+ assert.deepEqual(R.readVehicles(B.candidate(fixture(),portable,()=>[]).vehicles),R.readVehicles(f.vehicles));
+ assert.equal((await B.inspect(portable,9,()=>[])).reminderCount,1);
+ assert.equal((await B.inspect(await B.portable(fixture(),async()=>"data:application/pdf;base64,YQ=="),9,()=>[])).reminderCount,0);
+ const bad=JSON.parse(JSON.stringify(portable));bad.vehicles[0].motorNoteRemindersV1[0].vehicleId="foreign";
+ assert.throws(()=>B.candidate(fixture(),bad,()=>[]),/scope/);
+ await assert.rejects(B.inspect(bad,9,()=>[]),/scope/);
+ await assert.rejects(B.portable(bad,async()=>{throw Error("must not read attachments");}),/scope/);
+});

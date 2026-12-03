@@ -45,3 +45,25 @@ test("shared garage reminders and due priorities rank without mixing or changing
  const rows=[garage,high,future],before=JSON.stringify(rows),rank=R.project(rows,vehicles,context);
  assert.deepEqual(rank.map(x=>x.id),["h","g","f"]);assert.equal(rank[1].location,"Garage");assert.equal(JSON.stringify(rows),before);
 });
+
+test("versioned storage preserves vehicle and garage scopes, legacy records and other extensions",()=>{
+ const base=[{...vehicles[0],motorNoteConsumablesV1:[],ownerNote:"unchanged"},{id:"a-car",name:"Second car"}];
+ const initial=JSON.stringify(base),rows=[make()[0],make({scope:"garage",vehicleId:null},"g")[0]];
+ assert.deepEqual(R.readVehicles(base),[]);
+ const stored=R.writeVehicles(base,rows);
+ assert.equal(JSON.stringify(base),initial);
+ assert.deepEqual(stored[0].motorNoteConsumablesV1,[]);
+ assert.equal(stored[0].ownerNote,"unchanged");
+ assert.equal(stored[0].motorNoteRemindersV1[0].vehicleId,"fixture-v");
+ assert.equal(stored[1].motorNoteRemindersV1[0].vehicleId,null);
+ assert.deepEqual(R.readVehicles(JSON.parse(JSON.stringify(stored))),rows);
+ const detached=R.readVehicles(stored);detached[0].title="changed";assert.equal(stored[0].motorNoteRemindersV1[0].title,rows[0].title);
+ const empty=R.writeVehicles(stored,[]);assert.ok(empty.every(v=>!Object.hasOwn(v,"motorNoteRemindersV1")));
+});
+test("storage rejects corrupt collections, cross-vehicle records and duplicate reminder IDs",()=>{
+ const row=make()[0];
+ assert.throws(()=>R.readVehicles([{...vehicles[0],motorNoteRemindersV1:null}]),/collection/);
+ assert.throws(()=>R.readVehicles([...vehicles,{id:"other",motorNoteRemindersV1:[row]}]),/scope/);
+ assert.throws(()=>R.readVehicles([{...vehicles[0],motorNoteRemindersV1:[row,row]}]),/duplicate/);
+ assert.throws(()=>R.writeVehicles(vehicles,[{...row,vehicleId:"other"}]),/known vehicle/);
+});

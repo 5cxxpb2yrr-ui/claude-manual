@@ -2808,6 +2808,7 @@
                         <p x-text="'Schema version '+backupInspectReport.schemaVersion"></p>
                         <template x-for="[key,count] in Object.entries(backupInspectReport.counts)" :key="key"><div class="flex justify-between"><span x-text="key.replace(/([A-Z])/g,' $1')"></span><span x-text="count"></span></div></template>
                         <p x-text="backupInspectReport.attachments+' embedded attachments · '+backupInspectReport.attachmentBytes.toLocaleString()+' decoded bytes'"></p>
+                        <p x-text="backupInspectReport.reminderCount+' reminder records'"></p>
                         <p class="text-amber-300">This does not prove that the backup matches current records, authenticate file contents, or guarantee recovery. Reset remains disabled.</p>
                       </div></template>
                     </section>
@@ -2944,7 +2945,8 @@
 <script src="/repair-history.js"></script>
 <script src="/garage-mission.js"></script>
 <script src="/garage-consumables.js"></script>
-<script src="/garage-backup.js"></script>
+<script src="/garage-reminders.js"></script>
+ <script src="/garage-backup.js"></script>
 		<script src="/inventory-demand.js"></script>
 		<script src="/inventory-purchasing.js"></script>
 <script src="/inventory-capture.js"></script>
@@ -4301,6 +4303,30 @@
  if(d.inventoryId&&!p)throw Error("Stock link is no longer valid.");
  return {...d,inventoryId:p?String(p.id):null,unit:p?(p.unit||"each"):null,targetQuantity:d.scope==="garage"&&d.targetQuantity!==""&&d.targetQuantity!=null?Number(d.targetQuantity):null};
  },
+ // Reminder mutations share the existing save queue and inventory mutation lock.
+ reminderBusy:false,reminderError:"",
+ get reminderRecords(){return window.MotorNoteReminders.readVehicles(this.vehicles);},
+ async commitReminderChange(action,{id=null,draft=null,until=null}={}){
+  if(this.reminderBusy||this.inventorySaving||this.vendorBusy||this.backupBusy||this.startupReadFailed)return false;
+  this.reminderBusy=true;this.inventorySaving=true;this.reminderError="";let prior=null,changed=false;
+  try{
+   await this.inventorySaveTail;prior=this.vehicles;
+   const engine=window.MotorNoteReminders,rows=engine.readVehicles(prior),now=new Date().toISOString();
+   let next;
+   switch(action){
+    case "create":next=engine.create(rows,draft,prior,"reminder-"+crypto.randomUUID(),now);break;
+    case "edit":next=engine.edit(rows,id,draft,prior,now);break;
+    case "snooze":next=engine.snooze(rows,id,until,prior,now);break;
+    case "resolve":next=engine.resolve(rows,id,prior,now);break;
+    case "reopen":next=engine.reopen(rows,id,prior,now);break;
+    default:throw Error("Unknown reminder operation.");
+   }
+   this.vehicles=engine.writeVehicles(prior,next);changed=true;
+   if(!await this.saveToStorage("Reminder "+action))throw Error(this.lastSaveError||"Reminder could not be saved.");
+   return true;
+  }catch(e){if(changed)this.vehicles=prior;this.reminderError=e.message;return false;}
+  finally{this.reminderBusy=false;this.inventorySaving=false;}
+ },
  async saveConsumableReport(){
  if(this.consumableBusy||this.inventorySaving||this.vendorBusy||this.backupBusy||this.startupReadFailed)return false;
  this.consumableBusy=true;this.inventorySaving=true;this.consumableError="";let prior=null;
@@ -5312,7 +5338,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 
 					applyState(saved) {
 						if (!saved || typeof saved !== 'object') return;
- if(Array.isArray(saved.vehicles))window.MotorNoteConsumables.readVehicles(saved.vehicles);
+ if(Array.isArray(saved.vehicles)){window.MotorNoteConsumables.readVehicles(saved.vehicles);window.MotorNoteReminders.readVehicles(saved.vehicles);}
 						if (Array.isArray(saved.vehicles)) this.vehicles = saved.vehicles;
 						if (Array.isArray(saved.logs)) this.logs = saved.logs;
 						if (Array.isArray(saved.projects)) this.projects = saved.projects;
@@ -5344,6 +5370,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 
 				getPersistableState() {
  window.MotorNoteConsumables.readVehicles(this.vehicles);
+ window.MotorNoteReminders.readVehicles(this.vehicles);
 					const strip = value => JSON.parse(JSON.stringify(value, (key, val) => key === 'data' ? (typeof val==='string'&&val.startsWith('data:')?val:undefined) : val));
 					return { schemaVersion: this.appSchemaVersion, savedAt: new Date().toISOString(), vehicles: strip(this.vehicles), logs: strip(this.logs), projects: strip(this.projects), inventory: strip(this.inventory), inventoryLedger:strip(this.inventoryLedger||[]), vendorOrders:strip(this.vendorOrders||[]), toolInventory:strip(this.toolInventory||[]), maintenancePlans: strip(this.maintenancePlans), archivedMaintenance: strip(this.archivedMaintenance), maintenanceSetupVersion: this.maintenanceSetupVersion };
 				},

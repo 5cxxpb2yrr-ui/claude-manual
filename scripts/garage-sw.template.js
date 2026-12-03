@@ -14,6 +14,7 @@ const ASSETS = [
   "/garage-mission.js",
   "/garage-consumables.js",
   "/garage-backup.js",
+  "/garage-reminders.js",
   "/inventory-demand.js",
   "/inventory-purchasing.js",
   "/inventory-capture.js",

@@ -296,10 +296,14 @@
  <button type="button" x-show="reminderSuccessor" @click="openReminder(reminderSuccessor.id,reminderReturnToList)" class="garage-tap w-full text-left text-amber-300">Open next occurrence →</button>
  <button type="button" x-show="reminderDraft.previousOccurrenceId" @click="openReminder(reminderDraft.previousOccurrenceId,reminderReturnToList)" class="garage-tap w-full text-left text-amber-300">Open previous occurrence →</button>
  <button type="button" x-show="reminderLinkedProject" @click="convertReminderToProject()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Open linked repair project</button>
- <button type="button" x-show="!reminderLinkedProject&amp;&amp;!reminderLinkIssue&amp;&amp;reminderDraft.status!=='resolved'&amp;&amp;reminderDraft.vehicleId" @click="convertReminderToProject()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Create repair project</button>
+ <button type="button" x-show="!reminderLinkedProject&amp;&amp;!reminderPlanLinkState&amp;&amp;!reminderLinkIssue&amp;&amp;!reminderPlanLinkIssue&amp;&amp;reminderDraft.status!=='resolved'&amp;&amp;reminderDraft.vehicleId" @click="convertReminderToProject()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Create repair project</button>
+ <button type="button" x-show="reminderPlanLinkState&amp;&amp;reminderPlanLinkState.projectStatus!=='Cancelled'&amp;&amp;!reminderPlanLinkIssue" @click="convertReminderToMaintenancePlan()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Open linked maintenance plan</button>
+ <button type="button" x-show="!reminderLinkedProject&amp;&amp;!reminderPlanLinkState&amp;&amp;!reminderLinkIssue&amp;&amp;!reminderPlanLinkIssue&amp;&amp;reminderDraft.status!=='resolved'&amp;&amp;reminderDraft.vehicleId" @click="convertReminderToMaintenancePlan()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Create maintenance plan</button>
+ <template x-if="reminderPlanLinkState"><div class="text-xs text-zinc-300 space-y-1"><p x-text="'Linked maintenance plan: '+reminderPlanLinkState.projectStatus"></p><p x-show="reminderPlanLinkState.observationChanged">Observation changed since conversion. Original plan evidence retained.</p><p x-show="reminderPlanLinkState.reviewNeeded" class="text-amber-300">Maintenance completed. Review the observation separately before resolving.</p></div></template>
+ <p x-show="reminderPlanLinkIssue" class="text-xs text-rose-300" role="alert">Maintenance plan link requires review.</p>
  <p x-show="reminderLinkIssue" class="text-xs text-rose-300" role="alert">Reminder link requires review. No automatic repair or relinking will occur.</p>
  <template x-if="reminderLinkState"><div class="text-xs text-zinc-300 space-y-1"><p x-text="'Linked project: '+reminderLinkState.projectStatus"></p><p x-show="reminderLinkState.observationChanged">Observation changed since conversion. Original project evidence retained.</p><p x-show="reminderLinkState.reviewNeeded" class="text-amber-300">Project completed. Review the observation separately before resolving.</p></div></template>
- <p class="text-xs text-zinc-400">Creating a project uses the saved observation; save edits first. It does not resolve the reminder or confirm a diagnosis.</p>
+ <p class="text-xs text-zinc-400">Creating work uses the saved observation; save edits first. It does not resolve the reminder, confirm a diagnosis, reserve parts or record completed service.</p>
  </div></template>
  <p role="alert" x-show="reminderError" x-text="reminderError" class="text-sm text-rose-300"></p>
  </div></div></template>
@@ -737,7 +741,15 @@
 								<template x-if="maintenanceProjectRecordLink(plan)">
 									<button type="button" @click="handleSmartSearchResult(maintenanceProjectRecordLink(plan))" class="mn-maintenance-project-link text-xs text-amber-300 py-2" x-text="'Project · '+maintenanceProjectRecordLink(plan).label+' →'"></button>
 								</template>
-								<details class="garage-section mt-2" x-show="Array.isArray(plan.tasks)&&plan.tasks.length">
+                                <template x-if="plan.reminderOrigin"><section class="mt-2 space-y-2 text-xs min-w-0" aria-label="Original maintenance observation">
+                                  <p class="text-amber-300 font-bold">Original observation</p><p class="break-words" x-text="plan.reminderOrigin.title"></p><p class="whitespace-pre-wrap break-words text-zinc-300" x-text="plan.reminderOrigin.note"></p>
+                                  <p class="text-zinc-400" x-text="[plan.targetDate?'Target date: '+plan.targetDate:'',plan.targetMileage!=null?'Target mileage: '+Number(plan.targetMileage).toLocaleString()+' mi':''].filter(Boolean).join(' · ')||'No target recorded'"></p>
+                                  <button type="button" x-show="maintenanceReminderAvailable(plan)" @click="openReminder(plan.reminderOrigin.reminderId)" class="garage-tap w-full text-left text-amber-300">Open original reminder →</button>
+                                  <p x-show="!maintenanceReminderAvailable(plan)" class="text-zinc-400">Original record or relationship unavailable; saved evidence retained.</p>
+                                  <button type="button" x-show="plan.status==='Planned'||plan.status==='Parts Reserved'" @click="startMaintenancePlan(plan)" :disabled="maintenanceMutationBusy||inventorySaving" class="garage-tap w-full rounded-lg border border-zinc-700">Start planned maintenance</button>
+                                  <button type="button" x-show="['In Progress','Paused'].includes(plan.status)" @click="openCompleteMaintenance(plan)" :disabled="maintenanceMutationBusy||inventorySaving" class="garage-tap w-full rounded-lg border border-zinc-700">Record actual completed maintenance</button>
+                                </section></template>
+                                <details class="garage-section mt-2" x-show="Array.isArray(plan.tasks)&&plan.tasks.length">
 									<summary class="text-xs text-zinc-300 font-bold"><span x-text="'Tasks · '+(Array.isArray(plan.tasks)?plan.tasks.filter(task=>task?.done).length:0)+' / '+(Array.isArray(plan.tasks)?plan.tasks.length:0)+' complete'"></span></summary>
 									<div data-maintenance-plan-tasks class="mn-maintenance-plan-tasks">
 										<template x-for="(task,idx) in (Array.isArray(plan.tasks)?plan.tasks:[])" :key="idx">
@@ -4399,6 +4411,37 @@
  get reminderRecords(){return window.MotorNoteReminders.readVehicles(this.vehicles);},
  get reminderSuccessor(){try{return this.reminderDraft?.id?this.reminderRecords.find(r=>r.previousOccurrenceId===this.reminderDraft.id)||null:null;}catch{return null;}},
  get reminderReconciliation(){return window.MotorNoteReminders.reconcile(this.reminderRecords,this.projects||[],this.vehicles);},
+ get reminderPlanReconciliation(){return window.MotorNoteReminders.reconcile(this.reminderRecords,this.maintenancePlans||[],this.vehicles);},
+ get reminderPlanLinkState(){try{return this.reminderPlanReconciliation.links.find(l=>l.reminderId===this.reminderDraft?.id)||null;}catch{return null;}},
+ get reminderPlanLinkIssue(){try{const id=this.reminderDraft?.id;return this.reminderPlanReconciliation.issues.some(i=>i.reminderId===id)||(this.maintenancePlans||[]).some(p=>p.reminderOrigin?.reminderId===id)&&(this.projects||[]).some(p=>p.reminderOrigin?.reminderId===id);}catch{return true;}},
+ maintenanceReminderAvailable(plan){try{return this.reminderPlanReconciliation.links.some(l=>String(l.projectId)===String(plan.id)&&l.reminderId===plan.reminderOrigin?.reminderId)&&!(this.projects||[]).some(p=>p.reminderOrigin?.reminderId===plan.reminderOrigin?.reminderId);}catch{return false;}},
+ showReminderMaintenancePlan(plan){
+  this.modals.reminder=false;this.modals.reminderList=false;this.reminderDraft=null;
+  this.handleSmartSearchResult({target:{vehicleId:plan.vehicleId,planId:plan.id}});
+ },
+ async convertReminderToMaintenancePlan(){
+  if(this.reminderBusy||this.inventorySaving||this.vendorBusy||this.backupBusy||this.maintenanceMutationBusy||this.startupReadFailed)return false;
+  const id=this.reminderDraft?.id;if(!id)return false;
+  this.reminderBusy=true;this.inventorySaving=true;this.reminderError="";let prior=null,changed=false;
+  try{
+   await this.inventorySaveTail;const engine=window.MotorNoteReminders,rows=this.reminderRecords;
+   if(this.reminderPlanLinkIssue||this.reminderLinkIssue)throw Error("Review inconsistent reminder links first.");
+   if(engine.linkedProject(this.projects,id))throw Error("A repair project is already linked to this reminder.");
+   const existing=(this.maintenancePlans||[]).find(p=>p.reminderOrigin?.reminderId===id);
+   if(existing){if(existing.status==="Cancelled")throw Error("The original plan is cancelled; review its saved status.");this.showReminderMaintenancePlan(existing);return true;}
+   const source=rows.find(r=>r.id===id),d=this.reminderDraft;
+   if(!source)throw Error("Reminder no longer exists.");
+   const form=engine.fields({scope:d.vehicleId?"vehicle":"garage",vehicleId:d.vehicleId||null,title:d.title,note:d.note,priority:d.priority,dueDate:d.dueDate,dueTime:d.dueTime,dueMileage:d.dueMileage===""||d.dueMileage==null?null:Number(d.dueMileage),repeatKind:d.repeatKind||"",repeatEvery:d.repeatKind&&d.repeatEvery!==""?Number(d.repeatEvery):null},this.vehicles);
+   if(!Object.keys(form).every(k=>form[k]===source[k])||(source.repeatKind||"")!==(form.repeatKind||""))throw Error("Save reminder edits before creating a maintenance plan.");
+   if(!confirm("Create a maintenance plan from this saved observation? The reminder remains open; no service is recorded."))return false;
+   prior=this.maintenancePlans;
+   const plan=engine.createMaintenancePlan(rows,prior,this.projects,this.vehicles,id,"maint-reminder-"+crypto.randomUUID(),new Date().toISOString());
+   this.maintenancePlans=[plan,...prior];changed=true;
+   if(!await this.saveToStorage("Create maintenance plan from reminder"))throw Error(this.lastSaveError||"Maintenance plan could not be saved.");
+   changed=false;this.showReminderMaintenancePlan(plan);return true;
+  }catch(e){if(changed)this.maintenancePlans=prior;this.reminderError=e.message;return false;}
+  finally{this.reminderBusy=false;this.inventorySaving=false;}
+ },
  get reminderLinkState(){try{return this.reminderReconciliation.links.find(l=>l.reminderId===this.reminderDraft?.id)||null;}catch{return null;}},
  get reminderLinkIssue(){try{return this.reminderReconciliation.issues.some(l=>l.reminderId===this.reminderDraft?.id);}catch{return true;}},
  get reminderLinkedProject(){try{const link=this.reminderLinkState;return link?this.projects.find(p=>String(p.id)===String(link.projectId))||null:null;}catch{return null;}},
@@ -4418,6 +4461,7 @@
    await this.inventorySaveTail;const engine=window.MotorNoteReminders,rows=this.reminderRecords;
    const reconciliation=engine.reconcile(rows,this.projects, this.vehicles);
    if(reconciliation.issues.some(i=>i.reminderId===id))throw Error("Review inconsistent reminder links before creating or opening a project.");
+   if((this.maintenancePlans||[]).some(p=>p.reminderOrigin?.reminderId===id))throw Error("A maintenance plan is already linked to this reminder.");
    const existing=engine.linkedProject(this.projects,id);
    if(existing){this.showReminderProject(existing);return true;}
    const source=rows.find(r=>r.id===id),d=this.reminderDraft;
@@ -4444,7 +4488,7 @@
     case "create":next=engine.create(rows,draft,prior,"reminder-"+crypto.randomUUID(),now);break;
     case "edit":{
      const linked=engine.linkedProject(this.projects,id),current=rows.find(r=>r.id===id);
-     if(linked&&current&&(draft.scope!==current.scope||String(draft.vehicleId)!==String(current.vehicleId)))throw Error("A linked project exists. Keep this reminder assigned to its original vehicle.");
+     if((linked||(this.maintenancePlans||[]).some(p=>p.reminderOrigin?.reminderId===id))&&current&&(draft.scope!==current.scope||String(draft.vehicleId)!==String(current.vehicleId)))throw Error("Linked work exists. Keep this reminder assigned to its original vehicle.");
      next=engine.edit(rows,id,draft,prior,now);break;
     }
     case "snooze":next=engine.snooze(rows,id,until,prior,now);break;

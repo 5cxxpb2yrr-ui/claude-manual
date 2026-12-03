@@ -298,6 +298,22 @@ async function verifyOwnerNeutralStartup(browser,name){
   assert.equal(await app(p,(a,id)=>a.reminderRecords.find(r=>r.previousOccurrenceId===id).id,recurring.id),successor.id);
   assert.equal(await app(p,a=>a.logs.length),1);
   console.log(name,"recurring reminder UI, resolved occurrence history and reload passed");
+  // Convert the current occurrence independently; no service log or stock mutation.
+  await app(p,(a,id)=>a.openReminder(id),successor.id);await editor.waitFor({state:"visible"});
+  const beforePlan=await app(p,a=>({logs:a.logs,inventory:a.inventory,records:a.reminderRecords}));
+  p.once("dialog",d=>d.accept());
+  await editor.getByRole("button",{name:"Create maintenance plan",exact:true}).click();await saved(p);
+  await tab(p,"maintenance");
+  const plan=await app(p,(a,id)=>a.maintenancePlans.find(x=>x.reminderOrigin?.reminderId===id),successor.id);
+  assert.equal(plan.status,"Planned");assert.equal(plan.scheduleId,null);assert.deepEqual(plan.parts,[]);
+  assert.deepEqual(await app(p,a=>({logs:a.logs,inventory:a.inventory,records:a.reminderRecords})),beforePlan);
+  const planCard=p.locator('[data-garage-search-target="plan:'+plan.id+'"]');
+  await planCard.getByRole("button",{name:"Open original reminder →"}).click();await editor.waitFor({state:"visible"});
+  await editor.getByRole("button",{name:"Open linked maintenance plan",exact:true}).click();await planCard.waitFor({state:"visible"});
+  assert.equal(await app(p,(a,id)=>a.maintenancePlans.filter(x=>x.reminderOrigin?.reminderId===id).length,successor.id),1);
+  await p.reload();await saved(p);
+  assert.equal(await app(p,(a,id)=>a.maintenancePlans.find(x=>x.id===id).reminderOrigin.reminderId,plan.id),successor.id);
+  console.log(name,"reminder maintenance conversion, two-way routing, duplicate prevention and reload passed");
   console.log(name,"universal reminder capture, mobile inbox, edit, snooze, resolve, reopen and reload passed");
 
  }finally{await ctx.close();}

@@ -146,3 +146,15 @@ test("reconciliation preserves independent lifecycles and original observation e
  assert.equal(R.reconcile([],projects,vehicles).issues[0].kind,"missing-reminder");
  assert.equal(R.reconcile(rows,[{...p,vehicleId:"other"}],vehicles).issues[0].kind,"vehicle-mismatch");
 });
+
+
+test("reminder maintenance conversion preserves evidence and creates a standalone unstarted plan without recording service",()=>{
+ const rows=make({dueMileage:101000}),before=JSON.stringify(rows),p=R.createMaintenancePlan(rows,[],[],vehicles,"r1","maint-fixture",later);
+ assert.equal(p.status,"Planned");assert.equal(p.scheduleId,null);assert.equal(p.targetMileage,101000);assert.equal(p.targetDate,"");assert.equal(p.reminderOrigin.note,draft.note);assert.equal(p.completedAt,null);assert.deepEqual(p.parts,[]);assert.ok(p.tasks.every(t=>!t.done));assert.equal(JSON.stringify(rows),before);
+ assert.equal(R.reconcile(rows,[p],vehicles).links[0].projectId,p.id);
+ assert.throws(()=>R.createMaintenancePlan(rows,[p],[],vehicles,"r1","other",after),/already linked/);
+ assert.throws(()=>R.createMaintenancePlan(rows,[],[R.createProject(rows,[],vehicles,"r1","p",later)],vehicles,"r1","other",after),/already linked/);
+ assert.throws(()=>R.createMaintenancePlan(make({scope:"garage",vehicleId:null}),[],[],vehicles,"r1","p",later),/open vehicle/);
+ assert.throws(()=>R.createMaintenancePlan(R.resolve(rows,"r1",vehicles,later),[],[],vehicles,"r1","p",after),/open vehicle/);
+ assert.equal(R.createMaintenancePlan(make(),[],[],vehicles,"r1","p",later).targetMileage,null);
+});

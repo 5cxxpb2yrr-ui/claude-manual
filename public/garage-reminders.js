@@ -192,5 +192,16 @@ function reconcile(rows,projects,vehicles){
  }
  return {links,issues};
 }
-const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles,linkedProject,createProject,completeOccurrence,reconcile};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
+// A reminder-derived plan is not a predictive schedule or service record.
+function createMaintenancePlan(rows,plans,projects,vehicles,id,planId,now){
+ validate(rows,vehicles);requireThat(Array.isArray(plans)&&Array.isArray(projects),"Invalid work collections.");
+ const source=rows.find(r=>r.id===id);
+ requireThat(source&&source.scope==="vehicle"&&source.status!=="resolved","Select an open vehicle reminder before planning maintenance.");
+ requireThat(!linkedProject(projects,id)&&!plans.some(p=>p.reminderOrigin?.reminderId===id),"Work already linked to this reminder.");
+ requireThat(identifier(planId)&&instant(now)&&now>=source.updatedAt&&!plans.some(p=>same(p.id,planId)),"Invalid maintenance plan identity or timestamp.");
+ const vehicle=vehicles.find(v=>same(v.id,source.vehicleId));
+ const origin={reminderId:source.id,vehicleId:source.vehicleId,title:source.title,note:source.note,priority:source.priority,dueDate:source.dueDate,dueTime:source.dueTime,dueMileage:source.dueMileage,observedAt:source.createdAt,sourceUpdatedAt:source.updatedAt,linkedAt:now};
+ return {id:planId,vehicleId:vehicle.id,scheduleId:null,title:source.title,priority:{high:"High",normal:"Medium",low:"Low"}[source.priority],targetMileage:source.dueMileage,targetDate:source.dueDate,estimatedMin:0,estimatedMax:0,actualCost:0,status:"Planned",notes:source.note,createdAt:now,startedAt:null,completedAt:null,tasks:[{name:"Review the original observation and confirm applicable maintenance requirements",done:false},{name:"Perform the confirmed maintenance or inspection",done:false},{name:"Verify and record actual completed work",done:false}],parts:[],reminderOrigin:origin};
+}
+const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles,linkedProject,createProject,completeOccurrence,reconcile,createMaintenancePlan};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

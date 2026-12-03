@@ -264,6 +264,17 @@ async function run(name,launcher){
  await torqueFinding.waitFor({state:"hidden"});
  await torqueGroup.locator("summary").click();
  await torqueFinding.waitFor({state:"visible"});
+ const sourceLink=torqueGroup.locator("[data-factory-finding-source]").first();
+ await sourceLink.waitFor({state:"visible"});
+ assert.equal(await sourceLink.getAttribute("href"),"/m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/1270.html");
+ assert.equal(await sourceLink.getAttribute("target"),"_blank");
+ assert.match(await sourceLink.getAttribute("rel"),/noopener/);
+ assert.deepEqual(await app(page,a=>[
+  a.factoryRelatedSourceUrl("scion-xb:page:1270","subaru-crosstrek"),
+  a.factoryRelatedSourceUrl("subaru-crosstrek:page:1270","scion-xb"),
+  a.factoryRelatedSourceUrl("subaru-crosstrek:page:1270","subaru-crosstrek"),
+  a.factoryRelatedSourceUrl("scion-xb:page:1270/../","scion-xb")
+ ]),[null,null,"/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/pages/1270.html",null]);
  const coverageGroup=unified.locator("[data-factory-review-groups] > details").filter({has:page.locator("summary").filter({hasText:/^coverage · /})});
  if(await app(page,a=>a.factoryReview.findings.some(f=>f.code==="linked-source-not-reviewed"))){
   await coverageGroup.locator("summary").waitFor({state:"visible"});
@@ -416,6 +427,14 @@ async function run(name,launcher){
   await guidedReview.locator("summary").click();
   await guidedReview.getByRole("button",{name:"Review saved sources only",exact:true}).click();
   await guidedReview.getByText(/1 of 1 saved sources reviewed/).waitFor({state:"visible"});
+  const guidedTorque=guidedReview.locator("[data-factory-review-groups] > details").filter({has:page.locator("summary").filter({hasText:/^torque · /})});
+  await guidedTorque.locator("summary").waitFor({state:"visible"});
+  if(!await guidedTorque.evaluate(el=>el.open))await guidedTorque.locator("summary").click();
+  const guidedSource=guidedTorque.locator("[data-factory-finding-source]").first();
+  await guidedSource.waitFor({state:"visible"});
+  assert.equal(await guidedSource.getAttribute("href"),"/m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/1270.html");
+  assert.match(await guidedSource.innerText(),/connection may be required/);
+
   assert.equal(await app(page,a=>a.factoryReview.executionEnabled),false);
   await app(page,a=>{a.selectedProject.guidedExecution.completed.readiness="fixture";a.goGuidedPhase(2);});
   assert.equal(await app(page,a=>a.factoryReview),null);

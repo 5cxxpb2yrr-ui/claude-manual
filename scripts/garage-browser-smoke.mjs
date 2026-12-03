@@ -209,7 +209,7 @@ async function verifyOwnerNeutralStartup(browser,name){
   await editor.getByLabel("Priority",{exact:true}).selectOption("high");
   await editor.getByRole("button",{name:"Save reminder",exact:true}).click();
   await editor.waitFor({state:"hidden"});await saved(p);
-  const projected=await app(p,a=>a.mission.groups.find(g=>g.name==="Execute").rows.find(r=>r.title==="Synthetic UI observation"));
+  const projected=await app(p,a=>a.garageMission.groups.find(g=>g.name==="Execute").rows.find(r=>r.title==="Synthetic UI observation"));
   assert.ok(projected?.target?.reminderId,"Open observation must appear in Execute now");
   await p.locator('[data-group="Execute"]').click();
   await p.getByRole("dialog",{name:"Mission Control items"}).getByRole("button",{name:/Synthetic UI observation/}).click();

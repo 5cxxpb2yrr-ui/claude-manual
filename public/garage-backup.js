@@ -61,5 +61,25 @@ function candidate(base,input,audit){
  if(out.inventoryLedger.length){const issues=audit(out.inventoryLedger,out.inventory);if(issues.length)throw Error(issues.join("; "));}
  return out;
 }
-const api={portable,candidate,attachments,validData};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
+// Independent inspection: never merge missing collections from the live database
+// and never resolve an attachment from local storage.
+async function inspect(input,maxSchemaVersion,audit){
+ if(!input||typeof input!=="object"||Array.isArray(input))throw Error("A complete portable backup is required.");
+ if(!Number.isInteger(input.schemaVersion)||input.schemaVersion<1||input.schemaVersion>maxSchemaVersion)throw Error("Unsupported backup schema.");
+ for(const k of keys)if(!Object.prototype.hasOwnProperty.call(input,k)||!Array.isArray(input[k]))throw Error("Missing or invalid backup collection: "+k);
+ if(!Number.isInteger(input.maintenanceSetupVersion)||input.maintenanceSetupVersion<0)throw Error("Invalid setup version.");
+ const checked=candidate({schemaVersion:maxSchemaVersion,...Object.fromEntries(keys.map(k=>[k,[]]))},input,audit);
+ const files=attachments(checked);
+ let attachmentBytes=0;
+ for(const a of files){
+  const data=a.dataUrl||a.data;
+  if(!validData(data))throw Error("Backup attachment is not portable.");
+  const encoded=data.slice(data.indexOf(",")+1);
+  let decoded;try{decoded=atob(encoded);}catch{throw Error("Invalid attachment encoding.");}
+  if(!decoded.length||btoa(decoded)!==encoded)throw Error("Invalid attachment encoding.");
+  attachmentBytes+=decoded.length;
+ }
+ return {schemaVersion:input.schemaVersion,counts:Object.fromEntries(keys.map(k=>[k,checked[k].length])),attachments:files.length,attachmentBytes,portable:true};
+}
+const api={portable,candidate,attachments,validData,inspect};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

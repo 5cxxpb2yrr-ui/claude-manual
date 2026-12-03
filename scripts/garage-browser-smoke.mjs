@@ -286,6 +286,24 @@ async function run(name,launcher){
  await unified.getByText(/2 of 2 attached sources reviewed/).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.factoryReview.sourceCount),2);
  assert.equal(await app(page,a=>a.factoryReview.executionEnabled),false);
+ // Exercise the presentation with a synthetic conflict report; engine conflict detection is covered separately by unit tests.
+ const savedReview=await app(page,a=>JSON.parse(JSON.stringify(a.factoryReview)));
+ await app(page,a=>{a.factoryReview=null;});
+ await unified.locator("[data-factory-review-groups]").waitFor({state:"hidden"});
+ await app(page,(a,report)=>{
+  report.findings.push({category:"torque",code:"potential-value-conflict",reason:"Synthetic conflicting torque evidence — review only",locations:[{sourceId:"scion-xb:page:1270"},{sourceId:"scion-xb:page:1272"}],status:"review-required",executionEnabled:false});
+  a.factoryReview=report;
+ },savedReview);
+ await torqueGroup.locator("summary").waitFor({state:"visible"});
+ assert.equal(await torqueGroup.evaluate(el=>el.open),true,"Potential conflict automatically expands torque category");
+ const conflict=torqueGroup.getByText("Synthetic conflicting torque evidence — review only",{exact:true});
+ await conflict.waitFor({state:"visible"});
+ const conflictLinks=conflict.locator("..").locator("[data-factory-finding-source]");
+ assert.equal(await conflictLinks.count(),2);
+ assert.equal(await app(page,a=>a.factoryReview.executionEnabled),false);
+ await app(page,a=>{a.factoryReview=null;});
+ await unified.locator("[data-factory-review-groups]").waitFor({state:"hidden"});
+ await app(page,(a,report)=>{a.factoryReview=report;},savedReview);
  await app(page,a=>{a.selectedProject.procedures=a.selectedProject.procedures.filter(p=>p.id!=="fixture-related");});
  assert.deepEqual(await factoryOwnerState(),ownerBefore,"Unified review must not mutate owner state");
  factoryDenied=true;

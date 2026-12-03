@@ -196,5 +196,5 @@ export function createFactoryCorpusAdapter({fetcher=(url,opts)=>globalThis.fetch
   const m=await manifest(),entry=m.vehicles[vehicle].files.find(f=>f.path===found.shard);
   return {schemaVersion:1,corpusRevision:CORPUS_REVISION,vehicleId:vehicle,sourceId:id,shard:found.shard,shardSha256:entry.sha256,row:copy(found.row),status:"review-required",executionEnabled:false};
  }
- return Object.freeze({manifest:async()=>copy(await manifest()),lookupScope:(vehicle,scope)=>lookup(vehicle,"scope",scope),lookupDtc:(vehicle,code)=>lookup(vehicle,"dtc",code),loadSource,prepareOfflineSource,loadRelationships});
+ return Object.freeze({manifest:async()=>copy(await manifest()),lookupScope:(vehicle,scope)=>lookup(vehicle,"scope",scope),lookupDtc:(vehicle,code)=>lookup(vehicle,"dtc",code),loadScopeIndex:async vehicle=>copy(await file(vehicle,"component-scope-index.json")),loadSource,prepareOfflineSource,loadRelationships});
 }

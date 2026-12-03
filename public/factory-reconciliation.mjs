@@ -221,3 +221,54 @@ export function reconcileFactoryIllustrations(vehicle,references){
  }
  return {vehicleId:vehicle,corpusRevision:CORPUS_REVISION,status:"review-required",executionEnabled:false,rows,unresolved,figureEvidence};
 }
+
+// A review report is not an approval mechanism. Potential conflicts never select a winner.
+export function reconcileFactoryReview(vehicle,references,{relationships=[],toolInventory=[],project=null,inventory=[],vehicleName=null}={}){
+ const procedure=reconcileFactorySources(vehicle,references);
+ const torque=reconcileFactoryTorque(vehicle,references);
+ const crossSourceTorque=reconcileCrossSourceTorque(vehicle,references,relationships);
+ const tools=reconcileFactoryTools(vehicle,references,toolInventory);
+ const materials=reconcileFactoryMaterials(vehicle,references,{project,inventory,vehicleName});
+ const illustrations=reconcileFactoryIllustrations(vehicle,references);
+ const findings=[],seen=new Set();
+ function add(category,code,reason,locations){
+  const key=JSON.stringify([category,code,reason,locations]);
+  if(seen.has(key))return;seen.add(key);
+  findings.push({category,code,reason,locations,status:"review-required",executionEnabled:false});
+ }
+ const location=r=>({sourceId:r.sourceId??null,recordId:r.recordId??null,procedureId:r.procedureId??null,stepId:r.stepId??null,diagramId:r.diagramId??null});
+ if(!references.length)add("coverage","no-sources","No factory sources supplied",[]);
+ if(!procedure.procedures.length)add("coverage","no-procedures","No ordered procedure evidence supplied",[]);
+ for(const b of procedure.blockers)add("procedure","procedure-review",b.reason,b.sourceId?[location(b)]:[]);
+ for(const u of procedure.unassigned)add("procedure","unassigned-evidence",u.reason,[location(u)]);
+ for(const [category,rows] of [["torque",torque.rows],["cross-source-torque",crossSourceTorque.rows],["tools",tools.rows],["materials",materials.rows],["illustrations",illustrations.rows],["figure-torque",illustrations.figureEvidence]]){
+  for(const row of rows)for(const issue of row.issues)add(category,"evidence-review",issue,[location(row)]);
+ }
+ for(const row of illustrations.unresolved)add("illustrations","unresolved-relationship",row.reason,[location(row)]);
+ // Compare scalar candidates only when full component scope, explicit fastener and
+ // applicability match, and both records point to a common candidate procedure.
+ // Different steps may represent different operations; do not compare them directly.
+ const associated=new Map();
+ for(const row of crossSourceTorque.rows){
+  if(!associated.has(row.recordId))associated.set(row.recordId,new Set());
+  associated.get(row.recordId).add(row.procedureId);
+ }
+ const candidates=[];
+ for(const row of torque.rows){
+  if(!row.fastener||!row.applicability||!row.scope.length||!row.scope.every(string)||row.origin!=="technical")continue;
+  const values=row.values.map(v=>v.newtonMetres);
+  if(!values.length||values.some(v=>v===null)||Math.max(...values)/Math.min(...values)>1.06)continue;
+  const procs=new Set(associated.get(row.recordId)||[]);
+  if(row.procedureId)procs.add(row.procedureId);
+  if(!procs.size)continue;
+  candidates.push({row,procs,min:Math.min(...values),max:Math.max(...values),key:JSON.stringify([row.scope,row.fastener,row.applicability])});
+ }
+ for(let i=0;i<candidates.length;i++)for(let j=i+1;j<candidates.length;j++){
+  const a=candidates[i],b=candidates[j];
+  if(a.key!==b.key||![...a.procs].some(id=>b.procs.has(id)))continue;
+  if(a.row.stepId&&b.row.stepId&&a.row.stepId!==b.row.stepId)continue;
+  if(Math.max(a.min,b.min)/Math.min(a.max,b.max)<=1.06)continue;
+  add("torque","potential-value-conflict","Related scalar torque candidates differ; verify operation, tightening stage and original factory conditions before choosing a value",[location(a.row),location(b.row)]);
+ }
+ return {vehicleId:vehicle,corpusRevision:CORPUS_REVISION,status:"review-required",executionEnabled:false,sourceCount:references.length,findings,procedure,torque,crossSourceTorque,tools,materials,illustrations};
+}

@@ -92,6 +92,14 @@
  .garage-section[open]>summary::after{content:'−'}
  .garage-detail-heading{position:sticky;top:0;background:#18181b;z-index:2;padding:8px 0;}
  .garage-close,.garage-tap{min-width:44px;min-height:44px;}
+ /* Maintenance plans: contain long source-derived titles and wrap tasks vertically. */
+ [data-maintenance-plan-card]{min-width:0;max-width:100%;overflow-wrap:anywhere;box-sizing:border-box}
+ .mn-maintenance-plan-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start}
+ [data-maintenance-plan-progress]{white-space:nowrap}
+ .mn-maintenance-project-link{display:block;width:100%;min-height:44px;text-align:left;overflow-wrap:anywhere;white-space:normal}
+ .mn-maintenance-plan-tasks{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0}
+ .mn-maintenance-task{display:grid;grid-template-columns:18px minmax(0,1fr);align-items:center;gap:8px;min-height:44px;min-width:0;width:100%;padding:8px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+
  .spec-preview-dialog{box-sizing:border-box;margin:auto;width:min(96vw,1100px);height:94dvh;max-width:96vw;max-height:94dvh;padding:0;border:1px solid #52525b;border-radius:16px;background:#18181b;color:#fafafa;overflow:hidden;}
  .spec-preview-dialog::backdrop{background:rgba(0,0,0,.82)}
  .spec-preview-content{height:100%;display:flex;flex-direction:column;min-height:0;padding-bottom:env(safe-area-inset-bottom)}
@@ -684,7 +692,27 @@
 					</div>
 					<div class="glass-panel p-5 space-y-3" x-show="activeMaintenancePlans.length">
 						<h3 class="font-bold text-white">Active Maintenance Plans</h3>
-						<template x-for="plan in activeMaintenancePlans" :key="plan.id"><div :data-garage-search-target="'plan:'+plan.id" class="bg-zinc-950 border border-zinc-800 rounded-xl p-3"><div class="flex justify-between"><div><b class="text-white text-sm" x-text="plan.title"></b><div class="text-[11px] text-zinc-500" x-text="plan.status + ' • ' + plan.priority"></div></div><span class="text-xs text-purple-400 font-bold" x-text="plan.completion + '%' "></span></div><template x-if="maintenanceProjectRecordLink(plan)"><button type="button" @click="handleSmartSearchResult(maintenanceProjectRecordLink(plan))" class="block text-left text-xs text-amber-300 py-2" x-text="'Project · '+maintenanceProjectRecordLink(plan).label+' →'"></button></template><div class="flex gap-2 mt-2"><template x-for="(task,idx) in plan.tasks" :key="idx"><button @click="toggleMaintenanceTask(plan,idx)" class="text-[10px] px-2 py-1 rounded border" :class="task.done ? 'border-emerald-500/30 text-emerald-400' : 'border-zinc-700 text-zinc-400'" x-text="(task.done ? '✓ ' : '○ ') + task.name"></button></template></div></div></template>
+						<template x-for="plan in activeMaintenancePlans" :key="plan.id">
+							<div :data-garage-search-target="'plan:'+plan.id" data-maintenance-plan-card class="bg-zinc-950 border border-zinc-800 rounded-xl p-3">
+								<div class="mn-maintenance-plan-head">
+									<div class="min-w-0"><b class="text-white text-sm" x-text="plan.title"></b><div class="text-[11px] text-zinc-500" x-text="plan.status + ' • ' + plan.priority"></div></div>
+									<span data-maintenance-plan-progress class="text-xs text-purple-400 font-bold" x-text="maintenanceTaskProgress(plan)"></span>
+								</div>
+								<template x-if="maintenanceProjectRecordLink(plan)">
+									<button type="button" @click="handleSmartSearchResult(maintenanceProjectRecordLink(plan))" class="mn-maintenance-project-link text-xs text-amber-300 py-2" x-text="'Project · '+maintenanceProjectRecordLink(plan).label+' →'"></button>
+								</template>
+								<details class="garage-section mt-2" x-show="Array.isArray(plan.tasks)&&plan.tasks.length">
+									<summary class="text-xs text-zinc-300 font-bold"><span x-text="'Tasks · '+(Array.isArray(plan.tasks)?plan.tasks.filter(task=>task?.done).length:0)+' / '+(Array.isArray(plan.tasks)?plan.tasks.length:0)+' complete'"></span></summary>
+									<div data-maintenance-plan-tasks class="mn-maintenance-plan-tasks">
+										<template x-for="(task,idx) in (Array.isArray(plan.tasks)?plan.tasks:[])" :key="idx">
+											<button type="button" @click="toggleMaintenanceTask(plan,idx)" :aria-pressed="!!task.done" class="mn-maintenance-task text-xs rounded border" :class="task.done ? 'border-emerald-500/30 text-emerald-400' : 'border-zinc-700 text-zinc-300'">
+												<span aria-hidden="true" x-text="task.done ? '✓' : '○'"></span><span x-text="task.name"></span>
+											</button>
+										</template>
+									</div>
+								</details>
+							</div>
+						</template>
 					</div>
 				</div></template>
 
@@ -4857,6 +4885,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 					},
 
 					get activeMaintenancePlans() { return this.maintenancePlans.filter(p => p.vehicleId === this.activeVehicleId && p.status !== 'Cancelled'); },
+ maintenanceTaskProgress(plan) { const tasks=Array.isArray(plan?.tasks)?plan.tasks:[];return tasks.length?Math.round(tasks.filter(task=>task?.done).length/tasks.length*100)+'%':'No tasks'; },
 
 					get maintenancePlannerSummary() {
 						const items = this.maintenancePlannerItems;

@@ -58,7 +58,9 @@ test("V22 verifies immutable version and alias build identity before corpus requ
  assert.ok(step.includes('BUILD_ID="$(git rev-parse HEAD)"'));
  assert.ok(step.includes('--var "FACTORY_BUILD_ID:$BUILD_ID"'));
  assert.ok(step.includes('VERSION_BASE="https://${VERSION_ID:0:8}-claude-manual.phillipstg.workers.dev"'));
- assert.ok(step.includes('for IDENTITY_BASE in "$VERSION_BASE" "$BASE"; do'));
+ assert.ok(step.includes('IDENTITY_BASES=("$VERSION_BASE")'));
+ assert.ok(step.includes('if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then IDENTITY_BASES+=("$BASE"); fi'));
+ assert.ok(step.includes('for IDENTITY_BASE in "${IDENTITY_BASES[@]}"; do'));
  assert.ok(step.includes('x-motornote-corpus-build: $BUILD_ID'));
  assert.ok(step.includes('x-motornote-corpus-implementation: jwks-v2'));
  assert.ok(step.includes('Anonymous identity access not blocked'));
@@ -77,4 +79,17 @@ test("alias routing gets a bounded propagation retry without relaxing immutable 
  assert.ok(step.includes('if (( attempt < attempts )); then'));
  assert.ok(step.includes('sleep 10'));
  assert.ok(step.includes('test "$ALIAS_OK" = true'));
+});
+
+test("V23 uses only immutable preview while V22 still requires alias verification",()=>{
+ const start=step.indexOf('            IDENTITY_BASES=('),end=step.indexOf('            for IDENTITY_BASE in',start);
+ assert.ok(start>=0&&end>start);
+ const selection=step.slice(start,end);
+ for(const [branch,expected] of [["feat/v22-factory-intelligence","immutable alias"],["feat/v23-complete-repair-intelligence","immutable"]]){
+  const r=spawnSync("bash",["-c",selection+'\nprintf "%s" "${IDENTITY_BASES[*]}"'],{encoding:"utf8",env:{...process.env,BRANCH:branch,VERSION_BASE:"immutable",BASE:"alias"}});
+  assert.equal(r.status,0,r.stderr);assert.equal(r.stdout,expected);
+ }
+ assert.match(step,/if \[\[ "\$BRANCH" == "feat\/v22-factory-intelligence" \]\]; then\s+test "\$ALIAS_OK" = true/);
+ assert.ok(step.includes('MOTORNOTE_AUDIT_BASE="$VERSION_BASE" node scripts/audit-scion-repair-packet.mjs'));
+ assert.ok(step.includes('Verified V23 immutable preview: $VERSION_BASE/garage'));
 });

@@ -68,6 +68,35 @@ function stepTorqueAssociations(detail,doc,engine){
  for(const same of grouped.values())if(same.length>1){const nm=same.flatMap(r=>r.values.map(v=>v.value*factors[v.unit]));if((Math.max(...nm)-Math.min(...nm))/Math.max((Math.max(...nm)+Math.min(...nm))/2,0.0001)>0.05)for(const r of same){r.review="conflict";r.consistent=false;}}
  return rows;
 }
+// A mention is evidence, not proof that a tool is required or a precaution has been satisfied.
+function stepResources(title,detail,doc,engine){
+ const text=[title,detail].filter(Boolean).join("\n"),lines=text.split("\n"),source={documentId:doc.id,page:doc.page,route:doc.route};
+ const tools=[],precautions=[],seen=new Set();
+ const add=(id,name,evidence,reference=null)=>{
+  const key=JSON.stringify([id,reference]);if(seen.has(key))return;seen.add(key);
+  tools.push({id,name,reference,evidence,source,review:"candidate",required:false});
+ };
+ for(const tool of engine?.TOOLS||[]){
+  if(tool.id==="special-service-tool")continue;
+  const line=lines.find(l=>tool.re.test(l));if(line)add(tool.id,tool.name,line);
+ }
+ // Reuse the hardened reference parser on only this step's escaped text.
+ const escaped=text.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").split("\n").map(l=>"<p>"+l+"</p>").join("");
+ for(const t of engine?.extractProcedure?.(escaped,{title})?.toolReferences||[]){
+  const index=lines.findIndex(l=>l.includes(t.reference));
+  if(index>=0)add(t.tool,t.reference,lines.slice(Math.max(0,index-1),index+1).join("\n"),t.reference);
+ }
+ // Preserve the entire remaining local passage as context, not a truncated warning.
+ // Never borrow a warning from a neighboring step or claim a complete safety review.
+ for(let i=0;i<lines.length;i++){
+  const m=/^\s*(?:-\s*)?(WARNING|CAUTION|NOTICE|NOTE|HINT)\s*:\s*(.*)$/i.exec(lines[i]);
+  if(!m)continue;
+  let end=i+1;
+  while(end<lines.length&&!/^\s*(?:-\s*)?(?:WARNING|CAUTION|NOTICE|NOTE|HINT)\s*:/i.test(lines[end]))end++;
+  precautions.push({type:m[1].toUpperCase(),text:lines.slice(i,end).join("\n"),source,review:"candidate"});
+ }
+ return {tools,precautions};
+}
 function structuredFactorySteps(steps,doc,engine){
  const all=Array.isArray(steps)?steps:[],counts=new Map();
  for(const step of all){const k=norm(step.title);counts.set(k,(counts.get(k)||0)+1);}
@@ -77,7 +106,7 @@ function structuredFactorySteps(steps,doc,engine){
   const torque=(engine?.extractTorque?.(detail)||[]).map(t=>({value:t.value,unit:t.unit,evidence:t.context,review:"candidate",executionEnabled:false}));
   return {id,number:step.number,title,instruction,detail,safetyCritical:!!step.safetyCritical,requiresPrevious:!!step.requiresPrevious,
    source:{documentId:doc.id,page:doc.page,route:doc.route,sourceLabel:doc.sourceLabel,quote:title,detail,matchMode:counts.get(norm(title))===1?"unique-heading":"full-page"},
-   torqueCandidates:torque,torqueAssociations:stepTorqueAssociations(detail,doc,engine),review:"candidate",executionEnabled:false};
+   torqueCandidates:torque,torqueAssociations:stepTorqueAssociations(detail,doc,engine),resources:stepResources(title,detail,doc,engine),review:"candidate",executionEnabled:false};
  });
 }
 async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRepairEngine}){
@@ -252,5 +281,5 @@ function applyToolRecovery(plan,checks,review){
  review.retained.forEach((r,i)=>{if(Object.prototype.hasOwnProperty.call(checks||{},"tool-"+r.oldIndex))next["tool-"+i]=checks["tool-"+r.oldIndex];});
  return {plan:{...plan,tools:[...review.retained.map(r=>r.tool),...review.additional]},checks:next};
 }
-const api={stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+const api={stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

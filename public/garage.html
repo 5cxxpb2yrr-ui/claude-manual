@@ -2427,14 +2427,18 @@
                                       <p x-show="factoryReferenceBusy&&guidedReferenceRequestId===factoryDocumentSource(selectedProject,doc).id" class="text-xs text-zinc-400" role="status">Loading factory evidence…</p>
                                       <p x-show="factoryReferenceError&&guidedReferenceRequestId===factoryDocumentSource(selectedProject,doc).id" class="text-xs text-amber-300" role="alert" x-text="factoryReferenceError"></p>
                                       <template x-if="guidedInlineSource(selectedProject,doc,factoryReference)"><div class="rounded-xl border border-blue-400/40 p-3 space-y-3" data-inline-source-loaded>
-                                        <p class="text-sm font-bold text-blue-300">Original factory step evidence</p><p class="text-xs text-zinc-400">Source order and exact step associations only. These are reference candidates, not approved specifications or a substitute for the complete instructions.</p>
+                                        <p class="text-sm font-bold text-blue-300">Original factory illustrations &amp; step evidence</p><p class="text-xs text-zinc-400">Source order and exact step associations only. These are reference candidates, not approved specifications or a substitute for the complete instructions.</p>
                                         <p x-show="factoryReference.offline" class="text-xs text-amber-300">Saved evidence · images may require connection.</p>
                                         <template x-for="sourceStep in guidedInlineSteps(selectedProject,doc,factoryReference)" :key="sourceStep.id"><div class="border-t border-zinc-700 pt-3 space-y-2" :data-inline-source-step="sourceStep.id">
                                           <p class="font-bold text-sm" x-text="sourceStep.text"></p>
                                           <template x-for="record in sourceStep.evidence" :key="record.id"><div class="rounded-lg border border-amber-500/40 p-2"><p class="text-xs font-bold text-amber-300">Torque candidate · verify fastener and conditions</p><p class="text-sm break-words" x-text="record.evidence"></p></div></template>
                                           <template x-for="diagram in sourceStep.diagrams" :key="diagram.id"><div class="space-y-2"><template x-if="diagram.url && factoryInstructionUrl(diagram.url,selectedProject.vehicleId)"><div><img :src="diagram.url" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="w-full max-h-64 object-contain rounded-lg bg-white" :alt="diagram.label||'Original factory illustration'" @error="$el.hidden=true"><a :href="diagram.url" @click.prevent="openFactoryInstruction(diagram.url,diagram.label||'Factory illustration',selectedProject.vehicleId)">Open original illustration ↗</a></div></template><p x-show="!diagram.url" class="text-xs text-zinc-400">Original illustration unavailable; open complete source.</p></div></template>
                                         </div></template>
-                                        <p x-show="!guidedInlineSteps(selectedProject,doc,factoryReference).length" class="text-xs text-zinc-400">No exact ordered steps available in structured evidence. Open the complete factory source.</p>
+                                        <template x-if="guidedInlineDocumentDiagrams(selectedProject,doc,factoryReference).length"><div class="border-t border-zinc-700 pt-3 space-y-3" data-inline-document-diagrams>
+                                          <h5 class="text-sm font-bold text-blue-300">Factory page illustrations</h5><p class="text-xs text-zinc-400">Original figures from this document. Not assigned to a specific repair step.</p>
+                                          <template x-for="diagram in guidedInlineDocumentDiagrams(selectedProject,doc,factoryReference)" :key="diagram.id"><div class="space-y-2"><template x-if="factoryInstructionUrl(diagram.url,selectedProject.vehicleId)"><div><img :src="diagram.url" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="w-full max-h-80 object-contain rounded-lg bg-white" :alt="diagram.label||'Original factory illustration'" @error="$el.hidden=true"><a :href="diagram.url" @click.prevent="openFactoryInstruction(diagram.url,diagram.label||'Factory illustration',selectedProject.vehicleId)">Open original illustration ↗</a></div></template></div></template>
+                                        </div></template>
+                                        <p x-show="!guidedInlineSteps(selectedProject,doc,factoryReference).length" class="text-xs text-zinc-400">No ordered steps extracted from this page. Use the complete factory source for instructions.</p>
                                         
                                       </div></template>
                                     </div></template>
@@ -3809,8 +3813,13 @@
                     },
                     guidedInlineSource(project,doc,ref){
                       const source=this.factoryDocumentSource(project,doc);
-                      if(!source||!ref||ref.id!==source.id||ref.vehicleId!==project.vehicleId||ref.executionEnabled!==false||ref.procedure?.sourceId!==ref.id)return null;
+                      if(!source||!ref||ref.id!==source.id||ref.vehicleId!==project.vehicleId||ref.executionEnabled!==false||(ref.procedure&&ref.procedure.sourceId!==ref.id))return null;
                       return ref;
+                    },
+                    guidedInlineDocumentDiagrams(project,doc,ref){
+                      const source=this.guidedInlineSource(project,doc,ref);if(!source)return [];
+                      const assigned=new Set(this.guidedInlineSteps(project,doc,source).flatMap(step=>step.diagrams.map(d=>d.id)));
+                      return (source.diagrams||[]).filter(d=>!assigned.has(d.id)&&d.assetExists===true&&d.url);
                     },
                     guidedInlineSteps(project,doc,ref){
                       const source=this.guidedInlineSource(project,doc,ref);if(!source)return [];

@@ -150,3 +150,22 @@ test("inline guided source evidence is vehicle and document scoped, uses exact s
  assert.equal(a.guidedInlineSteps(p,doc,{...ref,executionEnabled:true}).length,0);
  assert.equal(JSON.stringify(ref),before);
 });
+
+test("standalone factory diagrams display without procedure records and never inherit unrelated step associations",()=>{
+ const a=fixture(),id="scion-xb:page:1270",p={vehicleId:"scion-xb"},doc={route:"#/v/1/0/1270"};
+ const diagram={id:"d1",url:"/m/scion/diagram.png",assetExists:true};
+ const ref={id,vehicleId:p.vehicleId,executionEnabled:false,procedure:null,diagrams:[diagram,{id:"missing",assetExists:false}]};
+ const before=JSON.stringify(ref);
+ assert.equal(a.guidedInlineSource(p,doc,ref),ref);
+ assert.equal(a.guidedInlineSteps(p,doc,ref).length,0);
+ assert.equal(a.guidedInlineDocumentDiagrams(p,doc,ref)[0],diagram);
+ assert.equal(a.guidedInlineDocumentDiagrams(p,doc,ref).length,1);
+ assert.equal(a.guidedInlineDocumentDiagrams(p,{route:"#/v/1/0/1271"},ref).length,0);
+ assert.equal(a.guidedInlineDocumentDiagrams(p,doc,{...ref,vehicleId:"subaru-crosstrek"}).length,0);
+ assert.equal(a.guidedInlineDocumentDiagrams(p,doc,{...ref,procedure:{sourceId:"wrong"}}).length,0);
+ const step=id+":dom:0.0",proc=id+":procedure";
+ const withStep={...ref,procedure:{id:proc,sourceId:id,blocks:[{kind:"ordered-list",children:[{kind:"item",id:step,children:[{kind:"text",text:"Fixture"}]}]}]},illustrationRelationships:[{kind:"procedure-illustration",sourceId:id,procedureId:proc,stepId:step,diagramId:diagram.id,review:"candidate",executionEnabled:false}]};
+ assert.equal(a.guidedInlineSteps(p,doc,withStep)[0].diagrams.length,1);
+ assert.equal(a.guidedInlineDocumentDiagrams(p,doc,withStep).length,0);
+ assert.equal(JSON.stringify(ref),before);
+});

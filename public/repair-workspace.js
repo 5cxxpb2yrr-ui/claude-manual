@@ -337,7 +337,7 @@ const addToolReference=(tool,reference)=>{if(seenToolReferences.has(tool+":"+ref
 // Keep line boundaries for labels, and permit an explicit colon or a following identifier line.
 const sst=/\bSST[ \t]*:?[ \t]*(?:\n[ \t]*)?(\d{5}-\d{5})\b/gim;
 let m;while((m=sst.exec(text)))addToolReference("special-service-tool",m[1]);
-const oil=/OIL FILTER WRENCH[ \t]*\([ \t]*(\d{5}-\d{5}|\d{8,10})[ \t]*\)/gi;
+const oil=/OIL FILTER WRENCH[ \t]*\([ \t]*(\d{5}-\d{5}|\d{5}[A-Z]{2}\d{3,4}|\d{8,10})[ \t]*\)/gi;
 while((m=oil.exec(text)))addToolReference("oil-filter-wrench",m[1]);
 const warnings=extractWarnings(lines);
 const isEyesight=/eyesight|stereo camera/i.test(title+" "+text),requiresCalibration=isEyesight&&/\bcalibrat/i.test(text);

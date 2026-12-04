@@ -202,7 +202,7 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
    // Generic index labels and supporting-link captions are not document identities.
    if(role==="component"&&String(p.title).includes(":")&&norm(p.title)!==norm(facts.title))throw Error("Factory page title does not match navigation: "+p.title+" / "+facts.title);
    const steps=engine.extractFactoryListSteps?.(html)||[];
-   const requiresSteps=scionRearBrakes&&role==="component"&&/disassembly|inspection|reassembly/i.test(p.title);
+   const requiresSteps=role==="component"&&(scionRearBrakes&&/disassembly|inspection|reassembly/i.test(p.title)||vehicleId==="scion-xb"&&/\b(?:generator|alternator)\s*:\s*(?:removal|installation)\s*$/i.test(facts.title));
    if(requiresSteps&&!steps.length)unavailable.push({page:p.page,title:p.title,reason:"Complete numbered factory outline could not be extracted; consult full source."});
    pages.set(p.page,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,title:facts.title,component,role,route,sourcePath:route.slice(1),sourceLabel:"Factory manual #"+p.page,url,facts,steps:steps.map(s=>({number:s.number,title:s.title})),structuredSteps:structuredFactorySteps(steps,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,route,title:facts.title,sourceLabel:"Factory manual #"+p.page},engine),links:supportingLinks(html,scionRearBrakes)});
   }catch(e){unavailable.push({page:p.page,title:p.title,reason:e.message});}
@@ -293,6 +293,18 @@ function guidedDocumentSequence(plan,phase){
  }
  return rows;
 }
+// Check coverage without inventing a replacement procedure or marking it verified.
+// Existing stored plans use the same audit as newly generated plans.
+function chargingWorkCoverage(plan){
+ if(plan?.vehicleId!=="scion-xb"||!/\b(?:alternator|generator)\b/i.test(plan.scope||""))return null;
+ const docs=plan.documents||[],issues=[];
+ for(const operation of ["removal","installation"]){
+  const matches=docs.filter(d=>/\b(?:generator|alternator)\s*:\s*/i.test(d.title||"")&&new RegExp(":\\s*"+operation+"$","i").test(d.title||""));
+  if(matches.length!==1)issues.push({operation,message:matches.length?"Multiple generator "+operation+" sources; verify applicability.":"Generator "+operation+" source missing from the plan.",documentIds:matches.map(d=>d.id)});
+  else if(!(matches[0].steps||[]).length)issues.push({operation,message:"Generator "+operation+" has no extracted numbered steps. Review the complete source; the sequence is incomplete.",documentIds:[matches[0].id]});
+ }
+ return {issues,status:issues.length?"review-required":"outline-present",limitations:"Numbered headings do not establish complete substep coverage or a safe cross-document sequence."};
+}
 // Keep safety and all existing sources accessible. This is a UI focus filter, not an applicability or execution decision.
 function guidedPrimaryDocumentSequence(plan,phase){
  const all=guidedDocumentSequence(plan,phase);
@@ -357,5 +369,5 @@ function applyToolRecovery(plan,checks,review){
  review.retained.forEach((r,i)=>{if(Object.prototype.hasOwnProperty.call(checks||{},"tool-"+r.oldIndex))next["tool-"+i]=checks["tool-"+r.oldIndex];});
  return {plan:{...plan,tools:[...review.retained.map(r=>r.tool),...review.additional]},checks:next};
 }
-const api={discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+const api={chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

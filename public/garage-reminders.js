@@ -203,5 +203,15 @@ function createMaintenancePlan(rows,plans,projects,vehicles,id,planId,now){
  const origin={reminderId:source.id,vehicleId:source.vehicleId,title:source.title,note:source.note,priority:source.priority,dueDate:source.dueDate,dueTime:source.dueTime,dueMileage:source.dueMileage,observedAt:source.createdAt,sourceUpdatedAt:source.updatedAt,linkedAt:now};
  return {id:planId,vehicleId:vehicle.id,scheduleId:null,title:source.title,priority:{high:"High",normal:"Medium",low:"Low"}[source.priority],targetMileage:source.dueMileage,targetDate:source.dueDate,estimatedMin:0,estimatedMax:0,actualCost:0,status:"Planned",notes:source.note,createdAt:now,startedAt:null,completedAt:null,tasks:[{name:"Review the original observation and confirm applicable maintenance requirements",done:false},{name:"Perform the confirmed maintenance or inspection",done:false},{name:"Verify and record actual completed work",done:false}],parts:[],reminderOrigin:origin};
 }
-const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles,linkedProject,createProject,completeOccurrence,reconcile,createMaintenancePlan};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
+// Cross-collection review: never infer completion or choose between conflicting links.
+function reconcileWork(rows,projects,plans,vehicles){
+ const projectResult=reconcile(rows,projects,vehicles),planResult=reconcile(rows,plans,vehicles);
+ const issues=[...projectResult.issues.map(i=>({...i,workKind:"project"})),...planResult.issues.map(i=>({...i,workKind:"maintenance"}))];
+ const projectIds=new Set(projects.filter(p=>p.reminderOrigin).map(p=>p.reminderOrigin.reminderId));
+ const conflicts=new Set(plans.filter(p=>p.reminderOrigin&&projectIds.has(p.reminderOrigin.reminderId)).map(p=>p.reminderOrigin.reminderId));
+ for(const reminderId of conflicts)issues.push({kind:"cross-work-conflict",reminderId});
+ const links=[...projectResult.links.map(l=>({...l,workKind:"project"})),...planResult.links.map(l=>({...l,workKind:"maintenance"}))].filter(l=>!conflicts.has(l.reminderId));
+ return {links,issues};
+}
+const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles,linkedProject,createProject,completeOccurrence,reconcile,reconcileWork,createMaintenancePlan};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

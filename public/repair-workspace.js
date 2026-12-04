@@ -399,7 +399,7 @@ function extractFactoryListSteps(html){
   const detail=htmlToText(item.slice(heading.index+heading[0].length));
   const number=steps.length+1;
   const safetyCritical=/\b(brake|airbag|srs|fuel|high pressure|spring|strut|suspension|steering|jack|support vehicle|lift vehicle|high voltage|hybrid battery|ev battery|coolant under pressure|hot coolant|flammable|fire|battery terminal|disconnect battery|torque.*wheel|wheel.*torque)\b/i.test(title+" "+detail);
-  steps.push({id:"step-"+number+"-"+slugify(title),number,title,detail,instruction:title+(detail?"\n"+detail:""),substeps:extractFactorySubsteps(item.slice(heading.index+heading[0].length),number),safetyCritical,requiresPrevious:number>1});
+  steps.push({id:"step-"+number+"-"+slugify(title),number,title,detail,instruction:title+(detail?"\n"+detail:""),substeps:extractFactorySubsteps(item.slice(heading.index+heading[0].length),number),references:[...item.matchAll(/<a\b[^>]*\bhref=["'](?:\.\.\/)?(?:pages\/)?(\d+)\.html(?:#[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi)].map(x=>({page:Number(x[1]),label:htmlToText(x[2])})),safetyCritical,requiresPrevious:number>1});
  }
  // Never silently drop an unrecognized top-level factory step.
  return steps.length===items.length?steps:[];

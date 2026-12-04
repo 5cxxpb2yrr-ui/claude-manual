@@ -4470,7 +4470,7 @@
   return next?{title:next.title,stage:"After stage confirmation",kind:"phase"}:{title:"Review completed work",stage:"After stage confirmation",kind:"phase"};
  },
  guidedShowExtras(project){return !this.guidedHasCurrentWorkStep(project)||this.guidedMoreOpen;},
- guidedScrollWorkTop(){this.$nextTick(()=>{const main=this.$refs.guidedWorkMain;if(main)main.scrollTop=0;});},
+ guidedScrollWorkTop(){this.$nextTick?.(()=>{const main=this.$refs?.guidedWorkMain;if(main)main.scrollTop=0;});},
  guidedTimerAllowed(project){return !!project&&!/^(completed|cancelled|canceled|archived)$/i.test(project.status||"")&&(!!this.guidedRecord(project).timerStartedAt||!this.projectGuidedPhaseDone(project,"verify"));},
  guidedStructuredStep(doc,step){const matches=(doc?.structuredSteps||[]).filter(s=>Number(s.number)===Number(step.number)&&s.title===step.title&&s.source?.documentId===doc.id&&s.source?.route===doc.route);return matches.length===1?matches[0]:null;},
  selectGuidedDocument(index){const rows=this.guidedDocumentSequence(this.selectedProject,this.guidedActivePhase(this.selectedProject));if(this.guidedSaving||!Number.isInteger(index)||index<0||index>=rows.length)return;this.guidedDocIndex=index;this.guidedAllSteps=false;this.resetFactoryReference();},
@@ -4493,7 +4493,10 @@
  if(!entry||this.guidedFocusStep(project,valid)?.key!==entry.key||this.guidedSaving||this.inventorySaving||this.vendorBusy||!this.guidedCanRecord(project,phase)||["scope","readiness","verify","isolate"].includes(phase.id)||this.guidedRecord(project).factoryStepChecks?.[entry.key])return false;
  if(this.guidedDocumentSequence(project,phase)[this.guidedDocIndex]?.doc.id!==valid.id)return false;
  const prior=project.guidedExecution,oldUpdated=project.updatedAt,now=new Date().toISOString();this.guidedSaving=true;this.guidedError="";this.guidedStepPending={projectId:project.id,key:entry.key};
- try{const next=JSON.parse(JSON.stringify(prior||{}));next.factoryStepChecks={...(next.factoryStepChecks||{}),[entry.key]:{documentId:valid.id,source:valid.sourceLabel,number:entry.number,title:entry.title,phaseId:phase.id,recordedAt:now}};next.status="in-progress";next.updatedAt=now;project.guidedExecution=next;project.updatedAt=now;if(!await this.saveToStorage("Factory step recorded",{projectId:project.id,documentId:valid.id,phaseId:phase.id}))throw Error(this.lastSaveError||"Could not save step.");this.guidedStepPending=null;this.guidedAdvanceRecordedDocument(project,phase,valid);this.guidedMoreOpen=false;this.guidedStageControls=false;this.guidedScrollWorkTop();return true;}catch(e){project.guidedExecution=prior;project.updatedAt=oldUpdated;this.guidedError=e.message;return false;}finally{this.guidedStepPending=null;this.guidedSaving=false;}
+ try{const next=JSON.parse(JSON.stringify(prior||{}));next.factoryStepChecks={...(next.factoryStepChecks||{}),[entry.key]:{documentId:valid.id,source:valid.sourceLabel,number:entry.number,title:entry.title,phaseId:phase.id,recordedAt:now}};next.status="in-progress";next.updatedAt=now;project.guidedExecution=next;project.updatedAt=now;if(!await this.saveToStorage("Factory step recorded",{projectId:project.id,documentId:valid.id,phaseId:phase.id}))throw Error(this.lastSaveError||"Could not save step.");}catch(e){project.guidedExecution=prior;project.updatedAt=oldUpdated;this.guidedError=e.message;return false;}finally{this.guidedStepPending=null;this.guidedSaving=false;}
+ // Storage has committed. UI navigation must never roll back durable evidence.
+ try{this.guidedAdvanceRecordedDocument(project,phase,valid);this.guidedMoreOpen=false;this.guidedStageControls=false;this.guidedScrollWorkTop();}catch(e){this.guidedError="Step saved. Reopen guided repair to resume: "+e.message;}
+ return true;
  },
  guidedElapsed(project,now=Date.now()){
  const r=this.guidedRecord(project),running=Date.parse(r.timerStartedAt||"");

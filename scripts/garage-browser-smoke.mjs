@@ -640,10 +640,16 @@ async function run(name,launcher){
   await app(page,a=>{a.selectedProject.guidedExecution.completed.readiness="fixture";a.goGuidedPhase(2);});
   assert.equal(await app(page,a=>a.factoryReview),null);
   await guidedFactory.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor({state:"visible"});
-  const stepSummary=guidedFactory.locator("[data-guided-docs] summary").filter({hasText:"4 factory step headings"});
-  assert.equal(await stepSummary.evaluate(el=>el.closest("details").open),true);
+  const stepSummary=guidedFactory.locator("[data-guided-step-progress]:visible");
+  assert.match(await stepSummary.textContent(),/Step 2 \/ 4/);
+  const compactRef=guidedFactory.locator("[data-guided-reference-details]:visible"),compactNav=guidedFactory.locator("[data-guided-nav-details]:visible");
+  assert.equal(await compactRef.evaluate(el=>el.open),false);
+  assert.equal(await compactNav.evaluate(el=>el.open),false);
+  assert.equal(await guidedFactory.getByRole("button",{name:"Confirm work complete →",exact:true}).isVisible(),false);
   const current=guidedFactory.locator('[data-guided-step][data-step-position="current"]:visible'),next=guidedFactory.locator('[data-guided-step][data-step-position="next"]:visible');
   assert.equal(await guidedFactory.locator("[data-guided-step]:visible").count(),2);
+  assert.ok((await current.boundingBox()).y<(await compactRef.boundingBox()).y,"Current card precedes manual references");
+  assert.ok((await next.boundingBox()).y<(await compactNav.boundingBox()).y,"Next card precedes navigation");
   assert.match(await current.innerText(),/Synthetic pending operation/);
   assert.match(await next.innerText(),/Synthetic next operation/);
   assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic completed operation"}).isVisible(),false);
@@ -685,7 +691,9 @@ async function run(name,launcher){
  await guidedFactory.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.factoryReference),null);
   await page.route("**/m/scion-service-manual/**/pages/1270.html",route=>route.fulfill({contentType:"text/html",body:"<h1>Synthetic factory manual</h1><p>Fixture instructions</p><div style='width:960px;height:1200px'>Wide and tall fixture</div>"}));
-  const source=guidedFactory.locator("[data-guided-docs] a").first();
+  const referenceDetails=guidedFactory.locator("[data-guided-reference-details]:visible");
+  if(!await referenceDetails.evaluate(el=>el.open))await referenceDetails.locator("summary").click();
+  const source=referenceDetails.locator("a").first();
   await source.click();
   const instruction=page.getByRole("dialog",{name:"Factory instructions",exact:true});await instruction.waitFor({state:"visible"});
   await instruction.frameLocator("iframe").getByRole("heading",{name:"Synthetic factory manual"}).waitFor({state:"visible"});
@@ -953,6 +961,7 @@ async function run(name,launcher){
  await guided.locator("[data-guided-secondary-tools]").getByText("Work tools & records",{exact:true}).click();await guided.getByText("Record applied torque (if applicable)",{exact:true}).waitFor();await guided.locator("[data-guided-docs]").waitFor({state:"visible"});await page.getByText("Phase resources & installation",{exact:true}).click();
  await page.locator('[x-model="guidedDraft.installId"]').selectOption(ids.r);await page.locator('[x-model="guidedDraft.installQty"]').fill("2");await page.getByRole("button",{name:"Record installed & consume reservation"}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).inventory.find(x=>x.partNumber==="FIX-1")?.quantity===0,selector);await saved(page);await balance(page,0,0);
+ if(await guided.locator("[data-guided-stage-toggle]").isVisible())await guided.locator("[data-guided-stage-toggle]").click();
  await complete("Confirm work complete →");await page.getByRole("heading",{name:"Verify repair and record outcome",exact:true}).waitFor();await assertPrep();await complete("Confirm final inspection →");await page.getByText("Final inspection recorded",{exact:true}).waitFor();
  const recordService=guided.getByRole("button",{name:"Record completed service →",exact:true});assert.equal(await recordService.count(),1);assert.equal(await recordService.getAttribute("data-guided-tone"),"done");assert.equal(await guided.getByRole("button",{name:"Return to project",exact:true}).count(),0);
  await recordService.click();await page.locator('[x-model="projectCompletionForm.verified"]').check();await page.getByRole("button",{name:"Confirm completion & create service record"}).click();

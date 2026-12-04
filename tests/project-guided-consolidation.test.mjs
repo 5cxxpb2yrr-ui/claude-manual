@@ -143,3 +143,28 @@ test("legacy generator plan without scope blocks reconnect-only next-step previe
  assert.match(app.guidedError,/coverage is incomplete/);
  assert.equal(JSON.stringify(project),before);
 });
+
+
+test("lettered substep recording is sequential, durable and required before parent confirmation",async()=>{
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner});
+ const doc={id:"substep-doc",title:"Component: Installation",route:"#/v/1/0/1",sourceLabel:"Synthetic factory fixture",steps:[{number:1,title:"INSTALL COMPONENT"}],structuredSteps:[{number:1,title:"INSTALL COMPONENT",source:{documentId:"substep-doc",route:"#/v/1/0/1"},substeps:[{label:"1a",detail:"First operation"},{label:"1b",detail:"Second operation"}]}]};
+ const project={id:"substep-project",repairPlan:{documents:[doc]}},phase={id:"manual-work",documents:[doc]};
+ Object.assign(app,{selectedProject:project,guidedActivePhase:()=>phase,guidedPhysicalPhase:()=>true,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},guidedDocIndex:0,saveToStorage:async()=>true});
+ const step=app.guidedDocumentSteps(doc)[0];
+ assert.equal(await app.recordGuidedDocumentStep(doc,step),false);
+ assert.equal(await app.recordGuidedSubstep(doc,step,1),false);
+ assert.equal(project.guidedExecution,undefined);
+ assert.equal(await app.recordGuidedSubstep(doc,step,0),true);
+ assert.equal(await app.recordGuidedSubstep(doc,step,0),false);
+ const before=JSON.stringify(project);
+ app.saveToStorage=async()=>false;
+ assert.equal(await app.recordGuidedSubstep(doc,step,1),false);
+ assert.equal(JSON.stringify(project),before);
+ assert.equal(await app.recordGuidedDocumentStep(doc,step),false);
+ app.saveToStorage=async()=>true;
+ assert.equal(await app.recordGuidedSubstep(doc,step,1),true);
+ assert.equal(app.guidedNextSubstep(project,doc,step),null);
+ assert.equal(await app.recordGuidedDocumentStep(doc,step),true);
+ assert.equal(Object.keys(project.guidedExecution.factorySubstepChecks).length,2);
+ assert.equal(Object.keys(project.guidedExecution.factoryStepChecks).length,1);
+});

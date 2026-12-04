@@ -699,6 +699,25 @@ async function run(name,launcher){
 
   await instruction.getByRole("button",{name:"Close ✕",exact:true}).click();await instruction.waitFor({state:"hidden"});
   assert.equal(await guidedFactory.locator("[data-guided-docs]").isVisible(),true);await page.unroute("**/m/scion-service-manual/**/pages/1270.html");
+  // Use a synthetic original page to exercise exact step focus and ambiguous fallback.
+  await app(page,a=>{const p=a.selectedProject,d=p.repairPlan.documents[0],step=a.guidedFocusStep(p,d);d.structuredSteps=[{number:step.number,title:step.title,detail:"Synthetic detail",source:{documentId:d.id,route:d.route,quote:step.title,matchMode:"unique-heading"}}];});
+  const focusTitle=await app(page,a=>a.guidedFocusStep(a.selectedProject,a.selectedProject.repairPlan.documents[0]).title);
+  let duplicateFocus=false;
+  await page.route("**/m/scion-service-manual/**/pages/1270.html",route=>route.fulfill({contentType:"text/html",body:'<h1>Synthetic factory reference</h1><div style="height:1800px">Before operation</div><ol class="ARABICNUM"><li><span class="clsEmphBOLD">'+focusTitle+'</span><p>Original instruction</p></li>'+(duplicateFocus?'<li><span class="clsEmphBOLD">'+focusTitle+'</span><p>Different instruction</p></li>':'')+'</ol><div style="height:1000px">After operation</div>'}));
+  const manualButton=guidedFactory.locator('[data-step-position="current"] [data-guided-step-manual]:visible');
+  await manualButton.click();
+  await instruction.locator("[data-manual-focus-status]").getByText("Matched factory instruction · highlighted below.",{exact:true}).waitFor({state:"visible"});
+  const focused=instruction.frameLocator("iframe").locator("[data-mn-step-highlight]");
+  assert.equal(await focused.count(),1);assert.equal(await focused.textContent(),focusTitle);
+  assert.ok(await focused.evaluate(el=>el.getBoundingClientRect().top>=0&&el.getBoundingClientRect().top<el.ownerDocument.defaultView.innerHeight),"Exact heading scrolled into iframe viewport");
+  await instruction.getByRole("button",{name:"Zoom in",exact:true}).click();assert.equal(await focused.count(),1);
+  await instruction.getByRole("button",{name:"Close ✕",exact:true}).click();
+  duplicateFocus=true;await manualButton.click();
+  await instruction.locator("[data-manual-focus-status]").getByText("Full factory page · exact step highlight unavailable.",{exact:true}).waitFor({state:"visible"});
+  assert.equal(await instruction.frameLocator("iframe").locator("[data-mn-step-highlight]").count(),0);
+  await instruction.getByRole("button",{name:"Close ✕",exact:true}).click();
+  await page.unroute("**/m/scion-service-manual/**/pages/1270.html");
+  console.log(name,"guided manual exact step focus, zoom and ambiguous fallback passed");
  if(!await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Advanced factory evidence review",{exact:true}).click();
  await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
  await guidedEvidence.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});

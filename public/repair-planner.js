@@ -379,5 +379,30 @@ function applyToolRecovery(plan,checks,review){
  review.retained.forEach((r,i)=>{if(Object.prototype.hasOwnProperty.call(checks||{},"tool-"+r.oldIndex))next["tool-"+i]=checks["tool-"+r.oldIndex];});
  return {plan:{...plan,tools:[...review.retained.map(r=>r.tool),...review.additional]},checks:next};
 }
-const api={chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+// Re-read only the exact saved factory pages; never regenerate parts, tasks or scope.
+async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.LifeOSRepairEngine,recorded={}}={}){
+ const cfg=configs[plan?.vehicleId];if(!cfg||!engine||!plan.documents?.length)throw Error("Saved factory plan unavailable.");
+ const documents=[],changes=[],keys=new Set();
+ const stepKeys=d=>(d.steps||[]).filter(s=>Number.isFinite(Number(s.number))&&String(s.title||"").trim()).map((s,i)=>JSON.stringify([d.id,i,s.number,s.title]));
+ for(const doc of plan.documents){
+  const match=new RegExp("^#/v/"+cfg.vi+"/0/(\\d+)$").exec(doc.route||"");
+  if(!match||doc.sourcePath!==doc.route.slice(1))throw Error("Saved source identity requires manual review: "+doc.title);
+  const page=Number(match[1]);if(!Number.isSafeInteger(page)||page<1)throw Error("Invalid saved factory page.");
+  const url="/m/"+[cfg.manual,cfg.folder,"pages",page+".html"].map(encodeURIComponent).join("/");
+  const response=await fetcher(url,{credentials:"same-origin"});if(!response.ok)throw Error("Factory source unavailable: "+doc.title);
+  const html=mainHtml(await response.text()),facts=engine.extractProcedure(html);
+  if(norm(facts.title)!==norm(doc.title))throw Error("Factory title changed; review source: "+doc.title);
+  const steps=engine.extractFactoryListSteps(html);
+  if(!steps.length&&(doc.steps?.length||/:\s*(removal|installation|disassembly|reassembly)\s*$/i.test(doc.title)))throw Error("Numbered outline unavailable: "+doc.title);
+  const next={...doc,steps:steps.map(s=>({number:s.number,title:s.title})),structuredSteps:structuredFactorySteps(steps,{...doc,page},engine)};
+  for(const key of stepKeys(next))keys.add(key);
+  if(JSON.stringify(doc.steps||[])!==JSON.stringify(next.steps)||JSON.stringify(doc.structuredSteps||[])!==JSON.stringify(next.structuredSteps))changes.push({id:doc.id,title:doc.title,before:doc.steps?.length||0,after:next.steps.length,substeps:next.structuredSteps.reduce((n,s)=>n+(s.substeps?.length||0),0)});
+  documents.push(next);
+ }
+ if(Object.keys(recorded).some(k=>!keys.has(k)))throw Error("A recorded operation no longer matches the factory outline. Manual reconciliation required; history unchanged.");
+ const next={...plan,documents};const audit=chargingWorkCoverage(next);
+ if(audit?.issues.length)throw Error("Factory sequence still incomplete: "+audit.issues.map(i=>i.message).join(" "));
+ return {plan:next,changes};
+}
+const api={refreshSavedFactorySteps,chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

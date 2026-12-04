@@ -186,3 +186,16 @@ test("guided document navigator retains distinct source identities and order",()
  assert.deepEqual(rows.map(r=>r.doc.id),[1,2]);assert.equal(rows[0].doc,first);assert.equal(rows[1].stage,"Installation");
  assert.equal(planner.guidedDocumentSequence(plan,{id:"manual-work",documents:[first,first]}).length,1);
 });
+
+test("focused work references omit background pages without changing original phase documents",()=>{
+ const documents=[doc(1,"Generator: Components"),doc(2,"Generator: Removal"),doc(3,"Generator: Installation"),doc(4,"Drive Belt: Adjustment"),doc(5,"Drive Belt: Technical Service Bulletins"),doc(6,"Charging system: Electrical Diagrams"),doc(7,"Service Precautions"),doc(8,"Generator: Inspection")];
+ const plan={vehicleId:"scion-xb",scope:"Alternator replacement",documents},before=JSON.stringify(plan);
+ const phases=planner.buildGuidedPhases(plan),work=phases.find(p=>p.id==="manual-work"),prep=phases.find(p=>p.id==="readiness");
+ assert.deepEqual(planner.guidedPrimaryDocumentSequence(plan,work).map(r=>r.doc.id),[2,3,4]);
+ assert.deepEqual(planner.guidedPrimaryDocumentSequence(plan,prep).map(r=>r.doc.id),[7]);
+ assert.equal(planner.guidedDocumentSequence(plan,work).length,8);
+ assert.equal(JSON.stringify(plan),before);
+ assert.equal(planner.guidedPrimaryDocumentSequence(plan,{id:"manual-work",documents:[doc(9,"Unknown source")]}).length,1);
+ const brake={id:"manual-work",documents:[doc(10,"Rear brake: Disassembly"),doc(11,"Rear brake: Reassembly")]};
+ assert.deepEqual(planner.guidedPrimaryDocumentSequence(plan,brake).map(r=>r.doc.id),[10,11]);
+});

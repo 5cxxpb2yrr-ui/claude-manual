@@ -131,8 +131,8 @@ function guidedDocumentGroups(plan,phase){
   if(/\b(precaution|precautions|battery|safety)\b/.test(title))return "prepare";
   if(/\b(components|exploded views?|component location|locations|torque specifications|mechanical specifications)\b/.test(title))return "identify";
   if(/\b(removal|disassembly)\b/.test(title)&&/\b(installation|reassembly)\b/.test(title))return "combined";
-  if(/\bremoval\b/.test(title))return "remove";
-  if(/\binstallation\b/.test(title))return "install";
+  if(/\b(removal|disassembly)\b/.test(title))return "remove";
+  if(/\b(installation|reassembly)\b/.test(title))return "install";
   if(/\b(belt|tension|adjustment|technical service bulletin)\b/.test(title))return "adjust";
   if(/\b(charging|electrical|wiring|connector|inspection|testing)\b/.test(title)&&/\b(inspection|testing|wiring|connector|diagrams?|electrical specifications)\b/.test(title))return "verify";
   return "other";
@@ -144,9 +144,20 @@ function guidedDocumentGroups(plan,phase){
 function guidedDocumentSequence(plan,phase){
  const seen=new Set(),rows=[];
  for(const group of guidedDocumentGroups(plan,phase))for(const doc of group.documents){
-  if(seen.has(doc.id))continue;seen.add(doc.id);rows.push({doc,stage:group.title});
+  if(seen.has(doc.id))continue;seen.add(doc.id);rows.push({doc,stage:group.title,category:group.id});
  }
  return rows;
+}
+// Keep safety and all existing sources accessible. This is a UI focus filter, not an applicability or execution decision.
+function guidedPrimaryDocumentSequence(plan,phase){
+ const all=guidedDocumentSequence(plan,phase);
+ if(phase?.id==="readiness"){
+  return all.filter(({doc})=>/\b(precaution|precautions|safety|battery|tools and equipment)\b/i.test(doc.title||""));
+ }
+ if(phase?.id!=="manual-work")return all;
+ const primary=all.filter(({doc,category})=>["remove","combined","install","adjust"].includes(category)&&!/\b(bulletins?|tsb)\b/i.test(doc.title||""));
+ // Unknown repair types, or missing operation sources: do not hide the available evidence.
+ return primary.length?primary:all;
 }
 // Phase templates organize evidence; they do not replace factory instructions.
 function buildGuidedPhases(plan){
@@ -181,5 +192,5 @@ function buildGuidedPhases(plan){
  phases.push(phase("verify","Verify repair and record outcome","Perform appropriate post-repair checks. Record results, installed parts, mileage and actual costs in the Garage project; marking this phase complete does not create a service record.",[...battery,...inspect],true));
  return phases;
 }
-const api={resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+const api={resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

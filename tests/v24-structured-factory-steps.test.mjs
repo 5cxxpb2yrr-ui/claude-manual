@@ -59,3 +59,24 @@ test("tools and precautions retain only local source evidence and do not become 
  assert.equal(resources.precautions[0].type,"CAUTION");
  assert.deepEqual(rows[1].resources,{tools:[],precautions:[]});
 });
+
+test("cross-document comparison keeps original conflicting fastener values and source locations without selecting a winner",()=>{
+ const first={...doc,title:"Generator: Installation"},second={...doc,id:"factory-1-8568",page:8568,route:"#/v/1/0/8568",title:"Torque Specifications"};
+ first.structuredSteps=planner.structuredFactorySteps([{id:"s",title:"INSTALL GENERATOR",number:1,detail:"First tighten bolt A, then tighten bolt B.\n18.5 N*m for bolt A\n54 N*m for bolt B"}],first,engine);
+ second.facts={torqueSpecs:[{association:{component:"Alternator",fastener:"Bolt A",associationSource:"Explicit factory torque label",evidence:"Bolt A specification"},values:[{value:20,unit:"N·m"}],consistent:true,selectable:true},{association:{component:"Generator",fastener:"Bolt B",associationSource:"Explicit factory torque label",evidence:"Bolt B specification"},values:[{value:54,unit:"N·m"}],consistent:true,selectable:true}]};
+ const review=planner.reviewCrossDocumentTorque([first,second]);
+ assert.equal(review.status,"review-required");
+ assert.equal(review.conflicts.length,1);
+ assert.deepEqual(review.conflicts[0].values,[18.5,20]);
+ assert.deepEqual(review.conflicts[0].sources.map(s=>s.page),[8341,8568]);
+ assert.equal(first.structuredSteps[0].torqueAssociations[0].crossDocumentReview,"conflict");
+ assert.equal(first.structuredSteps[0].torqueAssociations[1].crossDocumentReview,undefined);
+ assert.ok(first.structuredSteps[0].torqueAssociations.every(t=>!t.executionEnabled));
+});
+test("absence of a cross-document conflict never implies complete coverage",()=>{
+ const review=planner.reviewCrossDocumentTorque([{...doc,structuredSteps:[]}]);
+ assert.equal(review.status,"partial-coverage");
+ assert.equal(review.comparedDocumentCount,0);
+ assert.deepEqual(review.conflicts,[]);
+ assert.ok(review.limitations.length);
+});

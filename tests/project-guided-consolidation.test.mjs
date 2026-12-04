@@ -98,3 +98,22 @@ test("generated task records derive completion from guided phase records without
  assert.equal(app.projectTaskIsGuided(project,{...project.tasks[2],route:"#/v/1/0/1271"}),false);
  assert.equal(app.projectTaskIsGuided(project,{...project.tasks[2],name:"My custom work"}),false);
 });
+
+test("generator coverage flags absent or unstructured installation; reconnect cannot skip earlier recorded work",()=>{
+ const removal={id:"remove",title:"Generator: Removal",role:"component",steps:[{number:1,title:"REMOVE GENERATOR"}]},installation={id:"install",title:"Generator: Installation",role:"component",steps:[{number:1,title:"INSTALL GENERATOR ASSEMBLY"},{number:2,title:"CONNECT CABLE TO NEGATIVE BATTERY TERMINAL"}]};
+ const plan={vehicleId:"scion-xb",scope:"Replace alternator",documents:[removal,installation]},project={id:"p",repairPlan:plan,guidedExecution:{factoryStepChecks:{}}};
+ assert.equal(planner.chargingWorkCoverage({...plan,documents:[removal]}).issues[0].operation,"installation");
+ assert.match(planner.chargingWorkCoverage({...plan,documents:[removal,{...installation,steps:[]}]}).issues[0].message,/no extracted numbered steps/);
+ assert.equal(planner.chargingWorkCoverage(plan).status,"outline-present");
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner});
+ const phase={id:"manual-work",title:"Work",documents:plan.documents};
+ Object.assign(app,{guidedRecord:p=>p.guidedExecution||{},guidedActivePhase:()=>phase,projectGuidedPhases:()=>[phase],guidedPhysicalPhase:()=>true,guidedPhaseIndex:0,guidedDocIndex:1});
+ const [install,reconnect]=app.guidedDocumentSteps(installation);
+ assert.match(app.guidedReconnectBlocker(project,installation,reconnect),/Earlier generator installation/);
+ project.guidedExecution.factoryStepChecks[install.key]={title:install.title};
+ assert.equal(app.guidedReconnectBlocker(project,installation,reconnect),"");
+ assert.equal(app.guidedPreviousWork(project).step.key,install.key);
+ const before=JSON.stringify(project);
+ assert.deepEqual(app.guidedOverviewRows(project).map(r=>[r.step.title,r.status]),[["REMOVE GENERATOR","Not recorded"],["INSTALL GENERATOR ASSEMBLY","Recorded"],["CONNECT CABLE TO NEGATIVE BATTERY TERMINAL","Not recorded"]]);
+ assert.equal(JSON.stringify(project),before);
+});

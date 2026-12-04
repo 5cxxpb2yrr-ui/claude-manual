@@ -46,3 +46,16 @@ test("ambiguous and inconsistent torque evidence is not promoted",()=>{
  const unlabeled=planner.stepTorqueAssociations("Tighten mounting bolts.\nTorque: 54 N*m",source,engine);
  assert.equal(unlabeled[0].association,null);
 });
+
+test("tools and precautions retain only local source evidence and do not become mandatory by mention",()=>{
+ const source={...doc,title:"Generator: Installation"};
+ const rows=planner.structuredFactorySteps([
+ {id:"first",number:1,title:"INSTALL GENERATOR",detail:"Use a torque wrench.\nSST is required only if specified.\nSST Installation\nSST: 09960-10010\nCAUTION: Protect the oil control valve.\nDo not lever against the valve."},
+ {id:"second",number:2,title:"CONNECT GENERATOR CONNECTOR",detail:"Connect the generator connector."}],source,engine);
+ const resources=rows[0].resources;
+ assert.deepEqual(resources.tools.map(t=>t.name),["Torque wrench","09960-10010"]);
+ assert.ok(resources.tools.every(t=>!t.required&&t.review==="candidate"&&t.source.page===8341));
+ assert.match(resources.precautions[0].text,/Do not lever against the valve/);
+ assert.equal(resources.precautions[0].type,"CAUTION");
+ assert.deepEqual(rows[1].resources,{tools:[],precautions:[]});
+});

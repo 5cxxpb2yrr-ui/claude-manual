@@ -148,7 +148,7 @@ function structuredFactorySteps(steps,doc,engine){
   const title=String(step.title||""),detail=String(step.detail||""),instruction=String(step.instruction||title+(detail?"\n"+detail:""));
   const id=doc.id+":"+step.id;
   const torque=(engine?.extractTorque?.(detail)||[]).map(t=>({value:t.value,unit:t.unit,evidence:t.context,review:"candidate",executionEnabled:false}));
-  return {id,number:step.number,title,instruction,detail,safetyCritical:!!step.safetyCritical,requiresPrevious:!!step.requiresPrevious,
+  return {id,number:step.number,title,instruction,detail,substeps:(step.substeps||[]).map(sub=>({...sub,source:{documentId:doc.id,page:doc.page,route:doc.route,sourceLabel:doc.sourceLabel},review:"candidate",executionEnabled:false,torqueAssociations:stepTorqueAssociations(sub.detail,doc,engine),resources:stepResources("",sub.detail,doc,engine)})),safetyCritical:!!step.safetyCritical,requiresPrevious:!!step.requiresPrevious,
    source:{documentId:doc.id,page:doc.page,route:doc.route,sourceLabel:doc.sourceLabel,quote:title,detail,matchMode:counts.get(norm(title))===1?"unique-heading":"full-page"},
    torqueCandidates:torque,torqueAssociations:stepTorqueAssociations(detail,doc,engine),resources:stepResources(title,detail,doc,engine),review:"candidate",executionEnabled:false};
  });

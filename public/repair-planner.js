@@ -296,7 +296,7 @@ function guidedDocumentSequence(plan,phase){
 // Check coverage without inventing a replacement procedure or marking it verified.
 // Existing stored plans use the same audit as newly generated plans.
 function chargingWorkCoverage(plan){
- if(plan?.vehicleId!=="scion-xb"||!/\b(?:alternator|generator)\b/i.test(plan.scope||""))return null;
+ if(plan?.vehicleId!=="scion-xb"||!/\b(?:alternator|generator)\b/i.test([plan.scope,plan.title,...(plan.sections||[]),...(plan.documents||[]).map(d=>d.title)].join(" ")))return null;
  const docs=plan.documents||[],issues=[];
  for(const operation of ["removal","installation"]){
   const matches=docs.filter(d=>/\b(?:generator|alternator)\s*:\s*/i.test(d.title||"")&&new RegExp(":\\s*"+operation+"$","i").test(d.title||""));

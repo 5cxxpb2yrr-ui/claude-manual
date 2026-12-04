@@ -9,7 +9,7 @@ const workspace=readFileSync(new URL("../public/repair-workspace.js",import.meta
 const from=html.indexOf("existingGuidedDraft:null,existingGuidedScope:"),to=html.indexOf("projectGuidedPhaseDone(project,id)",from);
 const make=new Function("window","confirm","return ({"+html.slice(from,to)+"})");
 const stepStart=html.indexOf("guidedDocumentSteps(doc){"),stepEnd=html.indexOf(" guidedElapsed(project",stepStart);
-const makeSteps=new Function("confirm","return ({"+html.slice(stepStart,stepEnd)+"})");
+const makeSteps=new Function("confirm","window","return ({"+html.slice(stepStart,stepEnd)+"})");
 function fixture(save=true){
  const app=make({MotorNoteRepairPlanner:planner},()=>true),plan={vehicleId:"scion-xb",title:"Generator",scope:"Alternator replacement",documents:[{id:"doc1",title:"Removal",role:"component",sourcePath:"/v/1/0/1269",route:"#/v/1/0/1269"}],parts:[{name:"Alternator",quantity:1}]};
  const project={id:"p",vehicleId:"scion-xb",title:"Alternator",status:"Planned",partRequirements:[{id:"r",description:"Alternator",inventoryId:"i",unitCost:136}],procedures:[{id:"old",route:"#/v/1/0/1269"}],tasks:[{id:"t",done:false}]};
@@ -55,10 +55,24 @@ test("failed plan attachment restores original records and refuses closed projec
  assert.equal(app.inventorySaving,false);project.status="Completed";assert.equal(app.projectCanPrepareGuided(project),false);
 });
 test("factory step confirmation saves canonical project evidence and rejects duplicate or wrong phase",async()=>{
- const app=makeSteps(()=>true),doc={id:"d",sourceLabel:"Factory manual #1269",steps:[{number:1,title:"REMOVE COMPONENT"}]},project={id:"p"},phase={id:"manual-work",documents:[doc]};
- Object.assign(app,{selectedProject:project,guidedActivePhase:()=>phase,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},saveToStorage:async()=>true});
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner}),doc={id:"d",sourceLabel:"Factory manual #1269",steps:[{number:1,title:"REMOVE COMPONENT"}]},project={id:"p"},phase={id:"manual-work",documents:[doc]};
+ Object.assign(app,{selectedProject:project,guidedActivePhase:()=>phase,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},guidedPhysicalPhase:p=>p.id==="manual-work",guidedDocIndex:0,saveToStorage:async()=>true});
  const step=app.guidedDocumentSteps(doc)[0];
  assert.equal(await app.recordGuidedDocumentStep(doc,step),true);assert.equal(app.guidedDocumentDone(project,doc),1);
  assert.equal(await app.recordGuidedDocumentStep(doc,step),false);assert.equal(project.guidedExecution.status,"in-progress");
  phase.id="readiness";assert.equal(await app.recordGuidedDocumentStep(doc,step),false);
+});
+
+test("resume and advance choose the next incomplete primary reference, without recording other work",async()=>{
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner}),docs=[1,2,3,4].map(i=>({id:"d"+i,title:i===1?"Removal":i===2?"Installation":"Adjustment",sourceLabel:"Factory "+i,steps:i===3?[]:[{number:1,title:"Operation "+i}]}));
+ const project={id:"p",vehicleId:"scion-xb",repairPlan:{vehicleId:"scion-xb",documents:docs}},phase={id:"manual-work",documents:docs};
+ Object.assign(app,{selectedProject:project,guidedActivePhase:()=>phase,guidedPhysicalPhase:p=>p.id==="manual-work",guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},guidedDocIndex:0,resetFactoryReference:()=>{},saveToStorage:async()=>true});
+ const first=app.guidedDocumentSteps(docs[0])[0];
+ assert.equal(await app.recordGuidedDocumentStep(docs[0],first),true);assert.equal(app.guidedDocIndex,1);
+ app.guidedDocIndex=0;app.guidedResumeDocument(project,phase);assert.equal(app.guidedDocIndex,1);
+ const second=app.guidedDocumentSteps(docs[1])[0];
+ app.saveToStorage=async()=>false;assert.equal(await app.recordGuidedDocumentStep(docs[1],second),false);assert.equal(app.guidedDocIndex,1);
+ app.saveToStorage=async()=>true;assert.equal(await app.recordGuidedDocumentStep(docs[1],second),true);
+ assert.equal(app.guidedDocIndex,2,"Stop at an unstructured document rather than assuming it is complete");
+ assert.equal(Object.keys(project.guidedExecution.factoryStepChecks).length,2);assert.equal(project.guidedExecution.completed,undefined);
 });

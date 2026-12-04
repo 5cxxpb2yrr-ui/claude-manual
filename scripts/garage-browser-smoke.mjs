@@ -671,7 +671,10 @@ async function run(name,launcher){
 
   assert.equal(await app(page,a=>a.factoryReference),null);
   if(!await guidedEvidence.isVisible())await guidedFactory.locator("[data-guided-stage-toggle]").click();
-  if(!await guidedEvidence.getByRole("button",{name:"Open saved Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Advanced factory evidence review",{exact:true}).click();
+  await guidedEvidence.waitFor({state:"visible"});
+  const advancedOfflineDetails=guidedEvidence.locator(":scope > details");
+  if(!await advancedOfflineDetails.evaluate(el=>el.open))await advancedOfflineDetails.locator(":scope > summary").click();
+  await guidedEvidence.getByRole("button",{name:"Open saved Synthetic factory reference · #1270",exact:true}).waitFor({state:"visible"});
   await guidedEvidence.getByRole("button",{name:"Open saved Synthetic factory reference · #1270",exact:true}).click();
   await guidedEvidence.getByText(/Saved offline candidate · not freshly verified/).waitFor({state:"visible"});
   await guidedEvidence.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});

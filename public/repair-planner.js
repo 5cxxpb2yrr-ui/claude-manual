@@ -121,6 +121,26 @@ function orderChargingDocuments(docs){
  const rank=d=>/precaution|battery|components|exploded/i.test(d.title)?0:/removal/i.test(d.title)?1:/inspection|testing/i.test(d.title)?2:/installation/i.test(d.title)?3:/adjustment|belt/i.test(d.title)?4:5;
  return docs.map((d,i)=>({d,i})).sort((a,b)=>rank(a.d)-rank(b.d)||a.i-b.i).map(x=>x.d);
 }
+
+// Presentation-only ordering: preserve document IDs, original step keys and phase completion.
+function guidedDocumentGroups(plan,phase){
+ const docs=phase?.documents||[];
+ if(phase?.id!=="manual-work")return [{id:"references",title:"",documents:docs}];
+ const classify=d=>{
+  const title=norm(d.title);
+  if(/\b(precaution|precautions|battery|safety)\b/.test(title))return "prepare";
+  if(/\b(components|exploded views?|component location|locations|torque specifications|mechanical specifications)\b/.test(title))return "identify";
+  if(/\b(removal|disassembly)\b/.test(title)&&/\b(installation|reassembly)\b/.test(title))return "combined";
+  if(/\bremoval\b/.test(title))return "remove";
+  if(/\binstallation\b/.test(title))return "install";
+  if(/\b(belt|tension|adjustment|technical service bulletin)\b/.test(title))return "adjust";
+  if(/\b(charging|electrical|wiring|connector|inspection|testing)\b/.test(title)&&/\b(inspection|testing|wiring|connector|diagrams?|electrical specifications)\b/.test(title))return "verify";
+  return "other";
+ };
+ const categories=[["prepare","Preparation & precautions"],["identify","Component identification & specifications"],["remove","Removal"],["combined","Combined factory procedures"],["install","Installation"],["adjust","Adjustment & applicable bulletins"],["verify","Inspection, electrical checks & verification"],["other","Additional factory references"]];
+ return categories.map(([id,title])=>({id,title,documents:docs.filter(d=>classify(d)===id)})).filter(g=>g.documents.length);
+}
+
 // Phase templates organize evidence; they do not replace factory instructions.
 function buildGuidedPhases(plan){
  if(!plan||!Array.isArray(plan.documents)||!plan.documents.length)return [];
@@ -154,5 +174,5 @@ function buildGuidedPhases(plan){
  phases.push(phase("verify","Verify repair and record outcome","Perform appropriate post-repair checks. Record results, installed parts, mileage and actual costs in the Garage project; marking this phase complete does not create a service record.",[...battery,...inspect],true));
  return phases;
 }
-const api={resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+const api={resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

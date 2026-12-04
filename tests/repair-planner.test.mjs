@@ -168,3 +168,14 @@ test("Scion charging reference discovery uses vehicle navigation and includes co
  const chargingPlan={vehicleId:"scion-xb",scope:"Alternator replacement",documents:[doc(1,"Generator: Installation"),doc(2,"Generator: Inspection"),doc(3,"Generator: Removal"),doc(4,"Generator: Components")]};
  const phases=planner.buildGuidedPhases(chargingPlan);assert.deepEqual(phases.map(p=>p.id),["scope","readiness","manual-work","verify"]);assert.deepEqual(phases.find(p=>p.id==="manual-work").documents.map(d=>d.id),[4,3,2,1]);
 });
+
+test("manual-work presentation groups preserve original source and step identities without changing phase completion",()=>{
+ const documents=[{...doc(1,"Generator: Installation"),steps:[{number:1,title:"fixture"}]},doc(2,"Generator: Removal"),doc(3,"Generator: Components"),doc(4,"Drive Belt: Technical Service Bulletins"),doc(5,"Charging system: Electrical Diagrams"),doc(6,"Alternator: Removal and Installation"),doc(7,"General precautions"),doc(8,"Unknown reference")];
+ const plan={vehicleId:"scion-xb",scope:"Alternator and drive belt replacement",documents};
+ const phase=planner.buildGuidedPhases(plan).find(p=>p.id==="manual-work"),before=JSON.stringify(plan);
+ const groups=planner.guidedDocumentGroups(plan,phase);
+ assert.deepEqual(groups.map(g=>g.id),["prepare","identify","remove","combined","install","adjust","verify","other"]);
+ assert.deepEqual(groups.flatMap(g=>g.documents.map(d=>d.id)).sort(),documents.map(d=>d.id).sort());
+ assert.equal(groups.find(g=>g.id==="install").documents[0],documents[0]);assert.equal(JSON.stringify(plan),before);
+ assert.deepEqual(planner.buildGuidedPhases(plan).map(p=>p.id),["scope","readiness","manual-work","verify"]);
+});

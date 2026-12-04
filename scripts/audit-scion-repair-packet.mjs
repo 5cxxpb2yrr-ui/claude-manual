@@ -6,7 +6,7 @@ import {reconcileFactoryReview} from "../public/factory-reconciliation.mjs";
 const vehicleId="scion-xb",objective="Replace alternator and drive belt";
 // Navigation-index leads, not a claim that these pages contain applicable facts.
 // Independent leads measure discovery misses rather than masking them.
-const leads=[2601,1623,1760,3827,3906,3971,4000,5690,6685,6686,6687,6881].map(n=>vehicleId+":page:"+n);
+const leads=[1875,1876,1877,1881,2721,2722,2723,14075,2601,2604,2629,3905,3906,3827,3971,4000,1623,1760,5690,6685,6686,6687,6881].map(n=>vehicleId+":page:"+n);
 const count=v=>Array.isArray(v)?v.length:0;
 const list=v=>Array.isArray(v)?v:[];
 // Bounded relationship review, preserving gaps and never claiming completeness.

@@ -919,7 +919,7 @@ async function run(name,launcher){
 
 
  phase="guided execution";
- await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");if(!await a.reserveProjectPart(p,ids.r))throw Error("reserve failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,2);
+ await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");p.repairPlan.documents[0].steps=[{number:1,title:"Synthetic durable step one"},{number:2,title:"Synthetic durable step two"},{number:3,title:"Synthetic durable step three"}];if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");if(!await a.reserveProjectPart(p,ids.r))throw Error("reserve failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,2);
  const guided=page.locator('[x-show="modals.projectGuided"]');
  const complete=label=>guided.getByRole("button",{name:label,exact:true}).click();
  const assertPrep=async()=>{assert.equal(await guided.getByText("Record applied torque (if applicable)",{exact:true}).count(),0);assert.equal(await guided.locator('[x-model="guidedDraft.installId"]').count(),0);assert.equal(await guided.getByText("Work timer & recorded costs",{exact:true}).count(),0);};
@@ -928,7 +928,29 @@ async function run(name,launcher){
  await assertPrep();assert.equal(await guided.getByRole("button",{name:"Ready to begin work →"}).isEnabled(),false);
  const readiness=page.locator('[x-show="modals.projectGuided"]').locator('input[type="checkbox"][\\@change*="setProjectReadiness"]');
  for(let i=0;i<await readiness.count();i++){await readiness.nth(i).check();await saved(page);}
- await complete("Ready to begin work →");await page.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor();await guided.locator("[data-guided-secondary-tools]").getByText("Work tools & records",{exact:true}).click();await guided.getByText("Record applied torque (if applicable)",{exact:true}).waitFor();await guided.locator("[data-guided-docs]").waitFor({state:"visible"});await page.getByText("Phase resources & installation",{exact:true}).click();
+ await complete("Ready to begin work →");await page.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor();
+ const durableCurrent=guided.locator('[data-guided-step][data-step-position="current"]:visible');
+ const durableNext=guided.locator('[data-guided-step][data-step-position="next"]:visible');
+ await durableCurrent.getByText("1. Synthetic durable step one",{exact:true}).waitFor({state:"visible"});
+ const beforeStep=await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),dialogCount=dialogs.length;
+ await app(page,a=>{const save=a.saveToStorage;window.mnTestReleaseStep=null;a.saveToStorage=async function(){return await new Promise(resolve=>{window.mnTestReleaseStep=()=>{a.saveToStorage=save;resolve(false);};});};});
+ await durableCurrent.getByRole("button",{name:"Done",exact:true}).click();
+ await durableCurrent.getByRole("button",{name:"Saving…",exact:true}).waitFor({state:"visible"});
+ assert.equal(await durableCurrent.getByRole("button",{name:"Saving…",exact:true}).isDisabled(),true);
+ assert.match(await durableCurrent.innerText(),/Synthetic durable step one/);
+ assert.match(await durableNext.innerText(),/Synthetic durable step two/);
+ await page.evaluate(()=>window.mnTestReleaseStep());
+ await durableCurrent.getByRole("button",{name:"Done",exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),beforeStep);
+ assert.equal(await app(page,a=>a.guidedStepPending),null);
+ await durableCurrent.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
+ await durableCurrent.getByText("2. Synthetic durable step two",{exact:true}).waitFor({state:"visible"});
+ await durableNext.getByText("3. Synthetic durable step three",{exact:true}).waitFor({state:"visible"});
+ const storedStep=await app(page,async(a,id)=>Object.values((await a.loadGarageState()).projects.find(p=>p.id===id).guidedExecution.factoryStepChecks||{}),ids.p);
+ assert.equal(storedStep.length,1);assert.equal(storedStep[0].title,"Synthetic durable step one");assert.ok(storedStep[0].recordedAt);
+ assert.equal(dialogs.length,dialogCount,"One-tap Done must not open another confirmation dialog");
+ console.log(name,"guided Done waits for save, rolls back failure and persists before promotion");
+ await guided.locator("[data-guided-secondary-tools]").getByText("Work tools & records",{exact:true}).click();await guided.getByText("Record applied torque (if applicable)",{exact:true}).waitFor();await guided.locator("[data-guided-docs]").waitFor({state:"visible"});await page.getByText("Phase resources & installation",{exact:true}).click();
  await page.locator('[x-model="guidedDraft.installId"]').selectOption(ids.r);await page.locator('[x-model="guidedDraft.installQty"]').fill("2");await page.getByRole("button",{name:"Record installed & consume reservation"}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).inventory.find(x=>x.partNumber==="FIX-1")?.quantity===0,selector);await saved(page);await balance(page,0,0);
  await complete("Confirm work complete →");await page.getByRole("heading",{name:"Verify repair and record outcome",exact:true}).waitFor();await assertPrep();await complete("Confirm final inspection →");await page.getByText("Final inspection recorded",{exact:true}).waitFor();

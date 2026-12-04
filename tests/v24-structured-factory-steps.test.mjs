@@ -25,3 +25,24 @@ test("ambiguous repeated factory headings fall back to the full page rather than
  assert.ok(rows.every(r=>r.source.matchMode==="full-page"));
  assert.deepEqual(planner.structuredFactorySteps([],doc,engine),[]);
 });
+
+test("generator torque groups preserve explicit fastener labels and factory units within a step",()=>{
+ const source={...doc,title:"Charging (1NZ-FE): Generator: Installation"};
+ const detail="First tighten bolt A, and then tighten bolt B.\nTorque: 18.5 N*m (189 kgf*cm, 14 ft.*lbf) for bolt A\n54 N*m (551 kgf*cm, 40 ft.*lbf) for bolt B";
+ const rows=planner.stepTorqueAssociations(detail,source,engine);
+ assert.deepEqual(rows.map(r=>[r.association?.fastener,r.values[0].value,r.review]),[["Bolt A",18.5,"source-matched"],["Bolt B",54,"source-matched"]]);
+ assert.ok(rows.every(r=>!r.executionEnabled&&r.consistent&&r.source.page===8341));
+ const wire=planner.stepTorqueAssociations("Install the generator wire with the nut.\nTorque: 9.8 N*m (100 kgf*cm, 7 ft.*lbf)",source,engine);
+ assert.equal(wire[0].association.component,"Generator wire");
+ assert.equal(wire[0].review,"source-matched");
+ assert.ok(planner.stepTorqueAssociations(detail,{...source,title:"Other procedure"},engine).every(r=>!r.association));
+});
+test("ambiguous and inconsistent torque evidence is not promoted",()=>{
+ const source={...doc,title:"Generator: Installation"};
+ const rows=planner.stepTorqueAssociations("Tighten bolt A.\n18.5 N*m for bolt A\n54 N*m for bolt A",source,engine);
+ assert.ok(rows.every(r=>r.review==="conflict"&&!r.consistent&&!r.executionEnabled));
+ const mixed=planner.stepTorqueAssociations("Tighten bolt A.\n18.5 N*m and 54 N*m for bolt A",source,engine);
+ assert.equal(mixed[0].review,"candidate");
+ const unlabeled=planner.stepTorqueAssociations("Tighten mounting bolts.\nTorque: 54 N*m",source,engine);
+ assert.equal(unlabeled[0].association,null);
+});

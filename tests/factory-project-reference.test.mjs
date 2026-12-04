@@ -136,3 +136,15 @@ test("torque review remains read-only and source changes invalidate manual confi
  assert.doesNotMatch(panel,/x-model="guidedDraft.torque(?:Target|Spec)"|saveGuidedEvidence|saveToStorage/);
  assert.match(html,/<select x-model="guidedDraft.torqueSource" @change="guidedDraft.torqueVerified=false"/);
 });
+
+test("inline guided source evidence is vehicle and document scoped, uses exact step IDs, and stays read only",()=>{
+ const a=fixture(),id="scion-xb:page:1270",step=id+":dom:0.0",doc={route:"#/v/1/0/1270"},p={vehicleId:"scion-xb"};
+ const record={id:"torque",kind:"torque",sourceId:id,procedureId:id+":procedure",stepId:step,review:"candidate",executionEnabled:false};
+ const ref={id,vehicleId:p.vehicleId,executionEnabled:false,procedure:{id:id+":procedure",sourceId:id,blocks:[{kind:"ordered-list",children:[{kind:"item",id:step,children:[{kind:"text",text:"Fixture operation"}]}]}]},technicalRecords:[record,{...record,id:"unassigned",stepId:null}],illustrationRelationships:[{kind:"procedure-illustration",sourceId:id,procedureId:id+":procedure",stepId:step,diagramId:"exact",review:"candidate",executionEnabled:false}],diagrams:[{id:"exact"},{id:"unrelated"}]};
+ const before=JSON.stringify(ref),rows=a.guidedInlineSteps(p,doc,ref);
+ assert.equal(rows.length,1);assert.equal(rows[0].evidence.length,1);assert.equal(rows[0].evidence[0].id,"torque");assert.equal(rows[0].diagrams.length,1);assert.equal(rows[0].diagrams[0].id,"exact");
+ assert.equal(a.guidedInlineSteps(p,{route:"#/v/1/0/1272"},ref).length,0);
+ assert.equal(a.guidedInlineSteps(p,doc,{...ref,vehicleId:"subaru-crosstrek"}).length,0);
+ assert.equal(a.guidedInlineSteps(p,doc,{...ref,executionEnabled:true}).length,0);
+ assert.equal(JSON.stringify(ref),before);
+});

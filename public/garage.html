@@ -2441,9 +2441,27 @@
 								<div class="rounded-xl border border-zinc-800 p-3 space-y-2">
 									<a @click.prevent="openFactoryInstruction(manualLink(doc.sourcePath),$el.innerText,selectedProject.vehicleId)" :href="manualLink(doc.sourcePath)" target="_blank" rel="noopener" class="block text-amber-300 font-bold underline" x-text="doc.title+' ↗'"></a>
 									<p class="text-xs text-zinc-400" x-text="doc.sourceLabel"></p>
+									<template x-for="(warning,i) in projectGuidedWarnings(selectedProject,doc)" :key="i"><p class="text-xs text-amber-200" x-text="warning.text"></p></template>
+                                    <template x-if="factoryDocumentSource(selectedProject,doc)"><div data-guided-inline-source class="space-y-2">
+                                      <button type="button" data-guided-tone="reference" :disabled="factoryReferenceBusy" @click="loadGuidedFactoryReference(selectedProject,factoryDocumentSource(selectedProject,doc).id)">View original step illustrations &amp; torque evidence</button>
+                                      <button type="button" data-guided-tone="reference" x-show="factoryOfflineIsSaved(selectedProject,factoryDocumentSource(selectedProject,doc).id)" :disabled="factoryReferenceBusy" @click="loadGuidedFactoryReference(selectedProject,factoryDocumentSource(selectedProject,doc).id,true)">Open saved step evidence</button>
+                                      <p x-show="factoryReferenceBusy" class="text-xs text-zinc-400" role="status">Loading factory evidence…</p>
+                                      <p x-show="factoryReferenceError" class="text-xs text-amber-300" role="alert" x-text="factoryReferenceError"></p>
+                                      <template x-if="guidedInlineSource(selectedProject,doc,factoryReference)"><div class="rounded-xl border border-blue-400/40 p-3 space-y-3" data-inline-source-loaded>
+                                        <p class="text-sm font-bold text-blue-300">Original factory step evidence</p><p class="text-xs text-zinc-400">Source order and exact step associations only. These are reference candidates, not approved specifications or a substitute for the complete instructions.</p>
+                                        <p x-show="factoryReference.offline" class="text-xs text-amber-300">Saved evidence · images may require connection.</p>
+                                        <template x-for="sourceStep in guidedInlineSteps(selectedProject,doc,factoryReference)" :key="sourceStep.id"><div class="border-t border-zinc-700 pt-3 space-y-2" :data-inline-source-step="sourceStep.id">
+                                          <p class="font-bold text-sm" x-text="sourceStep.text"></p>
+                                          <template x-for="record in sourceStep.evidence" :key="record.id"><div class="rounded-lg border border-amber-500/40 p-2"><p class="text-xs font-bold text-amber-300">Torque candidate · verify fastener and conditions</p><p class="text-sm break-words" x-text="record.evidence"></p></div></template>
+                                          <template x-for="diagram in sourceStep.diagrams" :key="diagram.id"><div class="space-y-2"><template x-if="diagram.url && factoryInstructionUrl(diagram.url,selectedProject.vehicleId)"><div><img :src="diagram.url" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="w-full max-h-64 object-contain rounded-lg bg-white" :alt="diagram.label||'Original factory illustration'" @error="$el.hidden=true"><a :href="diagram.url" @click.prevent="openFactoryInstruction(diagram.url,diagram.label||'Factory illustration',selectedProject.vehicleId)">Open original illustration ↗</a></div></template><p x-show="!diagram.url" class="text-xs text-zinc-400">Original illustration unavailable; open complete source.</p></div></template>
+                                        </div></template>
+                                        <p x-show="!guidedInlineSteps(selectedProject,doc,factoryReference).length" class="text-xs text-zinc-400">No exact ordered steps available in structured evidence. Open the complete factory source.</p>
+                                        <a :href="factoryReference.source.url" @click.prevent="openFactoryInstruction($el.href,doc.title,selectedProject.vehicleId)">Open complete factory instructions ↗</a>
+                                      </div></template>
+                                    </div></template>
                                     <template x-if="guidedDocumentSteps(doc).length"><details class="border border-zinc-800 rounded-lg p-2 space-y-2"><summary class="garage-tap flex items-center font-bold" x-text="guidedDocumentSteps(doc).length+' factory step headings · '+guidedDocumentDone(selectedProject,doc)+' recorded'"></summary><p class="text-xs text-zinc-400">Use the complete factory source and diagrams. Record only applicable steps actually performed. Document order is not a prescribed repair sequence.</p><template x-for="step in guidedDocumentSteps(doc)" :key="step.key"><div data-guided-step class="border-t border-zinc-800"><p class="font-bold text-white" x-text="step.number+'. '+step.title"></p><button type="button" data-guided-step-button x-show="guidedRecord(selectedProject).factoryStepChecks?.[step.key]||(guidedCanRecord(selectedProject,phase)&&!['scope','readiness','verify','isolate'].includes(phase.id))" :disabled="guidedSaving||!!guidedRecord(selectedProject).factoryStepChecks?.[step.key]" :data-guided-tone="guidedRecord(selectedProject).factoryStepChecks?.[step.key]?'done':'confirm'" @click="recordGuidedDocumentStep(doc,step)" x-text="guidedRecord(selectedProject).factoryStepChecks?.[step.key]?'✓ Recorded':'Confirm performed'"></button></div></template></details></template><p x-show="!guidedDocumentSteps(doc).length" class="text-xs text-zinc-400">No reliable numbered outline extracted; use the complete source.</p>
 									<template x-for="(spec,i) in (guidedTorquePhase(phase)?doc.specs||[]:[])" :key="i"><p class="text-sm text-white" x-text="spec"></p></template>
-									<template x-for="(warning,i) in projectGuidedWarnings(selectedProject,doc)" :key="i"><p class="text-xs text-amber-200" x-text="warning.text"></p></template>
+
 								</div>
 							</template></div></template>
 							<p class="text-xs text-zinc-400">Use the full factory procedure and diagrams; this screen organizes the work and records progress.</p></div>
@@ -3787,6 +3805,15 @@
                       if(!step)return null;
                       const decisions=this.factoryDiagnosticDecisions(ref).filter(d=>d.stepId===step.id);
                       return {...step,decisionId:decisions.length===1?decisions[0].id:null};
+                    },
+                    guidedInlineSource(project,doc,ref){
+                      const source=this.factoryDocumentSource(project,doc);
+                      if(!source||!ref||ref.id!==source.id||ref.vehicleId!==project.vehicleId||ref.executionEnabled!==false||ref.procedure?.sourceId!==ref.id)return null;
+                      return ref;
+                    },
+                    guidedInlineSteps(project,doc,ref){
+                      const source=this.guidedInlineSource(project,doc,ref);if(!source)return [];
+                      return this.factoryReferenceOutline(source.procedure).map(step=>({...step,evidence:this.factoryStepEvidence(source,step.id).filter(r=>r.kind==="torque"),diagrams:this.factoryStepDiagrams(source,step.id)}));
                     },
                     factoryStepEvidence(ref,stepId){
                       return (ref?.technicalRecords||[]).filter(r=>r.sourceId===ref.id&&r.procedureId===ref.procedure?.id&&r.stepId===stepId&&r.review==="candidate"&&r.executionEnabled===false);

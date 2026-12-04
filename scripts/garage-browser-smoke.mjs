@@ -681,6 +681,11 @@ async function run(name,launcher){
  await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
  await guidedEvidence.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
  await guidedEvidence.getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
+ const inlineSource=guidedFactory.locator("[data-guided-inline-source]").first();
+ await inlineSource.getByRole("button",{name:"View original step illustrations & torque evidence",exact:true}).click();
+ await inlineSource.locator("[data-inline-source-loaded]").getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
+ await inlineSource.locator("[data-inline-source-step]").getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
+ await checkGuidedTargets();
  await guidedFactory.getByRole("button",{name:"Exit",exact:true}).click();
  await app(page,(a,id)=>a.openProjectDetail(a.projects.find(p=>p.id===id)),ids.p);
  assert.equal(await app(page,a=>a.factoryReference),null);

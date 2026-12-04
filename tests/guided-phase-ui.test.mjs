@@ -6,14 +6,23 @@ const begin=html.indexOf("guidedReferencesOpen:false,"),end=html.indexOf(" reset
 const controls=new Function("return ({"+html.slice(begin,end)+"})")();
 const start=html.indexOf("async saveGuidedEvidence(kind,extra={})"),stop=html.indexOf(" async recordGuidedInstall(){",start);
 const {saveGuidedEvidence}=new Function("return ({"+html.slice(start,stop)+"})")();
-test("scope, readiness and verification never allow torque, installation or start-work timer",async()=>{
+const timerStart=html.indexOf(" guidedTimerAllowed(project){"),timerEnd=html.indexOf("\n",timerStart+1);
+const {guidedTimerAllowed}=new Function("return ({"+html.slice(timerStart,timerEnd)+"})")();
+test("scope, readiness and verification allow work timer but not torque or installation",async()=>{
  for(const id of ["scope","readiness","verify"]){
-  const phase={id},project={id:"p",status:"Planned"},app={...controls,selectedProject:project,guidedActivePhase:()=>phase,guidedCanRecord:()=>true,saveGuidedEvidence,saveToStorage:async()=>{throw Error("must not save");}};
+  const phase={id},project={id:"p",status:"Planned"},app={...controls,selectedProject:project,guidedActivePhase:()=>phase,guidedCanRecord:()=>true,guidedTimerAllowed,projectGuidedPhaseDone:()=>false,guidedRecord:p=>p.guidedExecution||{},guidedElapsed:()=>1234,saveGuidedEvidence,saveToStorage:async()=>true};
   assert.equal(app.guidedPhysicalPhase(phase),false);
   assert.equal(app.guidedTorquePhase(phase),false);assert.equal(app.guidedInstallPhase(phase),false);
   assert.equal(await app.saveGuidedEvidence("torque"),false);
-  assert.equal(await app.saveGuidedEvidence("timer-start"),false);
   assert.equal(project.guidedExecution,undefined);
+  assert.equal(await app.saveGuidedEvidence("timer-start"),true);
+  assert.ok(project.guidedExecution.timerStartedAt);
+  assert.equal(await app.saveGuidedEvidence("timer-start"),false);
+  assert.equal(await app.saveGuidedEvidence("timer-stop"),true);
+  assert.equal(project.guidedExecution.timerStartedAt,null);
+  assert.equal(project.guidedExecution.elapsedMs,1234);
+  app.projectGuidedPhaseDone=()=>true;
+  assert.equal(await app.saveGuidedEvidence("timer-start"),false);
  }
 });
 test("physical phases display relevant controls and readiness explains locked progression",()=>{

@@ -120,3 +120,26 @@ test("generator coverage flags absent or unstructured installation; reconnect ca
  assert.deepEqual(app.guidedOverviewRows(project).map(r=>[r.step.title,r.status]),[["REMOVE GENERATOR","Not recorded"],["INSTALL GENERATOR ASSEMBLY","Recorded"],["CONNECT CABLE TO NEGATIVE BATTERY TERMINAL","Not recorded"]]);
  assert.equal(JSON.stringify(project),before);
 });
+
+
+test("legacy generator plan without scope blocks reconnect-only next-step preview",async()=>{
+ const removal={id:"legacy-remove",title:"Charging (1NZ-FE): Generator: Removal",role:"component",steps:[{number:1,title:"REMOVE GENERATOR ASSEMBLY"}]};
+ const installation={id:"legacy-install",title:"Charging (1NZ-FE): Generator: Installation",role:"component",steps:[{number:1,title:"CONNECT CABLE TO NEGATIVE BATTERY TERMINAL"}]};
+ const plan={vehicleId:"scion-xb",title:"Generator Replacement",documents:[removal,installation]};
+ const project={id:"legacy",repairPlan:plan,guidedExecution:{factoryStepChecks:{}}};
+ const audit=planner.chargingWorkCoverage(plan);
+ assert.equal(audit.status,"review-required");
+ assert.match(audit.issues[0].message,/lacks an explicit generator assembly operation/);
+ assert.equal(planner.chargingWorkCoverage({...plan,title:"Saved repair"}).status,"review-required");
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner});
+ const phase={id:"manual-work",title:"Work",documents:plan.documents};
+ Object.assign(app,{selectedProject:project,guidedRecord:p=>p.guidedExecution||{},guidedActivePhase:()=>phase,projectGuidedPhases:()=>[phase],guidedPhysicalPhase:()=>true,guidedCanRecord:()=>true,guidedPhaseIndex:0,guidedDocIndex:0,saveToStorage:async()=>{throw Error("Blocked work must not save");}});
+ const preview=app.guidedNextWorkPreview(project,phase,removal);
+ assert.equal(preview.kind,"blocked");
+ assert.equal(preview.stage,"Do not reconnect power");
+ app.guidedDocIndex=1;
+ const before=JSON.stringify(project);
+ assert.equal(await app.recordGuidedDocumentStep(installation,app.guidedDocumentSteps(installation)[0]),false);
+ assert.match(app.guidedError,/coverage is incomplete/);
+ assert.equal(JSON.stringify(project),before);
+});

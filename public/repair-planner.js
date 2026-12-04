@@ -42,6 +42,32 @@ function supportingLinks(html,scionRearBrakes=false){
 }
 // Preserve the exact numbered factory block as evidence, separately from legacy outline/checklist IDs.
 // Never treat a page-wide torque match as a step assignment or invent an instruction.
+// Conservative local grouping: preserve literal factory units and labels. No cross-step borrowing.
+function stepTorqueAssociations(detail,doc,engine){
+ const text=String(detail||""),lines=text.split("\n"),groups=new Map();
+ for(const t of engine?.extractTorque?.(text)||[]){if(!groups.has(t.lineIndex))groups.set(t.lineIndex,[]);groups.get(t.lineIndex).push(t);}
+ const factors={"N·m":1,"kgf·cm":0.0980665,"kgf·m":9.80665,"ft·lbf":1.355817948,"in·lbf":0.112984829};
+ const rows=[];
+ for(const [lineIndex,items] of groups){
+  const line=lines[lineIndex]||"",previous=lines[lineIndex-1]||"",units=new Set(items.map(t=>t.unit));
+  const values=items.map(t=>({value:t.value,unit:t.unit}));
+  const converted=values.map(t=>t.value*factors[t.unit]),min=Math.min(...converted),max=Math.max(...converted);
+  const consistent=units.size===items.length&&converted.every(v=>Number.isFinite(v)&&v>0)&&(max-min)/Math.max((max+min)/2,0.0001)<=0.05;
+  let association=null;
+  // Generator-specific labels are supported only on the actual installation document.
+  if(/\b(?:generator|alternator)\s*:\s*installation\b/i.test(doc.title||"")){
+   const label=/\bfor bolt ([AB])\b/i.exec(line);
+   if(label&&/\btighten\b/i.test(text)&&new RegExp("\\bbolt "+label[1]+"\\b","i").test(text))association={component:"Generator",fastener:"Bolt "+label[1].toUpperCase(),evidence:line};
+   else if(/\b(?:install the generator wire with the nut|adjusting bar[^.]*tighten the nut)\b/i.test(previous)&&/^\s*Torque\s*:/i.test(line))association={component:/generator wire/i.test(previous)?"Generator wire":"Generator adjusting bar",fastener:"Nut",evidence:previous+" "+line};
+  }
+  rows.push({id:"torque-line-"+lineIndex,values,association,consistent,evidence:line,source:{documentId:doc.id,page:doc.page,route:doc.route},review:association&&consistent?"source-matched":"candidate",executionEnabled:false});
+ }
+ // A source-matched label is not a release decision; conflicting values remain visible for review.
+ const grouped=new Map();
+ for(const row of rows){if(!row.association)continue;const key=norm(row.association.component+" "+row.association.fastener);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(row);}
+ for(const same of grouped.values())if(same.length>1){const nm=same.flatMap(r=>r.values.map(v=>v.value*factors[v.unit]));if((Math.max(...nm)-Math.min(...nm))/Math.max((Math.max(...nm)+Math.min(...nm))/2,0.0001)>0.05)for(const r of same){r.review="conflict";r.consistent=false;}}
+ return rows;
+}
 function structuredFactorySteps(steps,doc,engine){
  const all=Array.isArray(steps)?steps:[],counts=new Map();
  for(const step of all){const k=norm(step.title);counts.set(k,(counts.get(k)||0)+1);}
@@ -51,7 +77,7 @@ function structuredFactorySteps(steps,doc,engine){
   const torque=(engine?.extractTorque?.(detail)||[]).map(t=>({value:t.value,unit:t.unit,evidence:t.context,review:"candidate",executionEnabled:false}));
   return {id,number:step.number,title,instruction,detail,safetyCritical:!!step.safetyCritical,requiresPrevious:!!step.requiresPrevious,
    source:{documentId:doc.id,page:doc.page,route:doc.route,sourceLabel:doc.sourceLabel,quote:title,detail,matchMode:counts.get(norm(title))===1?"unique-heading":"full-page"},
-   torqueCandidates:torque,review:"candidate",executionEnabled:false};
+   torqueCandidates:torque,torqueAssociations:stepTorqueAssociations(detail,doc,engine),review:"candidate",executionEnabled:false};
  });
 }
 async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRepairEngine}){
@@ -75,7 +101,7 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
    const steps=engine.extractFactoryListSteps?.(html)||[];
    const requiresSteps=scionRearBrakes&&role==="component"&&/disassembly|inspection|reassembly/i.test(p.title);
    if(requiresSteps&&!steps.length)unavailable.push({page:p.page,title:p.title,reason:"Complete numbered factory outline could not be extracted; consult full source."});
-   pages.set(p.page,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,title:facts.title,component,role,route,sourcePath:route.slice(1),sourceLabel:"Factory manual #"+p.page,url,facts,steps:steps.map(s=>({number:s.number,title:s.title})),structuredSteps:structuredFactorySteps(steps,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,route,sourceLabel:"Factory manual #"+p.page},engine),links:supportingLinks(html,scionRearBrakes)});
+   pages.set(p.page,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,title:facts.title,component,role,route,sourcePath:route.slice(1),sourceLabel:"Factory manual #"+p.page,url,facts,steps:steps.map(s=>({number:s.number,title:s.title})),structuredSteps:structuredFactorySteps(steps,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,route,title:facts.title,sourceLabel:"Factory manual #"+p.page},engine),links:supportingLinks(html,scionRearBrakes)});
   }catch(e){unavailable.push({page:p.page,title:p.title,reason:e.message});}
  };
  for(const section of sections){
@@ -226,5 +252,5 @@ function applyToolRecovery(plan,checks,review){
  review.retained.forEach((r,i)=>{if(Object.prototype.hasOwnProperty.call(checks||{},"tool-"+r.oldIndex))next["tool-"+i]=checks["tool-"+r.oldIndex];});
  return {plan:{...plan,tools:[...review.retained.map(r=>r.tool),...review.additional]},checks:next};
 }
-const api={structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+const api={stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

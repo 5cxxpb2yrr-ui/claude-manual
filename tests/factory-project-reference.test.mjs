@@ -40,7 +40,9 @@ test("guided phase only exposes exact phase documents and exact step containment
  assert.equal(JSON.stringify(a.factoryStepDiagrams(ref,step).map(d=>d.id)),JSON.stringify(["diagram"]));
 });
 test("guided structured evidence is read-only and separate from execution",()=>{
- const panel=html.slice(html.indexOf("data-guided-factory-evidence"),html.indexOf("Read factory references & precautions"));
+ const panelStart=html.indexOf("data-guided-factory-evidence"),panelEnd=html.indexOf("</section>",panelStart);
+ assert.ok(panelStart>html.indexOf("data-guided-docs")&&panelEnd>panelStart,"Advanced review follows the guided instructions");
+ const panel=html.slice(panelStart,panelEnd);
  assert.match(panel,/Preparation evidence/);assert.match(panel,/source containment only/);assert.match(panel,/Unassigned technical evidence/);
  assert.doesNotMatch(panel,/x-html|saveToStorage|completeGuidedPhase|recordGuidedDocumentStep|setProjectReadiness/);
  assert.match(html,/resetGuidedDraft\(\)\{this.resetFactoryReference\?\.\(\)/);

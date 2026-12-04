@@ -611,7 +611,7 @@ async function run(name,launcher){
  const guidedEvidence=guidedFactory.locator("[data-guided-factory-evidence]");
  const checkGuidedTargets=async()=>{const failures=await guidedFactory.evaluate(root=>Array.from(root.querySelectorAll('button,a[href],summary,input:not([type=checkbox]),select,textarea,label:has(>input[type=checkbox])')).filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden").map(e=>({text:(e.innerText||e.getAttribute("aria-label")||e.tagName).slice(0,80),w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height})).filter(r=>r.w<43.5||r.h<43.5));assert.deepEqual(failures,[],"Visible guided controls meet 44px minimum target size");};
  await checkGuidedTargets();
- await guidedEvidence.getByText("Structured factory evidence",{exact:true}).click();
+ await guidedEvidence.getByText("Advanced factory evidence review",{exact:true}).click();
  await guidedEvidence.getByText("1 / 1 saved",{exact:true}).waitFor({state:"visible"});
  await guidedEvidence.locator("[data-guided-offline-source]").getByText("✓ Saved offline",{exact:true}).waitFor({state:"visible"});
  await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
@@ -648,7 +648,7 @@ async function run(name,launcher){
   await checkGuidedTargets();
 
   assert.equal(await app(page,a=>a.factoryReference),null);
-  if(!await guidedEvidence.getByRole("button",{name:"Open saved Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Structured factory evidence",{exact:true}).click();
+  if(!await guidedEvidence.getByRole("button",{name:"Open saved Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Advanced factory evidence review",{exact:true}).click();
   await guidedEvidence.getByRole("button",{name:"Open saved Synthetic factory reference · #1270",exact:true}).click();
   await guidedEvidence.getByText(/Saved offline candidate · not freshly verified/).waitFor({state:"visible"});
   await guidedEvidence.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
@@ -677,12 +677,13 @@ async function run(name,launcher){
   assert.match(await instruction.getByRole("link",{name:"Open in new tab"}).getAttribute("href"),/\/pages\/1270\.html$/);
   await instruction.getByRole("button",{name:"Close ✕",exact:true}).click();await instruction.waitFor({state:"hidden"});
   assert.equal(await guidedFactory.locator("[data-guided-docs]").isVisible(),true);await page.unroute("**/m/scion-service-manual/**/pages/1270.html");
- if(!await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Structured factory evidence",{exact:true}).click();
+ if(!await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Advanced factory evidence review",{exact:true}).click();
  await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
  await guidedEvidence.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
  await guidedEvidence.getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
  const inlineSource=guidedFactory.locator("[data-guided-inline-source]").first();
- await inlineSource.getByRole("button",{name:"View original step illustrations & torque evidence",exact:true}).click();
+ assert.equal(await inlineSource.getByRole("button",{name:"View original step illustrations & torque evidence",exact:true}).isVisible(),false,"An already loaded source does not require another fetch");
+ assert.equal(await guidedFactory.evaluate(root=>Boolean(root.querySelector("[data-guided-docs]").compareDocumentPosition(root.querySelector("[data-guided-factory-evidence]")) & Node.DOCUMENT_POSITION_FOLLOWING)),true,"Advanced review follows the primary repair instructions");
  await inlineSource.locator("[data-inline-source-loaded]").getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
  await inlineSource.locator("[data-inline-source-step]").getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
  await checkGuidedTargets();
@@ -855,7 +856,7 @@ async function run(name,launcher){
  await app(page,a=>a.openProjectGuided(a.selectedProject));
  await preparation.getByRole("heading",{name:"Prepare parts and equipment",exact:true}).waitFor({state:"visible"});
  const prepEvidence=preparation.locator("[data-guided-factory-evidence]");
- await prepEvidence.getByText("Structured factory evidence",{exact:true}).click();
+ await prepEvidence.getByText("Advanced factory evidence review",{exact:true}).click();
  await prepEvidence.getByRole("button",{name:"Fixture · #1270",exact:true}).click();
  await prepEvidence.getByText("Synthetic material evidence",{exact:true}).waitFor({state:"visible"});
  await prepEvidence.getByRole("button",{name:/Fixture filter.*Review existing requirement/}).click();

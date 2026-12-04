@@ -890,7 +890,8 @@ async function run(name,launcher){
  await page.locator('[x-model="guidedDraft.installId"]').selectOption(ids.r);await page.locator('[x-model="guidedDraft.installQty"]').fill("2");await page.getByRole("button",{name:"Record installed & consume reservation"}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).inventory.find(x=>x.partNumber==="FIX-1")?.quantity===0,selector);await saved(page);await balance(page,0,0);
  await complete("Confirm work complete →");await page.getByRole("heading",{name:"Verify repair and record outcome",exact:true}).waitFor();await assertPrep();await complete("Confirm final inspection →");await page.getByText("Final inspection recorded",{exact:true}).waitFor();
- await page.getByRole("button",{name:"Record completed service →"}).click();await page.locator('[x-model="projectCompletionForm.verified"]').check();await page.getByRole("button",{name:"Confirm completion & create service record"}).click();
+ const recordService=guided.getByRole("button",{name:"Record completed service →",exact:true});assert.equal(await recordService.count(),1);assert.equal(await recordService.getAttribute("data-guided-tone"),"done");assert.equal(await guided.getByRole("button",{name:"Return to project",exact:true}).count(),0);
+ await recordService.click();await page.locator('[x-model="projectCompletionForm.verified"]').check();await page.getByRole("button",{name:"Confirm completion & create service record"}).click();
  await page.waitForFunction(({sel,id})=>window.Alpine.$data(document.querySelector(sel)).logs.some(l=>l.projectId===id),{sel:selector,id:ids.p});await saved(page);
  const log=await app(page,(a,id)=>JSON.parse(JSON.stringify(a.logs.find(l=>l.projectId===id))),ids.p);assert.equal(log.materialConsumedValue,16);assert.equal(log.installedParts[0].quantity,2);assert.equal(log.guidedExecution.status,"completed");
  console.log(name,"guided execution and history passed");

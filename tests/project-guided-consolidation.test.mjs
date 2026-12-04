@@ -105,6 +105,9 @@ test("generator coverage flags absent or unstructured installation; reconnect ca
  assert.equal(planner.chargingWorkCoverage({...plan,documents:[removal]}).issues[0].operation,"installation");
  assert.match(planner.chargingWorkCoverage({...plan,documents:[removal,{...installation,steps:[]}]}).issues[0].message,/no extracted numbered steps/);
  assert.equal(planner.chargingWorkCoverage(plan).status,"outline-present");
+ assert.match(planner.chargingWorkCoverage({...plan,documents:[removal,{...installation,steps:[installation.steps[1]]}]}).issues[0].message,/lacks an explicit generator assembly operation/);
+ assert.match(planner.chargingWorkCoverage({...plan,documents:[removal,{...installation,steps:[installation.steps[1],installation.steps[0]]}]}).issues[0].message,/reconnection precedes/);
+ assert.match(planner.chargingWorkCoverage({...plan,documents:[removal,{...installation,steps:[{number:1,title:"INSTALL GENERATOR BELT"},installation.steps[1]]}]}).issues[0].message,/lacks an explicit generator assembly operation/);
  const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner});
  const phase={id:"manual-work",title:"Work",documents:plan.documents};
  Object.assign(app,{guidedRecord:p=>p.guidedExecution||{},guidedActivePhase:()=>phase,projectGuidedPhases:()=>[phase],guidedPhysicalPhase:()=>true,guidedPhaseIndex:0,guidedDocIndex:1});

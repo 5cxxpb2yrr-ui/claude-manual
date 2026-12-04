@@ -188,3 +188,21 @@ test("Mission Control consolidates actionable linked project but preserves separ
  assert.equal(conflict.next.id,"reminder-link-review");
  assert.ok(conflict.groups.flatMap(g=>g.rows).find(x=>x.id==="reminder:r1").actionable);
 });
+
+test("recurring occurrence edits preserve historical scope while allowing schedule changes",()=>{
+ const vs=[...vehicles,{id:"other",name:"Other vehicle",odometer:10000}];
+ const initial=make({dueDate:"2026-01-01",repeatKind:"days",repeatEvery:7});
+ const rows=R.completeOccurrence(initial,"r1",vs,"r2",later,"2026-01-01");
+ const before=JSON.stringify(rows),draft2={...rows[1],dueDate:"2026-01-10"};
+ assert.throws(()=>R.edit(rows,"r2",{...draft2,vehicleId:"other"},vs,after),/original scope and vehicle/);
+ assert.throws(()=>R.edit(rows,"r2",{...draft2,scope:"garage",vehicleId:null},vs,after),/original scope and vehicle/);
+ assert.equal(JSON.stringify(rows),before);
+ const changed=R.edit(rows,"r2",draft2,vs,after);
+ assert.equal(changed[1].dueDate,"2026-01-10");assert.deepEqual(changed[0],rows[0]);
+ const completed=R.completeOccurrence(changed,"r2",vs,"r3","2026-01-10T13:00:00.000Z","2026-01-10");
+ const restored=R.readVehicles(JSON.parse(JSON.stringify(R.writeVehicles(vs,completed))));
+ assert.deepEqual(restored,completed);assert.equal(restored[2].previousOccurrenceId,"r2");
+ assert.throws(()=>R.reopen(restored,"r1",vs,"2026-01-11T13:00:00.000Z"),/successor/);
+ assert.throws(()=>R.validate([restored[1],restored[2]],vs),/history link/);
+ assert.throws(()=>R.validate([...restored,{...restored[2],id:"r4"}],vs),/duplicate recurring successor/);
+});

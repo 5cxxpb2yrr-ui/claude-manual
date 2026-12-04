@@ -641,7 +641,10 @@ async function run(name,launcher){
   assert.equal(await app(page,a=>a.factoryReview),null);
   await guidedFactory.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor({state:"visible"});
   const stepSummary=guidedFactory.locator("[data-guided-docs] summary").filter({hasText:"2 factory step headings"});
-  await stepSummary.click();
+  assert.equal(await stepSummary.evaluate(el=>el.closest("details").open),true);
+  assert.equal(await guidedFactory.getByRole("button",{name:"Confirm performed",exact:true}).isVisible(),true);
+  assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic completed operation"}).isVisible(),false);
+  await guidedFactory.getByRole("button",{name:"View all recorded and remaining operations",exact:true}).click();
   const recorded=guidedFactory.getByRole("button",{name:"✓ Recorded",exact:true}),pending=guidedFactory.getByRole("button",{name:"Confirm performed",exact:true});
   await recorded.waitFor({state:"visible"});await pending.waitFor({state:"visible"});
   assert.equal(await recorded.isDisabled(),true);assert.equal(await recorded.getAttribute("data-guided-tone"),"done");assert.equal(await pending.getAttribute("data-guided-tone"),"confirm");
@@ -682,6 +685,7 @@ async function run(name,launcher){
  await guidedEvidence.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
  await guidedEvidence.getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
  const inlineSource=guidedFactory.locator("[data-guided-inline-source]").first();
+ await inlineSource.locator("summary").click();
  assert.equal(await inlineSource.getByRole("button",{name:"View original step illustrations & torque evidence",exact:true}).isVisible(),false,"An already loaded source does not require another fetch");
  assert.equal(await guidedFactory.evaluate(root=>Boolean(root.querySelector("[data-guided-docs]").compareDocumentPosition(root.querySelector("[data-guided-factory-evidence]")) & Node.DOCUMENT_POSITION_FOLLOWING)),true,"Advanced review follows the primary repair instructions");
  await inlineSource.locator("[data-inline-source-loaded]").getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});

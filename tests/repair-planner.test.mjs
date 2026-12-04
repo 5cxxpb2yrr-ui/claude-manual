@@ -179,3 +179,10 @@ test("manual-work presentation groups preserve original source and step identiti
  assert.equal(groups.find(g=>g.id==="install").documents[0],documents[0]);assert.equal(JSON.stringify(plan),before);
  assert.deepEqual(planner.buildGuidedPhases(plan).map(p=>p.id),["scope","readiness","manual-work","verify"]);
 });
+
+test("guided document navigator retains distinct source identities and order",()=>{
+ const first=doc(1,"Generator: Removal"),second=doc(2,"Generator: Installation"),plan={vehicleId:"scion-xb",scope:"Alternator replacement",documents:[second,first,first]};
+ const phase=planner.buildGuidedPhases(plan).find(p=>p.id==="manual-work"),rows=planner.guidedDocumentSequence(plan,phase);
+ assert.deepEqual(rows.map(r=>r.doc.id),[1,2]);assert.equal(rows[0].doc,first);assert.equal(rows[1].stage,"Installation");
+ assert.equal(planner.guidedDocumentSequence(plan,{id:"manual-work",documents:[first,first]}).length,1);
+});

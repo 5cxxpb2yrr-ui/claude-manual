@@ -141,6 +141,13 @@ function guidedDocumentGroups(plan,phase){
  return categories.map(([id,title])=>({id,title,documents:docs.filter(d=>classify(d)===id)})).filter(g=>g.documents.length);
 }
 
+function guidedDocumentSequence(plan,phase){
+ const seen=new Set(),rows=[];
+ for(const group of guidedDocumentGroups(plan,phase))for(const doc of group.documents){
+  if(seen.has(doc.id))continue;seen.add(doc.id);rows.push({doc,stage:group.title});
+ }
+ return rows;
+}
 // Phase templates organize evidence; they do not replace factory instructions.
 function buildGuidedPhases(plan){
  if(!plan||!Array.isArray(plan.documents)||!plan.documents.length)return [];
@@ -174,5 +181,5 @@ function buildGuidedPhases(plan){
  phases.push(phase("verify","Verify repair and record outcome","Perform appropriate post-repair checks. Record results, installed parts, mileage and actual costs in the Garage project; marking this phase complete does not create a service record.",[...battery,...inspect],true));
  return phases;
 }
-const api={resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+const api={resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

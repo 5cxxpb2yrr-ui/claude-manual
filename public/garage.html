@@ -2433,10 +2433,10 @@
                                     <template x-if="guidedPhysicalPhase(phase)&&guidedDocumentSteps(doc).length"><details open class="border border-zinc-800 rounded-lg p-2 space-y-2"><summary class="garage-tap flex items-center font-bold" x-text="guidedDocumentSteps(doc).length+' factory step headings · '+guidedDocumentDone(selectedProject,doc)+' recorded'"></summary>
 <p class="text-xs text-zinc-400">Read the complete factory source before work. Record only applicable operations actually performed; source order alone is not an approved repair sequence.</p>
 <p class="text-sm text-emerald-300" x-show="!guidedFocusStep(selectedProject,doc)">All listed operations recorded. Review any remaining applicable work before confirming this stage.</p>
-<template x-for="step in guidedDocumentSteps(doc)" :key="step.key"><div data-guided-step x-show="guidedRollingSteps(selectedProject,doc).some(s=>s.key===step.key)" :data-step-position="guidedFocusStep(selectedProject,doc)?.key===step.key?'current':'next'" class="rounded-xl border border-zinc-700 bg-zinc-950 p-3 space-y-2">
-<p class="text-xs font-black uppercase tracking-wider text-blue-300" x-text="guidedFocusStep(selectedProject,doc)?.key===step.key?'Current step':'Next step'"></p>
+<template x-for="(step,position) in guidedRollingSteps(selectedProject,doc)" :key="step.key"><div data-guided-step :data-step-position="position===0?'current':'next'" class="rounded-xl border border-zinc-700 bg-zinc-950 p-3 space-y-2">
+<p class="text-xs font-black uppercase tracking-wider text-blue-300" x-text="position===0?'Current step':'Next step'"></p>
 <p class="font-bold text-white break-words" x-text="step.number+'. '+step.title"></p>
-<template x-if="guidedFocusStep(selectedProject,doc)?.key===step.key"><div class="space-y-3">
+<template x-if="position===0"><div class="space-y-3">
 <template x-if="guidedStructuredStep(doc,step)"><div class="space-y-2"><p class="text-xs text-zinc-400">Factory instruction evidence · review full source</p><p class="whitespace-pre-wrap break-words text-sm" x-text="guidedStructuredStep(doc,step).detail"></p>
 <template x-for="(t,i) in (guidedStructuredStep(doc,step).torqueAssociations||[])" :key="i"><div class="rounded-lg border border-amber-500/40 p-3"><p class="text-xs font-bold text-amber-300" x-text="t.crossDocumentReview==='conflict'||t.review==='conflict'?'Conflicting torque — review required':'Torque candidate — verify before use'"></p><p class="text-sm" x-text="t.association?[t.association.component,t.association.fastener].join(' · '):'Unassigned fastener'"></p><p class="text-lg font-bold break-words" x-text="(t.values||[]).map(v=>v.value+' '+v.unit).join(' / ')"></p></div></template>
 </div></template>

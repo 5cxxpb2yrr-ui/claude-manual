@@ -605,7 +605,7 @@ async function run(name,launcher){
 
 
  // Exercise the existing guided screen on an ephemeral copy, never persisted.
- await app(page,a=>{const p=JSON.parse(JSON.stringify(a.selectedProject));p.repairPlan={vehicleId:"scion-xb",scope:"Synthetic",sections:["Fixture"],documents:[{id:"fixture-doc",title:"Synthetic factory reference",role:"component",route:"#/v/1/0/1270",sourcePath:"/v/1/0/1270",steps:[{number:1,title:"Synthetic completed operation"},{number:2,title:"Synthetic pending operation"}]}],parts:[],tools:[],warnings:[],unavailable:[]};const step=a.guidedDocumentSteps(p.repairPlan.documents[0])[0];p.guidedExecution={completed:{scope:"fixture"},factoryStepChecks:{[step.key]:{title:step.title}}};a.openProjectGuided(p);});
+ await app(page,a=>{const p=JSON.parse(JSON.stringify(a.selectedProject));p.repairPlan={vehicleId:"scion-xb",scope:"Synthetic",sections:["Fixture"],documents:[{id:"fixture-doc",title:"Synthetic factory reference",role:"component",route:"#/v/1/0/1270",sourcePath:"/v/1/0/1270",steps:[{number:1,title:"Synthetic completed operation"},{number:2,title:"Synthetic pending operation"},{number:3,title:"Synthetic next operation"},{number:4,title:"Synthetic later operation"}]}],parts:[],tools:[],warnings:[],unavailable:[]};const step=a.guidedDocumentSteps(p.repairPlan.documents[0])[0];p.guidedExecution={completed:{scope:"fixture"},factoryStepChecks:{[step.key]:{title:step.title}}};a.openProjectGuided(p);});
  const guidedFactory=page.locator('[x-show="modals.projectGuided"]');
  await guidedFactory.getByRole("heading",{name:"Prepare parts and equipment",exact:true}).waitFor({state:"visible"});
  const guidedEvidence=guidedFactory.locator("[data-guided-factory-evidence]");
@@ -640,14 +640,22 @@ async function run(name,launcher){
   await app(page,a=>{a.selectedProject.guidedExecution.completed.readiness="fixture";a.goGuidedPhase(2);});
   assert.equal(await app(page,a=>a.factoryReview),null);
   await guidedFactory.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor({state:"visible"});
-  const stepSummary=guidedFactory.locator("[data-guided-docs] summary").filter({hasText:"2 factory step headings"});
+  const stepSummary=guidedFactory.locator("[data-guided-docs] summary").filter({hasText:"4 factory step headings"});
   assert.equal(await stepSummary.evaluate(el=>el.closest("details").open),true);
-  assert.equal(await guidedFactory.getByRole("button",{name:"Confirm performed",exact:true}).isVisible(),true);
+  const current=guidedFactory.locator('[data-guided-step][data-step-position="current"]:visible'),next=guidedFactory.locator('[data-guided-step][data-step-position="next"]:visible');
+  assert.equal(await guidedFactory.locator("[data-guided-step]:visible").count(),2);
+  assert.match(await current.innerText(),/Synthetic pending operation/);
+  assert.match(await next.innerText(),/Synthetic next operation/);
   assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic completed operation"}).isVisible(),false);
-  await guidedFactory.getByRole("button",{name:"View all recorded and remaining operations",exact:true}).click();
-  const recorded=guidedFactory.getByRole("button",{name:"✓ Recorded",exact:true}),pending=guidedFactory.getByRole("button",{name:"Confirm performed",exact:true});
-  await recorded.waitFor({state:"visible"});await pending.waitFor({state:"visible"});
-  assert.equal(await recorded.isDisabled(),true);assert.equal(await recorded.getAttribute("data-guided-tone"),"done");assert.equal(await pending.getAttribute("data-guided-tone"),"confirm");
+  assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic later operation"}).isVisible(),false);
+  const done=current.getByRole("button",{name:"Done",exact:true}),manual=current.getByRole("button",{name:"Manual",exact:true});
+  const db=await done.boundingBox(),mb=await manual.boundingBox();
+  assert.ok(db.height>=76&&mb.height>=76&&Math.abs(db.width-mb.width)<=1&&db.x>mb.x,"Equal glove-sized Manual/Done controls; Done on right");
+  assert.equal(await next.getByRole("button",{name:"Done",exact:true}).count(),0);
+  // Simulate the durable completion record without persisting the ephemeral fixture.
+  await app(page,a=>{const p=a.selectedProject,d=p.repairPlan.documents[0],step=a.guidedFocusStep(p,d);p.guidedExecution.factoryStepChecks[step.key]={title:step.title};});
+  await current.getByText("3. Synthetic next operation",{exact:true}).waitFor({state:"visible"});
+  assert.match(await next.innerText(),/Synthetic later operation/);
   await checkGuidedTargets();
 
   assert.equal(await app(page,a=>a.factoryReference),null);

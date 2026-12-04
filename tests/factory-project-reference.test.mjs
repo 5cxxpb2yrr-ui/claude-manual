@@ -7,10 +7,15 @@ const start=html.indexOf("                    resetFactoryReference(){"),end=htm
 const methods=vm.runInNewContext("({"+html.slice(start,end)+"})");
 function fixture(){return {...methods,manualLibrary:{vehicles:{"scion-xb":{idx:1},"subaru-crosstrek":{idx:0}}},guidedRepairEntries:p=>p.procedures||[],guidedRepairRoute:e=>e.route||"",selectedProject:{vehicleId:"scion-xb"},factoryReferenceRun:0};}
 test("factory evidence panel remains in existing Manual tab and uses text bindings",()=>{
- const panel=html.slice(html.indexOf("data-factory-intelligence"),html.indexOf("Search factory manuals for this project"));
+ const manualStart=html.indexOf('<section data-project-view="manual"');
+ const manualEnd=html.indexOf('<section data-project-view="parts"',manualStart);
+ assert.ok(manualStart>=0&&manualEnd>manualStart,"Manual tab bounds");
+ const manual=html.slice(manualStart,manualEnd);
+ const panelStart=manual.indexOf("data-factory-intelligence"),navigationStart=manual.indexOf("data-project-manual-navigation");
+ assert.ok(navigationStart>=0&&panelStart>navigationStart,"Manual navigation precedes technical evidence");
+ const panel=manual.slice(panelStart);
  assert.match(panel,/Review required/);assert.match(panel,/x-text="record.evidence"/);assert.doesNotMatch(panel,/x-html|saveToStorage|completeGuidedPhase/);
  assert.match(html,/openProjectDetail\(proj\) \{\s*this.projectDetailView = 'overview';\s*this.resetFactoryReference\(\)/);
- const manual=html.slice(html.indexOf('<section data-project-view="manual"'),html.indexOf('</section>',html.indexOf('<section data-project-view="manual"')));
  assert.match(manual,/data-factory-intelligence/);assert.match(manual,/open source \/ cart/);assert.match(manual,/Attached repair procedures/);
 });
 test("project source selection is exact, vehicle-isolated and deduplicated",()=>{

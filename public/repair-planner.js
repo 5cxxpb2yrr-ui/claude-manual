@@ -153,6 +153,36 @@ function structuredFactorySteps(steps,doc,engine){
    torqueCandidates:torque,torqueAssociations:stepTorqueAssociations(detail,doc,engine),resources:stepResources(title,detail,doc,engine),review:"candidate",executionEnabled:false};
  });
 }
+// Discover supplemental references using the selected vehicle's actual navigation,
+// not page numbers copied from a prototype or another revision of the corpus.
+function discoverApplicabilityReferences(tree,vehicleId,scope){
+ const cfg=configs[vehicleId],rows=new Map();
+ if(!cfg||vehicleId!=="scion-xb"||!/\b(generator|alternator|charging system|accessory drive belt|generator belt)\b/i.test(scope||""))return {status:"not-covered",references:[],executionEnabled:false};
+ const walk=(node,path=[])=>{
+  for(const c of node?.c||[]){
+   const trail=[...path,String(c.n||"")],full=trail.join(" > "),title=String(c.n||"");
+   if(Number.isSafeInteger(c.p)&&c.p>0){
+    const charging=/\b(charging(?: system| systems)?|alternator|generator)\b/i.test(full)&&!/tumble generator/i.test(full);
+    const belt=/\b(accessory drive belts?|generator (?:v[- ]?)?belts?|alternator belts?)\b/i.test(full);
+    const bulletin=/technical (?:service )?bulletins?|\bTSB\b/i.test(full)||/\bEG031-07\b/i.test(title);
+    const torque=/\b(?:torque|mechanical) specifications\b/i.test(title)||/mechanical specifications/i.test(full)&&/charging system/i.test(title);
+    const alternate=/\b(?:other variant|different variant|automatic(?: transmission)?|xB automatic)\b/i.test(full);
+    const labor=/\blabor times\b/i.test(full);
+    const kind=(charging||belt)&&bulletin?"technical-bulletin":charging&&torque?"specification-table":(charging||belt)&&labor?"labor-reference":null;
+    if(kind){
+     const candidate={page:c.p,title,breadcrumbs:trail,route:"#/v/"+cfg.vi+"/0/"+c.p,kind,applicability:alternate?"variant-review-required":"unverified",review:"candidate",executionEnabled:false,supersedes:null};
+     const old=rows.get(c.p);
+     // A duplicate navigation alias with a variant warning must not erase it.
+     if(!old||candidate.applicability==="variant-review-required")rows.set(c.p,candidate);
+    }
+   }
+   if(c.c)walk(c,trail);
+  }
+ };
+ walk(tree);
+ const references=[...rows.values()].sort((a,b)=>a.page-b.page);
+ return {status:"review-required",references:references.slice(0,40),omittedCount:Math.max(0,references.length-40),executionEnabled:false,limitations:["Navigation evidence only; verify original bulletin applicability, production/VIN restrictions and revised specification conditions.","No automatic supersession or executable torque, belt tension or labor assignment. Absence of a bulletin in this index is not proof that none exists."]};
+}
 async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRepairEngine}){
  const cfg=configs[vehicleId];if(!cfg)throw Error("No supported factory manual for this vehicle.");
  if(!engine)throw Error("Repair extraction engine is unavailable.");
@@ -216,7 +246,8 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
  if(sections.some(s=>/oxygen.*sensor/i.test(s.component)))tools.set("OBD-II",{name:"OBD-II diagnostic scanner",source:"Suggested diagnostic verification"});
  const tasks=[{name:"Confirm diagnosis, repair scope and part fitment",source:"Preparation"},{name:"Review factory precautions and prepare tools",source:"Preparation"},...docs.filter(p=>/inspection|removal|installation|replacement|service and repair|disassembly|reassembly|bleeding|adjustment/i.test(p.title)).map(p=>({name:(scionRearBrakes?"Review applicable factory steps: ":"Review / perform: ")+p.title,source:p.sourceLabel,route:p.route})),{name:"Verify completed work and record results",source:"Verification"}];
  const specificationReview=reviewCrossDocumentTorque(docs);
- return {vehicleId,scope:text,specificationReview,title:sections.map(s=>s.component).join(" + ")+(replacement?" Replacement":" Repair"),sections:sections.map(s=>s.component),documents:docs.map(p=>({id:p.id,title:p.title,sourceLabel:p.sourceLabel,sourcePath:p.sourcePath,route:p.route,role:p.role,steps:p.steps,structuredSteps:p.structuredSteps,specs:specs.filter(s=>s.page===p.page).map(s=>s.text)})),parts,tools:[...tools.values()],warnings,specs,tasks,unavailable,limitations:[...(scionRearBrakes?["The factory rear-brake section covers the full drum, shoes and wheel-cylinder overhaul. Confirm which operations apply; do not assume cylinder disassembly, hydraulic work or replacement is necessary for a shoe-only job. Review the complete factory documents and diagrams; numbered outlines are references, not an approved job-specific procedure."]:[]),"Candidate parts are not confirmed failures or verified part numbers.","Review factory diagrams, fastener assignments and procedure dependencies before work.","No prices or tool ownership verified."]};
+ const applicabilityReview=discoverApplicabilityReferences(tree,vehicleId,text);
+ return {vehicleId,scope:text,specificationReview,applicabilityReview,title:sections.map(s=>s.component).join(" + ")+(replacement?" Replacement":" Repair"),sections:sections.map(s=>s.component),documents:docs.map(p=>({id:p.id,title:p.title,sourceLabel:p.sourceLabel,sourcePath:p.sourcePath,route:p.route,role:p.role,steps:p.steps,structuredSteps:p.structuredSteps,specs:specs.filter(s=>s.page===p.page).map(s=>s.text)})),parts,tools:[...tools.values()],warnings,specs,tasks,unavailable,limitations:[...(scionRearBrakes?["The factory rear-brake section covers the full drum, shoes and wheel-cylinder overhaul. Confirm which operations apply; do not assume cylinder disassembly, hydraulic work or replacement is necessary for a shoe-only job. Review the complete factory documents and diagrams; numbered outlines are references, not an approved job-specific procedure."]:[]),"Candidate parts are not confirmed failures or verified part numbers.","Review factory diagrams, fastener assignments and procedure dependencies before work.","No prices or tool ownership verified."]};
 }
 
 function chargingReferences(tree){
@@ -326,5 +357,5 @@ function applyToolRecovery(plan,checks,review){
  review.retained.forEach((r,i)=>{if(Object.prototype.hasOwnProperty.call(checks||{},"tool-"+r.oldIndex))next["tool-"+i]=checks["tool-"+r.oldIndex];});
  return {plan:{...plan,tools:[...review.retained.map(r=>r.tool),...review.additional]},checks:next};
 }
-const api={reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+const api={discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

@@ -2325,7 +2325,8 @@
 						New Repair Project
 					</h3>
 					<div class="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs"><span class="text-zinc-400">Vehicle</span><div class="font-bold text-amber-300" x-text="activeVehicle?.name || 'Select a vehicle first'"></div></div>
-					<section x-show="!pendingRepairProjectDraft" class="space-y-3 rounded-xl border border-amber-500/30 bg-zinc-950 p-3">
+					<div x-show="!pendingRepairProjectDraft" class="grid grid-cols-2 gap-2" role="group" aria-label="Project creation mode"><button type="button" @click="projectCreationMode='guided'" :aria-pressed="projectCreationMode==='guided'" :class="projectCreationMode==='guided'?'border-amber-500 text-amber-300':'border-zinc-700 text-zinc-300'" class="min-w-0 rounded-xl border p-3 font-bold">Guided Repair</button><button type="button" @click="projectCreationMode='manual';repairPlanRun++;repairPlan=null;repairPlanError=''" :aria-pressed="projectCreationMode==='manual'" :class="projectCreationMode==='manual'?'border-purple-500 text-purple-300':'border-zinc-700 text-zinc-300'" class="min-w-0 rounded-xl border p-3 font-bold">Manual Project</button></div>
+                    <section x-show="!pendingRepairProjectDraft && projectCreationMode==='guided'" class="space-y-3 rounded-xl border border-amber-500/30 bg-zinc-950 p-3">
 						<h4 class="font-bold text-amber-300">Repair Intelligence</h4>
 						<label class="block text-xs text-zinc-400">What do you want to repair?
 							<textarea x-model="repairIntent" @input="repairPlan=null;repairPlanError='';repairPlanRun++" rows="3" placeholder="I need to replace the oxygen sensors in my Subaru…" class="mt-1 w-full rounded-lg bg-zinc-900 border border-zinc-800 p-3 text-white text-sm"></textarea>
@@ -2343,11 +2344,12 @@
 								<details class="border border-zinc-800 rounded-lg p-2"><summary class="font-bold text-zinc-200">Warnings and preparation tasks</summary><template x-for="(w,i) in repairPlan.warnings" :key="'w'+i"><p class="py-1 text-amber-200" x-text="w.text+' · '+w.source"></p></template><template x-for="(task,i) in repairPlan.tasks" :key="'t'+i"><p class="py-1" x-text="task.name"></p></template></details>
 								<p x-show="repairPlan.unavailable.length" class="text-rose-300" x-text="repairPlan.unavailable.length+' source documents could not be loaded. Review before proceeding.'"></p>
 								<template x-for="note in repairPlan.limitations" :key="note"><p class="text-zinc-400" x-text="note"></p></template>
-								<button type="button" @click="approveRepairPlan()" class="w-full py-3 rounded-xl bg-amber-500 text-zinc-950 font-black">Approve plan & create project →</button>
+								<details class="border border-zinc-800 rounded-lg p-2 space-y-2"><summary class="font-bold text-zinc-200">Optional project settings</summary><div class="grid grid-cols-2 gap-2"><label class="min-w-0">Budget ($)<input type="number" min="0" x-model.number="newProjectForm.budget" class="w-full min-w-0 bg-zinc-900 rounded p-2"></label><label class="min-w-0">Priority<select x-model="newProjectForm.priority" class="w-full min-w-0 bg-zinc-900 rounded p-2"><option>High</option><option>Medium</option><option>Low</option></select></label></div><label class="block min-w-0">Target date<input type="date" x-model="newProjectForm.dueDate" class="w-full min-w-0 max-w-full bg-zinc-900 rounded p-2"></label><label class="block">Additional notes<textarea x-model="newProjectForm.description" class="w-full bg-zinc-900 rounded p-2" rows="2"></textarea></label></details>
+                                <button type="button" @click="approveRepairPlan()" class="w-full py-3 rounded-xl bg-amber-500 text-zinc-950 font-black">Approve plan & create project →</button>
 							</div>
 						</template>
 					</section>
-					<div class="space-y-3 text-xs">
+					<div x-show="pendingRepairProjectDraft || projectCreationMode==='manual'" class="space-y-3 text-xs">
 						<div>
 							<label class="block text-zinc-400 mb-1"
 								>Project Title</label
@@ -2386,7 +2388,7 @@
 						</div>
 						<div class="grid grid-cols-2 gap-3">
 							<label class="block text-zinc-400">Category<input x-model="newProjectForm.category" placeholder="Suspension, engine…" class="mt-1 w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></label>
-							<label class="block text-zinc-400">Target date<input type="date" x-model="newProjectForm.dueDate" class="mt-1 w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></label>
+							<label class="block min-w-0 text-zinc-400">Target date<input type="date" x-model="newProjectForm.dueDate" class="mt-1 w-full min-w-0 max-w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></label>
 						</div>
 						<label class="block text-zinc-400">Objective / notes<textarea rows="2" x-model="newProjectForm.description" placeholder="What needs to be accomplished?" class="mt-1 w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></textarea></label>
 						<button
@@ -3113,7 +3115,7 @@
 					analyticsVehicleId: 'all',
 					activeVehicleId: 'scion-xb',
 					repairCartLinks: [],
-					guidedPhaseIndex:0,guidedDocIndex:0,guidedAllSteps:false,guidedShowSupporting:false,guidedSaving:false,guidedError:"",guidedDraft:{},guidedServiceBusy:false,maintenanceMutationBusy:false,readinessSaving:false,readinessError:"",pendingRepairProjectDraft: null, repairIntent:"", repairPlan:null, repairPlanBusy:false, repairPlanError:"",repairPlanRun:0,
+					guidedPhaseIndex:0,guidedDocIndex:0,guidedAllSteps:false,guidedShowSupporting:false,guidedSaving:false,guidedError:"",guidedDraft:{},guidedServiceBusy:false,maintenanceMutationBusy:false,readinessSaving:false,readinessError:"",projectCreationMode:"guided", pendingRepairProjectDraft: null, repairIntent:"", repairPlan:null, repairPlanBusy:false, repairPlanError:"",repairPlanRun:0,
 					sortOrder: 'desc',
 					smartQuery: '', garageSearchCategory:'All', garageSearchExpanded:{}, garageSearchVehicle:'all', garageSearchFocus:null,
 					timelineSearch: '',
@@ -3289,7 +3291,7 @@
 					selectedProjectPurchasePartIds: [],
 					editRepairForm: { id: null, vehicle: '', mileage: 0, date: '', serviceType: '', cost: 0, notes: '', attachments: [] },
 					newRepairForm: { vehicle: '', mileage: 0, date: new Date().toISOString().split('T')[0], serviceTitle: '', category: 'Scheduled Maintenance', cost: 0, notes: '', procedureReference: null },
-					newProjectForm: { title: '', budget: 200, priority: 'Medium', dueDate: '', description: '', category: 'General' },
+					newProjectForm: { title: '', budget: 0, priority: 'Medium', dueDate: '', description: '', category: 'General' },
 					editingInventoryId:null,projectStockBusy:false,inventorySaving:false,inventoryError:"",newPartForm: { partNumber: '', vendor: '', description: '', quantity: 1, unitCost: 10.00 },
 					maintenancePlanForm: { scheduleId: '', vehicleId: '', title: '', priority: 'Medium', targetMileage: 0, targetDate: '', estimatedMin: 0, estimatedMax: 0, notes: '', parts: [] },
 					selectedMaintenancePlan: null,
@@ -6483,7 +6485,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
 						},
 						async approveRepairPlan() {
 							const plan=this.repairPlan;if(!plan||plan.vehicleId!==this.activeVehicleId){this.repairPlanError="Regenerate for the selected vehicle.";return;}
-							this.newProjectForm={...this.newProjectForm,title:plan.title,category:"Repair",description:plan.scope};
+							this.newProjectForm={...this.newProjectForm,title:plan.title,category:"Repair",description:[plan.scope,this.newProjectForm.description].filter(Boolean).join("\n\n")};
 							await this.saveNewProject(plan);
 						},
 						async saveNewProject(plan=null) {
@@ -6517,8 +6519,8 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
 							const saved = await this.saveToStorage();
 							if(saved&&cart){try{const stored=JSON.parse(localStorage.getItem('lifeos.repair.carts.v1')||'{}'),cartKey=cart.cartKey||`${cart.source||'manual'}::${cart.route||cart.procedure||projectId}`;stored[cartKey]={...cart,cartKey,projectId:p.id,projectTitle:p.title,vehicleId:p.vehicleId,vehicle:this.activeVehicle?.name||cart.vehicle||'',updatedAt:now};localStorage.setItem('lifeos.repair.carts.v1',JSON.stringify(stored));localStorage.removeItem('lifeos.repair.project-draft.v1');this.pendingRepairProjectDraft=null;this.refreshRepairCartLinks();}catch(error){console.warn('Project saved, but the Repair Cart link could not be written',error);alert('Project saved, but its Repair Cart link could not be stored. Reopen the cart and link it to this project.');}}
 							this.repairPlan=null;this.repairIntent='';this.repairPlanError='';this.repairPlanRun++;
-							this.newProjectForm = { title: '', budget: 200, priority: 'Medium', dueDate: '', description: '', category: 'General' };
-							this.modals.newProject = false;
+							this.newProjectForm = { title: '', budget: 0, priority: 'Medium', dueDate: '', description: '', category: 'General' };
+							this.projectCreationMode='guided';this.modals.newProject = false;
 							if(saved)this.openProjectDetail(p);else alert('Project could not be saved. It remains in this session; try saving again.');
 						},
 

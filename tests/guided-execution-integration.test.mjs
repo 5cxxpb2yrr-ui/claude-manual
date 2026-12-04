@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {createRequire} from "node:module";
+const planner=createRequire(import.meta.url)("../public/repair-planner.js");
 const garage=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
 const code=garage.slice(garage.indexOf("inventoryMatchKey(value) {"),garage.indexOf("guidedRepairProgress(entry) {"));
-const mock=()=>({...new Function("return ({"+code+"})")(),selectedProject:{id:"p",status:"In Progress",partRequirements:[],repairPlan:{}},guidedPhaseIndex:0,projectGuidedPhases:()=>[{id:"manual-work"},{id:"verify"}],saveToStorage:async()=>true});
+const mock=()=>({...new Function("window","return ({"+code+"})")({MotorNoteRepairPlanner:planner}),selectedProject:{id:"p",status:"In Progress",partRequirements:[],repairPlan:{}},guidedPhaseIndex:0,projectGuidedPhases:()=>[{id:"manual-work"},{id:"verify"}],saveToStorage:async()=>true});
 test("execution findings add one requirement and persist phase notes without overwriting prior data",async()=>{
  const m=mock();m.resetGuidedDraft();Object.assign(m.guidedDraft,{finding:"Damaged gasket",partName:"Gasket",quantity:"2"});
  assert.equal(await m.saveGuidedEvidence("finding",{addPart:true}),true);
@@ -31,4 +33,16 @@ test("installation delegates to canonical reserved-stock transaction with phase 
  const m=mock();m.resetGuidedDraft();m.selectedProject.partRequirements=[{id:"r",reserved:true}];m.guidedDraft.installId="r";m.guidedDraft.installQty="2";let args;
  m.changeProjectStock=async(...a)=>{args=a;return true;};
  assert.equal(await m.recordGuidedInstall(),true);assert.equal(args[2],"consume");assert.equal(args[3],2);assert.equal(args[4].phaseId,"manual-work");
+});
+
+test("incomplete generator source coverage blocks phase completion without writing history",async()=>{
+ const m=mock();
+ m.selectedProject.repairPlan={vehicleId:"scion-xb",scope:"Replace alternator",documents:[{id:"remove",title:"Generator: Removal",steps:[{number:1,title:"REMOVE GENERATOR ASSEMBLY"}]}]};
+ let writes=0;m.saveToStorage=async()=>{writes++;return true;};
+ const before=JSON.stringify(m.selectedProject);
+ await m.completeGuidedPhase();
+ assert.match(m.guidedError,/Factory sequence incomplete/);
+ assert.equal(writes,0);
+ assert.equal(JSON.stringify(m.selectedProject),before);
+ assert.equal(m.guidedPhaseIndex,0);
 });

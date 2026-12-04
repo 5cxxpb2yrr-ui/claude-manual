@@ -11,7 +11,7 @@ test("primary and secondary navigation covers all existing destinations",()=>{
 });
 test("capture delegates to existing forms and detail sections retain controls",()=>{
  for(const action of ["this.openNewRepairModal()","this.modals.newProject=true","this.openNewPartModal()","this.modals.updateMileage=true"])assert.ok(html.slice(html.indexOf("openCaptureDestination(kind){"),html.indexOf("get moreTabActive() {")).includes(action));
- for(const heading of ["Project workspace · tasks & planning","Parts & procurement","Supplier purchasing","Receipts & project evidence","Actual expenses"])assert.ok(html.includes('<summary class="text-sm font-bold text-white">'+heading+'</summary>'));
+ for(const heading of ["Project workspace · additional tasks &amp; planning","Parts & procurement","Supplier purchasing","Receipts & project evidence","Actual expenses"])assert.ok(html.includes('<summary class="text-sm font-bold text-white">'+heading+'</summary>'));
  assert.match(html,/saveProjectWorkspace\(selectedProject\)/);assert.match(html,/openProjectCompletion\(selectedProject\)/);
 });
 test("mobile details support safe areas and zoom",()=>{
@@ -96,7 +96,13 @@ test("V20.4 project overview delegates details to their primary workspace tabs",
  assert.doesNotMatch(overview,/openProjectGuided\(selectedProject\)/);
  assert.match(work,/openProjectGuided\(selectedProject\)/);
  assert.doesNotMatch(overview,/x-for="part in \(selectedProject\.partRequirements/);
- assert.equal((work.match(/@click="modals.projectNotes = true"/g)||[]).length,1);
+ assert.equal((overview.match(/@click="modals.projectNotes = true"/g)||[]).length,1);
+ assert.doesNotMatch(work,/@click="modals.projectNotes = true"/);
+ assert.ok(work.includes('x-show="!projectTaskIsGuided(selectedProject,task)"'));
+ assert.ok(work.includes("projectAdditionalTasks(selectedProject)"));
+ const records=modal.slice(modal.indexOf('data-project-view="records"'));
+ assert.ok(records.includes("Labor estimates &amp; saved repair tasks"));
+ assert.ok(records.includes("projectTaskEffectiveDone(selectedProject,task)"));
  assert.ok(modal.includes('manualProjectLink(selectedProject)'));
  assert.ok(modal.includes('openProjectPartsPicker(selectedProject)'));
 });

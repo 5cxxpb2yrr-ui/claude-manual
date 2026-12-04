@@ -672,12 +672,19 @@ async function run(name,launcher){
 
  await guidedFactory.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.factoryReference),null);
-  await page.route("**/m/scion-service-manual/**/pages/1270.html",route=>route.fulfill({contentType:"text/html",body:"<h1>Synthetic factory manual</h1><p>Fixture instructions</p>"}));
+  await page.route("**/m/scion-service-manual/**/pages/1270.html",route=>route.fulfill({contentType:"text/html",body:"<h1>Synthetic factory manual</h1><p>Fixture instructions</p><div style='width:960px;height:1200px'>Wide and tall fixture</div>"}));
   const source=guidedFactory.locator("[data-guided-docs] a").first();
   await source.click();
   const instruction=page.getByRole("dialog",{name:"Factory instructions",exact:true});await instruction.waitFor({state:"visible"});
   await instruction.frameLocator("iframe").getByRole("heading",{name:"Synthetic factory manual"}).waitFor({state:"visible"});
   assert.match(await instruction.getByRole("link",{name:"Open in new tab"}).getAttribute("href"),/\/pages\/1270\.html$/);
+  const modalZoom=instruction.locator("[data-manual-modal-zoom] output"),fitPage=instruction.getByRole("button",{name:"Fit to page",exact:true});
+  const widthZoom=parseInt(await modalZoom.textContent(),10);assert.ok(widthZoom>0&&widthZoom<=100);
+  await fitPage.click();const pageZoom=parseInt(await modalZoom.textContent(),10);assert.ok(pageZoom>0&&pageZoom<=widthZoom);
+  await instruction.getByRole("button",{name:"Zoom in",exact:true}).click();assert.ok(parseInt(await modalZoom.textContent(),10)>pageZoom);
+  await fitPage.click();assert.equal(parseInt(await modalZoom.textContent(),10),pageZoom);
+  for(const button of await instruction.locator("[data-manual-modal-zoom] button").all()){const size=await button.boundingBox();assert.ok(size.width>=44&&size.height>=48);}
+
   await instruction.getByRole("button",{name:"Close ✕",exact:true}).click();await instruction.waitFor({state:"hidden"});
   assert.equal(await guidedFactory.locator("[data-guided-docs]").isVisible(),true);await page.unroute("**/m/scion-service-manual/**/pages/1270.html");
  if(!await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Advanced factory evidence review",{exact:true}).click();
@@ -1241,6 +1248,9 @@ async function run(name,launcher){
  await page.waitForFunction(()=>document.querySelector(".spec-preview-frame")?.style.visibility==="visible");
  assert.equal(await page.evaluate(()=>document.querySelector(".spec-preview-frame").contentDocument.querySelector("h1").textContent),"Quick Lookups: Fluids");
  assert.equal(context.pages().length,beforeTabs);
+ await specDialog.getByRole("button",{name:"Fit to page",exact:true}).click();assert.equal(await specDialog.getByRole("button",{name:"Fit to page",exact:true}).getAttribute("aria-pressed"),"true");
+ await specDialog.getByRole("button",{name:"Zoom in",exact:true}).click();assert.ok(parseInt(await specDialog.locator("[data-manual-modal-zoom] output").textContent(),10)>0);
+ await specDialog.getByRole("button",{name:"Fit page to width",exact:true}).click();assert.equal(await specDialog.getByRole("button",{name:"Fit page to width",exact:true}).getAttribute("aria-pressed"),"true");
  const box=await specDialog.boundingBox();assert.ok(box.height>=844*.85&&box.width>=390*.9);
  await specDialog.getByRole("button",{name:"Close factory manual"}).click();await specDialog.waitFor({state:"hidden"});await tab(page,"profile");
  await page.locator("[data-spec-reference-chips]").getByRole("button",{name:"Spark plug",exact:true}).click();

@@ -138,6 +138,11 @@
  .spec-preview-dialog::backdrop{background:rgba(0,0,0,.82)}
  .spec-preview-content{height:100%;display:flex;flex-direction:column;min-height:0;padding-bottom:env(safe-area-inset-bottom)}
  .spec-preview-frame{display:block;flex:1 1 0;width:100%;height:0;min-height:0;border:0;background:#fff;}
+ .manual-modal-zoom{flex:none;display:flex;align-items:center;gap:5px;padding:6px 8px;background:#18181b;border-bottom:1px solid #52525b;flex-wrap:wrap;}
+ .manual-modal-zoom button{flex:1 0 auto;min-width:44px;min-height:48px;padding:6px 9px;border:1px solid #71717a;border-radius:9px;font-weight:700;font-size:13px;color:#e4e4e7;touch-action:manipulation;}
+ .manual-modal-zoom button[aria-pressed="true"]{border-color:#60a5fa;background:#17253a;color:#bfdbfe;}
+ .manual-modal-zoom button:disabled{opacity:.4;}
+ .manual-modal-zoom output{min-width:44px;text-align:center;font-variant-numeric:tabular-nums;color:#bfdbfe;font-size:13px;}
  .spec-preview-header{flex:none;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;background:#18181b;border-bottom:1px solid #3f3f46;}
  @media(max-width:639px){.spec-preview-dialog{width:98vw;max-width:98vw;height:94dvh;max-height:94dvh;border-radius:12px}}
  @media(max-width:639px){
@@ -3019,23 +3024,38 @@
               </div>
             </dialog>
             <!-- Factory reference preview: keep the Specs screen mounted. -->
-            <dialog x-ref="specPreviewDialog" class="spec-preview-dialog" aria-label="Factory manual specification" @cancel.prevent="closeSpecPreview()">
+            <dialog x-ref="specPreviewDialog" class="spec-preview-dialog" aria-label="Factory manual specification" @cancel.prevent="closeSpecPreview()" @resize.window="refitManualModal('spec')">
               <template x-if="specPreview">
                 <div class="spec-preview-content">
                   <div class="spec-preview-header">
                     <div class="min-w-0"><p class="text-[10px] text-zinc-400" x-text="specPreview.vehicle"></p><h2 class="text-sm font-bold text-amber-400" x-text="specPreview.label"></h2><p class="text-[10px] text-zinc-400 break-words" x-text="specPreview.documentTitle"></p></div>
                     <button type="button" autofocus class="garage-close px-3 rounded-xl border border-zinc-700 text-xs font-bold" @click="closeSpecPreview()" aria-label="Close factory manual">Close ✕</button>
                   </div>
+                  <a x-show="specPreview.ready" :href="specPreview.src" target="_blank" rel="noopener noreferrer" class="garage-tap flex items-center justify-center border-b border-zinc-700 text-blue-300 font-bold">Open in new tab ↗</a>
+                  <div data-manual-modal-zoom class="manual-modal-zoom" role="group" aria-label="Manual page zoom">
+<button type="button" aria-label="Zoom out" :disabled="!specPreview.ready" @click="zoomManualModal('spec','out')">−</button>
+<button type="button" aria-label="Fit page to width" :aria-pressed="specPreview.zoomMode==='width'" :disabled="!specPreview.ready" @click="zoomManualModal('spec','width')">Fit width</button>
+<button type="button" aria-label="Fit to page" :aria-pressed="specPreview.zoomMode==='page'" :disabled="!specPreview.ready" @click="zoomManualModal('spec','page')">Fit page</button>
+<output aria-live="polite" x-text="Math.round((specPreview.zoom||1)*100)+'%'"></output>
+<button type="button" aria-label="Zoom in" :disabled="!specPreview.ready" @click="zoomManualModal('spec','in')">+</button>
+</div>
                   <p x-show="!specPreview.ready&&!specPreview.error" role="status" class="p-3 text-xs text-zinc-300">Loading factory manual…</p>
                   <p x-show="specPreview.error" role="alert" class="p-3 text-xs text-amber-300" x-text="specPreview.error"></p>
                   <iframe class="spec-preview-frame" :style="{visibility:specPreview.ready?'visible':'hidden'}" :src="specPreview.src" title="Factory manual document" sandbox="allow-same-origin" referrerpolicy="no-referrer" @load="verifySpecPreview($event.target)"></iframe>
                 </div>
               </template>
             </dialog>
-            <dialog x-ref="factoryInstructionDialog" class="spec-preview-dialog" aria-label="Factory instructions" @cancel.prevent="closeFactoryInstruction()">
+            <dialog x-ref="factoryInstructionDialog" class="spec-preview-dialog" aria-label="Factory instructions" @cancel.prevent="closeFactoryInstruction()" @resize.window="refitManualModal('instruction')">
               <template x-if="factoryInstruction"><div class="spec-preview-content">
                 <div class="spec-preview-header flex-wrap"><div class="min-w-0 flex-1"><p class="text-xs text-blue-300">Factory reference</p><h2 class="text-sm font-bold break-words" x-text="factoryInstruction.title"></h2></div><button type="button" autofocus class="garage-close px-3 rounded-xl border border-zinc-700 font-bold" @click="closeFactoryInstruction()">Close ✕</button>
                 <a x-show="factoryInstruction.src" :href="factoryInstruction.src" target="_blank" rel="noopener noreferrer" class="garage-tap w-full flex items-center justify-center rounded-xl border border-blue-400/50 text-blue-300 font-bold">Open in new tab ↗</a></div>
+                <div data-manual-modal-zoom class="manual-modal-zoom" role="group" aria-label="Manual page zoom">
+<button type="button" aria-label="Zoom out" :disabled="!factoryInstruction.ready" @click="zoomManualModal('instruction','out')">−</button>
+<button type="button" aria-label="Fit page to width" :aria-pressed="factoryInstruction.zoomMode==='width'" :disabled="!factoryInstruction.ready" @click="zoomManualModal('instruction','width')">Fit width</button>
+<button type="button" aria-label="Fit to page" :aria-pressed="factoryInstruction.zoomMode==='page'" :disabled="!factoryInstruction.ready" @click="zoomManualModal('instruction','page')">Fit page</button>
+<output aria-live="polite" x-text="Math.round((factoryInstruction.zoom||1)*100)+'%'"></output>
+<button type="button" aria-label="Zoom in" :disabled="!factoryInstruction.ready" @click="zoomManualModal('instruction','in')">+</button>
+</div>
                 <p x-show="!factoryInstruction.ready&&!factoryInstruction.error" role="status" class="p-3 text-sm">Loading factory instructions…</p><p x-show="factoryInstruction.error" role="alert" class="p-3 text-sm text-amber-300" x-text="factoryInstruction.error"></p>
                 <iframe class="spec-preview-frame" :style="{visibility:factoryInstruction.ready?'visible':'hidden'}" :src="factoryInstruction.src" title="Factory instructions preview" sandbox="allow-same-origin" referrerpolicy="no-referrer" @load="verifyFactoryInstruction($event.target)"></iframe>
               </div></template>
@@ -3593,9 +3613,61 @@
                             return url;
                         }catch{return null;}
                     },
+                    manualModalContext(kind){
+                        if(kind==="spec")return {state:this.specPreview,frame:this.$refs.specPreviewDialog?.querySelector("iframe")};
+                        if(kind==="instruction")return {state:this.factoryInstruction,frame:this.$refs.factoryInstructionDialog?.querySelector("iframe")};
+                        return {};
+                    },
+                    fitManualModal(frame,state){
+                        if(!state?.ready||!frame?.isConnected)return;
+                        try{
+                            const doc=frame.contentDocument,body=doc?.body,root=doc?.documentElement;
+                            if(!body||!root||!frame.clientWidth||!frame.clientHeight)return;
+                            body.style.zoom="1";
+                            const width=Math.max(root.scrollWidth,body.scrollWidth,doc.querySelector(".main")?.scrollWidth||0);
+                            const height=Math.max(root.scrollHeight,body.scrollHeight,doc.querySelector(".main")?.scrollHeight||0);
+                            const w=frame.clientWidth/Math.max(1,width),h=frame.clientHeight/Math.max(1,height);
+                            state.zoom=Math.max(.01,Math.min(1,state.zoomMode==="page"?Math.min(w,h):w));
+                            body.style.zoom=String(state.zoom);
+                            if(state.zoomMode==="page")frame.contentWindow.scrollTo(0,0);
+                        }catch{}
+                    },
+                    zoomManualModal(kind,action){
+                        const {state,frame}=this.manualModalContext(kind);
+                        if(!state?.ready||!frame)return;
+                        if(action==="width"||action==="page"){state.zoomMode=action;this.fitManualModal(frame,state);return;}
+                        if(action!=="in"&&action!=="out")return;
+                        try{
+                            const body=frame.contentDocument?.body;if(!body)return;
+                            state.zoomMode="custom";
+                            state.zoom=Math.max(.01,Math.min(3,Math.round((state.zoom+(action==="in"?.1:-.1))*100)/100));
+                            body.style.zoom=String(state.zoom);
+                        }catch{}
+                    },
+                    refitManualModal(kind){
+                        const {state,frame}=this.manualModalContext(kind);
+                        if(state?.ready&&state.zoomMode!=="custom")this.fitManualModal(frame,state);
+                    },
+                    initializeManualModalZoom(frame,state){
+                        try{
+                            const doc=frame.contentDocument;
+                            if(!doc?.body||!doc.head)return;
+                            const style=doc.createElement("style");
+                            style.textContent="html{height:auto!important;min-height:100%;overflow:auto!important;touch-action:auto!important}body{height:auto!important;max-height:none!important;overflow:visible!important;touch-action:auto!important;-webkit-text-size-adjust:100%}.main{box-sizing:border-box;min-width:0!important;height:auto!important;max-height:none!important;overflow:visible!important;touch-action:auto!important}";
+                            doc.head.append(style);
+                            // The browser's built-in image viewer may auto-shrink a standalone diagram.
+                            // Restore natural dimensions so manual zoom can enlarge it.
+                            if(!/\.html$/i.test(new URL(doc.URL).pathname)){
+                                const img=doc.querySelector("img");
+                                if(img?.naturalWidth){img.style.setProperty("width",img.naturalWidth+"px","important");img.style.setProperty("height","auto","important");img.style.setProperty("max-width","none","important");img.style.setProperty("max-height","none","important");}
+                            }
+                            state.zoomMode="width";state.zoom=1;
+                            this.fitManualModal(frame,state);
+                        }catch{}
+                    },
                     openFactoryInstruction(href,title,vehicleId){
                         const url=this.factoryInstructionUrl(href,vehicleId);
-                        this.factoryInstruction={title:String(title||"Factory instructions"),src:url?url.href:"",ready:false,error:url?"":"This reference is not an exact page or image in the selected vehicle manual."};
+                        this.factoryInstruction={title:String(title||"Factory instructions"),src:url?url.href:"",zoom:1,zoomMode:"width",ready:false,error:url?"":"This reference is not an exact page or image in the selected vehicle manual."};
                         this.$refs.factoryInstructionDialog.showModal();
                         if(url)this.factoryInstructionTimer=setTimeout(()=>{if(this.factoryInstruction&&!this.factoryInstruction.ready)this.factoryInstruction.error="Unable to load the protected factory source. Check your connection or use Open in new tab.";},15000);
                     },
@@ -3609,7 +3681,7 @@
                             if(/\.html$/i.test(expected.pathname)?!doc.querySelector("h1"):!doc.querySelector("img"))throw Error("Unrecognized factory document");
                             doc.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();this.closeFactoryInstruction();}});
                             doc.addEventListener("click",e=>{if(e.target.closest?.("a[href]"))e.preventDefault();});
-                            state.ready=true;state.error="";clearTimeout(this.factoryInstructionTimer);
+                            state.ready=true;state.error="";this.initializeManualModalZoom(frame,state);clearTimeout(this.factoryInstructionTimer);
                         }catch{state.ready=false;state.error="Factory source unavailable or could not be verified. No unrelated page will be displayed.";clearTimeout(this.factoryInstructionTimer);}
                     },
                     async loadGuidedElectricalReferences(){
@@ -3622,7 +3694,7 @@
                         const info=this.manualInfo;
                         if(!info||!this.specLinks.some(item=>item===link||item.label===link.label&&item.page===link.page))return;
                         const root='/m/'+[info.manual,info.folder,'pages'].map(encodeURIComponent).join('/')+'/';
-                        this.specPreview={...link,vehicle:this.activeVehicle.name,root,src:root+link.page+'.html',ready:false,verified:false,error:'',documentTitle:''};
+                        this.specPreview={...link,vehicle:this.activeVehicle.name,root,src:root+link.page+'.html',zoom:1,zoomMode:"width",ready:false,verified:false,error:'',documentTitle:''};
                         this.$refs.specPreviewDialog.showModal();
                         this.specPreviewTimer=setTimeout(()=>{if(this.specPreview&&!this.specPreview.ready)this.specPreview.error='Factory manual could not be verified. Reopen the reference when connected.';},15000);
                     },
@@ -3649,6 +3721,7 @@
                             }
                             doc.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();this.closeSpecPreview();}});
                             state.documentTitle=heading;state.ready=true;state.error='';
+                            this.initializeManualModalZoom(frame,state);
                             clearTimeout(this.specPreviewTimer);
                         }catch(error){state.error='Factory reference could not be verified. No unrelated page will be displayed.';clearTimeout(this.specPreviewTimer);}
                     },

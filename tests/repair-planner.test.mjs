@@ -159,3 +159,12 @@ test("generic repair retains disassembly and reassembly and rejects explicit tit
  assert.deepEqual(result.documents.map(d=>d.sourceLabel),["Factory manual #1","Factory manual #2","Factory manual #3"]);
  assert.ok(result.unavailable.some(p=>p.page===4&&/title does not match/.test(p.reason)));
 });
+
+test("Scion charging reference discovery uses vehicle navigation and includes connector and circuit pages without unrelated pages",async()=>{
+ const tree={c:[{n:"Starting and Charging",c:[{n:"Charging System",c:[{n:"Diagrams",c:[{p:42,n:"Electrical Diagrams"},{p:43,n:"Wiring Color Codes"}]},{p:44,n:"Locations"}]}]},{n:"OEM Connector End Views",c:[{p:45,n:"Generator Connector End View"},{p:46,n:"Radio Connector End View"}]}]};
+ const refs=await planner.electricalReferences({vehicleId:"scion-xb",scope:"Alternator replacement",fetcher:async url=>{assert.equal(url,"/api/navigation/scion-repair.json");return {ok:true,json:async()=>tree}}});
+ assert.deepEqual(refs.map(r=>r.page).sort(),[42,43,44,45]);assert.ok(refs.every(r=>r.sourcePath.startsWith("/v/1/0/")));
+ assert.deepEqual(await planner.electricalReferences({vehicleId:"subaru-crosstrek",scope:"Alternator replacement",fetcher:()=>{throw Error("Unexpected fetch")}}),[]);
+ const chargingPlan={vehicleId:"scion-xb",scope:"Alternator replacement",documents:[doc(1,"Generator: Installation"),doc(2,"Generator: Inspection"),doc(3,"Generator: Removal"),doc(4,"Generator: Components")]};
+ const phases=planner.buildGuidedPhases(chargingPlan);assert.deepEqual(phases.map(p=>p.id),["scope","readiness","manual-work","verify"]);assert.deepEqual(phases.find(p=>p.id==="manual-work").documents.map(d=>d.id),[4,3,2,1]);
+});

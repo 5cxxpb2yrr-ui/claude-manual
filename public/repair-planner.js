@@ -104,10 +104,28 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
  const tasks=[{name:"Confirm diagnosis, repair scope and part fitment",source:"Preparation"},{name:"Review factory precautions and prepare tools",source:"Preparation"},...docs.filter(p=>/inspection|removal|installation|replacement|service and repair|disassembly|reassembly|bleeding|adjustment/i.test(p.title)).map(p=>({name:(scionRearBrakes?"Review applicable factory steps: ":"Review / perform: ")+p.title,source:p.sourceLabel,route:p.route})),{name:"Verify completed work and record results",source:"Verification"}];
  return {vehicleId,scope:text,title:sections.map(s=>s.component).join(" + ")+(replacement?" Replacement":" Repair"),sections:sections.map(s=>s.component),documents:docs.map(p=>({id:p.id,title:p.title,sourceLabel:p.sourceLabel,sourcePath:p.sourcePath,route:p.route,role:p.role,steps:p.steps,specs:specs.filter(s=>s.page===p.page).map(s=>s.text)})),parts,tools:[...tools.values()],warnings,specs,tasks,unavailable,limitations:[...(scionRearBrakes?["The factory rear-brake section covers the full drum, shoes and wheel-cylinder overhaul. Confirm which operations apply; do not assume cylinder disassembly, hydraulic work or replacement is necessary for a shoe-only job. Review the complete factory documents and diagrams; numbered outlines are references, not an approved job-specific procedure."]:[]),"Candidate parts are not confirmed failures or verified part numbers.","Review factory diagrams, fastener assignments and procedure dependencies before work.","No prices or tool ownership verified."]};
 }
+
+function chargingReferences(tree){
+ const rows=[],seen=new Set();
+ function walk(n,path=[]){for(const c of n.c||[]){const trail=[...path,c.n],text=trail.join(" > "),charging=/charging system/i.test(text),exact=/^(system diagram|alternator|electrical diagrams|locations|wiring color codes|how to read connector list|disconnection of male and female connectors|electrical specifications)$/i.test(c.n),connector=/connector end view/i.test(text)&&/generator|alternator/i.test(text);
+ if(c.p!==undefined&&Number.isSafeInteger(c.p)&&c.p>0&&(connector||charging&&exact&&(/diagrams|locations|specifications/i.test(text)))&&!seen.has(c.p)){seen.add(c.p);rows.push({page:c.p,title:trail.slice(-2).join(" · "),sourcePath:"/v/1/0/"+c.p});}
+ if(c.c)walk(c,trail);
+ }}
+ walk(tree);return rows.sort((a,b)=>{const rank=r=>/connector end view|system diagram|electrical diagrams|charging system · alternator/i.test(r.title)?0:/locations/i.test(r.title)?1:2;return rank(a)-rank(b)||a.page-b.page;}).slice(0,16);
+}
+async function electricalReferences({vehicleId,scope,fetcher=root.fetch}){
+ if(vehicleId!=="scion-xb"||!/\b(alternator|generator)\b/i.test(scope||""))return [];
+ const response=await fetcher("/api/navigation/"+configs[vehicleId].tree,{credentials:"same-origin"});if(!response.ok)throw Error("Vehicle index unavailable");return chargingReferences(await response.json());
+}
+function orderChargingDocuments(docs){
+ const rank=d=>/precaution|battery|components|exploded/i.test(d.title)?0:/removal/i.test(d.title)?1:/inspection|testing/i.test(d.title)?2:/installation/i.test(d.title)?3:/adjustment|belt/i.test(d.title)?4:5;
+ return docs.map((d,i)=>({d,i})).sort((a,b)=>rank(a.d)-rank(b.d)||a.i-b.i).map(x=>x.d);
+}
 // Phase templates organize evidence; they do not replace factory instructions.
 function buildGuidedPhases(plan){
  if(!plan||!Array.isArray(plan.documents)||!plan.documents.length)return [];
- const docs=plan.documents,component=docs.filter(d=>d.role==="component"),support=docs.filter(d=>d.role==="support");
+ const charging=plan.vehicleId==="scion-xb"&&/\b(alternator|generator)\b/i.test([plan.scope,...(plan.sections||[])].join(" "));
+ const docs=charging?orderChargingDocuments(plan.documents):plan.documents,component=docs.filter(d=>d.role==="component"),support=docs.filter(d=>d.role==="support");
  const match=(arr,re)=>arr.filter(d=>re.test(d.title));
  const phase=(id,title,detail,refs,critical=false)=>({id,title,detail,critical,documents:[...new Map(refs.map(d=>[d.id,d])).values()]});
  // Scope identification for Scion rear drum brakes uses the factory component diagram.
@@ -136,5 +154,5 @@ function buildGuidedPhases(plan){
  phases.push(phase("verify","Verify repair and record outcome","Perform appropriate post-repair checks. Record results, installed parts, mileage and actual costs in the Garage project; marking this phase complete does not create a service record.",[...battery,...inspect],true));
  return phases;
 }
-const api={resolveSections,supportingLinks,generate,buildGuidedPhases};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+const api={resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

@@ -646,6 +646,7 @@ async function run(name,launcher){
   await recorded.waitFor({state:"visible"});await pending.waitFor({state:"visible"});
   assert.equal(await recorded.isDisabled(),true);assert.equal(await recorded.getAttribute("data-guided-tone"),"done");assert.equal(await pending.getAttribute("data-guided-tone"),"confirm");
   await checkGuidedTargets();
+
   assert.equal(await app(page,a=>a.factoryReference),null);
   if(!await guidedEvidence.getByRole("button",{name:"Open saved Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Structured factory evidence",{exact:true}).click();
   await guidedEvidence.getByRole("button",{name:"Open saved Synthetic factory reference · #1270",exact:true}).click();
@@ -668,6 +669,14 @@ async function run(name,launcher){
 
  await guidedFactory.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.factoryReference),null);
+  await page.route("**/m/scion-service-manual/**/pages/1270.html",route=>route.fulfill({contentType:"text/html",body:"<h1>Synthetic factory manual</h1><p>Fixture instructions</p>"}));
+  const source=guidedFactory.locator("[data-guided-docs] a").first();
+  await source.click();
+  const instruction=page.getByRole("dialog",{name:"Factory instructions",exact:true});await instruction.waitFor({state:"visible"});
+  await instruction.frameLocator("iframe").getByRole("heading",{name:"Synthetic factory manual"}).waitFor({state:"visible"});
+  assert.match(await instruction.getByRole("link",{name:"Open in new tab"}).getAttribute("href"),/\/pages\/1270\.html$/);
+  await instruction.getByRole("button",{name:"Close ✕",exact:true}).click();await instruction.waitFor({state:"hidden"});
+  assert.equal(await guidedFactory.locator("[data-guided-docs]").isVisible(),true);await page.unroute("**/m/scion-service-manual/**/pages/1270.html");
  if(!await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Structured factory evidence",{exact:true}).click();
  await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
  await guidedEvidence.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});

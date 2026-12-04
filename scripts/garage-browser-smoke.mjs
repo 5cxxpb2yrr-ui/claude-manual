@@ -932,7 +932,7 @@ async function run(name,launcher){
  const durableCurrent=guided.locator('[data-guided-step][data-step-position="current"]:visible');
  const durableNext=guided.locator('[data-guided-step][data-step-position="next"]:visible');
  await durableCurrent.getByText("1. Synthetic durable step one",{exact:true}).waitFor({state:"visible"});
- const beforeStep=await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),dialogCount=dialogs.length;
+ const beforeStep=await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),stepDialogCount=dialogs.length;
  await app(page,a=>{const save=a.saveToStorage;window.mnTestReleaseStep=null;a.saveToStorage=async function(){return await new Promise(resolve=>{window.mnTestReleaseStep=()=>{a.saveToStorage=save;resolve(false);};});};});
  await durableCurrent.getByRole("button",{name:"Done",exact:true}).click();
  await durableCurrent.getByRole("button",{name:"Saving…",exact:true}).waitFor({state:"visible"});
@@ -948,7 +948,7 @@ async function run(name,launcher){
  await durableNext.getByText("3. Synthetic durable step three",{exact:true}).waitFor({state:"visible"});
  const storedStep=await app(page,async(a,id)=>Object.values((await a.loadGarageState()).projects.find(p=>p.id===id).guidedExecution.factoryStepChecks||{}),ids.p);
  assert.equal(storedStep.length,1);assert.equal(storedStep[0].title,"Synthetic durable step one");assert.ok(storedStep[0].recordedAt);
- assert.equal(dialogs.length,dialogCount,"One-tap Done must not open another confirmation dialog");
+ assert.equal(dialogs.length,stepDialogCount,"One-tap Done must not open another confirmation dialog");
  console.log(name,"guided Done waits for save, rolls back failure and persists before promotion");
  await guided.locator("[data-guided-secondary-tools]").getByText("Work tools & records",{exact:true}).click();await guided.getByText("Record applied torque (if applicable)",{exact:true}).waitFor();await guided.locator("[data-guided-docs]").waitFor({state:"visible"});await page.getByText("Phase resources & installation",{exact:true}).click();
  await page.locator('[x-model="guidedDraft.installId"]').selectOption(ids.r);await page.locator('[x-model="guidedDraft.installQty"]').fill("2");await page.getByRole("button",{name:"Record installed & consume reservation"}).click();

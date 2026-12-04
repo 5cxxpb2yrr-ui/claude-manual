@@ -97,6 +97,50 @@ function stepResources(title,detail,doc,engine){
  }
  return {tools,precautions};
 }
+// Cross-document review is deliberately evidence-only. Do not choose a winning value,
+// equate different fasteners, or assume a bulletin applies to the selected variant.
+function reviewCrossDocumentTorque(docs){
+ const buckets=new Map(),conflicts=[],incomparable=[];
+ const keyFor=a=>{
+  if(!a?.component||!a.fastener)return "";
+  const component=norm(a.component).replace(/\balternator\b/g,"generator"),fastener=norm(a.fastener);
+  // Initial supported identities are exact, generator-specific fasteners.
+  if(component==="generator"&&/^bolt [ab]$/.test(fastener)||/^(generator adjusting bar|generator wire)$/.test(component)&&fastener==="nut")return component+"|"+fastener;
+  return "";
+ };
+ for(const doc of docs||[]){
+  if(!doc.id||!Number.isSafeInteger(doc.page)||!doc.route)continue;
+  const rows=(doc.structuredSteps||[]).flatMap(step=>(step.torqueAssociations||[]).map(row=>({...row,stepId:step.id})));
+  // Page-wide associations are considered only when the existing extractor
+  // explicitly identifies a generator fastener, not from generic nearby text.
+  for(const group of doc.facts?.torqueSpecs||[]){
+   if(!/^Explicit (?:factory|preceding factory)/.test(group.association?.associationSource||""))continue;
+   rows.push({...group,review:group.selectable?"source-matched":"candidate",evidence:group.association.evidence});
+  }
+  for(const row of rows){
+   const key=keyFor(row.association);
+   if(!key||!row.consistent||row.review!=="source-matched"||!row.evidence||!row.values?.length)continue;
+   const record={documentId:doc.id,page:doc.page,route:doc.route,title:doc.title,stepId:row.stepId||null,values:row.values,evidence:row.evidence,association:row.association};
+   if(!buckets.has(key))buckets.set(key,[]);
+   const bucket=buckets.get(key);
+   if(!bucket.some(x=>x.documentId===record.documentId&&x.stepId===record.stepId&&JSON.stringify(x.values)===JSON.stringify(record.values)))bucket.push(record);
+  }
+ }
+ for(const [key,records] of buckets){
+  for(let i=0;i<records.length;i++)for(let j=i+1;j<records.length;j++){
+   const a=records[i],b=records[j];if(a.page===b.page)continue;
+   const common=["N·m","kgf·cm","kgf·m","ft·lbf","in·lbf"].find(u=>a.values.some(v=>v.unit===u)&&b.values.some(v=>v.unit===u));
+   if(!common){incomparable.push({key,sources:[a,b],reason:"No shared factory unit; manual review required"});continue;}
+   const av=a.values.find(v=>v.unit===common).value,bv=b.values.find(v=>v.unit===common).value;
+   if(av!==bv)conflicts.push({key,unit:common,values:[av,bv],sources:[a,b],status:"unresolved",executionEnabled:false});
+  }
+ }
+ const blockedKeys=new Set(conflicts.map(c=>c.key));
+ for(const doc of docs||[])for(const step of doc.structuredSteps||[])for(const row of step.torqueAssociations||[]){
+  if(blockedKeys.has(keyFor(row.association))){row.crossDocumentReview="conflict";row.executionEnabled=false;}
+ }
+ return {status:conflicts.length||incomparable.length?"review-required":"partial-coverage",conflicts,incomparable,comparedDocumentCount:new Set([...buckets.values()].flatMap(rows=>rows.map(r=>r.documentId))).size,limitations:["Only explicitly matched generator fasteners in loaded sources are compared.","Unloaded specification tables, technical bulletins, variant applicability and unlabeled values require separate review. No automatic supersession."]};
+}
 function structuredFactorySteps(steps,doc,engine){
  const all=Array.isArray(steps)?steps:[],counts=new Map();
  for(const step of all){const k=norm(step.title);counts.set(k,(counts.get(k)||0)+1);}
@@ -171,7 +215,8 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
  }
  if(sections.some(s=>/oxygen.*sensor/i.test(s.component)))tools.set("OBD-II",{name:"OBD-II diagnostic scanner",source:"Suggested diagnostic verification"});
  const tasks=[{name:"Confirm diagnosis, repair scope and part fitment",source:"Preparation"},{name:"Review factory precautions and prepare tools",source:"Preparation"},...docs.filter(p=>/inspection|removal|installation|replacement|service and repair|disassembly|reassembly|bleeding|adjustment/i.test(p.title)).map(p=>({name:(scionRearBrakes?"Review applicable factory steps: ":"Review / perform: ")+p.title,source:p.sourceLabel,route:p.route})),{name:"Verify completed work and record results",source:"Verification"}];
- return {vehicleId,scope:text,title:sections.map(s=>s.component).join(" + ")+(replacement?" Replacement":" Repair"),sections:sections.map(s=>s.component),documents:docs.map(p=>({id:p.id,title:p.title,sourceLabel:p.sourceLabel,sourcePath:p.sourcePath,route:p.route,role:p.role,steps:p.steps,structuredSteps:p.structuredSteps,specs:specs.filter(s=>s.page===p.page).map(s=>s.text)})),parts,tools:[...tools.values()],warnings,specs,tasks,unavailable,limitations:[...(scionRearBrakes?["The factory rear-brake section covers the full drum, shoes and wheel-cylinder overhaul. Confirm which operations apply; do not assume cylinder disassembly, hydraulic work or replacement is necessary for a shoe-only job. Review the complete factory documents and diagrams; numbered outlines are references, not an approved job-specific procedure."]:[]),"Candidate parts are not confirmed failures or verified part numbers.","Review factory diagrams, fastener assignments and procedure dependencies before work.","No prices or tool ownership verified."]};
+ const specificationReview=reviewCrossDocumentTorque(docs);
+ return {vehicleId,scope:text,specificationReview,title:sections.map(s=>s.component).join(" + ")+(replacement?" Replacement":" Repair"),sections:sections.map(s=>s.component),documents:docs.map(p=>({id:p.id,title:p.title,sourceLabel:p.sourceLabel,sourcePath:p.sourcePath,route:p.route,role:p.role,steps:p.steps,structuredSteps:p.structuredSteps,specs:specs.filter(s=>s.page===p.page).map(s=>s.text)})),parts,tools:[...tools.values()],warnings,specs,tasks,unavailable,limitations:[...(scionRearBrakes?["The factory rear-brake section covers the full drum, shoes and wheel-cylinder overhaul. Confirm which operations apply; do not assume cylinder disassembly, hydraulic work or replacement is necessary for a shoe-only job. Review the complete factory documents and diagrams; numbered outlines are references, not an approved job-specific procedure."]:[]),"Candidate parts are not confirmed failures or verified part numbers.","Review factory diagrams, fastener assignments and procedure dependencies before work.","No prices or tool ownership verified."]};
 }
 
 function chargingReferences(tree){
@@ -281,5 +326,5 @@ function applyToolRecovery(plan,checks,review){
  review.retained.forEach((r,i)=>{if(Object.prototype.hasOwnProperty.call(checks||{},"tool-"+r.oldIndex))next["tool-"+i]=checks["tool-"+r.oldIndex];});
  return {plan:{...plan,tools:[...review.retained.map(r=>r.tool),...review.additional]},checks:next};
 }
-const api={stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+const api={reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

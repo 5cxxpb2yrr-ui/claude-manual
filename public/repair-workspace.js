@@ -331,9 +331,14 @@ confidence:Math.min(0.99,Math.round((a.base+0.03*(a.evidence.length-1))*100)/100
 evidence:a.evidence.slice(0,12),oem:a.oem,relatedParts:a.part.related}))
 .sort((a,b)=>(PRIORITY[b.relationship]||0)-(PRIORITY[a.relationship]||0)||b.confidence-a.confidence);
 const toolDetails=TOOLS.filter(t=>t.re.test(text)).map(t=>({id:t.id,name:t.name}));
-const toolReferences=[];let m;const sst=/\bSST\s+([A-Z0-9-]+(?:\s*\([^)]*\))?)/gi;
-while((m=sst.exec(text)))toolReferences.push({tool:"special-service-tool",reference:m[1].trim()});
-const oil=/OIL FILTER WRENCH\s*\(([^)]+)\)/gi;while((m=oil.exec(text)))toolReferences.push({tool:"oil-filter-wrench",reference:m[1].trim()});
+const toolReferences=[];const seenToolReferences=new Set();
+const addToolReference=(tool,reference)=>{if(seenToolReferences.has(tool+":"+reference))return;seenToolReferences.add(tool+":"+reference);toolReferences.push({tool,reference});};
+// Match structured Toyota SST identifiers, not arbitrary prose after SST.
+// Keep line boundaries for labels, and permit an explicit colon or a following identifier line.
+const sst=/\bSST[ \t]*:?[ \t]*(?:\n[ \t]*)?(\d{5}-\d{5})\b/gim;
+let m;while((m=sst.exec(text)))addToolReference("special-service-tool",m[1]);
+const oil=/OIL FILTER WRENCH[ \t]*\([ \t]*(\d{5}-\d{5}|\d{8,10})[ \t]*\)/gi;
+while((m=oil.exec(text)))addToolReference("oil-filter-wrench",m[1]);
 const warnings=extractWarnings(lines);
 const isEyesight=/eyesight|stereo camera/i.test(title+" "+text),requiresCalibration=isEyesight&&/\bcalibrat/i.test(text);
 const requiredTools=requiresCalibration&&(/\bSSM\s?-?4\b|select monitor/i.test(text))?["subaru-ssm4"]:[];

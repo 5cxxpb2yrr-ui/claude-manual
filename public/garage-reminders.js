@@ -67,7 +67,10 @@ function edit(rows,id,draft,vehicles,now){
   requireThat(r.status!=="resolved","Reopen the reminder before editing.");
   // Editing explicitly resumes the reminder, clearing any old snooze.
   const {repeatKind,repeatEvery,...rest}=r;
-  return {...rest,...fields(draft,vehicles),status:"open",snoozedUntil:null};
+  const updated=fields(draft,vehicles);
+  // A new occurrence may change its schedule, but cannot silently move its history to another vehicle or scope.
+  if(r.previousOccurrenceId!==undefined)requireThat(updated.scope===r.scope&&updated.vehicleId===r.vehicleId,"Recurring history belongs to its original scope and vehicle. Create a separate reminder instead.");
+  return {...rest,...updated,status:"open",snoozedUntil:null};
  });
 }
 function snooze(rows,id,until,vehicles,now){

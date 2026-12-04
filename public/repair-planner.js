@@ -192,5 +192,25 @@ function buildGuidedPhases(plan){
  phases.push(phase("verify","Verify repair and record outcome","Perform appropriate post-repair checks. Record results, installed parts, mileage and actual costs in the Garage project; marking this phase complete does not create a service record.",[...battery,...inspect],true));
  return phases;
 }
-const api={resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+// Review legacy extraction against freshly resolved factory sources. Never replace procedures or reorder checklist IDs silently.
+function reviewToolRecovery(oldPlan,newPlan){
+ if(!oldPlan||!newPlan||oldPlan.vehicleId!==newPlan.vehicleId||norm(oldPlan.scope)!==norm(newPlan.scope))throw Error("Repair scope or vehicle changed.");
+ if(oldPlan.unavailable?.length||newPlan.unavailable?.length)throw Error("Complete factory sources are required for recovery.");
+ const identity=d=>JSON.stringify([d.id,d.route,d.sourceLabel]);
+ const oldDocs=(oldPlan.documents||[]).map(identity).sort(),newDocs=(newPlan.documents||[]).map(identity).sort();
+ if(!oldDocs.length||JSON.stringify(oldDocs)!==JSON.stringify(newDocs))throw Error("Factory document coverage changed; review manually.");
+ const key=t=>JSON.stringify([norm(t.name),t.source]);
+ const fresh=new Set((newPlan.tools||[]).map(key)),oldTools=oldPlan.tools||[],oldKeys=new Set(oldTools.map(key));
+ // Only remove legacy single-token prose unsupported by fresh extraction. Other differences require separate review.
+ const removed=oldTools.flatMap((t,i)=>!fresh.has(key(t))&&/^[a-z]+$/i.test(String(t.name||"").trim())&&!/^Suggested/.test(t.source||"")?[{index:i,...t}]:[]);
+ const omitted=new Set(removed.map(t=>t.index));
+ const retained=oldTools.flatMap((t,i)=>omitted.has(i)?[]:[{oldIndex:i,tool:t}]);
+ return {removed,retained,additional:(newPlan.tools||[]).filter(t=>!oldKeys.has(key(t)))};
+}
+function applyToolRecovery(plan,checks,review){
+ const next={...(checks||{})};for(const k of Object.keys(next))if(/^tool-\d+$/.test(k))delete next[k];
+ review.retained.forEach((r,i)=>{if(Object.prototype.hasOwnProperty.call(checks||{},"tool-"+r.oldIndex))next["tool-"+i]=checks["tool-"+r.oldIndex];});
+ return {plan:{...plan,tools:[...review.retained.map(r=>r.tool),...review.additional]},checks:next};
+}
+const api={reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

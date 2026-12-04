@@ -716,6 +716,8 @@ async function run(name,launcher){
  await detail.getByRole("button",{name:"Overview",exact:true}).click();
  await detail.locator('[data-project-view="overview"]').waitFor({state:"visible"});
  assert.equal(await detail.getByRole("button",{name:"Open Work →"}).isVisible(),true);
+ assert.equal(await detail.locator("[data-project-next-action]").getByRole("button",{name:"Open Work →"}).count(),1);
+ assert.equal(await detail.locator('[data-project-view="manual"]').evaluate(el=>Boolean(el.querySelector("[data-project-manual-navigation]").compareDocumentPosition(el.querySelector("[data-factory-intelligence]")) & Node.DOCUMENT_POSITION_FOLLOWING)),true,"Manual navigation precedes technical evidence");
  assert.equal(await detail.getByRole("button",{name:/Open guided preparation/}).isVisible(),false);
  await detail.getByRole("button",{name:"Open Work →"}).click();
  const workView=detail.locator('[data-project-view="work"]');

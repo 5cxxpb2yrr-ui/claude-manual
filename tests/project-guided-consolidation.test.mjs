@@ -76,3 +76,25 @@ test("resume and advance choose the next incomplete primary reference, without r
  assert.equal(app.guidedDocIndex,2,"Stop at an unstructured document rather than assuming it is complete");
  assert.equal(Object.keys(project.guidedExecution.factoryStepChecks).length,2);assert.equal(project.guidedExecution.completed,undefined);
 });
+
+test("generated task records derive completion from guided phase records without changing task history",()=>{
+ const begin=html.indexOf("projectGuidedTaskPhases(project,task) {"),end=html.indexOf("projectHealth(project)",begin);
+ const app=new Function("return ({"+html.slice(begin,end)+"})")();
+ const doc={id:"d",route:"#/v/1/0/1270",sourceLabel:"Factory manual #1270",title:"Generator: Removal",role:"component"};
+ const templates=[{name:"Confirm diagnosis, repair scope and part fitment",source:"Preparation"},{name:"Review factory precautions and prepare tools",source:"Preparation"},{name:"Review / perform: Generator: Removal",source:doc.sourceLabel,route:doc.route},{name:"Verify completed work and record results",source:"Verification"}];
+ const project={id:"p",repairPlan:{vehicleId:"scion-xb",documents:[doc],tasks:templates},tasks:templates.map((t,i)=>({...t,id:"p-plan-task-"+i,done:false,plannedHours:i})),guidedExecution:{completed:{scope:"recorded",readiness:"recorded", "manual-work":"recorded"}}};
+ project.tasks.push({id:"custom",name:templates[2].name,source:templates[2].source,route:templates[2].route,done:false});
+ Object.assign(app,{projectGuidedPhases:p=>planner.buildGuidedPhases(p.repairPlan),projectGuidedPhaseDone:(p,id)=>!!p.guidedExecution?.completed?.[id]});
+ const before=JSON.stringify(project.tasks);
+ assert.deepEqual(app.projectAdditionalTasks(project).map(t=>t.id),["custom"]);
+ assert.equal(app.projectTaskEffectiveDone(project,project.tasks[2]),true);
+ assert.equal(app.projectTaskEffectiveDone(project,project.tasks[3]),false);
+ assert.equal(app.projectCompletion(project),60);
+ project.guidedExecution.completed.verify="recorded";
+ assert.equal(app.projectCompletion(project),80);
+ assert.equal(app.projectTaskEffectiveDone(project,project.tasks[3]),true);
+ assert.equal(JSON.stringify(project.tasks),before);
+ assert.equal(app.projectTaskIsGuided(project,{...project.tasks[2],dependencies:["custom"]}),false);
+ assert.equal(app.projectTaskIsGuided(project,{...project.tasks[2],route:"#/v/1/0/1271"}),false);
+ assert.equal(app.projectTaskIsGuided(project,{...project.tasks[2],name:"My custom work"}),false);
+});

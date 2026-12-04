@@ -158,3 +158,33 @@ test("reminder maintenance conversion preserves evidence and creates a standalon
  assert.throws(()=>R.createMaintenancePlan(R.resolve(rows,"r1",vehicles,later),[],[],vehicles,"r1","p",after),/open vehicle/);
  assert.equal(R.createMaintenancePlan(make(),[],[],vehicles,"r1","p",later).targetMileage,null);
 });
+
+test("cross-work reconciliation identifies conflicting links without mutating either collection",()=>{
+ const rows=make(),p=R.createProject(rows,[],vehicles,"r1","p1",later),plan=R.createMaintenancePlan(rows,[],[],vehicles,"r1","m1",later);
+ const before=JSON.stringify([rows,p,plan]);
+ assert.equal(R.reconcileWork(rows,[p],[],vehicles).links[0].workKind,"project");
+ assert.equal(R.reconcileWork(rows,[],[plan],vehicles).links[0].workKind,"maintenance");
+ const conflict=R.reconcileWork(rows,[p],[plan],vehicles);
+ assert.equal(conflict.links.length,0);assert.ok(conflict.issues.some(i=>i.kind==="cross-work-conflict"));
+ assert.equal(R.reconcileWork(rows,[],[{...plan,vehicleId:"other"}],vehicles).issues[0].workKind,"maintenance");
+ assert.equal(JSON.stringify([rows,p,plan]),before);
+});
+test("Mission Control consolidates actionable linked project but preserves separately actionable changed and completed observations",()=>{
+ const M=createRequire(import.meta.url)("../public/garage-mission.js");
+ const rows=make(),p=R.createProject(rows,[],vehicles,"r1","p1",later);
+ const build=(rs,ps,plans=[])=>M.build({today:context.today,projects:ps,reminders:R.project(rs,vehicles,context),reminderLinks:R.reconcileWork(rs,ps,plans,vehicles)});
+ const mission=build(rows,[p]);
+ assert.equal(mission.actionCount,1);assert.equal(mission.next.id,"project:p1");assert.equal(mission.next.rank,94);
+ assert.match(mission.next.detail,/Reminder: Inspect unusual noise/);
+ const retained=mission.groups.find(g=>g.name==="Waiting").rows.find(x=>x.id==="reminder:r1");
+ assert.equal(retained.actionable,false);assert.deepEqual(retained.target,{reminderId:"r1"});
+ const changed=R.edit(rows,"r1",{...draft,note:"Different observation"},vehicles,after);
+ assert.equal(build(changed,[p]).groups.find(g=>g.name==="Review").rows.find(x=>x.id==="reminder:r1").actionable,true);
+ assert.equal(build(rows,[{...p,status:"Completed"}]).next.id,"reminder:r1");
+ assert.equal(build(rows,[{...p,status:"Waiting for parts"}]).next.id,"reminder:r1");
+ const plan=R.createMaintenancePlan(rows,[],[],vehicles,"r1","m1",later);
+ assert.match(build(rows,[],[plan]).next.detail,/Linked maintenance plan/);
+ const conflict=build(rows,[p],[plan]);
+ assert.equal(conflict.next.id,"reminder-link-review");
+ assert.ok(conflict.groups.flatMap(g=>g.rows).find(x=>x.id==="reminder:r1").actionable);
+});

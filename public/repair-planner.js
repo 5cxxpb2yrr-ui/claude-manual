@@ -302,6 +302,16 @@ function chargingWorkCoverage(plan){
   const matches=docs.filter(d=>/\b(?:generator|alternator)\s*:\s*/i.test(d.title||"")&&new RegExp(":\\s*"+operation+"$","i").test(d.title||""));
   if(matches.length!==1)issues.push({operation,message:matches.length?"Multiple generator "+operation+" sources; verify applicability.":"Generator "+operation+" source missing from the plan.",documentIds:matches.map(d=>d.id)});
   else if(!(matches[0].steps||[]).length)issues.push({operation,message:"Generator "+operation+" has no extracted numbered steps. Review the complete source; the sequence is incomplete.",documentIds:[matches[0].id]});
+  else {
+   const steps=matches[0].steps,verb=operation==="installation"?"INSTALL":"REMOVE";
+   const componentHeading=new RegExp("\\b"+verb+"\\b.*\\b(?:GENERATOR|ALTERNATOR)\\b","i");
+   // A terminal reconnection alone is not evidence of generator installation.
+   // Require the actual component operation, not a belt, wire or bracket-only heading.
+   const main=steps.findIndex(s=>componentHeading.test(s.title||"")&&!/\b(?:BELT|WIRE|CONNECTOR|BRACKET|PULLEY|COVER|CABLE|NUT|BOLT|ADJUSTING BAR)\b/i.test(s.title||""));
+   const reconnect=steps.findIndex(s=>/\b(?:CONNECT|RECONNECT)\b.*\bNEGATIVE\b/i.test(s.title||"")&&!/\bDISCONNECT\b/i.test(s.title||""));
+   if(main<0)issues.push({operation,message:"Generator "+operation+" outline lacks an explicit generator assembly operation. Review the full source; extracted headings may be incomplete.",documentIds:[matches[0].id]});
+   else if(operation==="installation"&&reconnect>=0&&reconnect<main)issues.push({operation,message:"Battery reconnection precedes the generator installation heading. Review the original procedure before restoring power.",documentIds:[matches[0].id]});
+  }
  }
  return {issues,status:issues.length?"review-required":"outline-present",limitations:"Numbered headings do not establish complete substep coverage or a safe cross-document sequence."};
 }

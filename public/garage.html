@@ -2748,6 +2748,7 @@
  <section data-project-view="work" x-show="projectDetailView==='work'" class="space-y-3">
  <div class="rounded-xl border border-amber-500/30 bg-zinc-950 p-3 space-y-3"><div class="flex justify-between gap-2"><strong class="text-amber-300">Guided repair</strong><button type="button" @click="projectDetailView='manual';$el.closest('.mn-project-panel').scrollTop=0" class="text-xs text-amber-300">Factory sources →</button></div>
  <template x-if="projectGuidedPhases(selectedProject).length"><div class="space-y-2"><p class="text-xs text-zinc-400" x-text="projectGuidedDone(selectedProject)+' of '+projectGuidedPhases(selectedProject).length+' phases complete · '+projectGuidedPercent(selectedProject)+'%'"></p><p class="text-sm text-white" x-text="projectGuidedNextTitle(selectedProject)"></p><button type="button" @click="openProjectGuided(selectedProject)" class="w-full bg-amber-500 text-zinc-950 rounded-xl py-3 font-black" x-text="projectGuidedDone(selectedProject)?'Resume / review guided repair →':'Open guided preparation & repair →'"></button></div></template>
+ <template x-if="canRefreshFactoryPlan(selectedProject)"><details class="rounded-lg border border-zinc-700 p-3 space-y-2"><summary class="text-sm font-bold text-blue-300">Refresh saved factory instructions</summary><p class="text-xs text-zinc-400">Compare the exact saved pages with current factory extraction. Existing parts, tasks, costs and completion records are not replaced.</p><button type="button" class="garage-tap w-full border border-blue-400/50 rounded-lg text-blue-300 font-bold" :disabled="factoryRefreshBusy||inventorySaving||guidedSaving" @click="reviewSavedFactoryPlan(selectedProject)" x-text="factoryRefreshBusy?'Checking original sources…':'Review factory outline changes'"></button><p role="status" class="text-xs text-amber-300" x-show="factoryRefreshMessage" x-text="factoryRefreshMessage"></p><template x-if="factoryRefreshDraft?.id===selectedProject.id"><div class="space-y-2"><template x-for="change in factoryRefreshDraft.changes" :key="change.id"><div class="rounded border border-zinc-700 p-2"><p class="text-sm font-bold" x-text="change.title"></p><p class="text-xs text-zinc-400" x-text="change.before+' → '+change.after+' numbered operations · '+change.substeps+' lettered substeps'"></p></div></template><button type="button" class="garage-tap w-full bg-amber-500 text-zinc-950 rounded-lg font-bold" :disabled="factoryRefreshBusy||inventorySaving||guidedSaving" @click="applySavedFactoryPlan(selectedProject)">Approve outline refresh</button></div></template></details></template>
  <template x-if="!projectGuidedPhases(selectedProject).length"><div class="space-y-2"><p class="text-xs text-zinc-400">No project-level guided plan yet. A manual reference alone is not a complete repair sequence.</p><template x-if="projectCanPrepareGuided(selectedProject)"><div class="space-y-2"><label class="block text-xs text-zinc-400">Repair scope<input x-model="existingGuidedScope" placeholder="e.g. alternator replacement" class="w-full bg-zinc-900 border border-zinc-700 rounded p-2 text-white"></label><button type="button" @click="prepareExistingGuided(selectedProject)" :disabled="existingGuidedBusy||!existingGuidedScope.trim()" class="w-full border border-amber-500/50 text-amber-300 rounded-xl py-3 font-bold disabled:opacity-40" x-text="existingGuidedBusy?'Finding factory sources…':'Prepare guided plan →'"></button><p x-show="existingGuidedError" x-text="existingGuidedError" role="alert" class="text-xs text-rose-300"></p><template x-if="existingGuidedDraft"><div class="rounded-lg border border-zinc-700 p-2 space-y-2"><strong class="text-white" x-text="existingGuidedDraft.plan.title"></strong><p class="text-xs text-zinc-400">Review the exact vehicle, source documents and limitations. Existing tasks, parts and costs are preserved.</p><template x-for="doc in existingGuidedDraft.plan.documents" :key="doc.id"><a @click.prevent="openFactoryInstruction($el.href,doc.title,existingGuidedDraft.plan.vehicleId)" :href="manualLink(doc.sourcePath)" target="_blank" rel="noopener" class="block text-xs text-amber-300" x-text="doc.title+' ↗'"></a></template><template x-for="(issue,i) in existingGuidedDraft.plan.unavailable||[]" :key="i"><p class="text-xs text-amber-300" x-text="(issue.title||'Source')+': '+issue.reason"></p></template><template x-for="(limitation,i) in existingGuidedDraft.plan.limitations||[]" :key="'lim-'+i"><p class="text-xs text-zinc-400" x-text="limitation"></p></template><button type="button" @click="attachExistingGuided(selectedProject)" :disabled="existingGuidedBusy" class="w-full bg-amber-500 text-zinc-950 rounded-xl py-3 font-bold">Approve and attach plan</button></div></template></div></template><p x-show="!projectCanPrepareGuided(selectedProject)" class="text-xs text-zinc-400">This project has saved progress, is closed or already has a plan requiring review. Its records are preserved.</p></div></template>
  </div>
 
@@ -4630,6 +4631,32 @@
  if(req)this.$nextTick?.(()=>{const row=[...document.querySelectorAll("[data-project-requirement-id]")].find(el=>el.dataset.projectRequirementId===String(req.id));row?.scrollIntoView({block:"nearest"});});
  },
  guidedFinishService(project){if(this.guidedSaving||!this.projectReadyToComplete(project))return;this.modals.projectGuided=false;this.modals.projectDetail=true;this.openProjectCompletion(project);},
+
+ factoryRefreshDraft:null,factoryRefreshBusy:false,factoryRefreshMessage:"",
+ canRefreshFactoryPlan(project){return !!project?.repairPlan?.documents?.length&&!this.startupReadFailed&&!/^(completed|cancelled|canceled|archived)$/i.test(project.status||"")&&!Object.keys(project.guidedExecution?.completed||{}).some(k=>!["scope","readiness"].includes(k));},
+ factoryRefreshFingerprint(project){return JSON.stringify([project.id,project.repairPlan,project.guidedExecution,project.status]);},
+ async reviewSavedFactoryPlan(project){
+ if(!this.canRefreshFactoryPlan(project)||this.factoryRefreshBusy||this.inventorySaving||this.guidedSaving||this.backupBusy)return false;
+ this.factoryRefreshBusy=true;this.factoryRefreshDraft=null;this.factoryRefreshMessage="";
+ const prior=this.factoryRefreshFingerprint(project);
+ try{const result=await window.MotorNoteRepairPlanner.refreshSavedFactorySteps(project.repairPlan,{recorded:project.guidedExecution?.factoryStepChecks||{}});
+ if(this.selectedProject?.id!==project.id||!this.canRefreshFactoryPlan(project)||this.factoryRefreshFingerprint(project)!==prior)throw Error("Project changed; review again.");
+ if(!result.changes.length){this.factoryRefreshMessage="Saved outlines match current factory extraction.";return true;}
+ this.factoryRefreshDraft={id:project.id,prior,...result};return true;
+ }catch(e){this.factoryRefreshMessage=e.message||"Factory source review failed.";return false;}finally{this.factoryRefreshBusy=false;}
+ },
+ async applySavedFactoryPlan(project){
+ const d=this.factoryRefreshDraft;
+ if(!this.canRefreshFactoryPlan(project)||this.factoryRefreshBusy||this.guidedSaving||this.inventorySaving||this.backupBusy||this.vendorBusy||this.projectStockBusy||d?.id!==project.id||this.factoryRefreshFingerprint(project)!==d.prior)return false;
+ if(!confirm("Apply reviewed factory outlines? Existing completion records are retained; review all applicable original instructions before continuing."))return false;
+ const prior=project.repairPlan;let changed=false;this.factoryRefreshBusy=true;this.inventorySaving=true;
+ try{if(!await this.createSafetySnapshot(this.getPersistableState(),"pre-factory-outline-refresh"))throw Error("Safety snapshot failed.");
+ if(this.selectedProject?.id!==project.id||!this.canRefreshFactoryPlan(project)||this.factoryRefreshDraft!==d||this.factoryRefreshFingerprint(project)!==d.prior)throw Error("Project changed; review again.");
+ project.repairPlan=JSON.parse(JSON.stringify(d.plan));changed=true;
+ if(!await this.saveToStorage("Saved factory outlines refreshed",{projectId:project.id}))throw Error(this.lastSaveError||"Could not save factory outlines.");
+ this.factoryRefreshDraft=null;this.factoryRefreshMessage="Factory outlines refreshed. Reopen guided repair and review the original instructions.";return true;
+ }catch(e){if(changed)project.repairPlan=prior;this.factoryRefreshMessage=e.message;return false;}finally{this.factoryRefreshBusy=false;this.inventorySaving=false;}
+ },
  toolRecoveryDraft:null,toolRecoveryBusy:false,toolRecoveryMessage:"",
  canReviewToolRecovery(project){return !!project?.repairPlan?.scope&&!this.startupReadFailed&&!/^(completed|cancelled|canceled|archived)$/i.test(project.status||"")&&!Object.keys(project.guidedExecution?.completed||{}).some(k=>k!=="scope")&&!project.guidedExecution?.timerStartedAt&&!project.guidedExecution?.notes?.length&&!project.guidedExecution?.findings?.length&&!project.guidedExecution?.torqueChecks?.length&&!Object.keys(project.guidedExecution?.factoryStepChecks||{}).length;},
  async reviewProjectToolRecovery(project){
@@ -6153,7 +6180,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
                         this.resetFactoryReference();
                         this.factoryOfflineListRun++;this.factoryOfflineSavedIds=null;this.factoryOfflineSavedVehicle='';this.factoryOfflineListError='';this.factoryOfflineObsolete=[];this.factoryOfflineObsoleteStatus='';
                         this.closeProjectRequirementReview();
- this.existingGuidedDraft=null;this.existingGuidedError='';this.existingGuidedScope=String(proj.repairPlan?.scope||proj.title||'');
+ this.factoryRefreshDraft=null;this.factoryRefreshMessage='';this.existingGuidedDraft=null;this.existingGuidedError='';this.existingGuidedScope=String(proj.repairPlan?.scope||proj.title||'');
 						this.selectedProject = proj;
 						this.projectTaskDraft = '';
 						this.projectDependencyDrafts = {};

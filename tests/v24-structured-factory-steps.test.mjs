@@ -80,3 +80,16 @@ test("absence of a cross-document conflict never implies complete coverage",()=>
  assert.deepEqual(review.conflicts,[]);
  assert.ok(review.limitations.length);
 });
+
+test("supplemental reference discovery retains variant warnings and never authorizes supersession",()=>{
+ const tree={c:[{n:"Charging System",c:[{n:"Torque Specifications",p:42},{n:"Mechanical Specifications",p:43}]},{n:"Technical Service Bulletins",c:[{n:"Accessory Drive Belts",c:[{n:"Accessory Drive Belt Noise",p:44}]},{n:"Other Variant",c:[{n:"Accessory Drive Belts",c:[{n:"Accessory Drive Belt Noise",p:44}]}]},{n:"Air Conditioning",c:[{n:"Compressor Noise",p:45}]}]}]};
+ const review=planner.discoverApplicabilityReferences(tree,"scion-xb","Replace alternator");
+ assert.equal(review.status,"review-required");
+ assert.deepEqual(review.references.map(r=>r.page),[42,43,44]);
+ assert.equal(review.references[2].applicability,"variant-review-required");
+ assert.equal(review.references[2].kind,"technical-bulletin");
+ assert.equal(review.references[2].route,"#/v/1/0/44");
+ assert.ok(review.references.every(r=>!r.executionEnabled&&r.supersedes===null&&r.review==="candidate"));
+ assert.deepEqual(planner.discoverApplicabilityReferences(tree,"subaru-crosstrek","Replace alternator").references,[]);
+ assert.equal(planner.discoverApplicabilityReferences({c:[]},"scion-xb","Replace alternator").status,"review-required");
+});

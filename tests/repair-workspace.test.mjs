@@ -501,3 +501,13 @@ test("actual repair record modal exposes guided repair from record and linked pr
  assert.match(garage,/if\(requestedRepair\).*?this.openRepairDetail\(record\)/);
  assert.match(workspace,/openWorkspace\(\{guided:true,projectId,repairId\}\)/);
 });
+
+test("SST extraction rejects prose and deduplicates valid tool identifiers", () => {
+  const facts = Engine.extractProcedure(`<h1>Generator installation</h1>
+    <p>SST is required only where specified.</p><p>SST Installation</p>
+    <p>SST A</p><p>SST Courtesy of Toyota</p>
+    <p>SST: 09960-10010</p><p>SST<br>09960-10010</p>
+    <p>OIL FILTER WRENCH (18332AA000)</p>
+    <p>Oil filter wrench (65/67 mm 14 Flutes)</p>`);
+  assert.deepEqual(facts.toolReferences.map(x => x.reference).sort(), ["09960-10010","18332AA000"]);
+});

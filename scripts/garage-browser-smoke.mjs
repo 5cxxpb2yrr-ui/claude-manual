@@ -655,7 +655,11 @@ async function run(name,launcher){
   // Simulate the durable completion record without persisting the ephemeral fixture.
   await app(page,a=>{const p=a.selectedProject,d=p.repairPlan.documents[0],step=a.guidedFocusStep(p,d);p.guidedExecution.factoryStepChecks[step.key]={title:step.title};});
   await current.getByText("3. Synthetic next operation",{exact:true}).waitFor({state:"visible"});
-  assert.match(await next.innerText(),/Synthetic later operation/);
+  await next.getByText("4. Synthetic later operation",{exact:true}).waitFor({state:"visible"});
+  assert.equal(await guidedFactory.locator("[data-guided-step]:visible").count(),2);
+  assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic pending operation"}).count(),0);
+  assert.equal(await current.getByRole("button",{name:"Done",exact:true}).count(),1);
+  assert.equal(await next.getByRole("button",{name:"Done",exact:true}).count(),0);
   await checkGuidedTargets();
 
   assert.equal(await app(page,a=>a.factoryReference),null);

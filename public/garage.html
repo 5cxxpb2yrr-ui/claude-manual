@@ -2440,7 +2440,7 @@
 <template x-if="guidedStructuredStep(doc,step)"><div class="space-y-2"><p class="text-xs text-zinc-400">Factory instruction evidence · review full source</p><p class="whitespace-pre-wrap break-words text-sm" x-text="guidedStructuredStep(doc,step).detail"></p>
 <template x-for="(t,i) in (guidedStructuredStep(doc,step).torqueAssociations||[])" :key="i"><div class="rounded-lg border border-amber-500/40 p-3"><p class="text-xs font-bold text-amber-300" x-text="t.crossDocumentReview==='conflict'||t.review==='conflict'?'Conflicting torque — review required':'Torque candidate — verify before use'"></p><p class="text-sm" x-text="t.association?[t.association.component,t.association.fastener].join(' · '):'Unassigned fastener'"></p><p class="text-lg font-bold break-words" x-text="(t.values||[]).map(v=>v.value+' '+v.unit).join(' / ')"></p></div></template>
 </div></template>
-<div data-guided-step-actions class="grid grid-cols-2 gap-2"><button type="button" data-guided-tone="reference" data-guided-step-manual @click="openFactoryInstruction(manualLink(doc.sourcePath),doc.title,selectedProject.vehicleId)">Manual</button><button type="button" data-guided-step-button data-guided-tone="confirm" :disabled="guidedSaving||!guidedCanRecord(selectedProject,phase)||['scope','readiness','verify','isolate'].includes(phase.id)" @click="recordGuidedDocumentStep(doc,step)" x-text="guidedSaving?'Saving…':'Done'"></button></div>
+<div data-guided-step-actions class="grid grid-cols-2 gap-2"><button type="button" data-guided-tone="reference" data-guided-step-manual @click="openGuidedStepManual(selectedProject,doc,step)">Manual</button><button type="button" data-guided-step-button data-guided-tone="confirm" :disabled="guidedSaving||!guidedCanRecord(selectedProject,phase)||['scope','readiness','verify','isolate'].includes(phase.id)" @click="recordGuidedDocumentStep(doc,step)" x-text="guidedSaving?'Saving…':'Done'"></button></div>
 </div></template>
 </div></template></details></template><p x-show="guidedPhysicalPhase(phase)&&!guidedDocumentSteps(doc).length" class="text-xs text-zinc-400">Open the complete factory instructions for this reference.</p>
                                     <template x-if="factoryDocumentSource(selectedProject,doc)"><details data-guided-inline-source class="rounded-lg border border-zinc-700 p-2 space-y-2"><summary class="font-bold text-blue-300">Illustrations &amp; torque details</summary>
@@ -3074,7 +3074,7 @@
 <output aria-live="polite" x-text="Math.round((factoryInstruction.zoom||1)*100)+'%'"></output>
 <button type="button" aria-label="Zoom in" :disabled="!factoryInstruction.ready" @click="zoomManualModal('instruction','in')">+</button>
 </div>
-                <p x-show="!factoryInstruction.ready&&!factoryInstruction.error" role="status" class="p-3 text-sm">Loading factory instructions…</p><p x-show="factoryInstruction.error" role="alert" class="p-3 text-sm text-amber-300" x-text="factoryInstruction.error"></p>
+                <p x-show="factoryInstruction.ready&&factoryInstruction.focusRequested" role="status" data-manual-focus-status class="px-3 py-2 text-xs text-amber-300" x-text="factoryInstruction.focusStatus"></p><p x-show="!factoryInstruction.ready&&!factoryInstruction.error" role="status" class="p-3 text-sm">Loading factory instructions…</p><p x-show="factoryInstruction.error" role="alert" class="p-3 text-sm text-amber-300" x-text="factoryInstruction.error"></p>
                 <iframe class="spec-preview-frame" :style="{visibility:factoryInstruction.ready?'visible':'hidden'}" :src="factoryInstruction.src" title="Factory instructions preview" sandbox="allow-same-origin" referrerpolicy="no-referrer" @load="verifyFactoryInstruction($event.target)"></iframe>
               </div></template>
             </dialog>
@@ -3683,9 +3683,38 @@
                             this.fitManualModal(frame,state);
                         }catch{}
                     },
-                    openFactoryInstruction(href,title,vehicleId){
+                    openGuidedStepManual(project,doc,step){
+                        const source=this.guidedStructuredStep(doc,step)?.source;
+                        const focus=source&&source.matchMode==="unique-heading"&&source.quote===step.title?{quote:source.quote,documentTitle:doc.title}:null;
+                        this.openFactoryInstruction(this.manualLink(doc.sourcePath),doc.title,project.vehicleId,focus,true);
+                    },
+                    focusFactoryInstruction(frame,state){
+                        if(!state?.focusRequested)return;
+                        state.focusStatus="Full factory page · exact step highlight unavailable.";
+                        if(!state.focus?.quote||!state.focus.documentTitle)return;
+                        try{
+                            const doc=frame.contentDocument,normalize=value=>String(value||"").replace(/\s+/g," ").trim().toUpperCase();
+                            if(normalize(doc.querySelector("h1")?.textContent)!==normalize(state.focus.documentTitle))return;
+                            const matches=[...doc.querySelectorAll("ol li span.clsEmphBOLD")].filter(h=>{
+                                const li=h.closest("li"),list=li?.parentElement;
+                                if(!list?.matches("ol.ARABICNUM")||list.closest("li")||normalize(h.textContent)!==normalize(state.focus.quote))return false;
+                                const range=doc.createRange();range.selectNodeContents(li);range.setEndBefore(h);
+                                return !normalize(range.toString());
+                            });
+                            if(matches.length!==1)return;
+                            const heading=matches[0],li=heading.closest("li");
+                            heading.setAttribute("data-mn-step-highlight","true");
+                            heading.style.setProperty("background-color","#ffdb72","important");
+                            heading.style.setProperty("color","#171717","important");
+                            li.style.setProperty("outline","3px solid #d97706","important");
+                            li.style.setProperty("outline-offset","2px","important");
+                            state.focusStatus="Matched factory instruction · highlighted below.";
+                            heading.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"});
+                        }catch{state.focusStatus="Full factory page · exact step highlight unavailable.";}
+                    },
+                    openFactoryInstruction(href,title,vehicleId,focus=null,focusRequested=false){
                         const url=this.factoryInstructionUrl(href,vehicleId);
-                        this.factoryInstruction={title:String(title||"Factory instructions"),src:url?url.href:"",zoom:1,zoomMode:"width",ready:false,error:url?"":"This reference is not an exact page or image in the selected vehicle manual."};
+                        this.factoryInstruction={title:String(title||"Factory instructions"),src:url?url.href:"",zoom:1,zoomMode:"width",ready:false,focus,focusRequested,focusStatus:"",error:url?"":"This reference is not an exact page or image in the selected vehicle manual."};
                         this.$refs.factoryInstructionDialog.showModal();
                         if(url)this.factoryInstructionTimer=setTimeout(()=>{if(this.factoryInstruction&&!this.factoryInstruction.ready)this.factoryInstruction.error="Unable to load the protected factory source. Check your connection or use Open in new tab.";},15000);
                     },
@@ -3699,7 +3728,7 @@
                             if(/\.html$/i.test(expected.pathname)?!doc.querySelector("h1"):!doc.querySelector("img"))throw Error("Unrecognized factory document");
                             doc.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();this.closeFactoryInstruction();}});
                             doc.addEventListener("click",e=>{if(e.target.closest?.("a[href]"))e.preventDefault();});
-                            state.ready=true;state.error="";this.initializeManualModalZoom(frame,state);clearTimeout(this.factoryInstructionTimer);
+                            state.ready=true;state.error="";this.initializeManualModalZoom(frame,state);this.focusFactoryInstruction(frame,state);clearTimeout(this.factoryInstructionTimer);
                         }catch{state.ready=false;state.error="Factory source unavailable or could not be verified. No unrelated page will be displayed.";clearTimeout(this.factoryInstructionTimer);}
                     },
                     async loadGuidedElectricalReferences(){

@@ -281,30 +281,35 @@
  <label class="block text-sm">Reminder<input x-model="reminderDraft.title" required maxlength="160" placeholder="Something to check or do" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
  <label class="block text-sm">Vehicle or garage<select aria-label="Vehicle or garage" x-model="reminderDraft.vehicleId" @change="if(!reminderDraft.vehicleId){reminderDraft.dueMileage='';if(reminderDraft.repeatKind==='miles'){reminderDraft.repeatKind='';reminderDraft.repeatEvery=''}}" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="">Shared garage</option><template x-for="v in vehicles" :key="v.id"><option :value="String(v.id)" x-text="v.name"></option></template></select></label>
  <label class="block text-sm">Observation / notes<textarea x-model="reminderDraft.note" rows="3" maxlength="4000" placeholder="What did you notice? What needs checking?" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></textarea></label>
+ <div class="space-y-2"><div class="text-sm font-bold">Remind me</div>
+ <div class="grid grid-cols-3 gap-2"><button type="button" @click="setReminderDay(0)" :disabled="reminderLegacySchedule" class="garage-tap rounded-lg border border-zinc-700 text-sm">Today</button><button type="button" @click="setReminderDay(1)" :disabled="reminderLegacySchedule" class="garage-tap rounded-lg border border-zinc-700 text-sm">Tomorrow</button><button type="button" @click="setReminderDay(7)" :disabled="reminderLegacySchedule" class="garage-tap rounded-lg border border-zinc-700 text-sm">Next week</button></div>
+ <label class="block text-sm">Due date<input type="date" :disabled="reminderLegacySchedule" x-model="reminderDraft.dueDate" @change="if(!reminderDraft.dueDate)reminderDraft.dueTime=''" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label><label class="block text-sm" x-show="reminderDraft.dueDate">Due time<input type="time" :disabled="reminderLegacySchedule" x-model="reminderDraft.dueTime" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
+ <p class="text-xs text-zinc-400" x-show="!reminderLegacySchedule">Leave the date blank to keep it on your open list.</p></div>
+ <details class="garage-section border border-zinc-700 rounded-lg px-3 pb-2"><summary class="text-sm">More options</summary><div class="space-y-2">
  <label class="block text-sm">Priority<select aria-label="Priority" x-model="reminderDraft.priority" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="normal">Normal</option><option value="high">High</option><option value="low">Low</option></select></label>
- <details :open="!!(reminderDraft.dueDate||reminderDraft.dueMileage!==''||reminderDraft.repeatKind)" class="garage-section border border-zinc-700 rounded-lg px-3 pb-2"><summary class="text-sm font-bold">Schedule (optional)</summary>
- <div class="space-y-2"><label class="block text-sm">Due date<input type="date" x-model="reminderDraft.dueDate" @change="if(!reminderDraft.dueDate)reminderDraft.dueTime=''" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label><label class="block text-sm" x-show="reminderDraft.dueDate">Due time<input type="time" x-model="reminderDraft.dueTime" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
+ </div></details>
+ <template x-if="reminderLegacySchedule"><details class="garage-section border border-zinc-700 rounded-lg px-3 pb-2"><summary class="text-sm">Existing schedule</summary><div class="space-y-2">
+ <label class="block text-sm">Scheduled date<input type="date" x-model="reminderDraft.dueDate" @change="if(!reminderDraft.dueDate)reminderDraft.dueTime=''" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label><label class="block text-sm" x-show="reminderDraft.dueDate">Scheduled time<input type="time" x-model="reminderDraft.dueTime" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
  <label class="block text-sm" x-show="reminderDraft.vehicleId">Due mileage<input type="number" min="0" step="1" inputmode="numeric" x-model="reminderDraft.dueMileage" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
  <label class="block text-sm">Repeat<select aria-label="Repeat" x-model="reminderDraft.repeatKind" @change="if(!reminderDraft.repeatKind)reminderDraft.repeatEvery=''" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="">Does not repeat</option><option value="days">Every N days</option><option value="miles" x-bind:disabled="!reminderDraft.vehicleId">Every N miles</option></select></label>
  <label class="block text-sm" x-show="reminderDraft.repeatKind">Repeat interval<input aria-label="Repeat interval" type="number" min="1" step="1" inputmode="numeric" x-model="reminderDraft.repeatEvery" class="block w-full min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
  <p class="text-xs text-zinc-400" x-show="reminderDraft.repeatKind">Choose only the matching first due date or mileage. The next occurrence is scheduled from completion date or current recorded odometer. To stop repeating, save with Does not repeat before resolving.</p>
- <p class="text-xs text-zinc-400" x-show="!reminderDraft.repeatKind">Due when either chosen trigger is reached. Without a schedule, this is an open action.</p></div></details>
- </fieldset><p class="text-xs text-zinc-400">Local reminder only. Recording an observation does not confirm a diagnosis, complete a repair, or change stock. Background notifications are not enabled.</p>
+ </div></details></template>
+ </fieldset><p class="text-xs text-zinc-400">Shown in MotorNote. No background notifications.</p>
  <button type="submit" x-show="reminderDraft.status!=='resolved'" :disabled="reminderBusy" class="garage-tap w-full rounded-lg bg-amber-500 text-zinc-950 font-bold">Save reminder</button></form>
- <template x-if="reminderDraft.id"><div class="space-y-2 border-t border-zinc-700 pt-2"><template x-if="reminderDraft.status!=='resolved'"><div class="grid grid-cols-2 gap-2"><button type="button" :disabled="reminderBusy" @click="reminderAction('snooze')" class="garage-tap rounded-lg border border-zinc-700 text-sm">Snooze 1 hour</button><button type="button" :disabled="reminderBusy" @click="reminderAction('resolve')" class="garage-tap rounded-lg border border-emerald-600 text-emerald-300 text-sm" x-text="reminderDraft.repeatKind?'Resolve &amp; repeat':'Resolve'"></button></div></template><button type="button" x-show="reminderDraft.status==='resolved'&amp;&amp;!reminderSuccessor" :disabled="reminderBusy" @click="reminderAction('reopen')" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 text-sm">Reopen reminder</button></div></template>
- <template x-if="reminderDraft.id"><div class="border-t border-zinc-700 pt-2 space-y-2">
+ <template x-if="reminderDraft.id"><div class="space-y-2 border-t border-zinc-700 pt-2"><template x-if="reminderDraft.status!=='resolved'"><div class="grid grid-cols-2 gap-2"><button type="button" :disabled="reminderBusy" @click="reminderAction('snooze')" class="garage-tap rounded-lg border border-zinc-700 text-sm">Snooze 1 hour</button><button type="button" :disabled="reminderBusy" @click="reminderAction('resolve')" class="garage-tap rounded-lg border border-emerald-600 text-emerald-300 text-sm" x-text="reminderDraft.repeatKind?'Done &amp; repeat':'Done'"></button></div></template><button type="button" x-show="reminderDraft.status==='resolved'&amp;&amp;!reminderSuccessor" :disabled="reminderBusy" @click="reminderAction('reopen')" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 text-sm">Reopen reminder</button></div></template>
+ <template x-if="reminderDraft.id"><details class="border-t border-zinc-700 pt-2 space-y-2"><summary class="text-sm text-zinc-400">More actions</summary>
  <button type="button" x-show="reminderSuccessor" @click="openReminder(reminderSuccessor.id,reminderReturnToList)" class="garage-tap w-full text-left text-amber-300">Open next occurrence →</button>
  <button type="button" x-show="reminderDraft.previousOccurrenceId" @click="openReminder(reminderDraft.previousOccurrenceId,reminderReturnToList)" class="garage-tap w-full text-left text-amber-300">Open previous occurrence →</button>
  <button type="button" x-show="reminderLinkedProject" @click="convertReminderToProject()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Open linked repair project</button>
  <button type="button" x-show="!reminderLinkedProject&amp;&amp;!reminderPlanLinkState&amp;&amp;!reminderLinkIssue&amp;&amp;!reminderPlanLinkIssue&amp;&amp;reminderDraft.status!=='resolved'&amp;&amp;reminderDraft.vehicleId" @click="convertReminderToProject()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Create repair project</button>
  <button type="button" x-show="reminderPlanLinkState&amp;&amp;reminderPlanLinkState.projectStatus!=='Cancelled'&amp;&amp;!reminderPlanLinkIssue" @click="convertReminderToMaintenancePlan()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Open linked maintenance plan</button>
- <button type="button" x-show="!reminderLinkedProject&amp;&amp;!reminderPlanLinkState&amp;&amp;!reminderLinkIssue&amp;&amp;!reminderPlanLinkIssue&amp;&amp;reminderDraft.status!=='resolved'&amp;&amp;reminderDraft.vehicleId" @click="convertReminderToMaintenancePlan()" :disabled="reminderBusy" class="garage-tap w-full rounded-lg border border-amber-500 text-amber-300 font-bold">Create maintenance plan</button>
  <template x-if="reminderPlanLinkState"><div class="text-xs text-zinc-300 space-y-1"><p x-text="'Linked maintenance plan: '+reminderPlanLinkState.projectStatus"></p><p x-show="reminderPlanLinkState.observationChanged">Observation changed since conversion. Original plan evidence retained.</p><p x-show="reminderPlanLinkState.reviewNeeded" class="text-amber-300">Maintenance completed. Review the observation separately before resolving.</p></div></template>
  <p x-show="reminderPlanLinkIssue" class="text-xs text-rose-300" role="alert">Maintenance plan link requires review.</p>
  <p x-show="reminderLinkIssue" class="text-xs text-rose-300" role="alert">Reminder link requires review. No automatic repair or relinking will occur.</p>
  <template x-if="reminderLinkState"><div class="text-xs text-zinc-300 space-y-1"><p x-text="'Linked project: '+reminderLinkState.projectStatus"></p><p x-show="reminderLinkState.observationChanged">Observation changed since conversion. Original project evidence retained.</p><p x-show="reminderLinkState.reviewNeeded" class="text-amber-300">Project completed. Review the observation separately before resolving.</p></div></template>
- <p class="text-xs text-zinc-400">Creating work uses the saved observation; save edits first. It does not resolve the reminder, confirm a diagnosis, reserve parts or record completed service.</p>
- </div></template>
+ <button type="button" x-show="!reminderDraft.previousOccurrenceId&amp;&amp;!reminderSuccessor&amp;&amp;!reminderLinkedProject&amp;&amp;!reminderPlanLinkState&amp;&amp;!reminderLinkIssue&amp;&amp;!reminderPlanLinkIssue" @click="reminderAction('delete')" :disabled="reminderBusy" class="garage-tap w-full text-left text-rose-300">Delete reminder</button>
+ </details></template>
  <p role="alert" x-show="reminderError" x-text="reminderError" class="text-sm text-rose-300"></p>
  </div></div></template>
  <template x-if="modals.consumables && consumableDraft"><div class="fixed inset-0 z-[60] bg-black/75 flex items-end justify-center" role="dialog" aria-modal="true" aria-label="Consumable replenishment"><div class="w-full max-w-md bg-zinc-900 rounded-t-2xl border border-zinc-800 p-4 space-y-3 max-h-[85dvh] overflow-y-auto" style="padding-bottom:max(16px,env(safe-area-inset-bottom))">
@@ -4401,13 +4406,16 @@
    const source=this.reminderRecords.find(r=>r.id===id),d=this.reminderDraft;
    if(!source)return false;
    if((source.repeatKind||"")!==(d.repeatKind||"")||(source.repeatEvery??"")!==(d.repeatKind?Number(d.repeatEvery):"")){this.reminderError="Save recurrence edits before resolving.";return false;}
-   if(!confirm(source.repeatKind?"Resolve this occurrence and schedule the next? No service is recorded.":"Resolve this reminder? This does not record a completed service."))return false;
+   if(source.repeatKind&&!confirm("Complete this occurrence and schedule the next?"))return false;
   }
+  if(action==="delete"&&!confirm("Delete this reminder?"))return false;
   const ok=await this.commitReminderChange(action,{id,until:action==="snooze"?new Date(Date.now()+3600000).toISOString():null});
   if(ok)this.closeReminder();
   else if(!this.reminderError)this.reminderError="Storage is busy or unavailable. Try again.";
   return ok;
  },
+ get reminderLegacySchedule(){try{const r=this.reminderRecords.find(x=>x.id===this.reminderDraft?.id);return !!r&&(!!r.repeatKind||r.dueMileage!==null);}catch{return false;}},
+ setReminderDay(offset){if(!this.reminderDraft||this.reminderLegacySchedule)return;const d=new Date(this.toolToday()+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+offset);this.reminderDraft.dueDate=d.toISOString().slice(0,10);},
  get reminderRecords(){return window.MotorNoteReminders.readVehicles(this.vehicles);},
  get reminderSuccessor(){try{return this.reminderDraft?.id?this.reminderRecords.find(r=>r.previousOccurrenceId===this.reminderDraft.id)||null:null;}catch{return null;}},
  get reminderReconciliation(){return window.MotorNoteReminders.reconcile(this.reminderRecords,this.projects||[],this.vehicles);},
@@ -4494,6 +4502,11 @@
     case "snooze":next=engine.snooze(rows,id,until,prior,now);break;
     case "resolve":next=rows.find(r=>r.id===id)?.repeatKind?engine.completeOccurrence(rows,id,prior,"reminder-"+crypto.randomUUID(),now,this.toolToday()):engine.resolve(rows,id,prior,now);break;
     case "reopen":next=engine.reopen(rows,id,prior,now);break;
+    case "delete":{
+     const current=rows.find(r=>r.id===id);
+     if(!current||current.previousOccurrenceId||rows.some(r=>r.previousOccurrenceId===id)||[...(this.projects||[]),...(this.maintenancePlans||[])].some(p=>p.reminderOrigin?.reminderId===id))throw Error("This reminder has saved history or linked work. Mark it done instead.");
+     next=rows.filter(r=>r.id!==id);break;
+    }
     default:throw Error("Unknown reminder operation.");
    }
    this.vehicles=engine.writeVehicles(prior,next);changed=true;

@@ -206,6 +206,12 @@ async function verifyOwnerNeutralStartup(browser,name){
   await editor.waitFor({state:"visible"});
   await editor.getByLabel("Reminder",{exact:true}).fill("Synthetic UI observation");
   await editor.getByLabel("Observation / notes").fill("Check before diagnosing");
+  assert.equal(await editor.getByLabel("Repeat",{exact:true}).count(),0);
+  assert.equal(await editor.getByLabel("Due mileage",{exact:true}).count(),0);
+  await editor.getByRole("button",{name:"Tomorrow",exact:true}).click();
+  assert.ok(await editor.getByLabel("Due date",{exact:true}).inputValue());
+  await editor.getByLabel("Due date",{exact:true}).fill("");
+  await editor.getByText("More options",{exact:true}).click();
   await editor.getByLabel("Priority",{exact:true}).selectOption("high");
   await editor.getByRole("button",{name:"Save reminder",exact:true}).click();
   await editor.waitFor({state:"hidden"});await saved(p);
@@ -226,9 +232,8 @@ async function verifyOwnerNeutralStartup(browser,name){
   await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
   await editor.getByRole("button",{name:"Snooze 1 hour",exact:true}).click();await saved(p);
   await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
-  // Resolve requires explicit confirmation, not a maintenance-complete action.
-  p.once("dialog",d=>d.accept());
-  await editor.getByRole("button",{name:"Resolve",exact:true}).click();await saved(p);
+  // Done is a single action, not a maintenance-complete action.
+  await editor.getByRole("button",{name:"Done",exact:true}).click();await saved(p);
   await inbox.getByLabel("Show").selectOption("resolved");
   const resolvedSearch=await app(p,a=>a.searchGarageRecords('type:reminder status:resolved "Check before diagnosing"').map(r=>({id:r.data.id,group:r.group,target:r.target})));
   assert.equal(resolvedSearch.length,1);assert.equal(resolvedSearch[0].group,"Reminders");
@@ -258,6 +263,7 @@ async function verifyOwnerNeutralStartup(browser,name){
   const original=await app(p,a=>a.reminderRecords.find(r=>r.title==="Synthetic edited observation"));
   await app(p,(a,id)=>a.openReminder(id),original.id);
   await editor.waitFor({state:"visible"});
+  await editor.getByText("More actions",{exact:true}).click();
   p.once("dialog",d=>d.accept());
   await editor.getByRole("button",{name:"Create repair project",exact:true}).click();
   const projectDialog=p.getByRole("dialog",{name:"Project detail",exact:true});
@@ -269,6 +275,7 @@ async function verifyOwnerNeutralStartup(browser,name){
   assert.deepEqual(await app(p,(a,id)=>a.reminderRecords.find(r=>r.id===id),original.id),original);
   await observation.getByRole("button",{name:"Open original reminder →"}).click();
   await editor.waitFor({state:"visible"});
+  await editor.getByText("More actions",{exact:true}).click();
   await editor.getByRole("button",{name:"Open linked repair project",exact:true}).click();
   await projectDialog.waitFor({state:"visible"});
   assert.equal(await app(p,(a,id)=>a.projects.filter(p=>p.reminderOrigin?.reminderId===id).length,original.id),1);
@@ -277,18 +284,13 @@ async function verifyOwnerNeutralStartup(browser,name){
   assert.equal(await app(p,(a,id)=>a.projects.find(p=>p.id===id).reminderOrigin.note,converted.id),"Check before diagnosing");
   assert.equal(await app(p,a=>a.logs.length),1);
   console.log(name,"explicit reminder conversion, two-way navigation, duplicate prevention and reload passed");
-  await app(p,a=>a.openReminder());await editor.waitFor({state:"visible"});
-  await editor.getByLabel("Reminder",{exact:true}).fill("Synthetic recurring inspection");
-  await editor.getByText("Schedule (optional)",{exact:true}).click();
-  await editor.getByLabel("Due date",{exact:true}).fill("2026-01-01");
-  await editor.getByLabel("Repeat",{exact:true}).selectOption("days");
-  await editor.getByLabel("Repeat interval",{exact:true}).fill("7");
-  await editor.getByRole("button",{name:"Save reminder",exact:true}).click();await saved(p);
+  // Seed a legacy recurring record through the existing storage operation; the simple capture UI no longer offers recurrence.
+  assert.equal(await app(p,a=>a.commitReminderChange("create",{draft:{scope:"vehicle",vehicleId:String(a.activeVehicle.id),title:"Synthetic recurring inspection",note:"",priority:"normal",dueDate:"2026-01-01",dueTime:"",dueMileage:null,repeatKind:"days",repeatEvery:7}})),true);await saved(p);
   const recurring=await app(p,a=>a.reminderRecords.find(r=>r.title==="Synthetic recurring inspection"));
   assert.equal(recurring.repeatEvery,7);
   await app(p,(a,id)=>a.openReminder(id),recurring.id);await editor.waitFor({state:"visible"});
   p.once("dialog",d=>d.accept());
-  await editor.getByRole("button",{name:"Resolve & repeat",exact:true}).click();await saved(p);
+  await editor.getByRole("button",{name:"Done & repeat",exact:true}).click();await saved(p);
   const occurrences=await app(p,(a,id)=>a.reminderRecords.filter(r=>r.id===id||r.previousOccurrenceId===id),recurring.id);
   assert.equal(occurrences.length,2);assert.equal(occurrences.find(r=>r.id===recurring.id).status,"resolved");
   const successor=occurrences.find(r=>r.previousOccurrenceId===recurring.id);assert.equal(successor.status,"open");
@@ -302,13 +304,15 @@ async function verifyOwnerNeutralStartup(browser,name){
   await app(p,(a,id)=>a.openReminder(id),successor.id);await editor.waitFor({state:"visible"});
   const beforePlan=await app(p,a=>({logs:a.logs,inventory:a.inventory,records:a.reminderRecords}));
   p.once("dialog",d=>d.accept());
-  await editor.getByRole("button",{name:"Create maintenance plan",exact:true}).click();await saved(p);
+  assert.equal(await editor.getByRole("button",{name:"Create maintenance plan",exact:true}).count(),0);
+  assert.equal(await app(p,a=>a.convertReminderToMaintenancePlan()),true);await saved(p);
   await tab(p,"maintenance");
   const plan=await app(p,(a,id)=>a.maintenancePlans.find(x=>x.reminderOrigin?.reminderId===id),successor.id);
   assert.equal(plan.status,"Planned");assert.equal(plan.scheduleId,null);assert.deepEqual(plan.parts,[]);
   assert.deepEqual(await app(p,a=>({logs:a.logs,inventory:a.inventory,records:a.reminderRecords})),beforePlan);
   const reminderPlanCard=p.locator('[data-garage-search-target="plan:'+plan.id+'"]');
   await reminderPlanCard.getByRole("button",{name:"Open original reminder →"}).click();await editor.waitFor({state:"visible"});
+  await editor.getByText("More actions",{exact:true}).click();
   await editor.getByRole("button",{name:"Open linked maintenance plan",exact:true}).click();await reminderPlanCard.waitFor({state:"visible"});
   assert.equal(await app(p,(a,id)=>a.maintenancePlans.filter(x=>x.reminderOrigin?.reminderId===id).length,successor.id),1);
   await p.reload();await saved(p);

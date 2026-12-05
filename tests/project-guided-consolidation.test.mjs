@@ -326,3 +326,49 @@ test("guided nested review scopes retrieval and prevents stale or unresolved lin
  assert.equal(records[0].dependencyEvidence.length,2);
  assert.equal(other.structuredSteps.length,1);
 });
+
+
+test("changed saved repair archives physical confirmations and reopens phases without rewriting resources",()=>{
+ const old={vehicleId:"scion-xb",scope:"Component",documents:[{id:"d",route:"#/v/1/0/1",sourcePath:"/v/1/0/1",steps:[{number:2,title:"Finish"}]}],parts:[{name:"Part",quantity:1}]};
+ const fresh=JSON.parse(JSON.stringify(old));fresh.documents[0].steps.unshift({number:1,title:"Install"});
+ const execution={completed:{scope:"a",readiness:"b","manual-work":"c",verify:"d"},factoryStepChecks:{step:{title:"Finish"}},factorySubstepChecks:{sub:{detail:"Original substep"}},factoryLinkedChecks:{link:{note:"Original review"}},factoryDeferredChecks:{link:{status:"completed",instruction:"Inspect",result:"Pass",completedAt:"e"}},notes:[{text:"Preserve"}],torqueChecks:[{target:"Bolt"}],status:"completed"};
+ const before=JSON.stringify(execution);
+ const out=planner.reconcileFactoryProgress(old,fresh,execution,"2026-12-05");
+ assert.equal(out.requiresReview,true);assert.equal(out.archivedCount,3);
+ assert.deepEqual(out.execution.completed,{scope:"a",readiness:"b"});
+ assert.deepEqual(out.execution.factoryStepChecks,{});
+ assert.deepEqual(out.execution.factorySubstepChecks,{});
+ assert.deepEqual(out.execution.factoryLinkedChecks,{});
+ assert.equal(out.execution.factoryDeferredChecks.link.status,"pending");
+ assert.equal(out.execution.factoryDeferredChecks.link.result,undefined);
+ const archive=out.execution.factoryReconciliationHistory[0];
+ assert.deepEqual(archive.documents,old.documents);assert.deepEqual(archive.factoryStepChecks,execution.factoryStepChecks);
+ assert.deepEqual(archive.factoryDeferredChecks,execution.factoryDeferredChecks);
+ assert.deepEqual(out.execution.notes,execution.notes);assert.deepEqual(out.execution.torqueChecks,execution.torqueChecks);
+ assert.equal(JSON.stringify(execution),before);assert.equal(out.execution.status,"in-progress");
+ assert.equal(planner.reconcileFactoryProgress(old,old,execution,"now").requiresReview,false);
+ assert.equal(planner.reconcileFactoryProgress(old,fresh,{completed:{scope:"a"}},"now").requiresReview,false);
+ assert.throws(()=>planner.reconcileFactoryProgress(old,fresh,{timerStartedAt:"now"},"now"),/Stop the work timer/);
+ assert.throws(()=>planner.reconcileFactoryProgress(old,{...fresh,vehicleId:"subaru-crosstrek"},execution,"now"),/identities changed/);
+});
+test("saved repair reconciliation application snapshots and restores both plan and execution on failed save",async()=>{
+ const start=html.indexOf("factoryRefreshDraft:null,factoryRefreshBusy:false"),end=html.indexOf(" toolRecoveryDraft:null",start);
+ const old={vehicleId:"scion-xb",scope:"Component",documents:[{id:"d",route:"#/v/1/0/1",sourcePath:"/v/1/0/1",steps:[{number:2,title:"Finish"}]}]};
+ const fresh=JSON.parse(JSON.stringify(old));fresh.documents[0].steps.unshift({number:1,title:"Install"});
+ const execution={completed:{scope:"a","manual-work":"b"},factoryStepChecks:{s:{title:"Finish"}}};
+ const project={id:"p",vehicleId:"scion-xb",status:"In progress",repairPlan:old,guidedExecution:execution,partRequirements:[{id:"part",reserved:true}],tasks:[{id:"t",done:true}]};
+ const api={...planner,refreshSavedFactorySteps:async()=>({plan:fresh,changes:[{id:"d",before:1,after:2}]})};
+ const app=new Function("window","confirm","return ({"+html.slice(start,end)+"})")({MotorNoteRepairPlanner:api},()=>true);
+ let saves=0,snapshots=0,success=false;
+ Object.assign(app,{selectedProject:project,getPersistableState:()=>({}),createSafetySnapshot:async()=>{snapshots++;return true;},saveToStorage:async()=>{saves++;return success;}});
+ assert.equal(app.canRefreshFactoryPlan(project),true);
+ assert.equal(await app.reviewSavedFactoryPlan(project),true);
+ assert.equal(app.factoryRefreshDraft.reconciliation.requiresReview,true);
+ assert.equal(await app.applySavedFactoryPlan(project),false);
+ assert.equal(project.repairPlan,old);assert.equal(project.guidedExecution,execution);
+ success=true;assert.equal(await app.applySavedFactoryPlan(project),true);
+ assert.equal(saves,2);assert.equal(snapshots,2);
+ assert.deepEqual(project.repairPlan,fresh);
+ assert.deepEqual(project.guidedExecution.completed,{scope:"a"});
+ assert.deepEqual(project.partRequirements,[{id:"part",reserved:true}]);assert.deepEqual(project.tasks,[{id:"t",done:true}]);
+});

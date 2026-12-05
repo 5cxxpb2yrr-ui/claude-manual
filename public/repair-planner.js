@@ -380,10 +380,26 @@ function applyToolRecovery(plan,checks,review){
  return {plan:{...plan,tools:[...review.retained.map(r=>r.tool),...review.additional]},checks:next};
 }
 // Re-read only the exact saved factory pages; never regenerate parts, tasks or scope.
-async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.LifeOSRepairEngine,recorded={}}={}){
+// Match durable operation/substep identities exactly, including source text and order.
+function assertFactoryHistoryCompatible(oldDocs,newDocs,recorded={},recordedSubsteps={}){
+ const index=docs=>{const parents=new Map(),subs=new Map();
+  for(const doc of docs||[])for(const [i,step] of (doc.steps||[]).filter(s=>Number.isFinite(Number(s.number))&&String(s.title||"").trim()).entries()){
+   const key=JSON.stringify([doc.id,i,step.number,step.title]);
+   const matches=(doc.structuredSteps||[]).filter(s=>Number(s.number)===Number(step.number)&&s.title===step.title&&s.source?.documentId===doc.id&&s.source?.route===doc.route);
+   const evidence=matches.length===1?matches[0]:null;
+   parents.set(key,{route:doc.route,detail:evidence?.detail||null,substeps:(evidence?.substeps||[]).map(s=>[s.label,s.detail]),references:(evidence?.references||[]).map(r=>[r.page,r.label])});
+   for(const [j,sub] of (evidence?.substeps||[]).entries())subs.set(JSON.stringify([key,j,sub.label,sub.detail]),{parentKey:key,route:doc.route,images:sub.images||[],references:sub.references||[]});
+  }
+  return {parents,subs};
+ };
+ const old=index(oldDocs),fresh=index(newDocs);
+ const unchanged=(a,b,k)=>a.has(k)&&b.has(k)&&JSON.stringify(a.get(k))===JSON.stringify(b.get(k));
+ if(Object.keys(recorded).some(k=>!unchanged(old.parents,fresh.parents,k)))throw Error("A recorded operation no longer matches the factory outline or its evidence. Manual reconciliation required; history unchanged.");
+ if(Object.keys(recordedSubsteps).some(k=>!unchanged(old.subs,fresh.subs,k)))throw Error("A recorded substep no longer matches the factory evidence. Manual reconciliation required; history unchanged.");
+}
+async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.LifeOSRepairEngine,recorded={},recordedSubsteps={}}={}){
  const cfg=configs[plan?.vehicleId];if(!cfg||!engine||!plan.documents?.length)throw Error("Saved factory plan unavailable.");
- const documents=[],changes=[],keys=new Set();
- const stepKeys=d=>(d.steps||[]).filter(s=>Number.isFinite(Number(s.number))&&String(s.title||"").trim()).map((s,i)=>JSON.stringify([d.id,i,s.number,s.title]));
+ const documents=[],changes=[];
  for(const doc of plan.documents){
   const match=new RegExp("^#/v/"+cfg.vi+"/0/(\\d+)$").exec(doc.route||"");
   if(!match||doc.sourcePath!==doc.route.slice(1))throw Error("Saved source identity requires manual review: "+doc.title);
@@ -395,14 +411,13 @@ async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.Lif
   const steps=engine.extractFactoryListSteps(html);
   if(!steps.length&&(doc.steps?.length||/:\s*(removal|installation|disassembly|reassembly)\s*$/i.test(doc.title)))throw Error("Numbered outline unavailable: "+doc.title);
   const next={...doc,steps:steps.map(s=>({number:s.number,title:s.title})),structuredSteps:structuredFactorySteps(steps,{...doc,page},engine)};
-  for(const key of stepKeys(next))keys.add(key);
   if(JSON.stringify(doc.steps||[])!==JSON.stringify(next.steps)||JSON.stringify(doc.structuredSteps||[])!==JSON.stringify(next.structuredSteps))changes.push({id:doc.id,title:doc.title,before:doc.steps?.length||0,after:next.steps.length,substeps:next.structuredSteps.reduce((n,s)=>n+(s.substeps?.length||0),0)});
   documents.push(next);
  }
- if(Object.keys(recorded).some(k=>!keys.has(k)))throw Error("A recorded operation no longer matches the factory outline. Manual reconciliation required; history unchanged.");
+ assertFactoryHistoryCompatible(plan.documents,documents,recorded,recordedSubsteps);
  const next={...plan,documents};const audit=chargingWorkCoverage(next);
  if(audit?.issues.length)throw Error("Factory sequence still incomplete: "+audit.issues.map(i=>i.message).join(" "));
  return {plan:next,changes};
 }
-const api={refreshSavedFactorySteps,chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+const api={assertFactoryHistoryCompatible,refreshSavedFactorySteps,chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

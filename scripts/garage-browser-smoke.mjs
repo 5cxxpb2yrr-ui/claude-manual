@@ -1008,10 +1008,21 @@ async function run(name,launcher){
  await durableCurrent.getByText("1. Synthetic cross-reference operation",{exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),beforeFigure);
  console.log(name,"exact substep illustration modal preserves progress");
- // Real browser controls: nested references, conditional disposition, persistent deferred check.
+ // Real browser controls: rolling substeps, notes, nested references, conditional disposition.
  assert.equal(await durableCurrent.getByRole("button",{name:"Done",exact:true}).isDisabled(),true);
- await durableCurrent.locator("[data-guided-substep-confirm]").nth(0).click();await saved(page);
- await durableCurrent.locator("[data-guided-substep-not-applicable]").click();await saved(page);
+ const currentSub=durableCurrent.locator('[data-guided-substep-position="current"]'),nextSub=durableCurrent.locator('[data-guided-substep-position="next"]');
+ assert.match(await currentSub.innerText(),/Current substep 1a/);assert.match(await nextSub.innerText(),/Next substep 1b/);
+ await currentSub.locator("[data-guided-substep-note]").click();
+ const noteDialog=page.getByRole("dialog",{name:"Repair note",exact:true});
+ await noteDialog.getByRole("textbox",{name:"Note",exact:true}).fill("Synthetic substep observation");
+ await noteDialog.getByRole("button",{name:"Save note",exact:true}).click();await saved(page);await noteDialog.waitFor({state:"hidden"});
+ const noteRecord=await app(page,async(a,id)=>{const e=(await a.loadGarageState()).projects.find(p=>p.id===id).guidedExecution;return e.notes.find(n=>n.text==="Synthetic substep observation");},ids.p);
+ assert.equal(noteRecord.context.substepLabel,"1a");assert.equal(noteRecord.context.stepTitle,"Synthetic cross-reference operation");assert.ok(noteRecord.timestamp);assert.ok(noteRecord.workElapsedMs>=0);assert.equal(noteRecord.timerRunning,true);
+ await currentSub.locator("[data-guided-substep-confirm]").click();await saved(page);
+ await currentSub.getByText("Current substep 1b",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await durableCurrent.locator('[data-guided-substep-position="next"]').count(),0);
+ await currentSub.locator("[data-guided-substep-not-applicable]").click();await saved(page);
+ assert.equal(await durableCurrent.locator('[data-guided-substep-position="current"]').count(),0);
  assert.equal(await durableCurrent.getByRole("button",{name:"Done",exact:true}).isDisabled(),true);
  assert.equal(await durableCurrent.locator("[data-guided-linked-confirm]").isDisabled(),true);
  await durableCurrent.locator("[data-guided-dependency-review]").click();
@@ -1035,6 +1046,13 @@ async function run(name,launcher){
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).inventory.find(x=>x.partNumber==="FIX-1")?.quantity===0,selector);await saved(page);await balance(page,0,0);
  if(await guided.locator("[data-guided-stage-toggle]").isVisible()&&await guided.locator("[data-guided-stage-toggle]").getAttribute("aria-expanded")!=="true")await guided.locator("[data-guided-stage-toggle]").click();
  await complete("Confirm work complete →");await page.getByRole("heading",{name:"Verify repair and record outcome",exact:true}).waitFor();await assertPrep();assert.equal(await guided.getByRole("button",{name:"Confirm final inspection →",exact:true}).isDisabled(),true);await guided.locator("[data-guided-deferred]").getByRole("button",{name:"Record verification result",exact:true}).click();await saved(page);assert.equal(await guided.getByRole("button",{name:"Confirm final inspection →",exact:true}).isEnabled(),true);await complete("Confirm final inspection →");await page.getByText("Final inspection recorded",{exact:true}).waitFor();
+ // A real outstanding user task must stay visible and actionable after final inspection.
+ await app(page,async a=>{a.selectedProject.tasks.push({id:"completion-review-fixture",name:"Fixture outstanding completion task",done:false,dependencies:[]});if(!await a.saveToStorage("Synthetic outstanding completion requirement"))throw Error("Fixture save failed");});
+ const completionReview=guided.locator("[data-guided-completion-review]");
+ await guided.getByRole("button",{name:"Review remaining requirements →",exact:true}).click();
+ await completionReview.getByText("Outstanding task: Fixture outstanding completion task",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await guided.getByRole("button",{name:"Record completed service →",exact:true}).count(),0);
+ await completionReview.getByRole("checkbox",{name:"Fixture outstanding completion task",exact:true}).check();await saved(page);
  const recordService=guided.getByRole("button",{name:"Record completed service →",exact:true});assert.equal(await recordService.count(),1);assert.equal(await recordService.getAttribute("data-guided-tone"),"done");assert.equal(await guided.getByRole("button",{name:"Return to project",exact:true}).count(),0);
  await recordService.click();await page.locator('[x-model="projectCompletionForm.verified"]').check();await page.getByRole("button",{name:"Confirm completion & create service record"}).click();
  await page.waitForFunction(({sel,id})=>window.Alpine.$data(document.querySelector(sel)).logs.some(l=>l.projectId===id),{sel:selector,id:ids.p});await saved(page);

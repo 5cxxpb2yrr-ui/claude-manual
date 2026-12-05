@@ -2536,9 +2536,9 @@
 			>
 				<div
 					class="w-full max-w-md max-h-[90vh] overflow-y-auto bg-zinc-900 border border-amber-500/30 rounded-2xl p-6 shadow-2xl space-y-4"
-					@click.away="if(!inventorySaving)modals.newPart = false"
+					@click.away="if(!inventorySaving){modals.newPart=false;guidedInventoryCapture=null}"
 				>
-					<div class="flex justify-between items-center"><h3 class="text-base font-bold text-white" x-text="editingInventoryId!==null?'Edit inventory part':'Add inventory part'"></h3><button type="button" @click="modals.newPart=false" :disabled="inventorySaving" class="text-zinc-400 p-2 garage-labeled-close">Close</button></div>
+					<div class="flex justify-between items-center"><h3 class="text-base font-bold text-white" x-text="guidedInventoryCapture?'Add & link required inventory':editingInventoryId!==null?'Edit inventory part':'Add inventory part'"></h3><button type="button" @click="modals.newPart=false;guidedInventoryCapture=null" :disabled="inventorySaving" class="text-zinc-400 p-2 garage-labeled-close">Close</button></div>
 					<div class="space-y-3 text-xs">
 						<div class="grid grid-cols-2 gap-2">
 							<div>
@@ -2579,7 +2579,7 @@
 								>
 								<input
 									type="number"
-									min="0" step="1" inputmode="numeric" x-model.number="newPartForm.quantity"
+									min="0" :step="guidedInventoryCapture?'any':'1'" inputmode="decimal" x-model.number="newPartForm.quantity"
 									class="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2 text-white font-mono"
 								/>
 							</div>
@@ -2595,12 +2595,12 @@
 								/>
 							</div>
 						</div>
-						<label class="block text-zinc-400">Vehicle compatibility<select x-model="newPartForm.vehicleCompatibility" class="mt-1 w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2 text-white"><option value="">Not verified</option><option value="Universal">Universal</option><template x-for="name in inventoryCompatibilityOptions()" :key="name"><option :value="name" x-text="name"></option></template></select></label>
+						<p x-show="guidedInventoryCapture" class="text-sm text-amber-300">Confirm the actual quantity, cost and fitment. Saving links this stock to the original requirement; it does not reserve or consume it.</p><label class="block text-zinc-400">Vehicle compatibility<select x-model="newPartForm.vehicleCompatibility" class="mt-1 w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2 text-white"><option value="">Not verified</option><option value="Universal">Universal</option><template x-for="name in inventoryCompatibilityOptions()" :key="name"><option :value="name" x-text="name"></option></template></select></label>
 						<p x-show="editingInventoryId!==null" class="text-xs text-zinc-400" x-text="'Reserved: '+inventoryReservedCount(editingInventoryId)+' · Available after edit: '+Math.max(0,Number(newPartForm.quantity||0)-inventoryReservedCount(editingInventoryId))"></p>
 						<section x-show="editingInventoryId!==null&&inventoryRecordLinks(editingInventoryId).length" class="rounded-lg border border-zinc-800 p-3 space-y-1" aria-label="Related records"><h3 class="text-xs font-bold text-zinc-400">Related records</h3><template x-for="link in inventoryRecordLinks(editingInventoryId)" :key="link.key"><button type="button" @click="openInventoryRecordLink(link)" :disabled="inventorySaving||vendorBusy" class="block w-full text-left py-2 text-xs text-amber-300" x-text="link.label+' →'"></button></template></section>
 						<p x-show="inventoryError" x-text="inventoryError" class="text-xs text-rose-300"></p><button type="button" x-show="inventory.some(p=>String(p.id)===String(editingInventoryId)&&!p.componentConversion&&!p.componentSource&&Number(p.quantity)>0)" @click="startComponentSplit(editingInventoryId)" :disabled="inventorySaving||vendorBusy" class="w-full rounded-lg border border-amber-500/40 text-amber-300 font-bold py-2 text-xs">Split into components</button><button type="button" x-show="editingInventoryId!==null" @click="deleteInventoryItem(editingInventoryId)" :disabled="inventorySaving" class="text-xs text-rose-400 font-bold py-1">Delete item</button>
 						<button type="button" :disabled="inventorySaving" @click="saveNewPart()"
-							class="w-full py-3 bg-amber-500 text-zinc-950 font-bold rounded-xl shadow-lg shadow-amber-500/20"
+							class="w-full py-3 bg-amber-500 text-zinc-950 font-bold rounded-xl shadow-lg shadow-amber-500/20" x-text="guidedInventoryCapture?'Save & link to requirement':'Save inventory part'"
 						>
 							Save inventory part
 						</button>
@@ -4834,6 +4834,7 @@
   const item=this.projectReadiness(p).items.find(i=>i.id===itemId&&i.kind==="part"),req=(p.partRequirements||[]).find(r=>String(r.id)===String(item?.requirementId));
   if(!item||this.inventorySaving||this.projectStockBusy||this.vendorBusy||this.guidedSaving||this.readinessSaving||!this.projectReviewEligible(p,req)||item.linkedStock||item.incoming||item.matches.length)return false;
   this.openNewPartModal();
+  this.guidedInventoryCapture={projectId:p.id,requirementId:req.id,requirementFingerprint:JSON.stringify(req)};
   this.newPartForm={...this.newPartForm,description:req.description||item.name,partNumber:req.partNumber||"",quantity:"",unitCost:"",vehicleCompatibility:""};
   return true;
  },
@@ -6950,16 +6951,48 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
 					inventoryCompatibilityOptions() {return [...new Set([...(this.vehicles||[]).map(v=>v.name),this.newPartForm.vehicleCompatibility].filter(n=>n&&n!=="Universal"))];},
 					inventoryReservedCount(id) {const item=(this.inventory||[]).find(p=>String(p.id)===String(id));return Math.max(0,Number(item?.reservedQuantity)||0)+(this.legacyMaintenanceHeld?.(id)||0);},
 					inventoryHasActiveLinks(id) {return (this.projects||[]).some(p=>!["Completed","Cancelled"].includes(p.status)&&(p.partRequirements||[]).some(req=>String(req.inventoryId)===String(id)&&req.status!=="Used"));},
-					openNewPartModal() {
+					guidedInventoryCapture:null,
+                    async saveGuidedInventoryCapture(){
+ const c=this.guidedInventoryCapture,f=this.newPartForm;
+ if(!c||!this.modals.newPart||!this.modals.projectGuided||this.inventorySaving||this.projectStockBusy||this.vendorBusy||this.guidedSaving||this.readinessSaving||this.backupBusy||this.projectDeleteBusy)return false;
+ const p=(this.projects||[]).find(x=>String(x.id)===String(c.projectId)),req=p?.partRequirements?.find(r=>String(r.id)===String(c.requirementId));
+ const fail=message=>{this.inventoryError=message;return false;};
+ if(!p||String(this.selectedProject?.id)!==String(p.id)||this.guidedActivePhase(p)?.id!=="readiness"||!this.projectReviewEligible(p,req)||JSON.stringify(req)!==c.requirementFingerprint)return fail("Requirement changed. Close and reopen from preparation.");
+ const description=String(f.description||"").trim(),partNumber=String(f.partNumber||"").trim(),quantity=Number(f.quantity),unitCost=Number(f.unitCost),vehicleCompatibility=String(f.vehicleCompatibility||""),unit=String(req.unit||"each"),required=Number(req.quantity);
+ const norm=v=>String(v||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+ if(!description||f.quantity===""||f.unitCost===""||!Number.isFinite(quantity)||quantity<=0||!Number.isFinite(unitCost)||unitCost<0||/^(each|ea|piece|pieces)$/i.test(unit)&&!Number.isInteger(quantity))return fail("Enter the actual stock quantity and unit cost.");
+ if(!Number.isFinite(required)||required<=0||quantity<required)return fail("Stock must cover the requirement. Review its quantity or use purchasing for shortages.");
+ const vehicle=(this.vehicles||[]).find(v=>String(v.id)===String(p.vehicleId));
+ if(!vehicle||![vehicle.name,"Universal"].includes(vehicleCompatibility))return fail("Confirm compatibility with this project vehicle.");
+ if(req.partNumber&&norm(req.partNumber)!==norm(partNumber))return fail("Part number differs from the requirement. Review the requirement first.");
+ if((this.inventory||[]).some(i=>!i.componentConversion&&(partNumber&&norm(i.partNumber)===norm(partNumber)||norm(i.description)===norm(description))&&(!i.vehicleCompatibility||i.vehicleCompatibility==="Universal"||i.vehicleCompatibility===vehicleCompatibility||i.vehicleCompatibility===vehicle.name)))return fail("Matching inventory already exists. Close this form and review or update that stock instead.");
+ if(!confirm("Confirm this stock is physically available and fits "+vehicle.name+". Add and link it to "+req.description+"? No stock will be reserved or consumed."))return false;
+ const prior=this.inventory,priorRequirements=p.partRequirements,record={id:"part-"+Date.now()+"-"+Math.random().toString(36).slice(2,8),description,partNumber,vendor:String(f.vendor||"").trim(),quantity,unitCost,vehicleCompatibility,unit,reservedQuantity:0};
+ this.inventorySaving=true;this.projectStockBusy=true;this.inventoryError="";
+ try{
+ if(!await this.createSafetySnapshot(this.getPersistableState(),"pre-preparation-stock-capture"))throw Error("Safety snapshot failed.");
+ if(this.inventory!==prior||p.partRequirements!==priorRequirements||!this.projectReviewEligible(p,req)||JSON.stringify(req)!==c.requirementFingerprint)throw Error("Stock or requirement changed; review again.");
+ this.inventory=[...prior,record];
+ if(!this.projectReviewStock(p,req,"",required,unit,true).some(i=>String(i.id)===String(record.id)))throw Error("Stock does not match the requirement. Review identity, unit and fitment.");
+ p.partRequirements=priorRequirements.map(r=>r===req?{...r,inventoryId:record.id,partNumber:record.partNumber||req.partNumber||"",unit,unitCost,status:"In inventory",reviewOriginal:req.reviewOriginal||JSON.parse(JSON.stringify(req)),reviewedAt:new Date().toISOString()}:r);
+ if(!await this.saveToStorage("Preparation stock added and linked",{projectId:p.id,requirementId:req.id,itemId:record.id}))throw Error(this.lastSaveError||"Could not save inventory and requirement.");
+ this.guidedInventoryCapture=null;this.modals.newPart=false;this.editingInventoryId=null;return true;
+ }catch(e){this.inventory=prior;p.partRequirements=priorRequirements;return fail(e.message);}
+ finally{this.inventorySaving=false;this.projectStockBusy=false;}
+ },
+                    openNewPartModal() {
+                        this.guidedInventoryCapture=null;
 						this.editingInventoryId=null;this.inventoryError="";
 						this.newPartForm={partNumber:"",vendor:"",description:"",quantity:1,unitCost:0,vehicleCompatibility:this.activeVehicle?.name||""};this.modals.newPart=true;
 					},
 					openEditPartModal(item) {
 						if(this.inventorySaving)return;
+                        this.guidedInventoryCapture=null;
 						this.editingInventoryId=item.id;this.inventoryError="";
 						this.newPartForm={partNumber:item.partNumber||"",vendor:item.vendor||"",description:item.description||"",quantity:Number(item.quantity||0),unitCost:Number(item.unitCost||0),vehicleCompatibility:item.vehicleCompatibility||""};this.modals.newPart=true;
 					},
 					async saveNewPart() {
+                        if(this.modals.newPart&&this.guidedInventoryCapture)return this.saveGuidedInventoryCapture();
 						if(this.inventorySaving||this.vendorBusy)return false;
 						const f=this.newPartForm,id=this.editingInventoryId,existing=id!==null?this.inventory.find(p=>String(p.id)===String(id)):null;
 						const description=String(f.description||"").trim(),quantity=Number(f.quantity),unitCost=Number(f.unitCost),partNumber=String(f.partNumber||"").trim(),vehicleCompatibility=String(f.vehicleCompatibility||"");

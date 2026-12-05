@@ -247,3 +247,28 @@ test("deferred factory checks persist with linked work and require a recorded re
  assert.equal(app.guidedDeferredRows(project)[0].result,"Passed");
  assert.equal(await app.completeGuidedDeferred(row.key,"Duplicate"),false);
 });
+
+
+test("conditional substep dispositions preserve reasons without allowing unconditional skips",async()=>{
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner});
+ const doc={id:"conditional-doc",title:"Component: Installation",route:"#/v/1/0/1",sourceLabel:"Synthetic factory fixture",steps:[{number:1,title:"INSTALL COMPONENT"}],structuredSteps:[{number:1,title:"INSTALL COMPONENT",source:{documentId:"conditional-doc",route:"#/v/1/0/1"},substeps:[{label:"1a",detail:"Install component."},{label:"1b",detail:"If equipped, install optional bracket."}]}]};
+ const project={id:"conditional-project",repairPlan:{documents:[doc]}},phase={id:"manual-work",documents:[doc]};
+ Object.assign(app,{selectedProject:project,guidedActivePhase:()=>phase,guidedPhysicalPhase:()=>true,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},guidedDocIndex:0,saveToStorage:async()=>true});
+ const step=app.guidedDocumentSteps(doc)[0],subs=app.guidedSubstepRows(doc,step);
+ assert.equal(await app.recordGuidedSubstep(doc,step,0,"not-applicable","Not needed"),false);
+ assert.equal(await app.recordGuidedSubstep(doc,step,1,"not-applicable","Not equipped"),false);
+ assert.equal(await app.recordGuidedSubstep(doc,step,0,"deferred","Later"),false);
+ assert.equal(await app.recordGuidedSubstep(doc,step,0),true);
+ assert.equal(await app.recordGuidedSubstep(doc,step,1,"not-applicable",null),false);
+ assert.equal(await app.recordGuidedSubstep(doc,step,1,"not-applicable"," "),false);
+ app.saveToStorage=async()=>false;
+ assert.equal(await app.recordGuidedSubstep(doc,step,1,"not-applicable","Not equipped"),false);
+ assert.equal(app.guidedSubstepRecorded(project,subs[1]),false);
+ app.saveToStorage=async()=>true;
+ assert.equal(await app.recordGuidedSubstep(doc,step,1,"not-applicable","Not equipped"),true);
+ assert.equal(app.guidedSubstepDisposition(project,subs[1]),"Not applicable");
+ assert.equal(project.guidedExecution.factorySubstepChecks[subs[1].key].applicabilityReason,"Not equipped");
+ assert.equal(await app.recordGuidedSubstep(doc,step,1),false);
+ assert.equal(app.guidedNextSubstep(project,doc,step),null);
+ assert.equal(await app.recordGuidedDocumentStep(doc,step),true);
+});

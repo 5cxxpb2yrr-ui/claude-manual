@@ -70,6 +70,11 @@ const server=createServer(async(req,res)=>{
  if(req.url==="/m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/3368.html"){
   res.writeHead(200,{"Content-Type":types[".html"],"Content-Security-Policy":MANUAL_DOCUMENT_CSP,"Cache-Control":"no-store"}).end('<h1>Unrelated fixture</h1>');return;
  }
+ if(/^\/m\/scion-service-manual\/2006%20Scion%20xB%20Standard\/pages\/99900[34]\.html$/.test(req.url)){
+  const nested=req.url.endsWith("999004.html");
+  const body='<div class="main"><h1>'+(nested?'Fixture: Inspection':'Fixture: Adjustment')+'</h1><ol class="ARABICNUM"><li><span class="clsEmphBOLD">'+(nested?'CHECK FIXTURE':'ADJUST FIXTURE')+'</span>'+(nested?'': '<p><a href="999004.html">Nested inspection fixture</a></p>')+'</li></ol></div>';
+  res.writeHead(200,{"Content-Type":types[".html"],"Content-Security-Policy":MANUAL_DOCUMENT_CSP,"Cache-Control":"no-store"}).end(body);return;
+ }
  if(req.url==="/api/navigation/scion-repair.json"){
   res.writeHead(200,{"Content-Type":types[".json"]}).end(JSON.stringify({c:[{n:"Fixture",c:[{p:381,n:"Quick Lookups: Fluids"},{p:999001,n:"Wide fixture"},{p:999002,n:"Narrow fixture"}]}]}));return;
  }
@@ -350,7 +355,7 @@ async function run(name,launcher){
  await context.addInitScript(()=>{const describe=value=>{try{return {name:value?.name,message:value?.message,stack:value?.stack,text:String(value),properties:JSON.stringify(value,Object.getOwnPropertyNames(value??{}))};}catch{return {text:String(value)};}};
  window.addEventListener("error",event=>{void window.__garageRuntimeDiagnostic({kind:"error",message:event.message,filename:event.filename,line:event.lineno,column:event.colno,error:describe(event.error)}).catch(()=>{});});
  window.addEventListener("unhandledrejection",event=>{void window.__garageRuntimeDiagnostic({kind:"unhandledrejection",reason:describe(event.reason)}).catch(()=>{});});
- });let cancelFactoryCleanup=false;page.on("dialog",async d=>{dialogs.push(d.message());if(cancelFactoryCleanup&&/saved factory references? from this device/.test(d.message()))await d.dismiss();else await d.accept();});
+ });let cancelFactoryCleanup=false;page.on("dialog",async d=>{dialogs.push(d.message());if(cancelFactoryCleanup&&/saved factory references? from this device/.test(d.message()))await d.dismiss();else if(d.type()==="prompt"&&/describe the applicable work actually addressed/.test(d.message()))await d.accept("Synthetic prerequisites addressed");else if(d.type()==="prompt"&&/Enter any applicable post-start verification/.test(d.message()))await d.accept("Synthetic post-start check");else if(d.type()==="prompt"&&/Record the actual verification result/.test(d.message()))await d.accept("Synthetic verification passed");else if(d.type()==="prompt"&&/Explain why the entire substep/.test(d.message()))await d.accept("Fixture not equipped");else await d.accept();});
  await page.route("**/*",route=>{const url=route.request().url();if(url.startsWith(origin+"/")||url.startsWith("data:")||url.startsWith("blob:"))return route.continue();external.push(url);return route.abort();});
  try{
  await context.addInitScript(({state,cart,origin})=>{if(location.origin!==origin)return;if(!sessionStorage.getItem("fixture-seeded")){localStorage.setItem("motornote_pro_app_state",JSON.stringify(state));localStorage.setItem("lifeos.repair.project-draft.v1",JSON.stringify({id:"fixture-draft",cart}));sessionStorage.setItem("fixture-seeded","1");}},{state:fixture,cart,origin});
@@ -933,7 +938,7 @@ async function run(name,launcher){
 
 
  phase="guided execution";
- await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");p.repairPlan.documents[0].steps=[{number:1,title:"Synthetic durable step one"},{number:2,title:"Synthetic durable step two"},{number:3,title:"Synthetic durable step three"}];p.repairPlan.documents.push({...p.repairPlan.documents[0],id:"durable-next-doc",title:"Synthetic next work reference: Installation",sourceLabel:"Factory manual #1271",route:"#/v/1/0/1271",sourcePath:"/v/1/0/1271",steps:[{number:1,title:"Synthetic cross-reference operation"}]});if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");if(!await a.reserveProjectPart(p,ids.r))throw Error("reserve failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,2);
+ await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");p.repairPlan.documents[0].route="#/v/1/0/1270";p.repairPlan.documents[0].sourcePath="/v/1/0/1270";p.repairPlan.documents[0].steps=[{number:1,title:"Synthetic durable step one"},{number:2,title:"Synthetic durable step two"},{number:3,title:"Synthetic durable step three"}];p.repairPlan.documents.push({...p.repairPlan.documents[0],id:"durable-next-doc",title:"Synthetic next work reference: Installation",sourceLabel:"Factory manual #1271",route:"#/v/1/0/1271",sourcePath:"/v/1/0/1271",steps:[{number:1,title:"Synthetic cross-reference operation"}],structuredSteps:[{number:1,title:"Synthetic cross-reference operation",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},references:[{page:999003,label:"Adjustment fixture",route:"#/v/1/0/999003"}],substeps:[{label:"1a",detail:"Install fixture."},{label:"1b",detail:"If equipped, attach optional fixture."}]}]});if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");if(!await a.reserveProjectPart(p,ids.r))throw Error("reserve failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,2);
  const guided=page.locator('[x-show="modals.projectGuided"]');
  const complete=label=>guided.getByRole("button",{name:label,exact:true}).click();
  const assertPrep=async()=>{assert.equal(await guided.getByText("Record applied torque (if applicable)",{exact:true}).count(),0);assert.equal(await guided.locator('[x-model="guidedDraft.installId"]').count(),0);assert.equal(await guided.getByText("Work timer & recorded costs",{exact:true}).count(),0);};
@@ -987,6 +992,21 @@ async function run(name,launcher){
  await durableCurrent.getByText("1. Synthetic cross-reference operation",{exact:true}).waitFor();
  assert.equal(await guided.locator("[data-guided-step]:visible").count(),2);assert.match(await durableNext.innerText(),/Next stage/i);
  assert.equal(await guided.locator("main").evaluate(el=>el.scrollTop),0);
+ // Real browser controls: nested references, conditional disposition, persistent deferred check.
+ assert.equal(await durableCurrent.getByRole("button",{name:"Done",exact:true}).isDisabled(),true);
+ await durableCurrent.locator("[data-guided-substep-confirm]").nth(0).click();await saved(page);
+ await durableCurrent.locator("[data-guided-substep-not-applicable]").click();await saved(page);
+ assert.equal(await durableCurrent.getByRole("button",{name:"Done",exact:true}).isDisabled(),true);
+ assert.equal(await durableCurrent.locator("[data-guided-linked-confirm]").isDisabled(),true);
+ await durableCurrent.locator("[data-guided-dependency-review]").click();
+ await durableCurrent.getByRole("button",{name:/Nested inspection fixture.*999004/}).waitFor({state:"visible"});
+ assert.equal(await durableCurrent.locator("[data-guided-linked-confirm]").isEnabled(),true);
+ await durableCurrent.locator("[data-guided-linked-confirm]").click();await saved(page);
+ assert.equal(await durableCurrent.getByRole("button",{name:"Done",exact:true}).isEnabled(),true);
+ await durableCurrent.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
+ const dependencyRecord=await app(page,async(a,id)=>{const p=(await a.loadGarageState()).projects.find(p=>p.id===id),e=p.guidedExecution;return {substeps:Object.values(e.factorySubstepChecks||{}).map(s=>s.disposition),links:Object.values(e.factoryLinkedChecks||{}).map(s=>s.dependencyEvidence.length),pending:Object.values(e.factoryDeferredChecks||{}).map(s=>s.status)};},ids.p);
+ assert.deepEqual(dependencyRecord,{substeps:["addressed","not-applicable"],links:[2],pending:["pending"]});
+ console.log(name,"nested factory review and conditional substeps persisted");
  assert.equal(await timer.getByRole("button",{name:"Pause timer",exact:true}).isVisible(),true);await timer.getByRole("button",{name:"Pause timer",exact:true}).click();await saved(page);
  assert.ok(await app(page,a=>a.selectedProject.guidedExecution.elapsedMs>=0));assert.equal(await app(page,a=>a.selectedProject.guidedExecution.timerStartedAt),null);
  await timer.getByRole("button",{name:"Resume timer",exact:true}).waitFor();
@@ -995,11 +1015,11 @@ async function run(name,launcher){
  await page.locator('[x-model="guidedDraft.installId"]').selectOption(ids.r);await page.locator('[x-model="guidedDraft.installQty"]').fill("2");await page.getByRole("button",{name:"Record installed & consume reservation"}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).inventory.find(x=>x.partNumber==="FIX-1")?.quantity===0,selector);await saved(page);await balance(page,0,0);
  if(await guided.locator("[data-guided-stage-toggle]").isVisible()&&await guided.locator("[data-guided-stage-toggle]").getAttribute("aria-expanded")!=="true")await guided.locator("[data-guided-stage-toggle]").click();
- await complete("Confirm work complete →");await page.getByRole("heading",{name:"Verify repair and record outcome",exact:true}).waitFor();await assertPrep();await complete("Confirm final inspection →");await page.getByText("Final inspection recorded",{exact:true}).waitFor();
+ await complete("Confirm work complete →");await page.getByRole("heading",{name:"Verify repair and record outcome",exact:true}).waitFor();await assertPrep();assert.equal(await guided.getByRole("button",{name:"Confirm final inspection →",exact:true}).isDisabled(),true);await guided.locator("[data-guided-deferred]").getByRole("button",{name:"Record verification result",exact:true}).click();await saved(page);assert.equal(await guided.getByRole("button",{name:"Confirm final inspection →",exact:true}).isEnabled(),true);await complete("Confirm final inspection →");await page.getByText("Final inspection recorded",{exact:true}).waitFor();
  const recordService=guided.getByRole("button",{name:"Record completed service →",exact:true});assert.equal(await recordService.count(),1);assert.equal(await recordService.getAttribute("data-guided-tone"),"done");assert.equal(await guided.getByRole("button",{name:"Return to project",exact:true}).count(),0);
  await recordService.click();await page.locator('[x-model="projectCompletionForm.verified"]').check();await page.getByRole("button",{name:"Confirm completion & create service record"}).click();
  await page.waitForFunction(({sel,id})=>window.Alpine.$data(document.querySelector(sel)).logs.some(l=>l.projectId===id),{sel:selector,id:ids.p});await saved(page);
- const log=await app(page,(a,id)=>JSON.parse(JSON.stringify(a.logs.find(l=>l.projectId===id))),ids.p);assert.equal(log.materialConsumedValue,16);assert.equal(log.installedParts[0].quantity,2);assert.equal(log.guidedExecution.status,"completed");
+ const log=await app(page,(a,id)=>JSON.parse(JSON.stringify(a.logs.find(l=>l.projectId===id))),ids.p);assert.equal(log.materialConsumedValue,16);assert.equal(log.installedParts[0].quantity,2);assert.equal(log.guidedExecution.status,"completed");assert.equal(Object.values(log.guidedExecution.factoryDeferredChecks||{})[0]?.result,"Synthetic verification passed");
  console.log(name,"guided execution and history passed");
  phase="attachment upload";
  const uploaded=await app(page,async(a,id)=>{

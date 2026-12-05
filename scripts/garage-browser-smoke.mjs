@@ -1010,7 +1010,10 @@ async function run(name,launcher){
  assert.equal(await timer.getByRole("button",{name:"Pause timer",exact:true}).isVisible(),true);await timer.getByRole("button",{name:"Pause timer",exact:true}).click();await saved(page);
  assert.ok(await app(page,a=>a.selectedProject.guidedExecution.elapsedMs>=0));assert.equal(await app(page,a=>a.selectedProject.guidedExecution.timerStartedAt),null);
  await timer.getByRole("button",{name:"Resume timer",exact:true}).waitFor();
- await guided.locator("[data-guided-stage-toggle]").click();
+ // Completing the final operation reveals stage controls without the More toggle.
+ assert.equal(await app(page,a=>a.guidedHasCurrentWorkStep(a.selectedProject)),false);
+ assert.equal(await guided.locator("[data-guided-stage-toggle]").isVisible(),false);
+ await guided.locator("[data-guided-secondary-tools]").getByText("Work tools & records",{exact:true}).waitFor({state:"visible"});
  await guided.locator("[data-guided-secondary-tools]").getByText("Work tools & records",{exact:true}).click();await guided.getByText("Record applied torque (if applicable)",{exact:true}).waitFor();await guided.locator("[data-guided-docs]").waitFor({state:"visible"});await page.getByText("Phase resources & installation",{exact:true}).click();
  await page.locator('[x-model="guidedDraft.installId"]').selectOption(ids.r);await page.locator('[x-model="guidedDraft.installQty"]').fill("2");await page.getByRole("button",{name:"Record installed & consume reservation"}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).inventory.find(x=>x.partNumber==="FIX-1")?.quantity===0,selector);await saved(page);await balance(page,0,0);

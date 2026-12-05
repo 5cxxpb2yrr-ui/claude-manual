@@ -4532,7 +4532,7 @@
   const ref=this.guidedLinkedRows(valid,entry)[index];if(!ref||this.guidedLinkedRecorded(project,ref))return false;
   const summary=String(note??prompt("After reviewing the original linked page, describe the applicable work actually addressed, any nonapplicable operations and any post-start checks still due. Do not confirm unfinished prerequisites.")??"").trim();
   if(!summary)return false;
-  const pending=deferred===undefined&&note===undefined?prompt("Enter any applicable post-start verification still due, including its factory reference and conditions. Leave blank only if none is due; Cancel aborts this record.",""):deferred??"";
+  const pending=deferred===undefined&&note===undefined?prompt("Enter any applicable post-start verification still due, including its factory reference and conditions. Leave blank only if none is due; Cancel aborts this record.",""):(deferred===undefined?"":deferred);
   if(pending===null)return false;
   const followup=String(pending).trim();if(followup.length>4000){this.guidedError="Deferred verification must be at most 4000 characters.";return false;}
   const prior=project.guidedExecution,oldUpdated=project.updatedAt,now=new Date().toISOString();this.guidedSaving=true;this.guidedError="";

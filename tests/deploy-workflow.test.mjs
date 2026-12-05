@@ -56,3 +56,20 @@ test('container recovery trusts only the checked-out workspace before Git operat
   assert.doesNotMatch(workflow, /safe\.directory\s+['"]?\*/);
   assert.ok(recovery.includes('git archive 4a2d43c5cdc8e6e98c72e03a57871a0ace4a5334'));
 });
+
+test('production deployment preserves the protected factory corpus and verifies original images', () => {
+  const production = workflow.slice(workflow.indexOf('  deploy:'), workflow.indexOf('  # Event-driven'));
+  for (const name of ['FACTORY_ACCESS_ISSUER','FACTORY_ACCESS_AUD']) {
+    assert.ok(production.includes('vars.'+name));
+    assert.ok(production.includes('--var "'+name+':$'+name+'"'));
+  }
+  assert.ok(production.includes('Production Access service credentials required'));
+  assert.ok(production.indexOf('Production Access audience required') < production.indexOf('wrangler@4 deploy --config'));
+  assert.ok(production.includes("FACTORY_ACCESS_DIAGNOSTICS:false"));
+  assert.ok(production.includes('/api/factory-corpus/manifest.json'));
+  assert.ok(production.includes('subaru-crosstrek:page:14687'));
+  assert.ok(production.includes('G11246458.png') && production.includes('G12399174.png'));
+  assert.ok(production.includes('89504e470d0a1a0a'));
+  assert.ok(production.includes('Anonymous production access not blocked'));
+  assert.doesNotMatch(production, /curl[^\n]*--location|curl[^\n]*\s-L\s/);
+});

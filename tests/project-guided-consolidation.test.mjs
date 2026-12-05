@@ -414,3 +414,35 @@ test("substep illustration captions link only to original selected-vehicle image
  const ambiguous=app.guidedSubstepIllustrationLines(project,doc,{...sub,images:["../images/one.gif","../images/two.gif"]});
  assert.equal(ambiguous[1].figure,null);assert.equal(ambiguous[3].figure.label,"Original illustration 1");assert.equal(ambiguous[4].figure.label,"Original illustration 2");
 });
+
+
+test("rolling substeps retain original indices and advance only after committed evidence",()=>{
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner});
+ const doc={id:"d",route:"#/v/1/0/1",steps:[{number:1,title:"INSTALL FIXTURE"}],structuredSteps:[{number:1,title:"INSTALL FIXTURE",source:{documentId:"d",route:"#/v/1/0/1"},substeps:[{label:"1a",detail:"First"},{label:"1b",detail:"Second"},{label:"1c",detail:"Third"}]}]};
+ const project={id:"p",guidedExecution:{factorySubstepChecks:{}}},step=app.guidedDocumentSteps(doc)[0],rows=app.guidedSubstepRows(doc,step);app.guidedRecord=p=>p.guidedExecution||{};
+ assert.deepEqual(app.guidedRollingSubsteps(project,doc,step).map(s=>s.index),[0,1]);
+ project.guidedExecution.factorySubstepChecks[rows[0].key]={disposition:"addressed"};
+ app.guidedSubstepPending={projectId:"p",key:rows[0].key};assert.deepEqual(app.guidedRollingSubsteps(project,doc,step).map(s=>s.index),[0,1]);
+ app.guidedSubstepPending=null;assert.deepEqual(app.guidedRollingSubsteps(project,doc,step).map(s=>s.index),[1,2]);
+ const el={scrollTop:123};Object.assign(app,{guidedActivePhase:()=>({id:"manual-work"}),guidedDocumentSequence:()=>[{doc}],guidedDocIndex:0});
+ app.syncGuidedWorkScroll(el,project);assert.equal(el.scrollTop,0);el.scrollTop=123;
+ project.guidedExecution.factorySubstepChecks[rows[1].key]={disposition:"addressed"};app.syncGuidedWorkScroll(el,project);assert.equal(el.scrollTop,123);
+});
+test("contextual notes save step identity and timer time without changing completion and roll back on failure",async()=>{
+ const start=html.indexOf("guidedDocumentSteps(doc){"),end=html.indexOf(" guidedOpenFindings(project)",start);
+ const app=new Function("confirm","window","return ({"+html.slice(start,end)+"})")(()=>true,{MotorNoteRepairPlanner:planner});
+ const doc={id:"d",title:"Fixture: Installation",route:"#/v/1/0/1",steps:[{number:1,title:"INSTALL FIXTURE"}],structuredSteps:[{number:1,title:"INSTALL FIXTURE",source:{documentId:"d",route:"#/v/1/0/1"},substeps:[{label:"1a",detail:"Fixture instruction"}]}]};
+ const project={id:"p",status:"In Progress",guidedExecution:{status:"completed",completed:{verify:"recorded"},elapsedMs:90000}},phase={id:"manual-work",documents:[doc]};
+ Object.assign(app,{selectedProject:project,projectGuidedPhases:()=>[phase],guidedRecord:p=>p.guidedExecution||{},saveToStorage:async()=>false});
+ const step=app.guidedDocumentSteps(doc)[0],sub=app.guidedSubstepRows(doc,step)[0],prior=project.guidedExecution;
+ assert.equal(app.openGuidedNote(phase.id,doc,step,sub),true);app.guidedNoteDraft.text="Fixture note";
+ assert.equal(await app.saveGuidedNote(),false);assert.equal(project.guidedExecution,prior);assert.equal(app.guidedNoteDraft.text,"Fixture note");
+ app.saveToStorage=async()=>true;assert.equal(await app.saveGuidedNote(),true);
+ const note=project.guidedExecution.notes[0];assert.equal(note.context.substepKey,sub.key);assert.equal(note.context.substepLabel,"1a");assert.equal(note.workElapsedMs,90000);assert.equal(note.timerRunning,false);assert.ok(note.timestamp);assert.equal(project.guidedExecution.status,"completed");assert.deepEqual(project.guidedExecution.completed,{verify:"recorded"});
+ assert.equal(app.guidedNoteDraft,null);
+});
+test("electrical reference grouping keeps distinct connectors and alternate page identities",async()=>{
+ const tree={c:[{n:"Connector List",c:[{n:"Generator Connector End View (G 1)",p:10},{n:"Generator Connector End View (G 2)",p:11},{n:"Generator Connector End View (G 1)",p:12},{n:"Generator Connector End View (G 2)",p:13}]},{n:"Charging System",c:[{n:"Electrical Diagrams",p:20}]}]};
+ const refs=await planner.electricalReferences({vehicleId:"scion-xb",scope:"Generator replacement",fetcher:async()=>({ok:true,json:async()=>tree})});
+ assert.deepEqual(refs.map(r=>r.page),[10,11,20]);assert.deepEqual(refs[0].alternateSources.map(r=>r.page),[12]);assert.deepEqual(refs[1].alternateSources.map(r=>r.page),[13]);
+});

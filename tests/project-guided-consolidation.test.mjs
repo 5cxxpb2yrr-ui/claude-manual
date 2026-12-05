@@ -393,3 +393,24 @@ test("generator replacement retains overhaul evidence but excludes duplicate lin
  assert.equal(app.guidedNumberedWorkBlocker(project,phase),"");
  assert.equal(app.guidedNumberedWorkBlocker(project,{id:"readiness"}),"");
 });
+
+
+test("substep illustration captions link only to original selected-vehicle image assets",()=>{
+ const start=html.indexOf(" guidedSubstepIllustrations(project,doc,sub){"),end=html.indexOf(" guidedSubstepRecorded(project,sub){",start);
+ const validator=html.slice(html.indexOf("factoryInstructionUrl(href,vehicleId){"),html.indexOf("manualModalContext(kind){"));
+ const app=new Function("location","return ({"+validator+html.slice(start,end)+"})")({origin:"https://preview.example"});
+ app.manualLibrary={vehicles:{"scion-xb":{manual:"scion-service-manual",folder:"2006 Scion xB Standard",idx:1},"subaru-crosstrek":{manual:"subaru-service-manual",folder:"2019 Subaru Crosstrek Limited",idx:0}}};
+ app.manualLink=path=>"/manuals.html?back=fixture#"+path;
+ const project={vehicleId:"scion-xb"},doc={sourcePath:"/v/1/0/123"},sub={detail:"Install fixture.\nFig 1: Synthetic figure\nSynthetic credit",images:["../images/fixture.gif"]},original=JSON.stringify(sub);
+ const lines=app.guidedSubstepIllustrationLines(project,doc,sub);
+ assert.equal(lines[0].text,"Install fixture.");
+ assert.equal(lines[1].figure.label,"Fig 1: Synthetic figure");
+ assert.equal(lines[1].figure.url,"https://preview.example/m/scion-service-manual/2006%20Scion%20xB%20Standard/images/fixture.gif");
+ assert.equal(lines[2].text,"Synthetic credit");assert.equal(JSON.stringify(sub),original);
+ for(const src of ["https://evil.example/x.gif","../../../../other.gif","/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/images/fixture.gif","../images/fixture.html","../images/fixture.gif?bad=1","../images/fixture.gif#fragment","data:image/gif;base64,AA"]){
+  assert.equal(app.guidedSubstepIllustrations(project,doc,{...sub,images:[src]})[0].url,null,src);
+ }
+ assert.deepEqual(app.guidedSubstepIllustrations({vehicleId:"subaru-crosstrek"},doc,sub),[]);
+ const ambiguous=app.guidedSubstepIllustrationLines(project,doc,{...sub,images:["../images/one.gif","../images/two.gif"]});
+ assert.equal(ambiguous[1].figure,null);assert.equal(ambiguous[3].figure.label,"Original illustration 1");assert.equal(ambiguous[4].figure.label,"Original illustration 2");
+});

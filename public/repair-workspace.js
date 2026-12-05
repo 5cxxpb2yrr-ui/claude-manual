@@ -331,9 +331,14 @@ confidence:Math.min(0.99,Math.round((a.base+0.03*(a.evidence.length-1))*100)/100
 evidence:a.evidence.slice(0,12),oem:a.oem,relatedParts:a.part.related}))
 .sort((a,b)=>(PRIORITY[b.relationship]||0)-(PRIORITY[a.relationship]||0)||b.confidence-a.confidence);
 const toolDetails=TOOLS.filter(t=>t.re.test(text)).map(t=>({id:t.id,name:t.name}));
-const toolReferences=[];let m;const sst=/\bSST\s+([A-Z0-9-]+(?:\s*\([^)]*\))?)/gi;
-while((m=sst.exec(text)))toolReferences.push({tool:"special-service-tool",reference:m[1].trim()});
-const oil=/OIL FILTER WRENCH\s*\(([^)]+)\)/gi;while((m=oil.exec(text)))toolReferences.push({tool:"oil-filter-wrench",reference:m[1].trim()});
+const toolReferences=[];const seenToolReferences=new Set();
+const addToolReference=(tool,reference)=>{if(seenToolReferences.has(tool+":"+reference))return;seenToolReferences.add(tool+":"+reference);toolReferences.push({tool,reference});};
+// Match structured Toyota SST identifiers, not arbitrary prose after SST.
+// Keep line boundaries for labels, and permit an explicit colon or a following identifier line.
+const sst=/\bSST[ \t]*:?[ \t]*(?:\n[ \t]*)?(\d{5}-\d{5})\b/gim;
+let m;while((m=sst.exec(text)))addToolReference("special-service-tool",m[1]);
+const oil=/OIL FILTER WRENCH[ \t]*\([ \t]*(\d{5}-\d{5}|\d{5}[A-Z]{2}\d{3,4}|\d{8,10})[ \t]*\)/gi;
+while((m=oil.exec(text)))addToolReference("oil-filter-wrench",m[1]);
 const warnings=extractWarnings(lines);
 const isEyesight=/eyesight|stereo camera/i.test(title+" "+text),requiresCalibration=isEyesight&&/\bcalibrat/i.test(text);
 const requiredTools=requiresCalibration&&(/\bSSM\s?-?4\b|select monitor/i.test(text))?["subaru-ssm4"]:[];
@@ -349,6 +354,21 @@ serviceTargets:ids("target"),consumables:ids("consumable"),tools:[...new Set(fac
 
 // Read actual ordered-list boundaries before flattening the document.
 // Only explicit factory procedure lists qualify, not index or parts lists.
+// Preserve direct lettered factory operations as evidence, without changing parent step identities.
+function extractFactorySubsteps(html,parentNumber){
+ const source=String(html||""),tokens=/<\/?(?:ol|ul|li)\b[^>]*>/gi,stack=[],rows=[];let current=null,m;
+ const finish=end=>{if(!current)return;const raw=source.slice(current.start,end),detail=htmlToText(raw);const ordinal=current.ordinal;rows.push({label:String(parentNumber)+String.fromCharCode(97+ordinal),ordinal:ordinal+1,detail,images:[...raw.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)].map(x=>x[1]),references:[...raw.matchAll(/<a\b[^>]*\bhref=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)].map(x=>({href:x[1],label:htmlToText(x[2])}))});current=null;};
+ while((m=tokens.exec(source))){
+  const tag=m[0],closing=/^<\//.test(tag),name=/^<\/?(\w+)/.exec(tag)[1].toLowerCase();
+  if(name!=="li"){
+   if(!closing)stack.push({alpha:!stack.length&&name==="ol"&&/\bclass\s*=\s*["'][^"']*\bLOWERALPHA\b[^"']*["']/i.test(tag),ordinal:0});
+   else{if(stack.length===1&&stack[0].alpha)finish(m.index);stack.pop();}
+  }else if(stack.length===1&&stack[0].alpha){
+   if(closing)finish(m.index);else{finish(m.index);current={start:tokens.lastIndex,ordinal:stack[0].ordinal++};}
+  }
+ }
+ return rows;
+}
 function extractFactoryListSteps(html){
  const source=String(html||"").replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi,"");
  const tokens=/<\/?(?:ol|ul|li)\b[^>]*>/gi;
@@ -379,7 +399,7 @@ function extractFactoryListSteps(html){
   const detail=htmlToText(item.slice(heading.index+heading[0].length));
   const number=steps.length+1;
   const safetyCritical=/\b(brake|airbag|srs|fuel|high pressure|spring|strut|suspension|steering|jack|support vehicle|lift vehicle|high voltage|hybrid battery|ev battery|coolant under pressure|hot coolant|flammable|fire|battery terminal|disconnect battery|torque.*wheel|wheel.*torque)\b/i.test(title+" "+detail);
-  steps.push({id:"step-"+number+"-"+slugify(title),number,title,detail,instruction:title+(detail?"\n"+detail:""),safetyCritical,requiresPrevious:number>1});
+  steps.push({id:"step-"+number+"-"+slugify(title),number,title,detail,instruction:title+(detail?"\n"+detail:""),substeps:extractFactorySubsteps(item.slice(heading.index+heading[0].length),number),references:[...item.matchAll(/<a\b[^>]*\bhref=["'](?:\.\.\/)?(?:pages\/)?(\d+)\.html(?:#[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi)].map(x=>({page:Number(x[1]),label:htmlToText(x[2])})),safetyCritical,requiresPrevious:number>1});
  }
  // Never silently drop an unrecognized top-level factory step.
  return steps.length===items.length?steps:[];

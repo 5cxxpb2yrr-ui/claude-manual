@@ -14,10 +14,14 @@ const ASSETS = [
   "/garage-mission.js",
   "/garage-consumables.js",
   "/garage-backup.js",
+  "/garage-reminders.js",
   "/inventory-demand.js",
   "/inventory-purchasing.js",
   "/inventory-capture.js",
-  "/inventory-prices.js"
+  "/inventory-prices.js",
+  "/factory-corpus-adapter.mjs",
+  "/factory-candidate-store.mjs",
+  "/factory-reconciliation.mjs"
 ];
 const allowed = new Set(ASSETS);
 const DIGESTS = __GARAGE_ASSET_DIGESTS__;
@@ -31,6 +35,12 @@ async function verifiedBytes(response,path) {
 }
 function pinnedDocument(html) {
  for(const path of ASSETS.slice(1)) {
+  if(path.endsWith(".mjs")){
+   const original='import("'+path+'")';
+   if(!html.includes(original))throw Error("Garage module reference mismatch: "+path);
+   html=html.split(original).join('import("'+path+OFFLINE_QUERY+'")');
+   continue;
+  }
   const attr=path.endsWith(".css")?"href":"src",original=attr+'="'+path+'"';
   if(html.split(original).length!==2)throw Error("Garage shell reference mismatch: "+path);
   html=html.replace(original,attr+'="'+path+OFFLINE_QUERY+'"');
@@ -57,6 +67,12 @@ self.addEventListener("install", event => {
      headers.set("cache-control","no-store");
      const html=pinnedDocument(await response.text());
      await cache.put(absolute(path),new Response(html,{status:200,headers}));
+    }else if(path==="/factory-candidate-store.mjs"||path==="/factory-reconciliation.mjs"){
+     const source=await response.text(),original='"./factory-corpus-adapter.mjs"';
+     if(source.split(original).length!==2)throw Error("Factory module dependency mismatch");
+     const headers=new Headers(response.headers);
+     for(const name of ["content-length","content-encoding","etag","last-modified"])headers.delete(name);
+     await cache.put(absolute(path)+OFFLINE_QUERY,new Response(source.replace(original,'"./factory-corpus-adapter.mjs'+OFFLINE_QUERY+'"'),{status:200,headers}));
     }else await cache.put(absolute(path)+OFFLINE_QUERY,response);
    }
   } catch (error) { await caches.delete(CACHE); throw error; }

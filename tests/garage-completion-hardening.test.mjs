@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 const garage=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
 const slice=(a,b)=>garage.slice(garage.indexOf(a),garage.indexOf(b,garage.indexOf(a)));
-const methods=new Function("alert","return ({"+slice("legacyMaintenanceHeld(id,","async addProjectAttachments(project,event)") + slice("maintenanceLinkedProject(plan){","async toggleMaintenanceTask(plan, index)") + slice("projectReadyToComplete(project) {","async saveProjectWorkspace(project)")+"})")(()=>{});
+const methods=new Function("alert","return ({"+slice("legacyMaintenanceHeld(id,","async addProjectAttachments(project,event)") + slice("maintenanceLinkedProject(plan){","async toggleMaintenanceTask(plan, index)") + slice("projectGuidedTaskPhases(project,task) {","projectCompletion(project) {") + slice("projectReadyToComplete(project) {","async saveProjectWorkspace(project)")+"})")(()=>{});
 const fixture=()=>{
  const p={id:"p",vehicleId:"v",title:"Repair",status:"In Progress",tasks:[{done:true}],partRequirements:[]},m={id:"m",vehicleId:"v",title:"Service",status:"Planned",parts:[{inventoryId:"s",quantity:2}],tasks:[]},v={id:"v",name:"Scion",odometer:100};
  return {...methods,projects:[p],maintenancePlans:[m],inventory:[{id:"s",description:"Filter",quantity:5,reservedQuantity:2}],vehicles:[v],logs:[],modals:{projectCompletion:true,completeMaintenance:true},selectedMaintenancePlan:m,projectCompletionForm:{verified:true,date:"2026-11-26",mileage:101},completeMaintenanceForm:{verified:true,date:"2026-11-26",mileage:101,partsCost:0,labor:0,other:0},toolToday:()=>"2026-11-26",toolDateValid:()=>true,guidedOpenFindings:()=>[],projectActualCost:()=>25,saveToStorage:async()=>true};
@@ -27,4 +27,12 @@ test("maintenance completion rollback and retry preserve stock reserved for othe
 test("linked maintenance cannot bypass project completion and started guided work must finish",async()=>{
  const m=fixture(),p=m.projects[0];m.selectedMaintenancePlan.projectId=p.id;assert.equal(await m.completeMaintenancePlan(),false);
  p.guidedExecution={completed:{scope:"date"},status:"in-progress"};assert.equal(m.projectReadyToComplete(p),false);p.guidedExecution.status="completed";assert.equal(m.projectReadyToComplete(p),true);
+});
+
+test("generated task completion uses guided evidence while independent tasks retain manual state",()=>{
+ const m=fixture(),p=m.projects[0];p.repairPlan={tasks:[{name:"Confirm scope",source:"Preparation"}]};
+ const t={id:"p-plan-task-0",name:"Confirm scope",source:"Preparation",done:true};p.tasks=[t];
+ m.projectGuidedPhases=()=>[{id:"scope"}];let complete=false;m.projectGuidedPhaseDone=()=>complete;
+ assert.equal(m.projectReadyToComplete(p),false);complete=true;t.done=false;assert.equal(m.projectReadyToComplete(p),true);
+ t.name="Custom scope";assert.equal(m.projectReadyToComplete(p),false);t.done=true;assert.equal(m.projectReadyToComplete(p),true);
 });

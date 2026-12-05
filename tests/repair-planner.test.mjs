@@ -22,7 +22,12 @@ test("missing supporting sources do not produce a prescriptive oxygen sensor seq
 test("Garage guided phases persist, lock later phases and roll back failed saves",async()=>{
  const code=garage.slice(garage.indexOf("inventoryMatchKey(value) {"),garage.indexOf("guidedRepairProgress(entry) {"));
  const mock={...new Function("window","return ({"+code+"})")({MotorNoteRepairPlanner:planner}),selectedProject:{repairPlan:plan},modals:{},guidedSaving:false,saveToStorage:async()=>true};
+ const offlineRefreshes=[];
+ // The guided-method fixture excludes the IndexedDB reference helpers; verify the handoff without opening browser storage.
+ mock.refreshOfflineFactorySaved=project=>{offlineRefreshes.push(project);};
  mock.openProjectGuided(mock.selectedProject);
+ assert.equal(offlineRefreshes.length,1);
+ assert.equal(offlineRefreshes[0],mock.selectedProject);
  assert.equal(mock.projectGuidedCanOpen(mock.selectedProject,1),false);
  await mock.completeGuidedPhase();
  assert.equal(mock.guidedPhaseIndex,1);
@@ -38,6 +43,8 @@ test("Garage guided phases persist, lock later phases and roll back failed saves
  assert.ok(mock.guidedError);
  mock.selectedProject=JSON.parse(JSON.stringify(mock.selectedProject));
  mock.openProjectGuided(mock.selectedProject);
+ assert.equal(offlineRefreshes.length,2);
+ assert.equal(offlineRefreshes[1],mock.selectedProject);
  assert.equal(mock.guidedPhaseIndex,1);
 });
 
@@ -151,4 +158,44 @@ test("generic repair retains disassembly and reassembly and rejects explicit tit
  const result=await planner.generate({vehicleId:"scion-xb",scope:"Repair water pump",fetcher,engine});
  assert.deepEqual(result.documents.map(d=>d.sourceLabel),["Factory manual #1","Factory manual #2","Factory manual #3"]);
  assert.ok(result.unavailable.some(p=>p.page===4&&/title does not match/.test(p.reason)));
+});
+
+test("Scion charging reference discovery uses vehicle navigation and includes connector and circuit pages without unrelated pages",async()=>{
+ const tree={c:[{n:"Starting and Charging",c:[{n:"Charging System",c:[{n:"Diagrams",c:[{p:42,n:"Electrical Diagrams"},{p:43,n:"Wiring Color Codes"}]},{p:44,n:"Locations"}]}]},{n:"OEM Connector End Views",c:[{p:45,n:"Generator Connector End View"},{p:46,n:"Radio Connector End View"}]}]};
+ const refs=await planner.electricalReferences({vehicleId:"scion-xb",scope:"Alternator replacement",fetcher:async url=>{assert.equal(url,"/api/navigation/scion-repair.json");return {ok:true,json:async()=>tree}}});
+ assert.deepEqual(refs.map(r=>r.page).sort(),[42,43,44,45]);assert.ok(refs.every(r=>r.sourcePath.startsWith("/v/1/0/")));
+ assert.deepEqual(await planner.electricalReferences({vehicleId:"subaru-crosstrek",scope:"Alternator replacement",fetcher:()=>{throw Error("Unexpected fetch")}}),[]);
+ const chargingPlan={vehicleId:"scion-xb",scope:"Alternator replacement",documents:[doc(1,"Generator: Installation"),doc(2,"Generator: Inspection"),doc(3,"Generator: Removal"),doc(4,"Generator: Components")]};
+ const phases=planner.buildGuidedPhases(chargingPlan);assert.deepEqual(phases.map(p=>p.id),["scope","readiness","manual-work","verify"]);assert.deepEqual(phases.find(p=>p.id==="manual-work").documents.map(d=>d.id),[4,3,2,1]);
+});
+
+test("manual-work presentation groups preserve original source and step identities without changing phase completion",()=>{
+ const documents=[{...doc(1,"Generator: Installation"),steps:[{number:1,title:"fixture"}]},doc(2,"Generator: Removal"),doc(3,"Generator: Components"),doc(4,"Drive Belt: Technical Service Bulletins"),doc(5,"Charging system: Electrical Diagrams"),doc(6,"Alternator: Removal and Installation"),doc(7,"General precautions"),doc(8,"Unknown reference")];
+ const plan={vehicleId:"scion-xb",scope:"Alternator and drive belt replacement",documents};
+ const phase=planner.buildGuidedPhases(plan).find(p=>p.id==="manual-work"),before=JSON.stringify(plan);
+ const groups=planner.guidedDocumentGroups(plan,phase);
+ assert.deepEqual(groups.map(g=>g.id),["prepare","identify","remove","combined","install","adjust","verify","other"]);
+ assert.deepEqual(groups.flatMap(g=>g.documents.map(d=>d.id)).sort(),documents.map(d=>d.id).sort());
+ assert.equal(groups.find(g=>g.id==="install").documents[0],documents[0]);assert.equal(JSON.stringify(plan),before);
+ assert.deepEqual(planner.buildGuidedPhases(plan).map(p=>p.id),["scope","readiness","manual-work","verify"]);
+});
+
+test("guided document navigator retains distinct source identities and order",()=>{
+ const first=doc(1,"Generator: Removal"),second=doc(2,"Generator: Installation"),plan={vehicleId:"scion-xb",scope:"Alternator replacement",documents:[second,first,first]};
+ const phase=planner.buildGuidedPhases(plan).find(p=>p.id==="manual-work"),rows=planner.guidedDocumentSequence(plan,phase);
+ assert.deepEqual(rows.map(r=>r.doc.id),[1,2]);assert.equal(rows[0].doc,first);assert.equal(rows[1].stage,"Installation");
+ assert.equal(planner.guidedDocumentSequence(plan,{id:"manual-work",documents:[first,first]}).length,1);
+});
+
+test("focused work references omit background pages without changing original phase documents",()=>{
+ const documents=[doc(1,"Generator: Components"),doc(2,"Generator: Removal"),doc(3,"Generator: Installation"),doc(4,"Drive Belt: Adjustment"),doc(5,"Drive Belt: Technical Service Bulletins"),doc(6,"Charging system: Electrical Diagrams"),doc(7,"Service Precautions"),doc(8,"Generator: Inspection")];
+ const plan={vehicleId:"scion-xb",scope:"Alternator replacement",documents},before=JSON.stringify(plan);
+ const phases=planner.buildGuidedPhases(plan),work=phases.find(p=>p.id==="manual-work"),prep=phases.find(p=>p.id==="readiness");
+ assert.deepEqual(planner.guidedPrimaryDocumentSequence(plan,work).map(r=>r.doc.id),[2,3,4]);
+ assert.deepEqual(planner.guidedPrimaryDocumentSequence(plan,prep).map(r=>r.doc.id),[7]);
+ assert.equal(planner.guidedDocumentSequence(plan,work).length,8);
+ assert.equal(JSON.stringify(plan),before);
+ assert.equal(planner.guidedPrimaryDocumentSequence(plan,{id:"manual-work",documents:[doc(9,"Unknown source")]}).length,1);
+ const brake={id:"manual-work",documents:[doc(10,"Rear brake: Disassembly"),doc(11,"Rear brake: Reassembly")]};
+ assert.deepEqual(planner.guidedPrimaryDocumentSequence(plan,brake).map(r=>r.doc.id),[10,11]);
 });

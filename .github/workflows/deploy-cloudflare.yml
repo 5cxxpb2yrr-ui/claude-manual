@@ -4,10 +4,12 @@ on:
   pull_request:
     branches:
       - main
+      - feat/universal-record-links
   push:
     branches:
       - main
-      - feat/universal-record-links
+      - feat/v22-factory-intelligence
+      - feat/v23-complete-repair-intelligence
       - preview/repair-cart-scion-dedupe-20261125
       - preview/scion-torque-sibling-fix-20261125
   workflow_dispatch:
@@ -22,8 +24,22 @@ concurrency:
 jobs:
   validate:
     name: Test and validate Worker bundle
-    # Playwright 1.51.1 supports Ubuntu 24.04; ubuntu-latest moved to 26.04.
+    # Official version-matched image includes both browsers and their OS libraries.
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.51.1-noble
+      options: --ipc=host
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 40
+    env:
+      PLAYWRIGHT_VERSION: "1.51.1"
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      npm_config_prefer_offline: "true"
+      npm_config_audit: "false"
+      npm_config_fund: "false"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -33,20 +49,35 @@ jobs:
         with:
           node-version: 22
 
+      - name: Restore npm package download cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm/_cacache
+          key: motornote-npm-v1-ubuntu-24.04-${{ runner.arch }}-node22-${{ env.PLAYWRIGHT_VERSION }}-${{ hashFiles('scripts/prepare-pdf-reader.mjs', 'package.json') }}
+
       - name: Prepare local PDF receipt reader
         run: npm run build
 
       - name: Run tests
         run: npm test
 
-      - name: Install pinned browser test runtime
+      - name: Install pinned Playwright npm package
+        timeout-minutes: 5
         run: |
-          npm install --prefix .browser-tests --no-save --package-lock=false playwright@1.51.1
-          .browser-tests/node_modules/.bin/playwright install --with-deps chromium webkit
+          npm install --prefix .browser-tests --no-save --package-lock=false --prefer-offline --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+          node -e 'if(require("./.browser-tests/node_modules/playwright/package.json").version!==process.env.PLAYWRIGHT_VERSION)process.exit(1)'
+
+      - name: Verify preinstalled Chromium and WebKit
+        timeout-minutes: 5
+        run: |
+          test -d "$PLAYWRIGHT_BROWSERS_PATH"
+          node -e 'const {chromium,webkit}=require("./.browser-tests/node_modules/playwright"); (async()=>{for(const engine of [chromium,webkit]){const browser=await engine.launch({headless:true});await browser.close();console.log("Verified "+engine.name());}})().catch(e=>{console.error(e);process.exit(1)});'
 
       - name: Build pinned V9 recovery baseline for compatibility test
         run: |
           set -euo pipefail
+          # Container UID differs from the mounted checkout owner. Trust this checkout only.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --no-tags --depth=1 origin 4a2d43c5cdc8e6e98c72e03a57871a0ace4a5334
           RECOVERY_ROOT="$(mktemp -d "$RUNNER_TEMP/motornote-recovery.XXXXXX")"
           git archive 4a2d43c5cdc8e6e98c72e03a57871a0ace4a5334 | tar -x -C "$RECOVERY_ROOT"
@@ -95,10 +126,52 @@ jobs:
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID secret"; exit 1; }
           npx --yes wrangler@4 deploy --config wrangler.jsonc
 
+  # Event-driven handoff on the V23 branch. No polling, no checkout, no agent
+  # credentials, no production access. This job cannot change repository code.
+  development-handoff:
+    name: Record V23 development handoff
+    needs: [validate, deploy-preview]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/feat/v23-complete-repair-intelligence' && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VALIDATION: ${{ needs.validate.result }}
+      PREVIEW: ${{ needs.deploy-preview.result }}
+    steps:
+      - name: Record current-head completion
+        shell: bash
+        run: |
+          set -euo pipefail
+          HEAD_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feat/v23-complete-repair-intelligence" --jq '.object.sha')
+          if [[ "$HEAD_SHA" != "$GITHUB_SHA" ]]; then
+            echo "Superseded run; no development handoff."
+            exit 0
+          fi
+          if [[ "$VALIDATION" == success && "$PREVIEW" == success ]]; then
+            DECISION="READY — advance one approved roadmap increment"
+          elif [[ "$VALIDATION" == failure || "$PREVIEW" == failure ]]; then
+            DECISION="BLOCKED — diagnose, correct and revalidate"
+          else
+            DECISION="HOLD — incomplete validation; no advancement"
+          fi
+          MARKER="<!-- motornote-handoff:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT -->"
+          # A retried step must not create duplicate handoff comments.
+          if gh api --paginate "repos/$GITHUB_REPOSITORY/issues/60/comments?per_page=100" --jq '.[].body' | grep -F "$MARKER" >/dev/null; then
+            echo "Handoff already recorded."
+            exit 0
+          fi
+          BODY=$(printf '%s\n\n**%s**\n\nCommit: `%s`\nValidation: %s\nProtected preview: %s\nRun: %s/%s/actions/runs/%s\n\nCoding agent not connected. No automatic merge or production deployment.\n' "$MARKER" "$DECISION" "$GITHUB_SHA" "$VALIDATION" "$PREVIEW" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/60/comments" -f body="$BODY" --silent
+          printf '### Development handoff\n%s\n' "$DECISION" >> "$GITHUB_STEP_SUMMARY"
+
   deploy-preview:
     name: Deploy isolated preview Worker
     needs: validate
-    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation' || github.event.pull_request.head.ref == 'feat/v21-intelligent-capture' || github.event.pull_request.head.ref == 'fix/v21-project-management' || github.event.pull_request.head.ref == 'feat/v21-1-project-matching' || github.event.pull_request.head.ref == 'feat/v21-1-receiving' || github.event.pull_request.head.ref == 'feat/v21-1-next-action' || github.event.pull_request.head.ref == 'feat/v21-1-inventory-intelligence'))
+    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125' || github.ref == 'refs/heads/feat/v22-factory-intelligence' || github.ref == 'refs/heads/feat/v23-complete-repair-intelligence')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation' || github.event.pull_request.head.ref == 'feat/v21-intelligent-capture' || github.event.pull_request.head.ref == 'fix/v21-project-management' || github.event.pull_request.head.ref == 'feat/v21-1-project-matching' || github.event.pull_request.head.ref == 'feat/v21-1-receiving' || github.event.pull_request.head.ref == 'feat/v21-1-next-action' || github.event.pull_request.head.ref == 'feat/v21-1-inventory-intelligence' || github.event.pull_request.head.ref == 'feat/v22-factory-intelligence' || github.event.pull_request.head.ref == 'feat/v23-complete-repair-intelligence'))
     runs-on: ubuntu-latest
     environment: preview
     steps:
@@ -157,16 +230,70 @@ jobs:
             feat/v21-1-receiving) ALIAS=preview-v21-1-receiving ;;
             feat/v21-1-next-action) ALIAS=preview-v21-1-next-action ;;
             feat/v21-1-inventory-intelligence) ALIAS=preview-v21-1-intelligence ;;
+            feat/v22-factory-intelligence) ALIAS=preview-v22-factory-intelligence ;;
+            feat/v23-complete-repair-intelligence) ALIAS=preview-v23-complete-repair ;;
             *) echo "Unexpected preview branch"; exit 1 ;;
           esac
           test -s node_modules/pdfjs-dist/legacy/build/pdf.mjs
           test -s node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs
           echo "UI asset hashes before Wrangler build:"
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
-          npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS"
+          # Only the protected V22/V23 preview versions receive the corpus audience.
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" ]]; then
+            test -n "$MOTORNOTE_ACCESS_CLIENT_ID" && test -n "$MOTORNOTE_ACCESS_CLIENT_SECRET" || { echo "::error::Protected corpus preview requires Access service credentials"; exit 1; }
+            export MOTORNOTE_PREVIEW_ACCESS_REQUIRED=true
+            BUILD_ID="$(git rev-parse HEAD)"
+            [[ "$BUILD_ID" =~ ^[a-f0-9]{40}$ ]] || exit 1
+            UPLOAD_LOG="$(mktemp)"
+            trap 'rm -f "$UPLOAD_LOG"' EXIT
+            # V23 uses the immutable Version URL; the registered human-readable alias
+            # repeatedly returned 404 despite the uploaded version working.
+            PREVIEW_ALIAS_ARGS=()
+            if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then PREVIEW_ALIAS_ARGS=(--preview-alias "$ALIAS"); fi
+            npx --yes wrangler@4 versions upload --config wrangler.jsonc "${PREVIEW_ALIAS_ARGS[@]}" --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:825cfa27069769c01937a798cabde16f4ef0d8c5c7ec71f77b50d52938528f1a' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID" | tee "$UPLOAD_LOG"
+            VERSION_ID="$(sed -nE 's/^Worker Version ID: ([a-f0-9-]{36})[[:space:]]*$/\1/p' "$UPLOAD_LOG")"
+            [[ "$VERSION_ID" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || { echo "::error::Unable to establish immutable Worker version"; exit 1; }
+            VERSION_BASE="https://${VERSION_ID:0:8}-claude-manual.phillipstg.workers.dev"
+            rm -f "$UPLOAD_LOG"
+            trap - EXIT
+          else
+            npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS"
+          fi
           echo "UI asset hashes after Wrangler build:"
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
           BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" ]]; then
+            # Verify the immutable origin first; alias failures remain a release gate.
+            ALIAS_OK=true
+            IDENTITY_BASES=("$VERSION_BASE")
+            if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then IDENTITY_BASES+=("$BASE"); fi
+            for IDENTITY_BASE in "${IDENTITY_BASES[@]}"; do
+              # Alias routing can briefly serve a previous version after upload.
+              # Retry only the alias, keeping the immutable version and auth gates strict.
+              attempts=1
+              if [[ "$IDENTITY_BASE" != "$VERSION_BASE" ]]; then attempts=8; fi
+              for ((attempt=1; attempt<=attempts; attempt++)); do
+                rm -f /tmp/corpus-build-headers
+                status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 30 -H 'Cache-Control: no-cache' -D /tmp/corpus-build-headers -o /dev/null -w '%{http_code}' "$IDENTITY_BASE/api/factory-corpus/build?verify=$BUILD_ID")
+                if [[ "$status" == 204 ]] && tr -d '\r' < /tmp/corpus-build-headers | grep -Fxi "x-motornote-corpus-build: $BUILD_ID" && tr -d '\r' < /tmp/corpus-build-headers | grep -Fxi 'x-motornote-corpus-implementation: jwks-v2'; then break; fi
+                if (( attempt < attempts )); then echo "Alias not ready (attempt $attempt/$attempts)"; sleep 10; fi
+              done
+              if [[ "$status" != 204 ]]; then
+                if [[ "$IDENTITY_BASE" == "$VERSION_BASE" ]]; then echo "::error::Immutable identity failed ($status)"; exit 1; fi
+                echo "::warning::Alias identity failed ($status)"; ALIAS_OK=false; continue
+              fi
+              if ! tr -d '\r' < /tmp/corpus-build-headers | grep -Fxi "x-motornote-corpus-build: $BUILD_ID" || ! tr -d '\r' < /tmp/corpus-build-headers | grep -Fxi 'x-motornote-corpus-implementation: jwks-v2'; then
+                if [[ "$IDENTITY_BASE" == "$VERSION_BASE" ]]; then echo "::error::Immutable build mismatch"; exit 1; fi
+                echo "::warning::Alias build mismatch"; ALIAS_OK=false; continue
+              fi
+              status=$(curl --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' "$IDENTITY_BASE/api/factory-corpus/build?anonymous-check=$BUILD_ID")
+              case "$status" in
+                302|303|307|308|401|403) echo "Anonymous identity access denied ($status)" ;;
+                *) echo "::error::Anonymous identity access not blocked ($status)"; exit 1 ;;
+              esac
+            done
+            BASE="$VERSION_BASE"
+          fi
           for asset in pdf.mjs pdf.worker.mjs; do
             verified=false
             for attempt in 1 2 3 4 5 6; do
@@ -249,4 +376,40 @@ jobs:
               302|303|307|308|401|403) echo "Anonymous preview access denied ($status)" ;;
               *) echo "::error::Anonymous preview request was not blocked (HTTP $status)"; exit 1 ;;
             esac
+          fi
+
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" ]]; then
+            # Private content stays in temporary files; never log bodies or upload artifacts.
+            umask 077
+            CHECK_DIR="$(mktemp -d)"
+            trap 'rm -rf "$CHECK_DIR"' EXIT
+            CORPUS="$BASE/api/factory-corpus"
+            status=$(curl --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' "$CORPUS/manifest.json")
+            case "$status" in
+              302|303|307|308|401|403) echo "Anonymous corpus access denied ($status)" ;;
+              *) echo "::error::Anonymous corpus access not blocked ($status)"; exit 1 ;;
+            esac
+            status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 60 -D "$CHECK_DIR/auth-headers" -o "$CHECK_DIR/manifest.json" -w '%{http_code}' "$CORPUS/manifest.json")
+            test "$status" = 200 || { tr -d '\r' < "$CHECK_DIR/auth-headers" | grep -Ei '^x-motornote-corpus-auth: (configuration|missing-assertion|malformed-assertion|algorithm-or-key-id|issuer-mismatch|audience-mismatch|expiry-invalid|issued-at-invalid|not-before-invalid|key-fetch-failed|key-network-failed|key-redirect-blocked|key-http-[1-5][0-9][0-9]|key-response-invalid|key-not-found|signature-invalid|signature-check-failed)$' || true; echo "::error::Authenticated manifest retrieval failed ($status)"; exit 1; }
+            node scripts/verify-factory-preview.mjs manifest "$CHECK_DIR/manifest.json"
+            for vehicle in scion-xb subaru-crosstrek; do
+              status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 90 -o "$CHECK_DIR/shard.json" -w '%{http_code}' "$CORPUS/$vehicle/evidence-0000.json")
+              test "$status" = 200 || { echo "::error::Authenticated shard retrieval failed ($status): $vehicle"; exit 1; }
+              node scripts/verify-factory-preview.mjs shard "$CHECK_DIR/manifest.json" "$CHECK_DIR/shard.json" "$vehicle"
+              for name in source-directory.json relationships-0000.json; do
+                status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 90 -o "$CHECK_DIR/targeted.json" -w '%{http_code}' "$CORPUS/$vehicle/$name")
+                test "$status" = 200 || { echo "::error::Authenticated targeted retrieval failed ($status): $vehicle/$name"; exit 1; }
+                node scripts/verify-factory-preview.mjs targeted "$CHECK_DIR/manifest.json" "$CHECK_DIR/targeted.json" "$vehicle" "$name"
+              done
+            done
+            echo 'Immutable corpus verification passed'
+            if [[ "$BRANCH" == "feat/v23-complete-repair-intelligence" ]]; then
+              MOTORNOTE_AUDIT_BASE="$VERSION_BASE" node scripts/audit-scion-repair-packet.mjs
+            fi
+            if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then
+              test "$ALIAS_OK" = true || { echo '::error::Preview alias still does not serve the verified build'; exit 1; }
+            else
+              echo "Verified V23 immutable preview: $VERSION_BASE/garage"
+              echo "V23 verified version preview: $VERSION_BASE/garage" >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi

@@ -36,3 +36,11 @@ test("only fully represented vendor orders are deduplicated from mission waiting
  assert.ok(rows({...o,lines:[...o.lines,{id:"other",quantity:1}]}).some(x=>x.id==="order:vendor:o"));
  assert.ok(rows(o,{...c,state:"refill",group:"Execute"}).some(x=>x.id==="order:vendor:o"));
 });
+
+
+test("due reminders participate in mission ranking; snoozed and future reminders never become next",()=>{
+ const r={id:"r",title:"Check observation",location:"Vehicle A",status:"open",priority:"high",due:true,rank:94};
+ const f={reminders:[r,{...r,id:"later",due:false,rank:48},{...r,id:"snoozed",status:"snoozed",snoozed:true,due:false,rank:0},{...r,id:"done",status:"resolved"}]};
+ const before=JSON.stringify(f),mission=M.build(f);assert.equal(mission.next.id,"reminder:r");assert.equal(mission.next.target.reminderId,"r");assert.equal(mission.actionCount,1);assert.deepEqual(mission.groups.find(g=>g.name==="Waiting").rows.map(x=>x.id),["reminder:later","reminder:snoozed"]);assert.equal(JSON.stringify(f),before);
+ assert.equal(M.build({reminders:f.reminders.slice(1)}).next,null);assert.equal(M.build({...f,saveError:true}).next.id,"save-error");
+});

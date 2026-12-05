@@ -40,6 +40,149 @@ function supportingLinks(html,scionRearBrakes=false){
  }
  return found;
 }
+// Preserve the exact numbered factory block as evidence, separately from legacy outline/checklist IDs.
+// Never treat a page-wide torque match as a step assignment or invent an instruction.
+// Conservative local grouping: preserve literal factory units and labels. No cross-step borrowing.
+function stepTorqueAssociations(detail,doc,engine){
+ const text=String(detail||""),lines=text.split("\n"),groups=new Map();
+ for(const t of engine?.extractTorque?.(text)||[]){if(!groups.has(t.lineIndex))groups.set(t.lineIndex,[]);groups.get(t.lineIndex).push(t);}
+ const factors={"N·m":1,"kgf·cm":0.0980665,"kgf·m":9.80665,"ft·lbf":1.355817948,"in·lbf":0.112984829};
+ const rows=[];
+ for(const [lineIndex,items] of groups){
+  const line=lines[lineIndex]||"",previous=lines[lineIndex-1]||"",units=new Set(items.map(t=>t.unit));
+  const values=items.map(t=>({value:t.value,unit:t.unit}));
+  const converted=values.map(t=>t.value*factors[t.unit]),min=Math.min(...converted),max=Math.max(...converted);
+  const consistent=units.size===items.length&&converted.every(v=>Number.isFinite(v)&&v>0)&&(max-min)/Math.max((max+min)/2,0.0001)<=0.05;
+  let association=null;
+  // Generator-specific labels are supported only on the actual installation document.
+  if(/\b(?:generator|alternator)\s*:\s*installation\b/i.test(doc.title||"")){
+   const label=/\bfor bolt ([AB])\b/i.exec(line);
+   if(label&&/\btighten\b/i.test(text)&&new RegExp("\\bbolt "+label[1]+"\\b","i").test(text))association={component:"Generator",fastener:"Bolt "+label[1].toUpperCase(),evidence:line};
+   else if(/\b(?:install the generator wire with the nut|adjusting bar[^.]*tighten the nut)\b/i.test(previous)&&/^\s*Torque\s*:/i.test(line))association={component:/generator wire/i.test(previous)?"Generator wire":"Generator adjusting bar",fastener:"Nut",evidence:previous+" "+line};
+  }
+  rows.push({id:"torque-line-"+lineIndex,values,association,consistent,evidence:line,source:{documentId:doc.id,page:doc.page,route:doc.route},review:association&&consistent?"source-matched":"candidate",executionEnabled:false});
+ }
+ // A source-matched label is not a release decision; conflicting values remain visible for review.
+ const grouped=new Map();
+ for(const row of rows){if(!row.association)continue;const key=norm(row.association.component+" "+row.association.fastener);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(row);}
+ for(const same of grouped.values())if(same.length>1){const nm=same.flatMap(r=>r.values.map(v=>v.value*factors[v.unit]));if((Math.max(...nm)-Math.min(...nm))/Math.max((Math.max(...nm)+Math.min(...nm))/2,0.0001)>0.05)for(const r of same){r.review="conflict";r.consistent=false;}}
+ return rows;
+}
+// A mention is evidence, not proof that a tool is required or a precaution has been satisfied.
+function stepResources(title,detail,doc,engine){
+ const text=[title,detail].filter(Boolean).join("\n"),lines=text.split("\n"),source={documentId:doc.id,page:doc.page,route:doc.route};
+ const tools=[],precautions=[],seen=new Set();
+ const add=(id,name,evidence,reference=null)=>{
+  const key=JSON.stringify([id,reference]);if(seen.has(key))return;seen.add(key);
+  tools.push({id,name,reference,evidence,source,review:"candidate",required:false});
+ };
+ for(const tool of engine?.TOOLS||[]){
+  if(tool.id==="special-service-tool")continue;
+  const line=lines.find(l=>tool.re.test(l));if(line)add(tool.id,tool.name,line);
+ }
+ // Reuse the hardened reference parser on only this step's escaped text.
+ const escaped=text.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").split("\n").map(l=>"<p>"+l+"</p>").join("");
+ for(const t of engine?.extractProcedure?.(escaped,{title})?.toolReferences||[]){
+  const index=lines.findIndex(l=>l.includes(t.reference));
+  if(index>=0)add(t.tool,t.reference,lines.slice(Math.max(0,index-1),index+1).join("\n"),t.reference);
+ }
+ // Preserve the entire remaining local passage as context, not a truncated warning.
+ // Never borrow a warning from a neighboring step or claim a complete safety review.
+ for(let i=0;i<lines.length;i++){
+  const m=/^\s*(?:-\s*)?(WARNING|CAUTION|NOTICE|NOTE|HINT)\s*:\s*(.*)$/i.exec(lines[i]);
+  if(!m)continue;
+  let end=i+1;
+  while(end<lines.length&&!/^\s*(?:-\s*)?(?:WARNING|CAUTION|NOTICE|NOTE|HINT)\s*:/i.test(lines[end]))end++;
+  precautions.push({type:m[1].toUpperCase(),text:lines.slice(i,end).join("\n"),source,review:"candidate"});
+ }
+ return {tools,precautions};
+}
+// Cross-document review is deliberately evidence-only. Do not choose a winning value,
+// equate different fasteners, or assume a bulletin applies to the selected variant.
+function reviewCrossDocumentTorque(docs){
+ const buckets=new Map(),conflicts=[],incomparable=[];
+ const keyFor=a=>{
+  if(!a?.component||!a.fastener)return "";
+  const component=norm(a.component).replace(/\balternator\b/g,"generator"),fastener=norm(a.fastener);
+  // Initial supported identities are exact, generator-specific fasteners.
+  if(component==="generator"&&/^bolt [ab]$/.test(fastener)||/^(generator adjusting bar|generator wire)$/.test(component)&&fastener==="nut")return component+"|"+fastener;
+  return "";
+ };
+ for(const doc of docs||[]){
+  if(!doc.id||!Number.isSafeInteger(doc.page)||!doc.route)continue;
+  const rows=(doc.structuredSteps||[]).flatMap(step=>(step.torqueAssociations||[]).map(row=>({...row,stepId:step.id})));
+  // Page-wide associations are considered only when the existing extractor
+  // explicitly identifies a generator fastener, not from generic nearby text.
+  for(const group of doc.facts?.torqueSpecs||[]){
+   if(!/^Explicit (?:factory|preceding factory)/.test(group.association?.associationSource||""))continue;
+   rows.push({...group,review:group.selectable?"source-matched":"candidate",evidence:group.association.evidence});
+  }
+  for(const row of rows){
+   const key=keyFor(row.association);
+   if(!key||!row.consistent||row.review!=="source-matched"||!row.evidence||!row.values?.length)continue;
+   const record={documentId:doc.id,page:doc.page,route:doc.route,title:doc.title,stepId:row.stepId||null,values:row.values,evidence:row.evidence,association:row.association};
+   if(!buckets.has(key))buckets.set(key,[]);
+   const bucket=buckets.get(key);
+   if(!bucket.some(x=>x.documentId===record.documentId&&x.stepId===record.stepId&&JSON.stringify(x.values)===JSON.stringify(record.values)))bucket.push(record);
+  }
+ }
+ for(const [key,records] of buckets){
+  for(let i=0;i<records.length;i++)for(let j=i+1;j<records.length;j++){
+   const a=records[i],b=records[j];if(a.page===b.page)continue;
+   const common=["N·m","kgf·cm","kgf·m","ft·lbf","in·lbf"].find(u=>a.values.some(v=>v.unit===u)&&b.values.some(v=>v.unit===u));
+   if(!common){incomparable.push({key,sources:[a,b],reason:"No shared factory unit; manual review required"});continue;}
+   const av=a.values.find(v=>v.unit===common).value,bv=b.values.find(v=>v.unit===common).value;
+   if(av!==bv)conflicts.push({key,unit:common,values:[av,bv],sources:[a,b],status:"unresolved",executionEnabled:false});
+  }
+ }
+ const blockedKeys=new Set(conflicts.map(c=>c.key));
+ for(const doc of docs||[])for(const step of doc.structuredSteps||[])for(const row of step.torqueAssociations||[]){
+  if(blockedKeys.has(keyFor(row.association))){row.crossDocumentReview="conflict";row.executionEnabled=false;}
+ }
+ return {status:conflicts.length||incomparable.length?"review-required":"partial-coverage",conflicts,incomparable,comparedDocumentCount:new Set([...buckets.values()].flatMap(rows=>rows.map(r=>r.documentId))).size,limitations:["Only explicitly matched generator fasteners in loaded sources are compared.","Unloaded specification tables, technical bulletins, variant applicability and unlabeled values require separate review. No automatic supersession."]};
+}
+function structuredFactorySteps(steps,doc,engine){
+ const all=Array.isArray(steps)?steps:[],counts=new Map();
+ for(const step of all){const k=norm(step.title);counts.set(k,(counts.get(k)||0)+1);}
+ return all.map(step=>{
+  const title=String(step.title||""),detail=String(step.detail||""),instruction=String(step.instruction||title+(detail?"\n"+detail:""));
+  const id=doc.id+":"+step.id;
+  const torque=(engine?.extractTorque?.(detail)||[]).map(t=>({value:t.value,unit:t.unit,evidence:t.context,review:"candidate",executionEnabled:false}));
+  return {id,number:step.number,title,instruction,detail,references:(step.references||[]).filter(ref=>Number.isSafeInteger(ref.page)&&ref.page>0).map(ref=>({page:ref.page,label:ref.label,route:doc.route.replace(/\d+$/,String(ref.page)),review:"candidate",executionEnabled:false})),substeps:(step.substeps||[]).map(sub=>({...sub,source:{documentId:doc.id,page:doc.page,route:doc.route,sourceLabel:doc.sourceLabel},review:"candidate",executionEnabled:false,torqueAssociations:stepTorqueAssociations(sub.detail,doc,engine),resources:stepResources("",sub.detail,doc,engine)})),safetyCritical:!!step.safetyCritical,requiresPrevious:!!step.requiresPrevious,
+   source:{documentId:doc.id,page:doc.page,route:doc.route,sourceLabel:doc.sourceLabel,quote:title,detail,matchMode:counts.get(norm(title))===1?"unique-heading":"full-page"},
+   torqueCandidates:torque,torqueAssociations:stepTorqueAssociations(detail,doc,engine),resources:stepResources(title,detail,doc,engine),review:"candidate",executionEnabled:false};
+ });
+}
+// Discover supplemental references using the selected vehicle's actual navigation,
+// not page numbers copied from a prototype or another revision of the corpus.
+function discoverApplicabilityReferences(tree,vehicleId,scope){
+ const cfg=configs[vehicleId],rows=new Map();
+ if(!cfg||vehicleId!=="scion-xb"||!/\b(generator|alternator|charging system|accessory drive belt|generator belt)\b/i.test(scope||""))return {status:"not-covered",references:[],executionEnabled:false};
+ const walk=(node,path=[])=>{
+  for(const c of node?.c||[]){
+   const trail=[...path,String(c.n||"")],full=trail.join(" > "),title=String(c.n||"");
+   if(Number.isSafeInteger(c.p)&&c.p>0){
+    const charging=/\b(charging(?: system| systems)?|alternator|generator)\b/i.test(full)&&!/tumble generator/i.test(full);
+    const belt=/\b(accessory drive belts?|generator (?:v[- ]?)?belts?|alternator belts?)\b/i.test(full);
+    const bulletin=/technical (?:service )?bulletins?|\bTSB\b/i.test(full)||/\bEG031-07\b/i.test(title);
+    const torque=/\b(?:torque|mechanical) specifications\b/i.test(title)||/mechanical specifications/i.test(full)&&/charging system/i.test(title);
+    const alternate=/\b(?:other variant|different variant|automatic(?: transmission)?|xB automatic)\b/i.test(full);
+    const labor=/\blabor times\b/i.test(full);
+    const kind=(charging||belt)&&bulletin?"technical-bulletin":charging&&torque?"specification-table":(charging||belt)&&labor?"labor-reference":null;
+    if(kind){
+     const candidate={page:c.p,title,breadcrumbs:trail,route:"#/v/"+cfg.vi+"/0/"+c.p,kind,applicability:alternate?"variant-review-required":"unverified",review:"candidate",executionEnabled:false,supersedes:null};
+     const old=rows.get(c.p);
+     // A duplicate navigation alias with a variant warning must not erase it.
+     if(!old||candidate.applicability==="variant-review-required")rows.set(c.p,candidate);
+    }
+   }
+   if(c.c)walk(c,trail);
+  }
+ };
+ walk(tree);
+ const references=[...rows.values()].sort((a,b)=>a.page-b.page);
+ return {status:"review-required",references:references.slice(0,40),omittedCount:Math.max(0,references.length-40),executionEnabled:false,limitations:["Navigation evidence only; verify original bulletin applicability, production/VIN restrictions and revised specification conditions.","No automatic supersession or executable torque, belt tension or labor assignment. Absence of a bulletin in this index is not proof that none exists."]};
+}
 async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRepairEngine}){
  const cfg=configs[vehicleId];if(!cfg)throw Error("No supported factory manual for this vehicle.");
  if(!engine)throw Error("Repair extraction engine is unavailable.");
@@ -59,9 +202,9 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
    // Generic index labels and supporting-link captions are not document identities.
    if(role==="component"&&String(p.title).includes(":")&&norm(p.title)!==norm(facts.title))throw Error("Factory page title does not match navigation: "+p.title+" / "+facts.title);
    const steps=engine.extractFactoryListSteps?.(html)||[];
-   const requiresSteps=scionRearBrakes&&role==="component"&&/disassembly|inspection|reassembly/i.test(p.title);
+   const requiresSteps=role==="component"&&(scionRearBrakes&&/disassembly|inspection|reassembly/i.test(p.title)||vehicleId==="scion-xb"&&/\b(?:generator|alternator)\s*:\s*(?:removal|installation)\s*$/i.test(facts.title));
    if(requiresSteps&&!steps.length)unavailable.push({page:p.page,title:p.title,reason:"Complete numbered factory outline could not be extracted; consult full source."});
-   pages.set(p.page,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,title:facts.title,component,role,route,sourcePath:route.slice(1),sourceLabel:"Factory manual #"+p.page,url,facts,steps:steps.map(s=>({number:s.number,title:s.title})),links:supportingLinks(html,scionRearBrakes)});
+   pages.set(p.page,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,title:facts.title,component,role,route,sourcePath:route.slice(1),sourceLabel:"Factory manual #"+p.page,url,facts,steps:steps.map(s=>({number:s.number,title:s.title})),structuredSteps:structuredFactorySteps(steps,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,route,title:facts.title,sourceLabel:"Factory manual #"+p.page},engine),links:supportingLinks(html,scionRearBrakes)});
   }catch(e){unavailable.push({page:p.page,title:p.title,reason:e.message});}
  };
  for(const section of sections){
@@ -102,12 +245,106 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
  }
  if(sections.some(s=>/oxygen.*sensor/i.test(s.component)))tools.set("OBD-II",{name:"OBD-II diagnostic scanner",source:"Suggested diagnostic verification"});
  const tasks=[{name:"Confirm diagnosis, repair scope and part fitment",source:"Preparation"},{name:"Review factory precautions and prepare tools",source:"Preparation"},...docs.filter(p=>/inspection|removal|installation|replacement|service and repair|disassembly|reassembly|bleeding|adjustment/i.test(p.title)).map(p=>({name:(scionRearBrakes?"Review applicable factory steps: ":"Review / perform: ")+p.title,source:p.sourceLabel,route:p.route})),{name:"Verify completed work and record results",source:"Verification"}];
- return {vehicleId,scope:text,title:sections.map(s=>s.component).join(" + ")+(replacement?" Replacement":" Repair"),sections:sections.map(s=>s.component),documents:docs.map(p=>({id:p.id,title:p.title,sourceLabel:p.sourceLabel,sourcePath:p.sourcePath,route:p.route,role:p.role,steps:p.steps,specs:specs.filter(s=>s.page===p.page).map(s=>s.text)})),parts,tools:[...tools.values()],warnings,specs,tasks,unavailable,limitations:[...(scionRearBrakes?["The factory rear-brake section covers the full drum, shoes and wheel-cylinder overhaul. Confirm which operations apply; do not assume cylinder disassembly, hydraulic work or replacement is necessary for a shoe-only job. Review the complete factory documents and diagrams; numbered outlines are references, not an approved job-specific procedure."]:[]),"Candidate parts are not confirmed failures or verified part numbers.","Review factory diagrams, fastener assignments and procedure dependencies before work.","No prices or tool ownership verified."]};
+ const specificationReview=reviewCrossDocumentTorque(docs);
+ const applicabilityReview=discoverApplicabilityReferences(tree,vehicleId,text);
+ return {vehicleId,scope:text,specificationReview,applicabilityReview,title:sections.map(s=>s.component).join(" + ")+(replacement?" Replacement":" Repair"),sections:sections.map(s=>s.component),documents:docs.map(p=>({id:p.id,title:p.title,sourceLabel:p.sourceLabel,sourcePath:p.sourcePath,route:p.route,role:p.role,steps:p.steps,structuredSteps:p.structuredSteps,specs:specs.filter(s=>s.page===p.page).map(s=>s.text)})),parts,tools:[...tools.values()],warnings,specs,tasks,unavailable,limitations:[...(scionRearBrakes?["The factory rear-brake section covers the full drum, shoes and wheel-cylinder overhaul. Confirm which operations apply; do not assume cylinder disassembly, hydraulic work or replacement is necessary for a shoe-only job. Review the complete factory documents and diagrams; numbered outlines are references, not an approved job-specific procedure."]:[]),"Candidate parts are not confirmed failures or verified part numbers.","Review factory diagrams, fastener assignments and procedure dependencies before work.","No prices or tool ownership verified."]};
+}
+
+function chargingReferences(tree){
+ const rows=[],seen=new Set();
+ function walk(n,path=[]){for(const c of n.c||[]){const trail=[...path,c.n],text=trail.join(" > "),charging=/charging system/i.test(text),exact=/^(system diagram|alternator|electrical diagrams|locations|wiring color codes|how to read connector list|disconnection of male and female connectors|electrical specifications)$/i.test(c.n),connector=/connector end view/i.test(text)&&/generator|alternator/i.test(text);
+ if(c.p!==undefined&&Number.isSafeInteger(c.p)&&c.p>0&&(connector||charging&&exact&&(/diagrams|locations|specifications/i.test(text)))&&!seen.has(c.p)){seen.add(c.p);rows.push({page:c.p,title:trail.slice(-2).join(" · "),sourcePath:"/v/1/0/"+c.p});}
+ if(c.c)walk(c,trail);
+ }}
+ walk(tree);
+ const ordered=rows.sort((a,b)=>{const rank=r=>/connector end view|system diagram|electrical diagrams|charging system · alternator/i.test(r.title)?0:/locations/i.test(r.title)?1:2;return rank(a)-rank(b)||a.page-b.page;});
+ const groups=new Map();
+ for(const row of ordered){const key=norm(row.title);if(!groups.has(key))groups.set(key,{...row,alternateSources:[]});else groups.get(key).alternateSources.push(row);}
+ return [...groups.values()].slice(0,16);
+}
+async function electricalReferences({vehicleId,scope,fetcher=root.fetch}){
+ if(vehicleId!=="scion-xb"||!/\b(alternator|generator)\b/i.test(scope||""))return [];
+ const response=await fetcher("/api/navigation/"+configs[vehicleId].tree,{credentials:"same-origin"});if(!response.ok)throw Error("Vehicle index unavailable");return chargingReferences(await response.json());
+}
+function orderChargingDocuments(docs){
+ const rank=d=>/precaution|battery|components|exploded/i.test(d.title)?0:/removal/i.test(d.title)?1:/inspection|testing/i.test(d.title)?2:/installation/i.test(d.title)?3:/adjustment|belt/i.test(d.title)?4:5;
+ return docs.map((d,i)=>({d,i})).sort((a,b)=>rank(a.d)-rank(b.d)||a.i-b.i).map(x=>x.d);
+}
+
+// Presentation-only ordering: preserve document IDs, original step keys and phase completion.
+function guidedDocumentGroups(plan,phase){
+ const docs=phase?.documents||[];
+ if(phase?.id!=="manual-work")return [{id:"references",title:"",documents:docs}];
+ const classify=d=>{
+  const title=norm(d.title);
+  if(/\b(precaution|precautions|battery|safety)\b/.test(title))return "prepare";
+  if(/\b(components|exploded views?|component location|locations|torque specifications|mechanical specifications)\b/.test(title))return "identify";
+  if(/\b(removal|disassembly)\b/.test(title)&&/\b(installation|reassembly)\b/.test(title))return "combined";
+  if(/\b(removal|disassembly)\b/.test(title))return "remove";
+  if(/\b(installation|reassembly)\b/.test(title))return "install";
+  if(/\b(belt|tension|adjustment|technical service bulletin)\b/.test(title))return "adjust";
+  if(/\b(charging|electrical|wiring|connector|inspection|testing)\b/.test(title)&&/\b(inspection|testing|wiring|connector|diagrams?|electrical specifications)\b/.test(title))return "verify";
+  return "other";
+ };
+ const categories=[["prepare","Preparation & precautions"],["identify","Component identification & specifications"],["remove","Removal"],["combined","Combined factory procedures"],["install","Installation"],["adjust","Adjustment & applicable bulletins"],["verify","Inspection, electrical checks & verification"],["other","Additional factory references"]];
+ return categories.map(([id,title])=>({id,title,documents:docs.filter(d=>classify(d)===id)})).filter(g=>g.documents.length);
+}
+
+function guidedDocumentSequence(plan,phase){
+ const seen=new Set(),rows=[];
+ for(const group of guidedDocumentGroups(plan,phase))for(const doc of group.documents){
+  if(seen.has(doc.id))continue;seen.add(doc.id);rows.push({doc,stage:group.title,category:group.id});
+ }
+ return rows;
+}
+// Check coverage without inventing a replacement procedure or marking it verified.
+// Existing stored plans use the same audit as newly generated plans.
+function chargingWorkCoverage(plan){
+ if(plan?.vehicleId!=="scion-xb"||!/\b(?:alternator|generator)\b/i.test([plan.scope,plan.title,...(plan.sections||[]),...(plan.documents||[]).map(d=>d.title)].join(" ")))return null;
+ const docs=plan.documents||[],issues=[];
+ for(const operation of ["removal","installation"]){
+  const matches=docs.filter(d=>/\b(?:generator|alternator)\s*:\s*/i.test(d.title||"")&&new RegExp(":\\s*"+operation+"$","i").test(d.title||""));
+  if(matches.length!==1)issues.push({operation,message:matches.length?"Multiple generator "+operation+" sources; verify applicability.":"Generator "+operation+" source missing from the plan.",documentIds:matches.map(d=>d.id)});
+  else if(!(matches[0].steps||[]).length)issues.push({operation,message:"Generator "+operation+" has no extracted numbered steps. Review the complete source; the sequence is incomplete.",documentIds:[matches[0].id]});
+  else {
+   const steps=matches[0].steps,verb=operation==="installation"?"INSTALL":"REMOVE";
+   const componentHeading=new RegExp("\\b"+verb+"\\b.*\\b(?:GENERATOR|ALTERNATOR)\\b","i");
+   // A terminal reconnection alone is not evidence of generator installation.
+   // Require the actual component operation, not a belt, wire or bracket-only heading.
+   const main=steps.findIndex(s=>componentHeading.test(s.title||"")&&!/\b(?:BELT|WIRE|CONNECTOR|BRACKET|PULLEY|COVER|CABLE|NUT|BOLT|ADJUSTING BAR)\b/i.test(s.title||""));
+   const reconnect=steps.findIndex(s=>/\b(?:CONNECT|RECONNECT)\b.*\bNEGATIVE\b/i.test(s.title||"")&&!/\bDISCONNECT\b/i.test(s.title||""));
+   if(main<0)issues.push({operation,message:"Generator "+operation+" outline lacks an explicit generator assembly operation. Review the full source; extracted headings may be incomplete.",documentIds:[matches[0].id]});
+   else if(operation==="installation"&&reconnect>=0&&reconnect<main)issues.push({operation,message:"Battery reconnection precedes the generator installation heading. Review the original procedure before restoring power.",documentIds:[matches[0].id]});
+  }
+ }
+ return {issues,status:issues.length?"review-required":"outline-present",limitations:"Numbered headings do not establish complete substep coverage or a safe cross-document sequence."};
+}
+// Keep safety and all existing sources accessible. This is a UI focus filter, not an applicability or execution decision.
+function guidedPrimaryDocumentSequence(plan,phase){
+ const all=guidedDocumentSequence(plan,phase);
+ if(phase?.id==="readiness"){
+  return all.filter(({doc})=>/\b(precaution|precautions|safety|battery|tools and equipment)\b/i.test(doc.title||""));
+ }
+ if(phase?.id!=="manual-work")return all;
+ const primary=all.filter(({doc,category})=>["remove","combined","install","adjust"].includes(category)&&!/\b(bulletins?|tsb)\b/i.test(doc.title||""));
+ // Replacement of a complete generator is not an overhaul of its internals.
+ // Linked supporting pages remain available through the parent step, not a second
+ // mandatory execution of every operation (some checks occur after startup).
+ if(plan?.vehicleId==="scion-xb"&&/\b(?:alternator|generator)\b/i.test(plan.scope||"")&&/\b(?:replac\w*|chang\w*)\b/i.test(plan.scope||"")){
+  const component=primary.filter(({doc})=>/\b(?:generator|alternator)\s*:\s*(?:removal|installation)\s*$/i.test(doc.title||""));
+  if(component.length===2&&component.some(({doc})=>/:\s*removal$/i.test(doc.title))&&component.some(({doc})=>/:\s*installation$/i.test(doc.title))){
+   const linked=new Set(component.flatMap(({doc})=>(doc.structuredSteps||[]).filter(s=>s.source?.documentId===doc.id&&s.source?.route===doc.route).flatMap(s=>(s.references||[]).filter(r=>Number.isSafeInteger(r.page)&&r.page>0&&r.route===String(doc.route||"").replace(/\d+$/,String(r.page))).map(r=>r.route))));
+   return primary.filter(({doc})=>!/\b(?:generator|alternator)\s*:\s*(?:disassembly|reassembly)\s*$/i.test(doc.title||"")&&!linked.has(doc.route));
+  }
+ }
+ // Unknown repair types, or missing operation sources: do not hide the available evidence.
+ return primary.length?primary:all;
 }
 // Phase templates organize evidence; they do not replace factory instructions.
 function buildGuidedPhases(plan){
  if(!plan||!Array.isArray(plan.documents)||!plan.documents.length)return [];
- const docs=plan.documents,component=docs.filter(d=>d.role==="component"),support=docs.filter(d=>d.role==="support");
+ const charging=plan.vehicleId==="scion-xb"&&/\b(alternator|generator)\b/i.test([plan.scope,...(plan.sections||[])].join(" "));
+ const docs=charging?orderChargingDocuments(plan.documents):plan.documents,component=docs.filter(d=>d.role==="component"),support=docs.filter(d=>d.role==="support");
  const match=(arr,re)=>arr.filter(d=>re.test(d.title));
  const phase=(id,title,detail,refs,critical=false)=>({id,title,detail,critical,documents:[...new Map(refs.map(d=>[d.id,d])).values()]});
  // Scope identification for Scion rear drum brakes uses the factory component diagram.
@@ -136,5 +373,145 @@ function buildGuidedPhases(plan){
  phases.push(phase("verify","Verify repair and record outcome","Perform appropriate post-repair checks. Record results, installed parts, mileage and actual costs in the Garage project; marking this phase complete does not create a service record.",[...battery,...inspect],true));
  return phases;
 }
-const api={resolveSections,supportingLinks,generate,buildGuidedPhases};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+// Review legacy extraction against freshly resolved factory sources. Never replace procedures or reorder checklist IDs silently.
+function reviewToolRecovery(oldPlan,newPlan){
+ if(!oldPlan||!newPlan||oldPlan.vehicleId!==newPlan.vehicleId||norm(oldPlan.scope)!==norm(newPlan.scope))throw Error("Repair scope or vehicle changed.");
+ if(oldPlan.unavailable?.length||newPlan.unavailable?.length)throw Error("Complete factory sources are required for recovery.");
+ const identity=d=>JSON.stringify([d.id,d.route,d.sourceLabel]);
+ const oldDocs=(oldPlan.documents||[]).map(identity).sort(),newDocs=(newPlan.documents||[]).map(identity).sort();
+ if(!oldDocs.length||JSON.stringify(oldDocs)!==JSON.stringify(newDocs))throw Error("Factory document coverage changed; review manually.");
+ const key=t=>JSON.stringify([norm(t.name),t.source]);
+ const fresh=new Set((newPlan.tools||[]).map(key)),oldTools=oldPlan.tools||[],oldKeys=new Set(oldTools.map(key));
+ // Only remove legacy single-token prose unsupported by fresh extraction. Other differences require separate review.
+ const removed=oldTools.flatMap((t,i)=>!fresh.has(key(t))&&/^[a-z]+$/i.test(String(t.name||"").trim())&&!/^Suggested/.test(t.source||"")?[{index:i,...t}]:[]);
+ const omitted=new Set(removed.map(t=>t.index));
+ const retained=oldTools.flatMap((t,i)=>omitted.has(i)?[]:[{oldIndex:i,tool:t}]);
+ return {removed,retained,additional:(newPlan.tools||[]).filter(t=>!oldKeys.has(key(t)))};
+}
+function applyToolRecovery(plan,checks,review){
+ const next={...(checks||{})};for(const k of Object.keys(next))if(/^tool-\d+$/.test(k))delete next[k];
+ review.retained.forEach((r,i)=>{if(Object.prototype.hasOwnProperty.call(checks||{},"tool-"+r.oldIndex))next["tool-"+i]=checks["tool-"+r.oldIndex];});
+ return {plan:{...plan,tools:[...review.retained.map(r=>r.tool),...review.additional]},checks:next};
+}
+// Re-read only the exact saved factory pages; never regenerate parts, tasks or scope.
+// Match durable operation/substep identities exactly, including source text and order.
+
+// Read-only dependency discovery. A reference is evidence, not an instruction to execute its entire target page.
+async function resolveFactoryDependencies(plan,{fetcher=root.fetch,engine=root.LifeOSRepairEngine,maxDepth=4,maxPages=24}={}){
+ const cfg=configs[plan?.vehicleId];
+ if(!cfg||!engine?.extractFactoryListSteps||!engine?.extractProcedure||!Array.isArray(plan.documents))throw Error("Factory dependency review unavailable.");
+ if(!Number.isSafeInteger(maxDepth)||maxDepth<1||maxDepth>6||!Number.isSafeInteger(maxPages)||maxPages<1||maxPages>48)throw Error("Invalid dependency review bounds.");
+ const routeFor=p=>"#/v/"+cfg.vi+"/0/"+p;
+ const validRoute=route=>{const m=new RegExp("^#/v/"+cfg.vi+"/0/(\\d+)$").exec(route||"");return m&&Number.isSafeInteger(+m[1])&&+m[1]>0?+m[1]:null;};
+ const cache=new Map(),nodes=new Map(),edges=[],seenEdges=new Set(),issues=[];
+ let reads=0;
+ const load=async page=>{
+  if(cache.has(page))return cache.get(page);
+  if(reads>=maxPages)return {status:"page-limit"};
+  reads++;
+  const route=routeFor(page),url="/m/"+[cfg.manual,cfg.folder,"pages",page+".html"].map(encodeURIComponent).join("/");
+  let node;
+  try{
+   const response=await fetcher(url,{credentials:"same-origin"});if(!response.ok)throw Error("Source unavailable");
+   const html=mainHtml(await response.text()),facts=engine.extractProcedure(html);
+   if(!facts.title||facts.title==="Manual procedure")throw Error("Missing factory title");
+   const saved=plan.documents.filter(d=>d.route===route);
+   if(saved.length>1||saved.length===1&&norm(saved[0].title)!==norm(facts.title))throw Error("Saved source identity ambiguous or changed");
+   const id="dependency-"+cfg.vi+"-"+page,steps=engine.extractFactoryListSteps(html);
+   node={status:steps.length?"source-read":"full-page-review",page,route,title:facts.title,steps:structuredFactorySteps(steps,{id,page,route,title:facts.title,sourceLabel:"Factory manual #"+page},engine),executionEnabled:false};
+   nodes.set(page,node);
+  }catch(e){node={status:"unavailable",page,route};}
+  cache.set(page,node);return node;
+ };
+ const walk=async(doc,depth,ancestors)=>{
+  for(const step of doc.steps||[])for(const ref of step.references||[]){
+   const key=JSON.stringify([doc.route,step.number,step.title,ref.route,ref.label]);
+   if(seenEdges.has(key))continue;seenEdges.add(key);
+   const edge={from:doc.route,stepNumber:step.number,stepTitle:step.title,to:ref.route,label:ref.label,page:ref.page,depth,executionEnabled:false};
+   edges.push(edge);
+   if(!Number.isSafeInteger(ref.page)||ref.page<1||ref.route!==routeFor(ref.page)){edge.status="invalid-reference";}
+   else if(ancestors.has(ref.page)){edge.status="cycle";}
+   else if(depth>maxDepth){edge.status="depth-limit";}
+   else{
+    const node=await load(ref.page);edge.status=node.status;
+    if(node.status==="source-read")await walk(node,depth+1,new Set([...ancestors,ref.page]));
+   }
+   if(edge.status!=="source-read")issues.push({from:edge.from,to:edge.to,status:edge.status});
+  }
+ };
+ for(const doc of plan.documents){
+  const page=validRoute(doc.route);
+  if(!page||doc.sourcePath!==doc.route.slice(1)){issues.push({from:doc.route,status:"invalid-source"});continue;}
+  const steps=(doc.structuredSteps||[]).filter(s=>s.source?.documentId===doc.id&&s.source?.route===doc.route);
+  await walk({route:doc.route,steps},1,new Set([page]));
+ }
+ return {vehicleId:plan.vehicleId,nodes:[...nodes.values()],edges,issues,reads,status:issues.length?"review-required":"references-discovered",executionEnabled:false};
+}
+function assertFactoryHistoryCompatible(oldDocs,newDocs,recorded={},recordedSubsteps={},recordedLinks={}){
+ const index=docs=>{const parents=new Map(),subs=new Map(),links=new Map();
+  for(const doc of docs||[])for(const [i,step] of (doc.steps||[]).filter(s=>Number.isFinite(Number(s.number))&&String(s.title||"").trim()).entries()){
+   const key=JSON.stringify([doc.id,i,step.number,step.title]);
+   const matches=(doc.structuredSteps||[]).filter(s=>Number(s.number)===Number(step.number)&&s.title===step.title&&s.source?.documentId===doc.id&&s.source?.route===doc.route);
+   const evidence=matches.length===1?matches[0]:null;
+   parents.set(key,{route:doc.route,detail:evidence?.detail||null,substeps:(evidence?.substeps||[]).map(s=>[s.label,s.detail]),references:(evidence?.references||[]).map(r=>[r.page,r.label])});
+   for(const [j,sub] of (evidence?.substeps||[]).entries())subs.set(JSON.stringify([key,j,sub.label,sub.detail]),{parentKey:key,route:doc.route,images:sub.images||[],references:sub.references||[]});
+   for(const ref of evidence?.references||[]){
+    if(!Number.isSafeInteger(ref.page)||ref.page<1||ref.route!==String(doc.route||"").replace(/\d+$/,String(ref.page)))continue;
+    const targets=(docs||[]).filter(d=>d.route===ref.route);
+    const target=targets.length===1?targets[0]:null;
+    // No saved target evidence means compatibility cannot be established.
+    if(!target?.structuredSteps?.length)continue;
+    links.set(JSON.stringify([key,ref.route,ref.label]),{parent:parents.get(key),target:{id:target.id,route:target.route,title:target.title,steps:target.steps,structuredSteps:target.structuredSteps}});
+   }
+  }
+  return {parents,subs,links};
+ };
+ const old=index(oldDocs),fresh=index(newDocs);
+ const unchanged=(a,b,k)=>a.has(k)&&b.has(k)&&JSON.stringify(a.get(k))===JSON.stringify(b.get(k));
+ if(Object.keys(recorded).some(k=>!unchanged(old.parents,fresh.parents,k)))throw Error("A recorded operation no longer matches the factory outline or its evidence. Manual reconciliation required; history unchanged.");
+ if(Object.keys(recordedSubsteps).some(k=>!unchanged(old.subs,fresh.subs,k)))throw Error("A recorded substep no longer matches the factory evidence. Manual reconciliation required; history unchanged.");
+ if(Object.keys(recordedLinks).some(k=>!unchanged(old.links,fresh.links,k)))throw Error("A recorded linked procedure has changed or lacks comparable saved target evidence. Manual reconciliation required; history unchanged.");
+}
+
+ // A changed outline cannot silently inherit physical completion. Archive the original
+ // evidence and reopen confirmation, without touching any resource or service ledger.
+ function reconcileFactoryProgress(oldPlan,newPlan,execution,at){
+  if(!oldPlan||!newPlan||oldPlan.vehicleId!==newPlan.vehicleId||oldPlan.scope!==newPlan.scope||JSON.stringify(oldPlan.documents.map(d=>[d.id,d.route,d.sourcePath]))!==JSON.stringify(newPlan.documents.map(d=>[d.id,d.route,d.sourcePath])))throw Error("Factory source identities changed; reconciliation unavailable.");
+  const prior=execution||{},keys=["factoryStepChecks","factorySubstepChecks","factoryLinkedChecks"];
+  if(prior.timerStartedAt)throw Error("Stop the work timer before factory reconciliation.");
+  const completed=Object.fromEntries(Object.entries(prior.completed||{}).filter(([k])=>!["scope","readiness"].includes(k)));
+  const changed=JSON.stringify(oldPlan.documents)!==JSON.stringify(newPlan.documents);
+  const requiresReview=changed&&(Object.keys(completed).length>0||keys.some(k=>Object.keys(prior[k]||{}).length)||Object.keys(prior.factoryDeferredChecks||{}).length>0);
+  if(!requiresReview)return {requiresReview:false,execution};
+  const next=JSON.parse(JSON.stringify(prior)),record={recordedAt:at,reason:"Factory outline refreshed; physical confirmations require reconciliation",completed:JSON.parse(JSON.stringify(completed)),documents:JSON.parse(JSON.stringify(oldPlan.documents))};
+  for(const k of keys){record[k]=JSON.parse(JSON.stringify(prior[k]||{}));next[k]={};}
+  record.factoryDeferredChecks=JSON.parse(JSON.stringify(prior.factoryDeferredChecks||{}));
+  next.factoryDeferredChecks=Object.fromEntries(Object.entries(record.factoryDeferredChecks).map(([k,v])=>{const {result,completedAt,...rest}=v;return [k,{...rest,status:"pending",reconciliationRequired:true}];}));
+  next.completed=Object.fromEntries(Object.entries(prior.completed||{}).filter(([k])=>["scope","readiness"].includes(k)));
+  next.factoryReconciliationHistory=[...(next.factoryReconciliationHistory||[]),record];next.status="in-progress";next.updatedAt=at;
+  return {requiresReview:true,execution:next,archivedCount:keys.reduce((n,k)=>n+Object.keys(record[k]).length,0),reopenedPhases:Object.keys(completed)};
+ }
+async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.LifeOSRepairEngine,recorded={},recordedSubsteps={},recordedLinks={}}={}){
+ const cfg=configs[plan?.vehicleId];if(!cfg||!engine||!plan.documents?.length)throw Error("Saved factory plan unavailable.");
+ const documents=[],changes=[];
+ for(const doc of plan.documents){
+  const match=new RegExp("^#/v/"+cfg.vi+"/0/(\\d+)$").exec(doc.route||"");
+  if(!match||doc.sourcePath!==doc.route.slice(1))throw Error("Saved source identity requires manual review: "+doc.title);
+  const page=Number(match[1]);if(!Number.isSafeInteger(page)||page<1)throw Error("Invalid saved factory page.");
+  const url="/m/"+[cfg.manual,cfg.folder,"pages",page+".html"].map(encodeURIComponent).join("/");
+  const response=await fetcher(url,{credentials:"same-origin"});if(!response.ok)throw Error("Factory source unavailable: "+doc.title);
+  const html=mainHtml(await response.text()),facts=engine.extractProcedure(html);
+  if(norm(facts.title)!==norm(doc.title))throw Error("Factory title changed; review source: "+doc.title);
+  const steps=engine.extractFactoryListSteps(html);
+  if(!steps.length&&(doc.steps?.length||/:\s*(removal|installation|disassembly|reassembly)\s*$/i.test(doc.title)))throw Error("Numbered outline unavailable: "+doc.title);
+  const next={...doc,steps:steps.map(s=>({number:s.number,title:s.title})),structuredSteps:structuredFactorySteps(steps,{...doc,page},engine)};
+  if(JSON.stringify(doc.steps||[])!==JSON.stringify(next.steps)||JSON.stringify(doc.structuredSteps||[])!==JSON.stringify(next.structuredSteps))changes.push({id:doc.id,title:doc.title,before:doc.steps?.length||0,after:next.steps.length,substeps:next.structuredSteps.reduce((n,s)=>n+(s.substeps?.length||0),0)});
+  documents.push(next);
+ }
+ assertFactoryHistoryCompatible(plan.documents,documents,recorded,recordedSubsteps,recordedLinks);
+ const next={...plan,documents};const audit=chargingWorkCoverage(next);
+ if(audit?.issues.length)throw Error("Factory sequence still incomplete: "+audit.issues.map(i=>i.message).join(" "));
+ return {plan:next,changes};
+}
+const api={reconcileFactoryProgress,resolveFactoryDependencies,assertFactoryHistoryCompatible,refreshSavedFactorySteps,chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

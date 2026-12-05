@@ -4654,7 +4654,7 @@
  if(!this.canRefreshFactoryPlan(project)||this.factoryRefreshBusy||this.inventorySaving||this.guidedSaving||this.backupBusy)return false;
  this.factoryRefreshBusy=true;this.factoryRefreshDraft=null;this.factoryRefreshMessage="";
  const prior=this.factoryRefreshFingerprint(project);
- try{const result=await window.MotorNoteRepairPlanner.refreshSavedFactorySteps(project.repairPlan,{recorded:project.guidedExecution?.factoryStepChecks||{}});
+ try{const result=await window.MotorNoteRepairPlanner.refreshSavedFactorySteps(project.repairPlan,{recorded:project.guidedExecution?.factoryStepChecks||{},recordedSubsteps:project.guidedExecution?.factorySubstepChecks||{}});
  if(this.selectedProject?.id!==project.id||!this.canRefreshFactoryPlan(project)||this.factoryRefreshFingerprint(project)!==prior)throw Error("Project changed; review again.");
  if(!result.changes.length){this.factoryRefreshMessage="Saved outlines match current factory extraction.";return true;}
  this.factoryRefreshDraft={id:project.id,prior,...result};return true;

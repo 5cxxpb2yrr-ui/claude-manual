@@ -4572,6 +4572,7 @@
   try{const next=JSON.parse(JSON.stringify(prior||{}));next.factoryLinkedChecks={...(next.factoryLinkedChecks||{}),[ref.key]:{documentId:valid.id,parentKey:entry.key,route:ref.route,page:ref.page,label:ref.label,note:summary,dependencyEvidence:this.guidedDependencyGraph(project,valid,entry).edges.map(e=>({from:e.from,to:e.to,stepNumber:e.stepNumber,stepTitle:e.stepTitle,label:e.label,status:e.status})),phaseId:phase.id,recordedAt:now}};if(followup)next.factoryDeferredChecks={...(next.factoryDeferredChecks||{}),[ref.key]:{linkedKey:ref.key,route:ref.route,page:ref.page,label:ref.label,instruction:followup,status:"pending",createdAt:now}};next.status="in-progress";next.updatedAt=now;project.guidedExecution=next;project.updatedAt=now;if(!await this.saveToStorage("Linked factory procedure addressed",{projectId:project.id,documentId:valid.id,phaseId:phase.id}))throw Error(this.lastSaveError||"Could not save linked procedure record.");return true;}catch(e){project.guidedExecution=prior;project.updatedAt=oldUpdated;this.guidedError=e.message;return false;}finally{this.guidedSaving=false;}
  },
  guidedDeferredRows(project){return Object.entries(project?.guidedExecution?.factoryDeferredChecks||{}).map(([key,row])=>({...row,key}));},
+ guidedCanResolveCompletion(project,phase){return this.guidedCanRecord(project,phase)||!!(project&&phase?.id==="verify"&&this.projectGuidedPhaseDone(project,"verify")&&!/^(completed|cancelled|canceled|archived)$/i.test(project.status||""));},
  async completeGuidedDeferred(key,result){
   const project=this.selectedProject,phase=this.guidedActivePhase(project),row=this.guidedDeferredRows(project).find(r=>r.key===key);
   if(!row||row.status!=="pending"||phase?.id!=="verify"||!this.guidedCanResolveCompletion(project,phase)||this.guidedSaving||this.inventorySaving||this.vendorBusy)return false;
@@ -4706,7 +4707,6 @@
  guidedPhysicalPhase(phase){return ["isolate","access","remove","inspect","install","reassemble","manual-work"].includes(phase?.id);},
  guidedTorquePhase(phase){return ["install","reassemble","manual-work"].includes(phase?.id);},
  guidedInstallPhase(phase){return ["install","reassemble","manual-work"].includes(phase?.id);},
- guidedCanResolveCompletion(project,phase){return this.guidedCanRecord(project,phase)||!!(project&&phase?.id==="verify"&&this.projectGuidedPhaseDone(project,"verify")&&!/^(completed|cancelled|canceled|archived)$/i.test(project.status||""));},
  guidedCompletionNeedsReconfirm(project){const phases=this.projectGuidedPhases(project);return phases.length>0&&phases.every(p=>this.projectGuidedPhaseDone(project,p.id))&&this.guidedRecord(project).status!=="completed";},
  guidedCompletionReasons(project){
   const reasons=[];if(this.projectReadyToComplete(project))return reasons;

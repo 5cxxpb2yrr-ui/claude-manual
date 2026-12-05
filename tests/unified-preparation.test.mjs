@@ -39,7 +39,13 @@ test("stock coverage excludes converted sets and incompatible units even when fa
 });
 test("preparation review opens the exact existing requirement without making new records",()=>{
  const m=mock(),p=project();let opened;
- Object.assign(m,{selectedProject:p,modals:{projectGuided:true},projectReviewEligible:()=>true,openProjectRequirementReview:(project,req)=>opened=[project.id,req.id]});
- m.guidedReviewPurchases("manual");assert.deepEqual(opened,["p","manual"]);assert.equal(m.projectDetailView,"parts");assert.equal(m.modals.projectGuided,false);assert.equal(p.partRequirements.length,2);
+ Object.assign(m,{selectedProject:p,modals:{projectGuided:true},guidedActivePhase:()=>({id:"readiness"}),projectReviewEligible:()=>true,openProjectRequirementReview:(project,req)=>opened=[project.id,req.id]});
+ m.guidedReviewPurchases("manual");assert.deepEqual(opened,["p","manual"]);assert.equal(m.projectDetailView,"parts");assert.equal(m.modals.projectGuided,false);assert.equal(p.partRequirements.length,2);assert.deepEqual(m.guidedPartsReturnContext,{projectId:"p",phaseId:"readiness"});
  opened=null;m.guidedReviewPurchases("missing");assert.equal(opened,null);
+});
+
+test("preparation return restores the original guided phase without changing requirement records",()=>{
+ const m=mock(),p=project(),before=JSON.stringify(p);let reopened,phase;
+ Object.assign(m,{selectedProject:p,guidedPartsReturnContext:{projectId:"p",phaseId:"readiness"},openProjectGuided:project=>{reopened=project.id;},projectGuidedPhases:()=>[{id:"scope"},{id:"readiness"}],projectGuidedCanOpen:()=>true,goGuidedPhase:i=>{phase=i;}});
+ assert.equal(m.returnToGuidedPartsContext(),true);assert.equal(reopened,"p");assert.equal(phase,1);assert.equal(m.guidedPartsReturnContext,null);assert.equal(JSON.stringify(p),before);
 });

@@ -70,3 +70,21 @@ test("preparation return restores the original guided phase without changing req
  Object.assign(m,{selectedProject:p,guidedPartsReturnContext:{projectId:"p",phaseId:"readiness"},openProjectGuided:project=>{reopened=project.id;},projectGuidedPhases:()=>[{id:"scope"},{id:"readiness"}],projectGuidedCanOpen:()=>true,goGuidedPhase:i=>{phase=i;}});
  assert.equal(m.returnToGuidedPartsContext(),true);assert.equal(reopened,"p");assert.equal(phase,1);assert.equal(m.guidedPartsReturnContext,null);assert.equal(JSON.stringify(p),before);
 });
+
+const gateStart=garage.indexOf("projectReadyToComplete(project) {"),gateEnd=garage.indexOf("openProjectCompletion(project) {",gateStart);
+const {projectReadyToComplete}=new Function("return ({"+garage.slice(gateStart,gateEnd)+"})")();
+test("canonical completion distinguishes reservations, required remainders and legacy records",()=>{
+ const m=mock(),p=project();Object.assign(m,{projectReadyToComplete,guidedOpenFindings:()=>[],projectTaskEffectiveDone:()=>true});
+ p.guidedExecution={status:"completed",inventoryPreparationVerified:true,completed:{readiness:"2026-12-05"}};
+ p.partRequirements[0].reserved=false;
+ assert.equal(m.guidedPartCompletionRows(p).find(r=>r.id==="part-0").blocking,true);
+ assert.equal(m.projectReadyToComplete(p),false);
+ p.partRequirements[0].unusedDisposition={reason:"Original part inspected and retained",quantity:1};
+ assert.equal(m.guidedPartCompletionRows(p).find(r=>r.id==="part-0").unused,true);
+ assert.equal(m.projectReadyToComplete(p),true);
+ p.partRequirements[0].unusedDisposition.quantity=0;
+ assert.equal(m.projectReadyToComplete(p),false);
+ delete p.guidedExecution.inventoryPreparationVerified;
+ assert.equal(m.projectReadyToComplete(p),true,"Do not retroactively apply new preparation policy");
+ p.partRequirements[0].reserved=true;assert.equal(m.projectReadyToComplete(p),false,"Legacy reservations still block completion");
+});

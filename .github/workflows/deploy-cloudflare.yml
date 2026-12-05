@@ -121,15 +121,15 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          MOTORNOTE_ACCESS_CLIENT_ID: ${{ secrets.MOTORNOTE_ACCESS_CLIENT_ID }}
-          MOTORNOTE_ACCESS_CLIENT_SECRET: ${{ secrets.MOTORNOTE_ACCESS_CLIENT_SECRET }}
+          MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID: ${{ secrets.MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID }}
+          MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET: ${{ secrets.MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET }}
           FACTORY_ACCESS_ISSUER: ${{ vars.FACTORY_ACCESS_ISSUER }}
           FACTORY_ACCESS_AUD: ${{ vars.FACTORY_ACCESS_AUD }}
         run: |
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN secret"; exit 1; }
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID secret"; exit 1; }
-          test -n "$MOTORNOTE_ACCESS_CLIENT_ID" && test -n "$MOTORNOTE_ACCESS_CLIENT_SECRET" || { echo "::error::Production Access service credentials required"; exit 1; }
+          test -n "$MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID" && test -n "$MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET" || { echo "::error::Production Access service credentials required"; exit 1; }
           [[ "$FACTORY_ACCESS_ISSUER" =~ ^https://[a-z0-9-]+\.cloudflareaccess\.com$ ]] || { echo "::error::Production Access issuer required"; exit 1; }
           [[ "$FACTORY_ACCESS_AUD" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Production Access audience required"; exit 1; }
           npx --yes wrangler@4 deploy --config wrangler.jsonc --var "FACTORY_ACCESS_ISSUER:$FACTORY_ACCESS_ISSUER" --var "FACTORY_ACCESS_AUD:$FACTORY_ACCESS_AUD" --var 'FACTORY_ACCESS_DIAGNOSTICS:false'
@@ -137,7 +137,7 @@ jobs:
           CHECK_DIR="$(mktemp -d)"
           trap 'rm -rf "$CHECK_DIR"' EXIT
           chmod 700 "$CHECK_DIR"
-          ACCESS_HEADERS=(-H "CF-Access-Client-Id: $MOTORNOTE_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $MOTORNOTE_ACCESS_CLIENT_SECRET")
+          ACCESS_HEADERS=(-H "CF-Access-Client-Id: $MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET")
           for path in '/api/factory-corpus/manifest.json' '/api/factory-corpus/subaru-crosstrek/evidence-0058.json' '/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/images/G11246458.png' '/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/images/G12399174.png'; do
             status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 90 -D "$CHECK_DIR/headers" -o "$CHECK_DIR/object" -w '%{http_code}' "$BASE$path")
             test "$status" = 200 || { echo "::error::Authenticated production retrieval failed ($status): $path"; exit 1; }

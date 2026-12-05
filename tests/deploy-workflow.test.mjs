@@ -56,3 +56,17 @@ test('container recovery trusts only the checked-out workspace before Git operat
   assert.doesNotMatch(workflow, /safe\.directory\s+['"]?\*/);
   assert.ok(recovery.includes('git archive 4a2d43c5cdc8e6e98c72e03a57871a0ace4a5334'));
 });
+
+test('production deploy includes its distinct Access configuration and retains anonymous denial', () => {
+  const production = workflow.slice(workflow.indexOf('  deploy:'), workflow.indexOf('  development-handoff:'));
+  const preview = workflow.slice(workflow.indexOf('  deploy-preview:'));
+  const issuer = production.match(/--var 'FACTORY_ACCESS_ISSUER:(https:\/\/[a-z0-9-]+\.cloudflareaccess\.com)'/)?.[1];
+  const audience = production.match(/--var 'FACTORY_ACCESS_AUD:([a-f0-9]{64})'/)?.[1];
+  assert.ok(issuer && audience, 'Production must supply both verified Access identifiers');
+  assert.ok(preview.includes("FACTORY_ACCESS_ISSUER:"+issuer));
+  assert.notEqual(audience, preview.match(/--var 'FACTORY_ACCESS_AUD:([a-f0-9]{64})'/)?.[1]);
+  assert.ok(production.includes("--var 'FACTORY_ACCESS_DIAGNOSTICS:false'"));
+  assert.match(production, /claude-manual\.phillipstg\.workers\.dev\/api\/factory-corpus\/manifest\.json/);
+  assert.match(production, /302\|401\|403\)/);
+  assert.doesNotMatch(production, /CF-Access-Client-Secret|--location| -L /);
+});

@@ -950,11 +950,18 @@ async function run(name,launcher){
  await complete("Confirm scope →");await page.getByText("Unified preparation checklist",{exact:true}).waitFor();assert.equal(await timer.getByRole("button",{name:"Pause timer",exact:true}).isVisible(),true);
  await assertPrep();assert.equal(await guided.getByRole("button",{name:"Ready to begin work →"}).isEnabled(),false);
  const prepReserve=guided.locator("[data-guided-prep-reserve]:visible");
+ const linkedPrepCard=guided.locator("[data-guided-prep-part]").filter({hasText:"FIX-1"});
+ await linkedPrepCard.locator("[data-guided-prep-blocker]").waitFor({state:"visible"});
+ assert.match(await linkedPrepCard.locator("[data-guided-prep-blocker]").innerText(),/reserve stock/);
  await prepReserve.waitFor({state:"visible"});await prepReserve.click();await saved(page);await balance(page,2,2);
  await guided.getByText("✓ Inventory reserved for this repair",{exact:true}).waitFor({state:"visible"});
+ await linkedPrepCard.locator("[data-guided-prep-blocker]").waitFor({state:"hidden"});
  const missingFixture="prep-missing-fixture";
  await app(page,(a,id)=>a.selectedProject.partRequirements.push({id,description:"Synthetic missing preparation part",partNumber:"PREP-MISSING-TEST",quantity:1,unit:"each",status:"Required",relationship:"required"}),missingFixture);
  const missingCard=guided.locator("[data-guided-prep-part]").filter({hasText:"PREP-MISSING-TEST"});
+ await missingCard.locator("[data-guided-prep-blocker]").waitFor({state:"visible"});
+ assert.match(await missingCard.locator("[data-guided-prep-blocker]").innerText(),/Add or match inventory/);
+ assert.equal(await app(page,a=>a.projectReadiness(a.selectedProject).items.find(i=>i.requirementId==="prep-missing-fixture").blocked),true);
  await missingCard.locator("[data-guided-prep-add]").click();
  const addModal=page.locator('[x-show="modals.newPart"]');await addModal.waitFor({state:"visible"});
  assert.equal(await addModal.locator('[x-model="newPartForm.partNumber"]').inputValue(),"PREP-MISSING-TEST");
@@ -981,6 +988,8 @@ async function run(name,launcher){
  const added=await app(page,async(a,id)=>{const state=await a.loadGarageState(),req=state.projects.find(p=>p.id===a.selectedProject.id).partRequirements.find(r=>r.id===id),stock=state.inventory.filter(p=>p.partNumber==="PREP-MISSING-TEST");return {req,stock,orders:JSON.stringify(state.vendorOrders),audit:window.MotorNoteInventoryEngine.audit(state.inventoryLedger,state.inventory)};},missingFixture);
  assert.equal(added.stock.length,1);assert.equal(added.req.inventoryId,added.stock[0].id);assert.equal(added.req.quantity,1);assert.equal(added.stock[0].quantity,2);assert.equal(added.stock[0].reservedQuantity,0);assert.equal(added.orders,JSON.stringify(JSON.parse(beforeCapture).orders));assert.deepEqual(added.audit,[]);
  await missingCard.locator("[data-guided-prep-reserve]").waitFor({state:"visible"});
+ assert.match(await missingCard.locator("[data-guided-prep-blocker]").innerText(),/reserve stock/);
+ assert.equal(await app(page,a=>a.projectReadiness(a.selectedProject).items.find(i=>i.requirementId==="prep-missing-fixture").blocked),true);
  await app(page,async(a,id)=>{a.selectedProject.partRequirements=a.selectedProject.partRequirements.filter(r=>r.id!==id);a.inventory=a.inventory.filter(p=>p.partNumber!=="PREP-MISSING-TEST");if(!await a.saveToStorage("Remove synthetic preparation fixture"))throw Error("Fixture cleanup failed");},missingFixture);
  await saved(page);
  console.log(name,"missing inventory capture links atomically, retries safely, preserves required quantity and creates no purchase");

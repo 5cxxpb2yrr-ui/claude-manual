@@ -2453,6 +2453,7 @@
 </div></template><template x-if="guidedNextWorkPreview(selectedProject,phase,doc)"><div data-guided-step data-step-position="next" data-cross-reference-preview class="rounded-xl border border-zinc-700 bg-zinc-950 p-3 space-y-1"><p class="text-xs font-black uppercase tracking-wider text-blue-300" x-text="guidedNextWorkPreview(selectedProject,phase,doc).kind==='blocked'?'Sequence blocked':guidedNextWorkPreview(selectedProject,phase,doc).kind==='phase'?'Next stage':'Next step'"></p><p class="font-bold break-words" x-text="guidedNextWorkPreview(selectedProject,phase,doc).title"></p><p class="text-xs text-zinc-400" x-text="guidedNextWorkPreview(selectedProject,phase,doc).stage||'Review next reference'"></p></div></template></div></template><template x-if="guidedPhysicalPhase(phase)&&!guidedDocumentSteps(doc).length"><article data-guided-primary-reference class="rounded-xl border border-zinc-700 bg-zinc-950 p-3 space-y-3" x-effect="if(i===guidedDocIndex)ensureGuidedPrimaryReference(selectedProject,phase,doc)">
 <h4 class="font-bold text-white text-lg break-words" x-text="doc.title"></h4><p class="text-xs text-zinc-400" x-text="doc.sourceLabel"></p>
 <template x-if="guidedInlineSource(selectedProject,doc,factoryReference)"><div data-guided-primary-source class="space-y-3">
+<p class="text-xs text-amber-200" x-show="guidedPrimaryReferenceDiagrams(selectedProject,doc,factoryReference).length">Original page illustrations · may include other model variants. Verify applicability in Manual.</p>
 <template x-for="diagram in guidedPrimaryReferenceDiagrams(selectedProject,doc,factoryReference)" :key="diagram.id"><figure class="guided-inline-figure" x-data="{failed:false}"><img data-guided-primary-image :src="diagram.url" :alt="diagram.label||'Original factory illustration'" decoding="async" referrerpolicy="no-referrer" :hidden="failed" @load="failed=false" @error="failed=true"><p x-show="failed" class="text-xs text-amber-300">Illustration unavailable inline. Open Manual.</p><figcaption x-text="diagram.label||'Original factory illustration'"></figcaption><button type="button" data-guided-tone="reference" @click="openFactoryInstruction(diagram.url,diagram.label||'Factory illustration',selectedProject.vehicleId)">Enlarge illustration ↗</button></figure></template>
 <h5 class="font-bold text-white">Instructions</h5>
 <p class="text-xs text-amber-200">Original source order · review applicability and precautions in Manual. Not an independently validated work sequence.</p>
@@ -4610,7 +4611,8 @@
  guidedPrimaryReferenceDiagrams(project,doc,ref){
  const source=this.guidedInlineSource(project,doc,ref);if(!source)return [];
  const seen=new Set();
- return [...this.guidedInlineSteps(project,doc,source).flatMap(step=>step.diagrams),...this.guidedInlineDocumentDiagrams(project,doc,source)].filter(d=>d.assetExists===true&&d.url&&this.factoryInstructionUrl(d.url,project.vehicleId)&&!seen.has(d.id)&&seen.add(d.id));
+ // Page-level evidence must not depend on extracted outline or step relationships.
+ return (source.diagrams||[]).filter(d=>d.assetExists===true&&d.url&&this.factoryInstructionUrl(d.url,project.vehicleId)&&!seen.has(d.id)&&seen.add(d.id));
  },
  guidedPrimaryUnassignedTorques(project,doc,ref){
  const source=this.guidedInlineSource(project,doc,ref);if(!source)return [];

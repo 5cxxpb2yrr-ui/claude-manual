@@ -124,7 +124,19 @@ jobs:
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN secret"; exit 1; }
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID secret"; exit 1; }
-          npx --yes wrangler@4 deploy --config wrangler.jsonc
+          # Production and preview are distinct Cloudflare Access applications.
+          # Public issuer/audience identifiers are not credentials; keep diagnostics off.
+          npx --yes wrangler@4 deploy --config wrangler.jsonc \
+            --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' \
+            --var 'FACTORY_ACCESS_AUD:3fa0390e236c3dfb80ecab42e8da043640d007a0bf4df20f68fc7661bbd6bbaf' \
+            --var 'FACTORY_ACCESS_DIAGNOSTICS:false'
+          # The production policy permits the owner, not the preview CI token.
+          # Validate anonymous denial without widening that policy.
+          STATUS="$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "https://claude-manual.phillipstg.workers.dev/api/factory-corpus/manifest.json?verify=$GITHUB_SHA")"
+          case "$STATUS" in
+            302|401|403) echo "Anonymous production corpus access denied ($STATUS)" ;;
+            *) echo "::error::Unexpected anonymous production corpus status ($STATUS)"; exit 1 ;;
+          esac
 
   # Event-driven handoff on the V23 branch. No polling, no checkout, no agent
   # credentials, no production access. This job cannot change repository code.

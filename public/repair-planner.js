@@ -381,6 +381,58 @@ function applyToolRecovery(plan,checks,review){
 }
 // Re-read only the exact saved factory pages; never regenerate parts, tasks or scope.
 // Match durable operation/substep identities exactly, including source text and order.
+
+// Read-only dependency discovery. A reference is evidence, not an instruction to execute its entire target page.
+async function resolveFactoryDependencies(plan,{fetcher=root.fetch,engine=root.LifeOSRepairEngine,maxDepth=4,maxPages=24}={}){
+ const cfg=configs[plan?.vehicleId];
+ if(!cfg||!engine?.extractFactoryListSteps||!engine?.extractProcedure||!Array.isArray(plan.documents))throw Error("Factory dependency review unavailable.");
+ if(!Number.isSafeInteger(maxDepth)||maxDepth<1||maxDepth>6||!Number.isSafeInteger(maxPages)||maxPages<1||maxPages>48)throw Error("Invalid dependency review bounds.");
+ const routeFor=p=>"#/v/"+cfg.vi+"/0/"+p;
+ const validRoute=route=>{const m=new RegExp("^#/v/"+cfg.vi+"/0/(\\d+)$").exec(route||"");return m&&Number.isSafeInteger(+m[1])&&+m[1]>0?+m[1]:null;};
+ const cache=new Map(),nodes=new Map(),edges=[],seenEdges=new Set(),issues=[];
+ let reads=0;
+ const load=async page=>{
+  if(cache.has(page))return cache.get(page);
+  if(reads>=maxPages)return {status:"page-limit"};
+  reads++;
+  const route=routeFor(page),url="/m/"+[cfg.manual,cfg.folder,"pages",page+".html"].map(encodeURIComponent).join("/");
+  let node;
+  try{
+   const response=await fetcher(url,{credentials:"same-origin"});if(!response.ok)throw Error("Source unavailable");
+   const html=mainHtml(await response.text()),facts=engine.extractProcedure(html);
+   if(!facts.title||facts.title==="Manual procedure")throw Error("Missing factory title");
+   const saved=plan.documents.filter(d=>d.route===route);
+   if(saved.length>1||saved.length===1&&norm(saved[0].title)!==norm(facts.title))throw Error("Saved source identity ambiguous or changed");
+   const id="dependency-"+cfg.vi+"-"+page,steps=engine.extractFactoryListSteps(html);
+   node={status:steps.length?"source-read":"full-page-review",page,route,title:facts.title,steps:structuredFactorySteps(steps,{id,page,route,title:facts.title,sourceLabel:"Factory manual #"+page},engine),executionEnabled:false};
+   nodes.set(page,node);
+  }catch(e){node={status:"unavailable",page,route};}
+  cache.set(page,node);return node;
+ };
+ const walk=async(doc,depth,ancestors)=>{
+  for(const step of doc.steps||[])for(const ref of step.references||[]){
+   const key=JSON.stringify([doc.route,step.number,step.title,ref.route,ref.label]);
+   if(seenEdges.has(key))continue;seenEdges.add(key);
+   const edge={from:doc.route,stepNumber:step.number,stepTitle:step.title,to:ref.route,label:ref.label,page:ref.page,depth,executionEnabled:false};
+   edges.push(edge);
+   if(!Number.isSafeInteger(ref.page)||ref.page<1||ref.route!==routeFor(ref.page)){edge.status="invalid-reference";}
+   else if(ancestors.has(ref.page)){edge.status="cycle";}
+   else if(depth>maxDepth){edge.status="depth-limit";}
+   else{
+    const node=await load(ref.page);edge.status=node.status;
+    if(node.status==="source-read")await walk(node,depth+1,new Set([...ancestors,ref.page]));
+   }
+   if(edge.status!=="source-read")issues.push({from:edge.from,to:edge.to,status:edge.status});
+  }
+ };
+ for(const doc of plan.documents){
+  const page=validRoute(doc.route);
+  if(!page||doc.sourcePath!==doc.route.slice(1)){issues.push({from:doc.route,status:"invalid-source"});continue;}
+  const steps=(doc.structuredSteps||[]).filter(s=>s.source?.documentId===doc.id&&s.source?.route===doc.route);
+  await walk({route:doc.route,steps},1,new Set([page]));
+ }
+ return {vehicleId:plan.vehicleId,nodes:[...nodes.values()],edges,issues,reads,status:issues.length?"review-required":"references-discovered",executionEnabled:false};
+}
 function assertFactoryHistoryCompatible(oldDocs,newDocs,recorded={},recordedSubsteps={},recordedLinks={}){
  const index=docs=>{const parents=new Map(),subs=new Map(),links=new Map();
   for(const doc of docs||[])for(const [i,step] of (doc.steps||[]).filter(s=>Number.isFinite(Number(s.number))&&String(s.title||"").trim()).entries()){
@@ -428,5 +480,5 @@ async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.Lif
  if(audit?.issues.length)throw Error("Factory sequence still incomplete: "+audit.issues.map(i=>i.message).join(" "));
  return {plan:next,changes};
 }
-const api={assertFactoryHistoryCompatible,refreshSavedFactorySteps,chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+const api={resolveFactoryDependencies,assertFactoryHistoryCompatible,refreshSavedFactorySteps,chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

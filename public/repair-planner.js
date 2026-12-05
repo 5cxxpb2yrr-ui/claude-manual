@@ -458,6 +458,25 @@ function assertFactoryHistoryCompatible(oldDocs,newDocs,recorded={},recordedSubs
  if(Object.keys(recordedSubsteps).some(k=>!unchanged(old.subs,fresh.subs,k)))throw Error("A recorded substep no longer matches the factory evidence. Manual reconciliation required; history unchanged.");
  if(Object.keys(recordedLinks).some(k=>!unchanged(old.links,fresh.links,k)))throw Error("A recorded linked procedure has changed or lacks comparable saved target evidence. Manual reconciliation required; history unchanged.");
 }
+
+ // A changed outline cannot silently inherit physical completion. Archive the original
+ // evidence and reopen confirmation, without touching any resource or service ledger.
+ function reconcileFactoryProgress(oldPlan,newPlan,execution,at){
+  if(!oldPlan||!newPlan||oldPlan.vehicleId!==newPlan.vehicleId||oldPlan.scope!==newPlan.scope||JSON.stringify(oldPlan.documents.map(d=>[d.id,d.route,d.sourcePath]))!==JSON.stringify(newPlan.documents.map(d=>[d.id,d.route,d.sourcePath])))throw Error("Factory source identities changed; reconciliation unavailable.");
+  const prior=execution||{},keys=["factoryStepChecks","factorySubstepChecks","factoryLinkedChecks"];
+  if(prior.timerStartedAt)throw Error("Stop the work timer before factory reconciliation.");
+  const completed=Object.fromEntries(Object.entries(prior.completed||{}).filter(([k])=>!["scope","readiness"].includes(k)));
+  const changed=JSON.stringify(oldPlan.documents)!==JSON.stringify(newPlan.documents);
+  const requiresReview=changed&&(Object.keys(completed).length>0||keys.some(k=>Object.keys(prior[k]||{}).length)||Object.keys(prior.factoryDeferredChecks||{}).length>0);
+  if(!requiresReview)return {requiresReview:false,execution};
+  const next=JSON.parse(JSON.stringify(prior)),record={recordedAt:at,reason:"Factory outline refreshed; physical confirmations require reconciliation",completed:JSON.parse(JSON.stringify(completed)),documents:JSON.parse(JSON.stringify(oldPlan.documents))};
+  for(const k of keys){record[k]=JSON.parse(JSON.stringify(prior[k]||{}));next[k]={};}
+  record.factoryDeferredChecks=JSON.parse(JSON.stringify(prior.factoryDeferredChecks||{}));
+  next.factoryDeferredChecks=Object.fromEntries(Object.entries(record.factoryDeferredChecks).map(([k,v])=>{const {result,completedAt,...rest}=v;return [k,{...rest,status:"pending",reconciliationRequired:true}];}));
+  next.completed=Object.fromEntries(Object.entries(prior.completed||{}).filter(([k])=>["scope","readiness"].includes(k)));
+  next.factoryReconciliationHistory=[...(next.factoryReconciliationHistory||[]),record];next.status="in-progress";next.updatedAt=at;
+  return {requiresReview:true,execution:next,archivedCount:keys.reduce((n,k)=>n+Object.keys(record[k]).length,0),reopenedPhases:Object.keys(completed)};
+ }
 async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.LifeOSRepairEngine,recorded={},recordedSubsteps={},recordedLinks={}}={}){
  const cfg=configs[plan?.vehicleId];if(!cfg||!engine||!plan.documents?.length)throw Error("Saved factory plan unavailable.");
  const documents=[],changes=[];
@@ -480,5 +499,5 @@ async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.Lif
  if(audit?.issues.length)throw Error("Factory sequence still incomplete: "+audit.issues.map(i=>i.message).join(" "));
  return {plan:next,changes};
 }
-const api={resolveFactoryDependencies,assertFactoryHistoryCompatible,refreshSavedFactorySteps,chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+const api={reconcileFactoryProgress,resolveFactoryDependencies,assertFactoryHistoryCompatible,refreshSavedFactorySteps,chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

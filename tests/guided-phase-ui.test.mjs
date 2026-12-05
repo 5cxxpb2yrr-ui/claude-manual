@@ -26,11 +26,15 @@ test("scope, readiness and verification allow work timer but not torque or insta
  }
 });
 test("physical phases display relevant controls and readiness explains locked progression",()=>{
- const app={...controls,projectGuidedPhaseDone:()=>false,projectReadiness:()=>({ready:false}),guidedOpenFindings:()=>[],guidedRecord:()=>({})};
+ const app={...controls,projectGuidedPhaseDone:()=>false,projectReadiness:()=>({ready:false,items:[]}),guidedOpenFindings:()=>[],guidedRecord:()=>({})};
  assert.equal(app.guidedTorquePhase({id:"remove"}),false);
  assert.equal(app.guidedTorquePhase({id:"manual-work"}),true);
  assert.equal(app.guidedInstallPhase({id:"install"}),true);
  assert.match(app.guidedPhaseBlocker({status:"Planned"},{id:"readiness"}),/preparation checklist/);
+ app.projectReadiness=()=>({ready:false,items:[{preparationBlocker:"Reserve required stock."},{preparationBlocker:"Add missing inventory."},{preparationBlocker:""}]});
+ assert.equal(app.guidedPhaseBlocker({status:"Planned"},{id:"readiness"}),"Resolve 2 required inventory item(s) before beginning work.");
+ app.projectReadiness=()=>({ready:true,items:[]});
+ assert.equal(app.guidedPhaseBlocker({status:"Planned"},{id:"readiness"}),"");
  assert.equal(app.guidedPrimaryLabel({}, {id:"scope"}),"Confirm scope →");
  assert.equal(app.guidedPrimaryLabel({}, {id:"readiness"}),"Ready to begin work →");
  assert.equal(app.guidedPrimaryLabel({}, {id:"verify"}),"Confirm final inspection →");

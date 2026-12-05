@@ -372,3 +372,24 @@ test("saved repair reconciliation application snapshots and restores both plan a
  assert.deepEqual(project.guidedExecution.completed,{scope:"a"});
  assert.deepEqual(project.partRequirements,[{id:"part",reserved:true}]);assert.deepEqual(project.tasks,[{id:"t",done:true}]);
 });
+
+
+test("generator replacement retains overhaul evidence but excludes duplicate linked execution",()=>{
+ const doc=(id,title,role="component")=>({id,title,role,route:"#/v/1/0/"+id,sourcePath:"/v/1/0/"+id,steps:[{number:1,title:"Fixture"}]});
+ const removal=doc("1","Generator: Removal"),installation=doc("2","Generator: Installation"),disassembly=doc("3","Generator: Disassembly"),reassembly=doc("4","Generator: Reassembly"),belt=doc("5","Drive Belt: Installation","support");
+ removal.steps=[{number:1,title:"REMOVE GENERATOR ASSEMBLY"}];
+ installation.steps=[{number:1,title:"INSTALL GENERATOR ASSEMBLY"},{number:2,title:"ADJUST BELT"},{number:3,title:"CONNECT NEGATIVE BATTERY CABLE"}];
+ installation.structuredSteps=[{number:2,title:"ADJUST BELT",source:{documentId:"2",route:installation.route},references:[{page:5,route:belt.route,label:"Belt fixture"}]}];
+ const plan={vehicleId:"scion-xb",scope:"Alternator replacement",documents:[removal,installation,disassembly,reassembly,belt]},phase=planner.buildGuidedPhases(plan).find(p=>p.id==="manual-work");
+ assert.deepEqual(planner.guidedPrimaryDocumentSequence(plan,phase).map(r=>r.doc.id),["1","2"]);
+ assert.equal(planner.guidedDocumentSequence(plan,phase).length,5);
+ assert.equal(plan.documents.length,5);
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner});
+ const start=html.indexOf(" guidedNumberedWorkBlocker(project,phase){"),end=html.indexOf(" guidedPhaseBlocker(project,phase){",start);
+ Object.assign(app,new Function("window","return ({"+html.slice(start,end)+"})")({MotorNoteRepairPlanner:planner}),{guidedRecord:p=>p.guidedExecution||{}});
+ const project={id:"fixture",repairPlan:plan,guidedExecution:{factoryStepChecks:{}}};
+ assert.match(app.guidedNumberedWorkBlocker(project,phase),/4 remaining/);
+ for(const d of [removal,installation])for(const step of app.guidedDocumentSteps(d))project.guidedExecution.factoryStepChecks[step.key]={recordedAt:"fixture"};
+ assert.equal(app.guidedNumberedWorkBlocker(project,phase),"");
+ assert.equal(app.guidedNumberedWorkBlocker(project,{id:"readiness"}),"");
+});

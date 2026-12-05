@@ -188,9 +188,11 @@ test("saved factory refresh protects recorded parent and substep evidence",()=>{
 test("linked factory procedure requires an explicit record before parent completion",async()=>{
  const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner});
  const doc={id:"linked-doc",title:"Component: Installation",route:"#/v/1/0/1",sourceLabel:"Synthetic factory fixture",steps:[{number:1,title:"INSTALL COMPONENT"}],structuredSteps:[{number:1,title:"INSTALL COMPONENT",source:{documentId:"linked-doc",route:"#/v/1/0/1"},references:[{page:2,label:"Supporting procedure",route:"#/v/1/0/2"}]}]};
- const project={id:"linked-project",repairPlan:{documents:[doc]}},phase={id:"manual-work",documents:[doc]};
+ const project={id:"linked-project",vehicleId:"scion-xb",repairPlan:{vehicleId:"scion-xb",documents:[doc]}},phase={id:"manual-work",documents:[doc]};
  Object.assign(app,{selectedProject:project,guidedActivePhase:()=>phase,guidedPhysicalPhase:()=>true,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},guidedDocIndex:0,saveToStorage:async()=>true});
  const step=app.guidedDocumentSteps(doc)[0];
+ app.guidedDependencyReview={key:app.guidedDependencyKey(project,doc,step),graph:{vehicleId:"scion-xb",executionEnabled:false,issues:[],edges:[{from:doc.route,to:"#/v/1/0/2",stepNumber:1,stepTitle:step.title,label:"Supporting procedure",status:"source-read"}]}};
+
  assert.equal(await app.recordGuidedDocumentStep(doc,step),false);
  assert.match(app.guidedError,/linked factory procedure/);
  assert.equal(await app.recordGuidedLinkedReference(doc,step,0," "),false);
@@ -225,10 +227,12 @@ test("recorded linked work requires matching parent and saved target evidence",(
 test("deferred factory checks persist with linked work and require a recorded result in verification",async()=>{
  const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner});
  const doc={id:"deferred-doc",title:"Component: Installation",route:"#/v/1/0/1",sourceLabel:"Synthetic factory fixture",steps:[{number:1,title:"INSTALL COMPONENT"}],structuredSteps:[{number:1,title:"INSTALL COMPONENT",source:{documentId:"deferred-doc",route:"#/v/1/0/1"},references:[{page:2,label:"Supporting procedure",route:"#/v/1/0/2"}]}]};
- const project={id:"deferred-project",repairPlan:{documents:[doc]}};
+ const project={id:"deferred-project",vehicleId:"scion-xb",repairPlan:{vehicleId:"scion-xb",documents:[doc]}};
  let phase={id:"manual-work",documents:[doc]};
  Object.assign(app,{selectedProject:project,guidedActivePhase:()=>phase,guidedPhysicalPhase:()=>true,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},guidedDocIndex:0,saveToStorage:async()=>true});
  const step=app.guidedDocumentSteps(doc)[0];
+ app.guidedDependencyReview={key:app.guidedDependencyKey(project,doc,step),graph:{vehicleId:"scion-xb",executionEnabled:false,issues:[],edges:[{from:doc.route,to:"#/v/1/0/2",stepNumber:1,stepTitle:step.title,label:"Supporting procedure",status:"source-read"}]}};
+
  assert.equal(await app.recordGuidedLinkedReference(doc,step,0,"Prerequisites addressed",null),false);
  app.saveToStorage=async()=>false;
  assert.equal(await app.recordGuidedLinkedReference(doc,step,0,"Prerequisites addressed","Check operation after startup"),false);
@@ -300,4 +304,25 @@ test("recursive dependency review is bounded, vehicle isolated, cycle aware and 
  assert.ok(limited.issues.some(e=>e.status==="page-limit"));
  const missing=await planner.resolveFactoryDependencies(plan,{engine,fetcher:async()=>({ok:false})});
  assert.ok(missing.issues.some(e=>e.status==="unavailable"));
+});
+
+test("guided nested review scopes retrieval and prevents stale or unresolved linked completion",async()=>{
+ const doc={id:"root",title:"Component: Installation",route:"#/v/1/0/1",sourcePath:"/v/1/0/1",steps:[{number:1,title:"INSTALL COMPONENT"}],structuredSteps:[{number:1,title:"INSTALL COMPONENT",source:{documentId:"root",route:"#/v/1/0/1"},references:[{page:2,label:"Supporting procedure",route:"#/v/1/0/2"}]}]};
+ const other={id:"other",title:"Other",route:"#/v/1/0/9",sourcePath:"/v/1/0/9",structuredSteps:[{number:1,title:"Unrelated"}]};
+ const project={id:"p",vehicleId:"scion-xb",repairPlan:{vehicleId:"scion-xb",documents:[doc,other]}},phase={id:"manual-work",documents:[doc]};
+ const graph={vehicleId:"scion-xb",executionEnabled:false,issues:[],edges:[{from:doc.route,to:"#/v/1/0/2",stepNumber:1,stepTitle:doc.steps[0].title,label:"Supporting procedure",status:"source-read"},{from:"#/v/1/0/2",to:"#/v/1/0/3",stepNumber:2,stepTitle:"Nested operation",label:"Nested procedure",status:"source-read"}]};
+ let answer=graph;
+ const api={...planner,resolveFactoryDependencies:async scoped=>{assert.equal(scoped.documents[0].structuredSteps.length,1);assert.equal(scoped.documents[1].structuredSteps.length,0);return answer;}};
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:api});
+ Object.assign(app,{selectedProject:project,guidedActivePhase:()=>phase,guidedPhysicalPhase:()=>true,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},guidedDocIndex:0,saveToStorage:async()=>true});
+ const step=app.guidedDocumentSteps(doc)[0];
+ assert.equal(await app.recordGuidedLinkedReference(doc,step,0,"Done",""),false);
+ answer={...graph,issues:[{status:"unavailable"}]};assert.equal(await app.loadGuidedDependencies(doc,step),false);
+ assert.equal(await app.recordGuidedLinkedReference(doc,step,0,"Done",""),false);
+ answer=graph;assert.equal(await app.loadGuidedDependencies(doc,step),true);
+ assert.equal(app.guidedDependencyReady({...project,id:"another"},doc,step),false);
+ assert.equal(await app.recordGuidedLinkedReference(doc,step,0,"Applicable work addressed",""),true);
+ const records=Object.values(project.guidedExecution.factoryLinkedChecks);
+ assert.equal(records[0].dependencyEvidence.length,2);
+ assert.equal(other.structuredSteps.length,1);
 });

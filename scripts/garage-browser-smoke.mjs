@@ -750,8 +750,13 @@ async function run(name,launcher){
  await app(page,(a,url)=>a.openFactoryInstruction(url,"Fixture parent reference","subaru-crosstrek"),parentRef);
  const referenceFrame=instruction.frameLocator("iframe");
  await referenceFrame.getByRole("heading",{name:"Fixture parent reference",exact:true}).waitFor({state:"visible"});
- await referenceFrame.getByRole("link",{name:"Wrong vehicle",exact:true}).click();
- await referenceFrame.getByRole("link",{name:"External reference",exact:true}).click();
+ for(const label of ["Wrong vehicle","External reference"]){
+  const denied=referenceFrame.getByRole("link",{name:label,exact:true});
+  assert.equal(await denied.getAttribute("href"),null,"Denied link cannot navigate natively");
+  assert.equal(await denied.getAttribute("aria-disabled"),"true");
+  await denied.click({force:true});
+ }
+ assert.equal(await instruction.locator("iframe").getAttribute("sandbox"),"allow-same-origin","Factory frame must remain script-free");
  assert.equal(await app(page,a=>new URL(a.factoryInstruction.src).pathname),parentRef);
  await referenceFrame.getByRole("link",{name:"Front Under Cover: Installation",exact:true}).click();
  await instruction.getByRole("heading",{name:"Front Under Cover: Installation",exact:true}).waitFor({state:"visible"});

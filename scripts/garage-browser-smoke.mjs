@@ -941,7 +941,7 @@ async function run(name,launcher){
 
 
  phase="guided execution";
- await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");p.repairPlan.documents[0].route="#/v/1/0/1270";p.repairPlan.documents[0].sourcePath="/v/1/0/1270";p.repairPlan.documents[0].steps=[{number:1,title:"Synthetic durable step one"},{number:2,title:"Synthetic durable step two"},{number:3,title:"Synthetic durable step three"}];p.repairPlan.documents.push({...p.repairPlan.documents[0],id:"durable-next-doc",title:"Synthetic next work reference: Installation",sourceLabel:"Factory manual #1271",route:"#/v/1/0/1271",sourcePath:"/v/1/0/1271",steps:[{number:1,title:"Synthetic cross-reference operation"}],structuredSteps:[{number:1,title:"Synthetic cross-reference operation",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},references:[{page:999003,label:"Adjustment fixture",route:"#/v/1/0/999003"}],substeps:[{label:"1a",detail:"Install fixture.\nFig 1: Synthetic substep diagram\nSynthetic credit",images:["../images/synthetic-substep.gif"]},{label:"1b",detail:"If equipped, attach optional fixture."}]}]});if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");if(!await a.reserveProjectPart(p,ids.r))throw Error("reserve failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,2);
+ await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");p.repairPlan.documents[0].route="#/v/1/0/1270";p.repairPlan.documents[0].sourcePath="/v/1/0/1270";p.repairPlan.documents[0].steps=[{number:1,title:"Synthetic durable step one"},{number:2,title:"Synthetic durable step two"},{number:3,title:"Synthetic durable step three"}];p.repairPlan.documents.push({...p.repairPlan.documents[0],id:"durable-next-doc",title:"Synthetic next work reference: Installation",sourceLabel:"Factory manual #1271",route:"#/v/1/0/1271",sourcePath:"/v/1/0/1271",steps:[{number:1,title:"Synthetic cross-reference operation"}],structuredSteps:[{number:1,title:"Synthetic cross-reference operation",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},references:[{page:999003,label:"Adjustment fixture",route:"#/v/1/0/999003"}],substeps:[{label:"1a",detail:"Install fixture.\nFig 1: Synthetic substep diagram\nSynthetic credit",images:["../images/synthetic-substep.gif"]},{label:"1b",detail:"If equipped, attach optional fixture."}]}]});if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,0);
  const guided=page.locator('[x-show="modals.projectGuided"]');
  const complete=label=>guided.getByRole("button",{name:label,exact:true}).click();
  const assertPrep=async()=>{assert.equal(await guided.getByText("Record applied torque (if applicable)",{exact:true}).count(),0);assert.equal(await guided.locator('[x-model="guidedDraft.installId"]').count(),0);assert.equal(await guided.getByText("Work timer & recorded costs",{exact:true}).count(),0);};
@@ -949,6 +949,26 @@ async function run(name,launcher){
  await assertPrep();const timer=guided.locator("[data-guided-timer]");await timer.getByRole("button",{name:"Start timer",exact:true}).click();await saved(page);await timer.getByRole("button",{name:"Pause timer",exact:true}).waitFor();
  await complete("Confirm scope →");await page.getByText("Unified preparation checklist",{exact:true}).waitFor();assert.equal(await timer.getByRole("button",{name:"Pause timer",exact:true}).isVisible(),true);
  await assertPrep();assert.equal(await guided.getByRole("button",{name:"Ready to begin work →"}).isEnabled(),false);
+ const prepReserve=guided.locator("[data-guided-prep-reserve]:visible");
+ await prepReserve.waitFor({state:"visible"});await prepReserve.click();await saved(page);await balance(page,2,2);
+ await guided.getByText("✓ Inventory reserved for this repair",{exact:true}).waitFor({state:"visible"});
+ const missingFixture="prep-missing-fixture";
+ await app(page,(a,id)=>a.selectedProject.partRequirements.push({id,description:"Synthetic missing preparation part",partNumber:"PREP-MISSING-TEST",quantity:1,unit:"each",status:"Required",relationship:"required"}),missingFixture);
+ const missingCard=guided.locator("[data-guided-prep-part]").filter({hasText:"PREP-MISSING-TEST"});
+ await missingCard.locator("[data-guided-prep-add]").click();
+ const addModal=page.locator('[x-show="modals.newPart"]');await addModal.waitFor({state:"visible"});
+ assert.equal(await addModal.locator('[x-model="newPartForm.partNumber"]').inputValue(),"PREP-MISSING-TEST");
+ assert.equal(await addModal.locator('[x-model="newPartForm.description"]').inputValue(),"Synthetic missing preparation part");
+ assert.equal(await addModal.locator('[x-model.number="newPartForm.quantity"]').inputValue(),"");
+ await addModal.getByRole("button",{name:"Close",exact:true}).click();
+ await addModal.waitFor({state:"hidden"});
+ await missingCard.getByRole("button",{name:"Match existing inventory / review requirement →",exact:true}).click();
+ const prepParts=page.getByRole("dialog",{name:"Project detail",exact:true});
+ await prepParts.locator("[data-guided-parts-return]").click();
+ await guided.getByText("Unified preparation checklist",{exact:true}).waitFor({state:"visible"});
+ await app(page,(a,id)=>{a.selectedProject.partRequirements=a.selectedProject.partRequirements.filter(r=>r.id!==id);},missingFixture);
+ assert.equal(await app(page,a=>a.inventory.some(p=>p.partNumber==="PREP-MISSING-TEST")),false);
+ console.log(name,"preparation reserves stock without deduction, opens missing stock form and returns to preparation");
  const readiness=page.locator('[x-show="modals.projectGuided"]').locator('input[type="checkbox"][\\@change*="setProjectReadiness"]');
  for(let i=0;i<await readiness.count();i++){await readiness.nth(i).check();await saved(page);}
  await complete("Ready to begin work →");await page.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor();
@@ -1070,6 +1090,8 @@ async function run(name,launcher){
  // A real outstanding user task must stay visible and actionable after final inspection.
  await app(page,async a=>{a.selectedProject.tasks.push({id:"completion-review-fixture",name:"Fixture outstanding completion task",done:false,dependencies:[]});if(!await a.saveToStorage("Synthetic outstanding completion requirement"))throw Error("Fixture save failed");});
  const completionReview=guided.locator("[data-guided-completion-review]");
+ for(const category of ["parts","torques","steps","notes"])await completionReview.locator('[data-guided-completion-category="'+category+'"]').waitFor({state:"visible"});
+ assert.match(await completionReview.locator('[data-guided-completion-category="notes"]').innerText(),/1 notes/);
  await guided.getByRole("button",{name:"Review remaining requirements →",exact:true}).click();
  await completionReview.getByText("Outstanding task: Fixture outstanding completion task",{exact:true}).waitFor({state:"visible"});
  assert.equal(await guided.getByRole("button",{name:"Record completed service →",exact:true}).count(),0);

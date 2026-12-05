@@ -740,6 +740,38 @@ async function run(name,launcher){
   await instruction.getByRole("button",{name:"Close ✕",exact:true}).click();
   await page.unroute("**/m/scion-service-manual/**/pages/1270.html");
   console.log(name,"guided manual exact step focus, zoom and ambiguous fallback passed");
+ // Reproduce the Subaru link reported from iPhone Safari: a normal click
+ // follows an exact relative factory reference inside the sandboxed modal.
+ const subaruRoot="/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/pages/";
+ const parentRef=subaruRoot+"14687.html",childRef=subaruRoot+"14688.html",badRef=subaruRoot+"14689.html";
+ await page.route("**/m/subaru-service-manual/**/pages/14687.html",route=>route.fulfill({contentType:"text/html",body:'<h1>Fixture parent reference</h1><a href="14688.html">Front Under Cover: Installation</a><a href="14689.html">Missing factory reference</a><a href="/m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/1270.html">Wrong vehicle</a><a href="https://example.invalid/">External reference</a>'}));
+ await page.route("**/m/subaru-service-manual/**/pages/14688.html",route=>route.fulfill({contentType:"text/html",body:'<h1>Front Under Cover: Installation</h1><p>Synthetic source content for navigation only</p>'}));
+ await page.route("**/m/subaru-service-manual/**/pages/14689.html",route=>route.fulfill({status:404,contentType:"text/plain",body:"Not found"}));
+ await app(page,(a,url)=>a.openFactoryInstruction(url,"Fixture parent reference","subaru-crosstrek"),parentRef);
+ const referenceFrame=instruction.frameLocator("iframe");
+ await referenceFrame.getByRole("heading",{name:"Fixture parent reference",exact:true}).waitFor({state:"visible"});
+ await referenceFrame.getByRole("link",{name:"Wrong vehicle",exact:true}).click();
+ await referenceFrame.getByRole("link",{name:"External reference",exact:true}).click();
+ assert.equal(await app(page,a=>new URL(a.factoryInstruction.src).pathname),parentRef);
+ await referenceFrame.getByRole("link",{name:"Front Under Cover: Installation",exact:true}).click();
+ await instruction.getByRole("heading",{name:"Front Under Cover: Installation",exact:true}).waitFor({state:"visible"});
+ await referenceFrame.getByRole("heading",{name:"Front Under Cover: Installation",exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>new URL(a.factoryInstruction.src).pathname),childRef);
+ assert.match(await instruction.getByRole("link",{name:"Open in new tab"}).getAttribute("href"),/\/14688\.html$/);
+ const backReference=instruction.locator("[data-manual-reference-back]");
+ await backReference.click();
+ await referenceFrame.getByRole("heading",{name:"Fixture parent reference",exact:true}).waitFor({state:"visible"});
+ await backReference.waitFor({state:"hidden"});
+ await referenceFrame.getByRole("link",{name:"Missing factory reference",exact:true}).click();
+ await instruction.getByText("Factory source unavailable or could not be verified. No unrelated page will be displayed.",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.factoryInstruction.ready),false);
+ await backReference.click();
+ await referenceFrame.getByRole("heading",{name:"Fixture parent reference",exact:true}).waitFor({state:"visible"});
+ await instruction.getByRole("button",{name:"Close ✕",exact:true}).click();
+ for(const n of [14687,14688,14689])await page.unroute("**/m/subaru-service-manual/**/pages/"+n+".html");
+ assert.deepEqual(await factoryOwnerState(),ownerBefore,"Cross-reference navigation must not mutate repair or inventory records");
+ console.log(name,"same-vehicle factory cross-reference tap, Back, denied external links and missing-source recovery passed");
+
  if(!await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).isVisible())await guidedEvidence.getByText("Advanced factory evidence review",{exact:true}).click();
  await guidedEvidence.getByRole("button",{name:"Synthetic factory reference · #1270",exact:true}).click();
  await guidedEvidence.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});

@@ -272,3 +272,32 @@ test("conditional substep dispositions preserve reasons without allowing uncondi
  assert.equal(app.guidedNextSubstep(project,doc,step),null);
  assert.equal(await app.recordGuidedDocumentStep(doc,step),true);
 });
+
+
+test("recursive dependency review is bounded, vehicle isolated, cycle aware and non-executable",async()=>{
+ const route=p=>"#/v/1/0/"+p;
+ const ref=p=>({page:p,label:"Reference "+p,route:route(p)});
+ const plan={vehicleId:"scion-xb",documents:[{id:"root",route:route(1),sourcePath:route(1).slice(1),title:"Root",structuredSteps:[{number:1,title:"Root operation",source:{documentId:"root",route:route(1)},references:[ref(2),ref(4),{page:6,label:"Foreign",route:"#/v/0/0/6"}]}]}]};
+ const original=JSON.stringify(plan),reads=[];
+ const pages={2:{title:"Support A",steps:[{id:"a",number:1,title:"Support operation",references:[ref(3)]}]},3:{title:"Support B",steps:[{id:"b",number:1,title:"Nested operation",references:[ref(1)]}]},4:{title:"Full page",steps:[]}};
+ const engine={extractProcedure:html=>({title:JSON.parse(html).title}),extractFactoryListSteps:html=>JSON.parse(html).steps};
+ const fetcher=async(url,options)=>{assert.match(url,/scion-service-manual/);assert.equal(options.credentials,"same-origin");const page=Number(url.match(/(\d+)\.html$/)[1]);reads.push(page);return {ok:!!pages[page],text:async()=>JSON.stringify(pages[page])};};
+ const graph=await planner.resolveFactoryDependencies(plan,{engine,fetcher});
+ assert.deepEqual(reads,[2,3,4]);
+ assert.equal(graph.status,"review-required");
+ assert.equal(graph.executionEnabled,false);
+ assert.ok(graph.edges.every(e=>e.executionEnabled===false));
+ assert.ok(graph.nodes.every(n=>n.executionEnabled===false));
+ assert.ok(graph.edges.some(e=>e.from===route(2)&&e.to===route(3)&&e.depth===2));
+ assert.ok(graph.issues.some(e=>e.status==="cycle"));
+ assert.ok(graph.issues.some(e=>e.status==="invalid-reference"));
+ assert.ok(graph.issues.some(e=>e.status==="full-page-review"));
+ assert.equal(JSON.stringify(plan),original);
+ reads.length=0;
+ const limited=await planner.resolveFactoryDependencies(plan,{engine,fetcher,maxDepth:1,maxPages:1});
+ assert.deepEqual(reads,[2]);
+ assert.ok(limited.issues.some(e=>e.status==="depth-limit"));
+ assert.ok(limited.issues.some(e=>e.status==="page-limit"));
+ const missing=await planner.resolveFactoryDependencies(plan,{engine,fetcher:async()=>({ok:false})});
+ assert.ok(missing.issues.some(e=>e.status==="unavailable"));
+});

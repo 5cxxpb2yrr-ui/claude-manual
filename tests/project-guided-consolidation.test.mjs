@@ -403,16 +403,16 @@ test("substep illustration captions link only to original selected-vehicle image
  app.manualLink=path=>"/manuals.html?back=fixture#"+path;
  const project={vehicleId:"scion-xb"},doc={sourcePath:"/v/1/0/123"},sub={detail:"Install fixture.\nFig 1: Synthetic figure\nSynthetic credit",images:["../images/fixture.gif"]},original=JSON.stringify(sub);
  const lines=app.guidedSubstepIllustrationLines(project,doc,sub);
- assert.equal(lines[0].text,"Install fixture.");
- assert.equal(lines[1].figure.label,"Fig 1: Synthetic figure");
- assert.equal(lines[1].figure.url,"https://preview.example/m/scion-service-manual/2006%20Scion%20xB%20Standard/images/fixture.gif");
+ assert.equal(lines[1].text,"Install fixture.");
+ assert.equal(lines[0].figure.label,"Fig 1: Synthetic figure");
+ assert.equal(lines[0].figure.url,"https://preview.example/m/scion-service-manual/2006%20Scion%20xB%20Standard/images/fixture.gif");
  assert.equal(lines[2].text,"Synthetic credit");assert.equal(JSON.stringify(sub),original);
  for(const src of ["https://evil.example/x.gif","../../../../other.gif","/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/images/fixture.gif","../images/fixture.html","../images/fixture.gif?bad=1","../images/fixture.gif#fragment","data:image/gif;base64,AA"]){
   assert.equal(app.guidedSubstepIllustrations(project,doc,{...sub,images:[src]})[0].url,null,src);
  }
  assert.deepEqual(app.guidedSubstepIllustrations({vehicleId:"subaru-crosstrek"},doc,sub),[]);
  const ambiguous=app.guidedSubstepIllustrationLines(project,doc,{...sub,images:["../images/one.gif","../images/two.gif"]});
- assert.equal(ambiguous[1].figure,null);assert.equal(ambiguous[3].figure.label,"Original illustration 1");assert.equal(ambiguous[4].figure.label,"Original illustration 2");
+ assert.equal(ambiguous[3].figure,null);assert.equal(ambiguous[0].figure.label,"Original illustration 1");assert.equal(ambiguous[1].figure.label,"Original illustration 2");assert.deepEqual(ambiguous.filter(line=>!line.figure).map(line=>line.text),sub.detail.split("\n"));
 });
 
 

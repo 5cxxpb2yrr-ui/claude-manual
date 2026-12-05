@@ -381,23 +381,32 @@ function applyToolRecovery(plan,checks,review){
 }
 // Re-read only the exact saved factory pages; never regenerate parts, tasks or scope.
 // Match durable operation/substep identities exactly, including source text and order.
-function assertFactoryHistoryCompatible(oldDocs,newDocs,recorded={},recordedSubsteps={}){
- const index=docs=>{const parents=new Map(),subs=new Map();
+function assertFactoryHistoryCompatible(oldDocs,newDocs,recorded={},recordedSubsteps={},recordedLinks={}){
+ const index=docs=>{const parents=new Map(),subs=new Map(),links=new Map();
   for(const doc of docs||[])for(const [i,step] of (doc.steps||[]).filter(s=>Number.isFinite(Number(s.number))&&String(s.title||"").trim()).entries()){
    const key=JSON.stringify([doc.id,i,step.number,step.title]);
    const matches=(doc.structuredSteps||[]).filter(s=>Number(s.number)===Number(step.number)&&s.title===step.title&&s.source?.documentId===doc.id&&s.source?.route===doc.route);
    const evidence=matches.length===1?matches[0]:null;
    parents.set(key,{route:doc.route,detail:evidence?.detail||null,substeps:(evidence?.substeps||[]).map(s=>[s.label,s.detail]),references:(evidence?.references||[]).map(r=>[r.page,r.label])});
    for(const [j,sub] of (evidence?.substeps||[]).entries())subs.set(JSON.stringify([key,j,sub.label,sub.detail]),{parentKey:key,route:doc.route,images:sub.images||[],references:sub.references||[]});
+   for(const ref of evidence?.references||[]){
+    if(!Number.isSafeInteger(ref.page)||ref.page<1||ref.route!==String(doc.route||"").replace(/\d+$/,String(ref.page)))continue;
+    const targets=(docs||[]).filter(d=>d.route===ref.route);
+    const target=targets.length===1?targets[0]:null;
+    // No saved target evidence means compatibility cannot be established.
+    if(!target?.structuredSteps?.length)continue;
+    links.set(JSON.stringify([key,ref.route,ref.label]),{parent:parents.get(key),target:{id:target.id,route:target.route,title:target.title,steps:target.steps,structuredSteps:target.structuredSteps}});
+   }
   }
-  return {parents,subs};
+  return {parents,subs,links};
  };
  const old=index(oldDocs),fresh=index(newDocs);
  const unchanged=(a,b,k)=>a.has(k)&&b.has(k)&&JSON.stringify(a.get(k))===JSON.stringify(b.get(k));
  if(Object.keys(recorded).some(k=>!unchanged(old.parents,fresh.parents,k)))throw Error("A recorded operation no longer matches the factory outline or its evidence. Manual reconciliation required; history unchanged.");
  if(Object.keys(recordedSubsteps).some(k=>!unchanged(old.subs,fresh.subs,k)))throw Error("A recorded substep no longer matches the factory evidence. Manual reconciliation required; history unchanged.");
+ if(Object.keys(recordedLinks).some(k=>!unchanged(old.links,fresh.links,k)))throw Error("A recorded linked procedure has changed or lacks comparable saved target evidence. Manual reconciliation required; history unchanged.");
 }
-async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.LifeOSRepairEngine,recorded={},recordedSubsteps={}}={}){
+async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.LifeOSRepairEngine,recorded={},recordedSubsteps={},recordedLinks={}}={}){
  const cfg=configs[plan?.vehicleId];if(!cfg||!engine||!plan.documents?.length)throw Error("Saved factory plan unavailable.");
  const documents=[],changes=[];
  for(const doc of plan.documents){
@@ -414,7 +423,7 @@ async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.Lif
   if(JSON.stringify(doc.steps||[])!==JSON.stringify(next.steps)||JSON.stringify(doc.structuredSteps||[])!==JSON.stringify(next.structuredSteps))changes.push({id:doc.id,title:doc.title,before:doc.steps?.length||0,after:next.steps.length,substeps:next.structuredSteps.reduce((n,s)=>n+(s.substeps?.length||0),0)});
   documents.push(next);
  }
- assertFactoryHistoryCompatible(plan.documents,documents,recorded,recordedSubsteps);
+ assertFactoryHistoryCompatible(plan.documents,documents,recorded,recordedSubsteps,recordedLinks);
  const next={...plan,documents};const audit=chargingWorkCoverage(next);
  if(audit?.issues.length)throw Error("Factory sequence still incomplete: "+audit.issues.map(i=>i.message).join(" "));
  return {plan:next,changes};

@@ -751,6 +751,29 @@ async function run(name,launcher){
  await inlineSource.locator("[data-inline-source-loaded]").getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
  await inlineSource.locator("[data-inline-source-step]").getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
  await checkGuidedTargets();
+ // A source with ordered corpus evidence but no saved numbered operations must
+ // render in the primary card, not behind Advanced review.
+ await app(page,a=>{const p=a.selectedProject,doc=p.repairPlan.documents[0];doc.steps=[];doc.structuredSteps=[];a.guidedMoreOpen=false;a.guidedStageControls=false;a.resetFactoryReference();});
+ const primaryReference=guidedFactory.locator("[data-guided-primary-reference]:visible");
+ await primaryReference.getByText("Synthetic ordered operation",{exact:true}).waitFor({state:"visible"});
+ await primaryReference.getByText("Synthetic torque evidence — not a service specification",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await guidedEvidence.isVisible(),false);
+ assert.equal(await guidedFactory.locator("[data-guided-inline-source]").first().isVisible(),false);
+ assert.equal(await guidedFactory.locator("[data-guided-nav-details]").isVisible(),false);
+ assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
+ await app(page,a=>{a.factoryReference={...a.factoryReference,diagrams:[{id:a.factoryReference.id+":fixture-image",assetExists:true,url:"/m/scion-service-manual/2006%20Scion%20xB%20Standard/images/synthetic-substep.gif",label:"Synthetic original page illustration"}]};});
+ const image=primaryReference.locator("[data-guided-primary-image]");
+ await image.waitFor({state:"visible"});
+ await page.waitForFunction(()=>{const i=document.querySelector("[data-guided-primary-image]");return !!i&&i.complete&&i.naturalWidth>0;});
+ assert.equal(await primaryReference.evaluate(el=>Boolean(el.querySelector("[data-guided-primary-image]").compareDocumentPosition(el.querySelector("[data-guided-primary-source-step]"))&Node.DOCUMENT_POSITION_FOLLOWING)),true);
+ await primaryReference.getByRole("button",{name:"Enlarge illustration ↗",exact:true}).click();
+ await instruction.waitFor({state:"visible"});await instruction.getByRole("button",{name:"Close ✕",exact:true}).click();
+ await guidedFactory.locator("[data-guided-stage-toggle]").click();
+ await guidedEvidence.waitFor({state:"visible"});
+ await guidedFactory.locator("[data-guided-stage-toggle]").click();
+ await guidedEvidence.waitFor({state:"hidden"});
+ await checkGuidedTargets();
+ console.log(name,"unnumbered factory reference primary illustration, instructions, torque and collapsed extras passed");
  await guidedFactory.getByRole("button",{name:"Exit",exact:true}).click();
  await app(page,(a,id)=>a.openProjectDetail(a.projects.find(p=>p.id===id)),ids.p);
  assert.equal(await app(page,a=>a.factoryReference),null);

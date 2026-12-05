@@ -966,8 +966,24 @@ async function run(name,launcher){
  const prepParts=page.getByRole("dialog",{name:"Project detail",exact:true});
  await prepParts.locator("[data-guided-parts-return]").click();
  await guided.getByText("Unified preparation checklist",{exact:true}).waitFor({state:"visible"});
- await app(page,(a,id)=>{a.selectedProject.partRequirements=a.selectedProject.partRequirements.filter(r=>r.id!==id);},missingFixture);
  assert.equal(await app(page,a=>a.inventory.some(p=>p.partNumber==="PREP-MISSING-TEST")),false);
+ await missingCard.locator("[data-guided-prep-add]").click();
+ await addModal.locator('[x-model\\.number="newPartForm.quantity"]').fill("2");
+ await addModal.locator('[x-model\\.number="newPartForm.unitCost"]').fill("5");
+ await addModal.locator('[x-model="newPartForm.vehicleCompatibility"]').selectOption("2006 Scion xB");
+ const beforeCapture=await app(page,a=>JSON.stringify({inventory:a.inventory,requirements:a.selectedProject.partRequirements,orders:a.vendorOrders,ledger:a.inventoryLedger}));
+ await app(page,a=>{const save=a.saveToStorage;a.saveToStorage=async function(){a.saveToStorage=save;return false;};});
+ await addModal.getByRole("button",{name:"Save & link to requirement",exact:true}).click();
+ await addModal.getByText("Could not save inventory and requirement.",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,requirements:a.selectedProject.partRequirements,orders:a.vendorOrders,ledger:a.inventoryLedger})),beforeCapture);
+ await addModal.getByRole("button",{name:"Save & link to requirement",exact:true}).click();await saved(page);
+ await addModal.waitFor({state:"hidden"});
+ const added=await app(page,async(a,id)=>{const state=await a.loadGarageState(),req=state.projects.find(p=>p.id===a.selectedProject.id).partRequirements.find(r=>r.id===id),stock=state.inventory.filter(p=>p.partNumber==="PREP-MISSING-TEST");return {req,stock,orders:JSON.stringify(state.vendorOrders),audit:window.MotorNoteInventoryEngine.audit(state.inventoryLedger,state.inventory)};},missingFixture);
+ assert.equal(added.stock.length,1);assert.equal(added.req.inventoryId,added.stock[0].id);assert.equal(added.req.quantity,1);assert.equal(added.stock[0].quantity,2);assert.equal(added.stock[0].reservedQuantity,0);assert.equal(added.orders,JSON.stringify(JSON.parse(beforeCapture).orders));assert.deepEqual(added.audit,[]);
+ await missingCard.locator("[data-guided-prep-reserve]").waitFor({state:"visible"});
+ await app(page,async(a,id)=>{a.selectedProject.partRequirements=a.selectedProject.partRequirements.filter(r=>r.id!==id);a.inventory=a.inventory.filter(p=>p.partNumber!=="PREP-MISSING-TEST");if(!await a.saveToStorage("Remove synthetic preparation fixture"))throw Error("Fixture cleanup failed");},missingFixture);
+ await saved(page);
+ console.log(name,"missing inventory capture links atomically, retries safely, preserves required quantity and creates no purchase");
  console.log(name,"preparation reserves stock without deduction, opens missing stock form and returns to preparation");
  const readiness=page.locator('[x-show="modals.projectGuided"]').locator('input[type="checkbox"][\\@change*="setProjectReadiness"]');
  for(let i=0;i<await readiness.count();i++){await readiness.nth(i).check();await saved(page);}

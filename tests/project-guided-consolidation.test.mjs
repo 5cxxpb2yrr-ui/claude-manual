@@ -168,3 +168,18 @@ test("lettered substep recording is sequential, durable and required before pare
  assert.equal(Object.keys(project.guidedExecution.factorySubstepChecks).length,2);
  assert.equal(Object.keys(project.guidedExecution.factoryStepChecks).length,1);
 });
+
+
+test("saved factory refresh protects recorded parent and substep evidence",()=>{
+ const doc={id:"d",route:"#/v/1/0/1",steps:[{number:1,title:"INSTALL COMPONENT"}],structuredSteps:[{number:1,title:"INSTALL COMPONENT",detail:"Example",source:{documentId:"d",route:"#/v/1/0/1"},substeps:[{label:"1a",detail:"First operation",images:["figure.gif"]},{label:"1b",detail:"Second operation"}]}]};
+ const parent=JSON.stringify(["d",0,1,"INSTALL COMPONENT"]),sub=JSON.stringify([parent,0,"1a","First operation"]);
+ const clone=()=>JSON.parse(JSON.stringify(doc));
+ const check=(fresh,parents={},subs={[sub]:true})=>planner.assertFactoryHistoryCompatible([doc],[fresh],parents,subs);
+ assert.doesNotThrow(()=>check(clone(),{[parent]:true}));
+ let fresh=clone();fresh.structuredSteps[0].substeps[1].detail="Updated unrecorded operation";assert.doesNotThrow(()=>check(fresh));
+ assert.throws(()=>check(fresh,{[parent]:true}),/recorded operation/);
+ fresh=clone();fresh.structuredSteps[0].substeps[0].detail="Changed instruction";assert.throws(()=>check(fresh),/recorded substep/);
+ fresh=clone();fresh.structuredSteps[0].substeps.reverse();assert.throws(()=>check(fresh),/recorded substep/);
+ fresh=clone();fresh.structuredSteps[0].substeps[0].images=["different.gif"];assert.throws(()=>check(fresh),/recorded substep/);
+ assert.throws(()=>planner.assertFactoryHistoryCompatible([doc],[],{}, {[sub]:true}),/recorded substep/);
+});

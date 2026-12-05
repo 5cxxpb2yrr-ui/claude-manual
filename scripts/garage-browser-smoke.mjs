@@ -75,6 +75,9 @@ const server=createServer(async(req,res)=>{
   const body='<div class="main"><h1>'+(nested?'Fixture: Inspection':'Fixture: Adjustment')+'</h1><ol class="ARABICNUM"><li><span class="clsEmphBOLD">'+(nested?'CHECK FIXTURE':'ADJUST FIXTURE')+'</span>'+(nested?'': '<p><a href="999004.html">Nested inspection fixture</a></p>')+'</li></ol></div>';
   res.writeHead(200,{"Content-Type":types[".html"],"Content-Security-Policy":MANUAL_DOCUMENT_CSP,"Cache-Control":"no-store"}).end(body);return;
  }
+ if(req.url==="/m/scion-service-manual/2006%20Scion%20xB%20Standard/images/synthetic-substep.gif"){
+  res.writeHead(200,{"Content-Type":"image/gif","Content-Security-Policy":MANUAL_DOCUMENT_CSP,"Cache-Control":"no-store"}).end(Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7","base64"));return;
+ }
  if(req.url==="/api/navigation/scion-repair.json"){
   res.writeHead(200,{"Content-Type":types[".json"]}).end(JSON.stringify({c:[{n:"Fixture",c:[{p:381,n:"Quick Lookups: Fluids"},{p:999001,n:"Wide fixture"},{p:999002,n:"Narrow fixture"}]}]}));return;
  }
@@ -938,7 +941,7 @@ async function run(name,launcher){
 
 
  phase="guided execution";
- await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");p.repairPlan.documents[0].route="#/v/1/0/1270";p.repairPlan.documents[0].sourcePath="/v/1/0/1270";p.repairPlan.documents[0].steps=[{number:1,title:"Synthetic durable step one"},{number:2,title:"Synthetic durable step two"},{number:3,title:"Synthetic durable step three"}];p.repairPlan.documents.push({...p.repairPlan.documents[0],id:"durable-next-doc",title:"Synthetic next work reference: Installation",sourceLabel:"Factory manual #1271",route:"#/v/1/0/1271",sourcePath:"/v/1/0/1271",steps:[{number:1,title:"Synthetic cross-reference operation"}],structuredSteps:[{number:1,title:"Synthetic cross-reference operation",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},references:[{page:999003,label:"Adjustment fixture",route:"#/v/1/0/999003"}],substeps:[{label:"1a",detail:"Install fixture."},{label:"1b",detail:"If equipped, attach optional fixture."}]}]});if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");if(!await a.reserveProjectPart(p,ids.r))throw Error("reserve failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,2);
+ await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");p.repairPlan.documents[0].route="#/v/1/0/1270";p.repairPlan.documents[0].sourcePath="/v/1/0/1270";p.repairPlan.documents[0].steps=[{number:1,title:"Synthetic durable step one"},{number:2,title:"Synthetic durable step two"},{number:3,title:"Synthetic durable step three"}];p.repairPlan.documents.push({...p.repairPlan.documents[0],id:"durable-next-doc",title:"Synthetic next work reference: Installation",sourceLabel:"Factory manual #1271",route:"#/v/1/0/1271",sourcePath:"/v/1/0/1271",steps:[{number:1,title:"Synthetic cross-reference operation"}],structuredSteps:[{number:1,title:"Synthetic cross-reference operation",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},references:[{page:999003,label:"Adjustment fixture",route:"#/v/1/0/999003"}],substeps:[{label:"1a",detail:"Install fixture.\nFig 1: Synthetic substep diagram\nSynthetic credit",images:["../images/synthetic-substep.gif"]},{label:"1b",detail:"If equipped, attach optional fixture."}]}]});if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");if(!await a.reserveProjectPart(p,ids.r))throw Error("reserve failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,2);
  const guided=page.locator('[x-show="modals.projectGuided"]');
  const complete=label=>guided.getByRole("button",{name:label,exact:true}).click();
  const assertPrep=async()=>{assert.equal(await guided.getByText("Record applied torque (if applicable)",{exact:true}).count(),0);assert.equal(await guided.locator('[x-model="guidedDraft.installId"]').count(),0);assert.equal(await guided.getByText("Work timer & recorded costs",{exact:true}).count(),0);};
@@ -992,6 +995,19 @@ async function run(name,launcher){
  await durableCurrent.getByText("1. Synthetic cross-reference operation",{exact:true}).waitFor();
  assert.equal(await guided.locator("[data-guided-step]:visible").count(),2);assert.match(await durableNext.innerText(),/Next stage/i);
  assert.equal(await guided.locator("main").evaluate(el=>el.scrollTop),0);
+ // Exact substep illustration uses the protected source modal without advancing work.
+ const beforeFigure=await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution));
+ const figureButton=durableCurrent.locator("[data-guided-substep-illustration]");
+ await figureButton.waitFor({state:"visible"});assert.equal((await figureButton.innerText()).trim(),"Fig 1: Synthetic substep diagram ↗");
+ await figureButton.click();
+ const figureDialog=page.getByRole("dialog",{name:"Factory instructions",exact:true});
+ await figureDialog.getByRole("heading",{name:"Fig 1: Synthetic substep diagram",exact:true}).waitFor({state:"visible"});
+ await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).factoryInstruction?.ready===true,selector);
+ assert.match(await figureDialog.locator("iframe").getAttribute("src"),/\/images\/synthetic-substep\.gif$/);
+ await figureDialog.getByRole("button",{name:"Close ✕",exact:true}).click();
+ await durableCurrent.getByText("1. Synthetic cross-reference operation",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),beforeFigure);
+ console.log(name,"exact substep illustration modal preserves progress");
  // Real browser controls: nested references, conditional disposition, persistent deferred check.
  assert.equal(await durableCurrent.getByRole("button",{name:"Done",exact:true}).isDisabled(),true);
  await durableCurrent.locator("[data-guided-substep-confirm]").nth(0).click();await saved(page);

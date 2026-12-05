@@ -103,12 +103,12 @@
  [data-guided-repair]>footer{flex-shrink:0}
  [data-guided-repair] :is(button,a[href],summary,input:not([type=checkbox]),select,textarea){box-sizing:border-box;min-height:44px;min-width:44px;max-width:100%;touch-action:manipulation}
  [data-guided-repair] :is(button,a[href]){display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 12px;border:1px solid #52525b;border-radius:10px;font-size:15px;line-height:1.35;font-weight:700;white-space:normal;overflow-wrap:anywhere;text-decoration:none}
- [data-guided-repair] main :is(button,a[href]){width:100%;justify-content:flex-start;text-align:left}
+ [data-guided-repair] main :is(button,a[href]):not([data-guided-step-note]):not([data-guided-substep-note]){width:100%;justify-content:flex-start;text-align:left}
  [data-guided-repair] [data-guided-step],[data-guided-repair] [data-guided-substep-position]{box-sizing:border-box;width:100%;min-width:0;max-width:100%;overflow-wrap:break-word}
  [data-guided-repair] [data-guided-step]{grid-template-columns:minmax(0,1fr)}
  [data-guided-repair] .guided-operation-header{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;min-width:0}
  [data-guided-repair] .guided-operation-title{min-width:0;white-space:normal;word-break:normal;overflow-wrap:break-word;line-height:1.4}
- [data-guided-repair] main :is([data-guided-step-note],[data-guided-substep-note]){width:auto;max-width:100%;justify-self:start;white-space:nowrap;min-height:44px;padding:8px 12px}
+ [data-guided-repair] main .guided-operation-header > :is([data-guided-step-note],[data-guided-substep-note]){display:inline-flex;box-sizing:border-box;width:max-content!important;inline-size:max-content!important;max-width:100%;max-inline-size:100%;justify-self:start;align-self:start;flex:none;white-space:nowrap;min-height:44px;padding:8px 12px}
  [data-guided-repair] .guided-inline-figure{margin:8px 0;min-width:0;max-width:100%}
  [data-guided-repair] .guided-inline-figure img{display:block;width:100%;max-width:100%;height:auto;object-fit:contain;background:white;border-radius:8px}
  [data-guided-repair] .guided-inline-figure img[hidden]{display:none}

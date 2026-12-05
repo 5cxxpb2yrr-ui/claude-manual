@@ -1052,7 +1052,10 @@ async function run(name,launcher){
  await guided.getByRole("button",{name:"Review remaining requirements →",exact:true}).click();
  await completionReview.getByText("Outstanding task: Fixture outstanding completion task",{exact:true}).waitFor({state:"visible"});
  assert.equal(await guided.getByRole("button",{name:"Record completed service →",exact:true}).count(),0);
- await completionReview.getByRole("checkbox",{name:"Fixture outstanding completion task",exact:true}).check();await saved(page);
+ await completionReview.getByRole("checkbox",{name:"Fixture outstanding completion task",exact:true}).click();await saved(page);
+ await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).selectedProject.tasks.some(t=>t.id==="completion-review-fixture"&&t.done===true),selector);
+ assert.equal(await app(page,async(a,id)=>(await a.loadGarageState()).projects.find(p=>p.id===id)?.tasks.find(t=>t.id==="completion-review-fixture")?.done,ids.p),true);
+ await completionReview.getByRole("checkbox",{name:"Fixture outstanding completion task",exact:true}).waitFor({state:"hidden"});
  const recordService=guided.getByRole("button",{name:"Record completed service →",exact:true});assert.equal(await recordService.count(),1);assert.equal(await recordService.getAttribute("data-guided-tone"),"done");assert.equal(await guided.getByRole("button",{name:"Return to project",exact:true}).count(),0);
  await recordService.click();await page.locator('[x-model="projectCompletionForm.verified"]').check();await page.getByRole("button",{name:"Confirm completion & create service record"}).click();
  await page.waitForFunction(({sel,id})=>window.Alpine.$data(document.querySelector(sel)).logs.some(l=>l.projectId===id),{sel:selector,id:ids.p});await saved(page);

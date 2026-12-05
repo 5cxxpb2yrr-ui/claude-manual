@@ -205,3 +205,18 @@ test("linked factory procedure requires an explicit record before parent complet
  assert.equal(Object.keys(project.guidedExecution.factoryLinkedChecks).length,1);
  assert.equal(Object.keys(project.guidedExecution.factoryStepChecks).length,1);
 });
+
+
+test("recorded linked work requires matching parent and saved target evidence",()=>{
+ const parent={id:"p",route:"#/v/1/0/1",steps:[{number:1,title:"INSTALL COMPONENT"}],structuredSteps:[{number:1,title:"INSTALL COMPONENT",detail:"Example",source:{documentId:"p",route:"#/v/1/0/1"},references:[{page:2,route:"#/v/1/0/2",label:"Supporting procedure"}]}]};
+ const target={id:"t",route:"#/v/1/0/2",title:"Supporting procedure",steps:[{number:1,title:"CHECK COMPONENT"}],structuredSteps:[{number:1,title:"CHECK COMPONENT",detail:"Original evidence",source:{documentId:"t",route:"#/v/1/0/2"}}]};
+ const old=[parent,target],key=JSON.stringify([JSON.stringify(["p",0,1,"INSTALL COMPONENT"]),"#/v/1/0/2","Supporting procedure"]),recorded={[key]:true};
+ const clone=()=>JSON.parse(JSON.stringify(old));
+ const verify=fresh=>planner.assertFactoryHistoryCompatible(old,fresh,{},{},recorded);
+ assert.doesNotThrow(()=>verify(clone()));
+ let fresh=clone();fresh[1].structuredSteps[0].detail="Changed evidence";assert.throws(()=>verify(fresh),/recorded linked procedure/);
+ fresh=clone();fresh[0].structuredSteps[0].references=[];assert.throws(()=>verify(fresh),/recorded linked procedure/);
+ assert.throws(()=>verify([parent]),/recorded linked procedure/);
+ assert.throws(()=>planner.assertFactoryHistoryCompatible([parent],clone(),{},{},recorded),/recorded linked procedure/);
+ fresh=clone();fresh.push({...target,id:"duplicate"});assert.throws(()=>verify(fresh),/recorded linked procedure/);
+});

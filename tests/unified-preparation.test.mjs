@@ -18,6 +18,27 @@ test("unknown quantity and incompatible stock are not counted as covered",()=>{
  const m=mock(),p=project();p.partRequirements[1].quantity=null;m.inventory[0].vehicleCompatibility="Not verified";
  const r=m.projectReadiness(p);assert.equal(r.items.find(x=>x.id==="part-0").allocated,0);assert.equal(r.items.find(x=>x.id==="requirement-manual").remaining,null);assert.equal(r.matched,0);
 });
+test("required inventory cannot be confirmed until physically covered by its own reservation",async()=>{
+ const m=mock(),p=project();const req=p.partRequirements[0];req.reserved=false;m.inventory[0].reservedQuantity=0;
+ let row=m.projectReadiness(p).items.find(i=>i.id==="part-0");
+ assert.equal(row.inventoryMatch,true);assert.equal(row.blocked,true);assert.match(row.preparationBlocker,/reserve stock/);
+ await m.setProjectReadiness(p,row.id,true);assert.equal(p.readinessChecks?.[row.id],undefined);
+ req.reserved=true;m.inventory[0].reservedQuantity=0;
+ assert.equal(m.projectReadiness(p).items.find(i=>i.id==="part-0").blocked,true);
+ m.inventory[0].reservedQuantity=1;
+ row=m.projectReadiness(p).items.find(i=>i.id==="part-0");assert.equal(row.blocked,false);assert.equal(row.reservationReady,true);
+ await m.setProjectReadiness(p,row.id,true);assert.equal(p.readinessChecks[row.id],true);
+ m.inventory[0].reservedQuantity=0;assert.equal(m.projectReadiness(p).items.find(i=>i.id==="part-0").done,false);
+ p.guidedExecution={completed:{readiness:"2026-12-05"}};assert.equal(m.projectReadiness(p).items.find(i=>i.id==="part-0").blocked,false);
+});
+test("explicit required shortages block preparation while unconfirmed candidates remain reviewable",()=>{
+ const m=mock(),p=project();p.partRequirements[1].status="Required";
+ assert.equal(m.projectReadiness(p).items.find(i=>i.id==="requirement-manual").blocked,true);
+ p.partRequirements[1].status="Needs review";p.partRequirements[1].relationship="candidate";
+ assert.equal(m.projectReadiness(p).items.find(i=>i.id==="requirement-manual").blocked,false);
+ p.partRequirements[1].status="Required";p.partRequirements[1].quantity=null;
+ assert.match(m.projectReadiness(p).items.find(i=>i.id==="requirement-manual").preparationBlocker,/required quantity/);
+});
 test("readiness still requires explicit confirmation and source review",async()=>{
  const m=mock(),p=project();assert.equal(m.projectReadiness(p).ready,false);
  for(const item of m.projectReadiness(p).items)await m.setProjectReadiness(p,item.id,true);

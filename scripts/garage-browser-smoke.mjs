@@ -41,9 +41,16 @@ for(const [v,manualRoot] of [["scion-xb","scion-service-manual/2006 Scion xB Sta
  main.source.procedure={...candidate,id:id+":procedure",orderedItems:1,blocks:[{kind:"ordered-list",id:id+":dom:0",children:[{kind:"item",id:id+":dom:0.0",children:[{kind:"text",text:"Synthetic ordered operation"}]}]}]};
  main.source.technicalRecords=[{...candidate,id:id+":technical:0",kind:"torque",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic torque evidence — not a service specification",fastener:null,applicability:null},{...candidate,id:id+":technical:1",kind:"tool",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic tool evidence",toolNumbers:["00000-00000"]},{...candidate,id:id+":technical:2",kind:"consumable",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic material evidence",mentions:["Fixture filter"],quantity:null}];
  main.source.diagnostic={...candidate,id:id+":diagnostic",codes:["P0001"],decisions:[{id:id+":dom:0.0:decision",stepId:id+":dom:0.0",review:"candidate",question:{text:"Synthetic diagnostic question?"},criteria:[{text:"Synthetic expected condition"}],branches:[{label:"yes",evidence:"YES: See referenced test",references:[{targetId:other,targetExists:true,anchor:"fixture-test"}]},{label:"no",evidence:"NO: Consult source",references:[]}]}],tables:[]};
- add("evidence-0000.json",[main,linked]);add("component-scope-index.json",[]);add("dtc-index.json",[]);
+ const original=v==="subaru-crosstrek"?row(14687,"Front Under Cover: Removal"):null;
+ if(original){
+  const sid=original.source.id;entry.counts.pages++;
+  original.source.procedure={review:"candidate",executionEnabled:false,sourceId:sid,id:sid+":procedure",orderedItems:2,blocks:[{kind:"ordered-list",id:sid+":dom:1.1",children:[{kind:"item",id:sid+":dom:1.1.1",children:[{kind:"text",text:"Lift up the vehicle."}]},{kind:"item",id:sid+":dom:1.1.3",children:[{kind:"text",text:"Remove the bolts and clips, and remove the under cover - front."}]}]}]};
+  original.source.diagrams=["G11246458","G12399174"].map((label,i)=>({id:sid+":image:"+i,path:"images/"+label+".png",label,assetExists:true,calloutReview:"unverified"}));
+  original.source.illustrationRelationships=original.source.diagrams.map((d,i)=>({kind:"procedure-illustration",sourceId:sid,diagramId:d.id,procedureId:sid+":procedure",stepId:i===0?sid+":dom:1.1.3":null,association:i===0?"dom-containment":"procedure-only",review:"candidate",executionEnabled:false}));
+ }
+ add("evidence-0000.json",original?[main,linked,original]:[main,linked]);add("component-scope-index.json",[]);add("dtc-index.json",[]);
  add("relationships-0000.json",[{sourceId:id,targetId:other,status:"page-resolved"}]);
- add("source-directory.json",{schemaVersion:1,vehicleId:v,review:"candidate",executionEnabled:false,relationshipCount:1,sources:{[id]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]},[other]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]}}});
+ add("source-directory.json",{schemaVersion:1,vehicleId:v,review:"candidate",executionEnabled:false,relationshipCount:1,sources:{[id]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]},[other]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]},...(original?{[original.source.id]:{evidence:"evidence-0000.json",relationships:[]}}:{})}});
 }
 factoryFiles.set("manifest.json",JSON.stringify(factoryManifest));
 let factoryDenied=false;
@@ -811,6 +818,25 @@ async function run(name,launcher){
  await guidedEvidence.waitFor({state:"hidden"});
  await checkGuidedTargets();
  console.log(name,"unnumbered factory reference primary illustration, instructions, torque and collapsed extras passed");
+ // Actual Subaru page identities and association shapes, through the hashed adapter.
+ const subaruFigures=await app(page,async a=>{
+  const {createFactoryCorpusAdapter}=await import("/factory-corpus-adapter.mjs");
+  const ref=await createFactoryCorpusAdapter().loadSource("subaru-crosstrek","subaru-crosstrek:page:14687");
+  const doc={id:"factory-0-14687",route:"#/v/0/0/14687",sourcePath:"/v/0/0/14687",steps:[],title:"Front Under Cover: Removal"};
+  const project={vehicleId:"subaru-crosstrek"};
+  const original=a.guidedPrimaryReferenceDiagrams(project,doc,ref).map(d=>d.url);
+  const outlineMissing=a.guidedPrimaryReferenceDiagrams(project,doc,{...ref,procedure:null}).map(d=>d.url);
+  const foreign=a.guidedPrimaryReferenceDiagrams({vehicleId:"scion-xb"},doc,ref);
+  const wrongPage=a.guidedPrimaryReferenceDiagrams(project,{...doc,route:"#/v/0/0/14688"},ref);
+  return {original,outlineMissing,foreign,wrongPage};
+ });
+ const expectedSubaru=["G11246458","G12399174"].map(n=>"/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/images/"+n+".png");
+ assert.deepEqual(subaruFigures.original,expectedSubaru);
+ assert.deepEqual(subaruFigures.outlineMissing,expectedSubaru);
+ assert.deepEqual(subaruFigures.foreign,[]);
+ assert.deepEqual(subaruFigures.wrongPage,[]);
+ console.log(name,"Subaru 14687 exact corpus image associations survive missing outline and reject foreign pages");
+
  await guidedFactory.getByRole("button",{name:"Exit",exact:true}).click();
  await app(page,(a,id)=>a.openProjectDetail(a.projects.find(p=>p.id===id)),ids.p);
  assert.equal(await app(page,a=>a.factoryReference),null);

@@ -3106,6 +3106,7 @@
             <dialog x-ref="factoryInstructionDialog" class="spec-preview-dialog" aria-label="Factory instructions" @cancel.prevent="closeFactoryInstruction()" @resize.window="refitManualModal('instruction')">
               <template x-if="factoryInstruction"><div class="spec-preview-content">
                 <div class="spec-preview-header flex-wrap"><div class="min-w-0 flex-1"><p class="text-xs text-blue-300">Factory reference</p><h2 class="text-sm font-bold break-words" x-text="factoryInstruction.title"></h2></div><button type="button" autofocus class="garage-close px-3 rounded-xl border border-zinc-700 font-bold" @click="closeFactoryInstruction()">Close ✕</button>
+                <button type="button" data-manual-reference-back x-show="factoryInstruction.history?.length" @click="backFactoryInstruction()" class="garage-tap w-full rounded-xl border border-blue-400/50 text-blue-300 font-bold">← Back to previous factory reference</button>
                 <a x-show="factoryInstruction.src" :href="factoryInstruction.src" target="_blank" rel="noopener noreferrer" class="garage-tap w-full flex items-center justify-center rounded-xl border border-blue-400/50 text-blue-300 font-bold">Open in new tab ↗</a></div>
                 <div data-manual-modal-zoom class="manual-modal-zoom" role="group" aria-label="Manual page zoom">
 <button type="button" aria-label="Zoom out" :disabled="!factoryInstruction.ready" @click="zoomManualModal('instruction','out')">−</button>
@@ -3752,23 +3753,75 @@
                             heading.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"});
                         }catch{state.focusStatus="Full factory page · exact step highlight unavailable.";}
                     },
+                    factoryInstructionState(url,title,vehicleId,focus=null,focusRequested=false,history=[],restoreScroll=null){
+                        return {title:String(title||"Factory instructions"),src:url?url.href:"",vehicleId,history,restoreScroll,allowedLinks:[],zoom:1,zoomMode:"width",ready:false,focus,focusRequested,focusStatus:"",error:url?"":"This reference is not an exact page or image in the selected vehicle manual."};
+                    },
+                    startFactoryInstructionTimer(){
+                        clearTimeout(this.factoryInstructionTimer);
+                        if(this.factoryInstruction?.src)this.factoryInstructionTimer=setTimeout(()=>{if(this.factoryInstruction&&!this.factoryInstruction.ready)this.factoryInstruction.error="Unable to load the protected factory source. Check your connection or use Open in new tab.";},15000);
+                    },
                     openFactoryInstruction(href,title,vehicleId,focus=null,focusRequested=false){
                         const url=this.factoryInstructionUrl(href,vehicleId);
-                        this.factoryInstruction={title:String(title||"Factory instructions"),src:url?url.href:"",zoom:1,zoomMode:"width",ready:false,focus,focusRequested,focusStatus:"",error:url?"":"This reference is not an exact page or image in the selected vehicle manual."};
-                        this.$refs.factoryInstructionDialog.showModal();
-                        if(url)this.factoryInstructionTimer=setTimeout(()=>{if(this.factoryInstruction&&!this.factoryInstruction.ready)this.factoryInstruction.error="Unable to load the protected factory source. Check your connection or use Open in new tab.";},15000);
+                        this.factoryInstruction=this.factoryInstructionState(url,title,vehicleId,focus,focusRequested);
+                        if(!this.$refs.factoryInstructionDialog.open)this.$refs.factoryInstructionDialog.showModal();
+                        this.startFactoryInstructionTimer();
+                    },
+                    factoryInstructionLink(href,state,base){
+                        try{return this.factoryInstructionUrl(new URL(href,base).href,state.vehicleId);}catch{return null;}
+                    },
+                    factoryInstructionHistoryEntry(state,frame){
+                        let scroll=null;try{scroll=frame.contentWindow.scrollY;}catch{}
+                        return {src:state.src,title:state.title,focus:state.focus,focusRequested:state.focusRequested,scroll};
+                    },
+                    navigateFactoryInstruction(url,frame){
+                        const state=this.factoryInstruction;
+                        if(!state?.ready||!url||!state.allowedLinks.includes(url.href))return false;
+                        const history=[...state.history,this.factoryInstructionHistoryEntry(state,frame)];
+                        this.factoryInstruction=this.factoryInstructionState(url,"Linked factory reference",state.vehicleId,null,false,history);
+                        this.startFactoryInstructionTimer();return true;
+                    },
+                    backFactoryInstruction(){
+                        const state=this.factoryInstruction,previous=state?.history?.at(-1);if(!previous)return;
+                        const url=this.factoryInstructionUrl(previous.src,state.vehicleId);if(!url)return;
+                        this.factoryInstruction=this.factoryInstructionState(url,previous.title,state.vehicleId,previous.focus,previous.focusRequested,state.history.slice(0,-1),previous.scroll);
+                        this.startFactoryInstructionTimer();
                     },
                     closeFactoryInstruction(){clearTimeout(this.factoryInstructionTimer);this.$refs.factoryInstructionDialog.close();this.factoryInstruction=null;},
                     verifyFactoryInstruction(frame){
-                        const state=this.factoryInstruction;if(!state||!state.src)return;
+                        let state=this.factoryInstruction;if(!state||!state.src)return;
                         try{
                             const doc=frame.contentDocument;if(doc?.URL==="about:blank")return;
-                            const current=new URL(doc.URL),expected=new URL(state.src);
-                            if(current.origin!==expected.origin||current.pathname!==expected.pathname)throw Error("Unexpected source");
-                            if(/\.html$/i.test(expected.pathname)?!doc.querySelector("h1"):!doc.querySelector("img"))throw Error("Unrecognized factory document");
-                            doc.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();this.closeFactoryInstruction();}});
-                            doc.addEventListener("click",e=>{if(e.target.closest?.("a[href]"))e.preventDefault();});
-                            state.ready=true;state.error="";this.initializeManualModalZoom(frame,state);this.focusFactoryInstruction(frame,state);clearTimeout(this.factoryInstructionTimer);
+                            const current=new URL(doc.URL),expected=new URL(state.src),valid=this.factoryInstructionUrl(current.href,state.vehicleId);
+                            if(!valid||current.origin!==expected.origin||current.search!==expected.search)throw Error("Unexpected source");
+                            const heading=doc.querySelector("h1")?.textContent?.trim();
+                            if(/\.html$/i.test(current.pathname)?!heading:!doc.querySelector("img"))throw Error("Unrecognized factory document");
+                            if(current.pathname!==expected.pathname){
+                                // Safari may perform native link navigation despite an intercepted
+                                // click. Accept only a target present on the last verified page.
+                                if(!state.ready||!state.allowedLinks.includes(current.href))throw Error("Unexpected source");
+                                const history=[...state.history,{src:state.src,title:state.title,focus:state.focus,focusRequested:state.focusRequested,scroll:null}];
+                                this.factoryInstruction=this.factoryInstructionState(valid,heading||"Factory illustration",state.vehicleId,null,false,history);
+                                state=this.factoryInstruction;
+                            }
+                            if(!state.focusRequested&&state.history.length&&heading)state.title=heading;
+                            state.allowedLinks=[...new Set([...doc.querySelectorAll("a[href]")].map(a=>this.factoryInstructionLink(a.getAttribute("href"),state,doc.baseURI)?.href).filter(Boolean))];
+                            if(!doc.documentElement.hasAttribute("data-mn-reference-handler")){
+                                doc.documentElement.setAttribute("data-mn-reference-handler","true");
+                                doc.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();this.closeFactoryInstruction();}});
+                                doc.addEventListener("click",e=>{
+                                    const a=(e.target?.closest?.("a[href]")||e.target?.parentElement?.closest?.("a[href]"));if(!a)return;
+                                    e.preventDefault();e.stopImmediatePropagation();
+                                    const live=this.factoryInstruction;if(!live?.ready||frame.contentDocument!==doc)return;
+                                    const url=this.factoryInstructionLink(a.getAttribute("href"),live,doc.baseURI);
+                                    if(!url||!live.allowedLinks.includes(url.href))return;
+                                    const here=new URL(doc.URL);
+                                    if(url.pathname===here.pathname&&url.search===here.search){if(url.hash){try{const id=decodeURIComponent(url.hash.slice(1));(doc.getElementById(id)||[...doc.getElementsByName(id)][0])?.scrollIntoView();}catch{}}return;}
+                                    this.navigateFactoryInstruction(url,frame);
+                                },true);
+                            }
+                            state.ready=true;state.error="";this.initializeManualModalZoom(frame,state);this.focusFactoryInstruction(frame,state);
+                            if(state.restoreScroll!==null){try{frame.contentWindow.scrollTo(0,state.restoreScroll);}catch{}state.restoreScroll=null;}
+                            clearTimeout(this.factoryInstructionTimer);
                         }catch{state.ready=false;state.error="Factory source unavailable or could not be verified. No unrelated page will be displayed.";clearTimeout(this.factoryInstructionTimer);}
                     },
                     async loadGuidedElectricalReferences(){

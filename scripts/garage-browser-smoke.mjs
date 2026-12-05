@@ -999,6 +999,27 @@ async function run(name,launcher){
  const beforeFigure=await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution));
  const figureButton=durableCurrent.locator("[data-guided-substep-illustration]");
  await figureButton.waitFor({state:"visible"});assert.equal((await figureButton.innerText()).trim(),"Fig 1: Synthetic substep diagram ↗");
+ const inlineFigure=durableCurrent.locator('[data-guided-substep-position="current"] [data-guided-inline-image]');
+ await inlineFigure.waitFor({state:"visible"});
+ await page.waitForFunction(()=>{const img=document.querySelector('[data-guided-current-document]:not([style*="display: none"]) [data-guided-substep-position="current"] [data-guided-inline-image]');return !!img&&img.complete&&img.naturalWidth>0;});
+ assert.match(await inlineFigure.getAttribute("src"),/\/images\/synthetic-substep\.gif$/);
+ const originalViewport=page.viewportSize();
+ try{
+  for(const width of [320,375,390,402,430]){
+   await page.setViewportSize({width,height:844});
+   const bounds=await durableCurrent.evaluate(card=>{
+    const measure=el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,client:el.clientWidth,scroll:el.scrollWidth};};
+    return {viewport:document.documentElement.clientWidth,card:measure(card),headers:[...card.querySelectorAll(".guided-operation-header")].map(h=>({box:measure(h),title:measure(h.querySelector(".guided-operation-title")),note:measure(h.querySelector("button"))})),substeps:[...card.querySelectorAll("[data-guided-substep-position]")].map(measure)};
+   });
+   assert.ok(bounds.card.left>=-1&&bounds.card.right<=bounds.viewport+1,"Current card fits at "+width);
+   for(const box of [bounds.card,...bounds.substeps,...bounds.headers.map(h=>h.box)])assert.ok(box.scroll<=box.client+1,"No operation overflow at "+width+" "+JSON.stringify(box));
+   for(const h of bounds.headers){
+    assert.ok(h.title.width>=h.box.width-2,"Heading uses full row at "+width);
+    assert.ok(h.note.width<h.box.width&&h.note.right<=h.box.right+1,"Note stays compact at "+width);
+   }
+  }
+ }finally{await page.setViewportSize(originalViewport);}
+ console.log(name,"guided operation mobile geometry and embedded image passed");
  await figureButton.click();
  const figureDialog=page.getByRole("dialog",{name:"Factory instructions",exact:true});
  await figureDialog.getByRole("heading",{name:"Fig 1: Synthetic substep diagram",exact:true}).waitFor({state:"visible"});

@@ -256,7 +256,11 @@ function chargingReferences(tree){
  if(c.p!==undefined&&Number.isSafeInteger(c.p)&&c.p>0&&(connector||charging&&exact&&(/diagrams|locations|specifications/i.test(text)))&&!seen.has(c.p)){seen.add(c.p);rows.push({page:c.p,title:trail.slice(-2).join(" · "),sourcePath:"/v/1/0/"+c.p});}
  if(c.c)walk(c,trail);
  }}
- walk(tree);return rows.sort((a,b)=>{const rank=r=>/connector end view|system diagram|electrical diagrams|charging system · alternator/i.test(r.title)?0:/locations/i.test(r.title)?1:2;return rank(a)-rank(b)||a.page-b.page;}).slice(0,16);
+ walk(tree);
+ const ordered=rows.sort((a,b)=>{const rank=r=>/connector end view|system diagram|electrical diagrams|charging system · alternator/i.test(r.title)?0:/locations/i.test(r.title)?1:2;return rank(a)-rank(b)||a.page-b.page;});
+ const groups=new Map();
+ for(const row of ordered){const key=norm(row.title);if(!groups.has(key))groups.set(key,{...row,alternateSources:[]});else groups.get(key).alternateSources.push(row);}
+ return [...groups.values()].slice(0,16);
 }
 async function electricalReferences({vehicleId,scope,fetcher=root.fetch}){
  if(vehicleId!=="scion-xb"||!/\b(alternator|generator)\b/i.test(scope||""))return [];

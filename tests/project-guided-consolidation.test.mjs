@@ -183,3 +183,25 @@ test("saved factory refresh protects recorded parent and substep evidence",()=>{
  fresh=clone();fresh.structuredSteps[0].substeps[0].images=["different.gif"];assert.throws(()=>check(fresh),/recorded substep/);
  assert.throws(()=>planner.assertFactoryHistoryCompatible([doc],[],{}, {[sub]:true}),/recorded substep/);
 });
+
+
+test("linked factory procedure requires an explicit record before parent completion",async()=>{
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner});
+ const doc={id:"linked-doc",title:"Component: Installation",route:"#/v/1/0/1",sourceLabel:"Synthetic factory fixture",steps:[{number:1,title:"INSTALL COMPONENT"}],structuredSteps:[{number:1,title:"INSTALL COMPONENT",source:{documentId:"linked-doc",route:"#/v/1/0/1"},references:[{page:2,label:"Supporting procedure",route:"#/v/1/0/2"}]}]};
+ const project={id:"linked-project",repairPlan:{documents:[doc]}},phase={id:"manual-work",documents:[doc]};
+ Object.assign(app,{selectedProject:project,guidedActivePhase:()=>phase,guidedPhysicalPhase:()=>true,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},guidedDocIndex:0,saveToStorage:async()=>true});
+ const step=app.guidedDocumentSteps(doc)[0];
+ assert.equal(await app.recordGuidedDocumentStep(doc,step),false);
+ assert.match(app.guidedError,/linked factory procedure/);
+ assert.equal(await app.recordGuidedLinkedReference(doc,step,0," "),false);
+ assert.equal(project.guidedExecution,undefined);
+ app.saveToStorage=async()=>false;
+ assert.equal(await app.recordGuidedLinkedReference(doc,step,0,"Applicable prerequisites addressed; later check pending"),false);
+ assert.equal(project.guidedExecution,undefined);
+ app.saveToStorage=async()=>true;
+ assert.equal(await app.recordGuidedLinkedReference(doc,step,0,"Applicable prerequisites addressed; later check pending"),true);
+ assert.equal(await app.recordGuidedLinkedReference(doc,step,0,"Duplicate"),false);
+ assert.equal(await app.recordGuidedDocumentStep(doc,step),true);
+ assert.equal(Object.keys(project.guidedExecution.factoryLinkedChecks).length,1);
+ assert.equal(Object.keys(project.guidedExecution.factoryStepChecks).length,1);
+});

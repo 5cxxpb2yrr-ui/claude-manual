@@ -323,6 +323,16 @@ function guidedPrimaryDocumentSequence(plan,phase){
  }
  if(phase?.id!=="manual-work")return all;
  const primary=all.filter(({doc,category})=>["remove","combined","install","adjust"].includes(category)&&!/\b(bulletins?|tsb)\b/i.test(doc.title||""));
+ // Replacement of a complete generator is not an overhaul of its internals.
+ // Linked supporting pages remain available through the parent step, not a second
+ // mandatory execution of every operation (some checks occur after startup).
+ if(plan?.vehicleId==="scion-xb"&&/\b(?:alternator|generator)\b/i.test(plan.scope||"")&&/\b(?:replac\w*|chang\w*)\b/i.test(plan.scope||"")){
+  const component=primary.filter(({doc})=>/\b(?:generator|alternator)\s*:\s*(?:removal|installation)\s*$/i.test(doc.title||""));
+  if(component.length===2&&component.some(({doc})=>/:\s*removal$/i.test(doc.title))&&component.some(({doc})=>/:\s*installation$/i.test(doc.title))){
+   const linked=new Set(component.flatMap(({doc})=>(doc.structuredSteps||[]).filter(s=>s.source?.documentId===doc.id&&s.source?.route===doc.route).flatMap(s=>(s.references||[]).filter(r=>Number.isSafeInteger(r.page)&&r.page>0&&r.route===String(doc.route||"").replace(/\d+$/,String(r.page))).map(r=>r.route))));
+   return primary.filter(({doc})=>!/\b(?:generator|alternator)\s*:\s*(?:disassembly|reassembly)\s*$/i.test(doc.title||"")&&!linked.has(doc.route));
+  }
+ }
  // Unknown repair types, or missing operation sources: do not hide the available evidence.
  return primary.length?primary:all;
 }

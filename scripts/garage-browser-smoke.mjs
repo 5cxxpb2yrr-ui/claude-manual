@@ -959,7 +959,7 @@ async function run(name,launcher){
  const addModal=page.locator('[x-show="modals.newPart"]');await addModal.waitFor({state:"visible"});
  assert.equal(await addModal.locator('[x-model="newPartForm.partNumber"]').inputValue(),"PREP-MISSING-TEST");
  assert.equal(await addModal.locator('[x-model="newPartForm.description"]').inputValue(),"Synthetic missing preparation part");
- assert.equal(await addModal.locator('[x-model.number="newPartForm.quantity"]').inputValue(),"");
+ assert.equal(await addModal.locator('[x-model\\.number="newPartForm.quantity"]').inputValue(),"");
  await addModal.getByRole("button",{name:"Close",exact:true}).click();
  await addModal.waitFor({state:"hidden"});
  await missingCard.getByRole("button",{name:"Match existing inventory / review requirement →",exact:true}).click();

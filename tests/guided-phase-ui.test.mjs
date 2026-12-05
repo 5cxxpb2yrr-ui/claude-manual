@@ -41,13 +41,16 @@ test("torque cannot be attributed to another phase's factory source",async()=>{
 });
 
 test("final guided action opens existing service review only when canonical completion gate permits",async()=>{
- const project={tasks:[],partRequirements:[],guidedExecution:{status:"completed"}},phase={id:"verify"},calls=[];
- const app={...controls,selectedProject:project,modals:{projectGuided:true},guidedActivePhase:()=>phase,projectGuidedPhaseDone:()=>true,projectGuidedCanOpen:()=>false,projectReadyToComplete:()=>true,guidedOpenFindings:()=>[],guidedFinishService:p=>calls.push(p)};
+ const project={vehicleId:"v",tasks:[],partRequirements:[],guidedExecution:{status:"completed"}},phase={id:"verify"},calls=[],scrolls=[];
+ const app={...controls,vehicles:[{id:"v"}],projectGuidedPhases:()=>[phase],guidedRecord:p=>p.guidedExecution, guidedDeferredRows:()=>[],scrollGuidedCompletion:()=>scrolls.push(true),selectedProject:project,modals:{projectGuided:true},guidedActivePhase:()=>phase,projectGuidedPhaseDone:()=>true,projectGuidedCanOpen:()=>false,projectReadyToComplete:()=>true,guidedOpenFindings:()=>[],guidedFinishService:p=>calls.push(p)};
  assert.equal(app.guidedPrimaryLabel(project,phase),"Record completed service →");
  assert.deepEqual(app.guidedCompletionReasons(project),[]);
  await app.advanceGuidedPhase();assert.deepEqual(calls,[project]);
  app.projectReadyToComplete=()=>false;project.partRequirements=[{reserved:1}];
  assert.equal(app.guidedPrimaryLabel(project,phase),"Review remaining requirements →");
  assert.match(app.guidedCompletionReasons(project)[0],/reservation/);
- await app.advanceGuidedPhase();assert.equal(app.projectDetailView,"parts");assert.equal(calls.length,1);
+ await app.advanceGuidedPhase();assert.deepEqual(scrolls,[true]);assert.equal(calls.length,1);
+ assert.equal(app.modals.projectGuided,true);
+ delete project.partRequirements;delete project.tasks;app.vehicles=[];
+ assert.match(app.guidedCompletionReasons(project)[0],/linked vehicle/);
 });

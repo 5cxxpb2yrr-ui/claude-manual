@@ -1506,7 +1506,9 @@ async function run(name,launcher){
   if(name==="chromium")assert.equal(response.fromServiceWorker(),true,"Chromium cold response must come from the service worker");
   await saved(page);
   const pinned=await page.evaluate(()=>[...document.querySelectorAll('script[src],link[rel="stylesheet"][href]')].map(el=>new URL(el.src||el.href,location.href).searchParams.get("garage-offline")));
-  assert.equal(pinned.length,14,"All essential Garage resources including reminders must be version pinned");
+  assert.equal(pinned.length,15,"All essential Garage resources including reminders and product specifications must be version pinned");
+  assert.equal(await page.locator('script[src^="/amazon-product-specs.js?garage-offline="]').count(),1);
+  assert.equal(await page.evaluate(()=>window.MotorNoteAmazonSpecs.parse("Manufacturer: Fixture Brake\nManufacturer Part Number: OFFLINE-SPEC\nASIN: B000TEST01").partNumber),"OFFLINE-SPEC","Product specification parsing must work during offline cold startup");
   assert.equal(await page.locator('script[src^="/garage-reminders.js?garage-offline="]').count(),1);
   assert.equal(await page.evaluate(()=>typeof window.MotorNoteReminders?.readVehicles),"function");
   assert.ok(pinned.every(version=>/^[a-f0-9]{64}$/.test(version||"")&&version===pinned[0]),"Offline document must load a single coherent version");

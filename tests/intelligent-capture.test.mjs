@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import "../public/inventory-capture.js";
+import "../public/amazon-product-specs.js";
 const classify=globalThis.MotorNoteCapture.classifyDocument;
 test("local document identification requires multiple independent signals",()=>{
  assert.equal(classify("Order number 123\nSubtotal $20\nQuantity 2"),"purchase");
@@ -402,4 +403,18 @@ test("used project archive distinguishes consumed stock from references and repl
  const ledger=[{itemId:part.id,present:true,reference:{action:"consume",itemId:part.id,projectId:project.id},delta:{onHand:-1},after:{onHand:0}}];
  assert.equal(archive(part,[{...project,partRequirements:[]}],ledger).length,1);
  assert.equal(JSON.stringify([part,project]),before);
+});
+
+
+test("Amazon direct listing links produce unverified ASIN references and optional pasted specification enrichment",async()=>{
+ const c=globalThis.MotorNoteCapture,s=globalThis.MotorNoteAmazonSpecs;
+ const direct="https://www.amazon.com/dp/B000TEST02",variant="https://www.amazon.com/Fixture-Brakes/gp/aw/d/B000TEST02?ref=example";
+ const p=c.parseDocumentCandidates(direct);
+ assert.equal(p.kind,"part");assert.equal(p.product.linkOnly,true);assert.equal(p.product.asin,"B000TEST02");assert.equal(p.product.partNumber,"");assert.equal(p.product.description,"B000TEST02");assert.equal(p.items[0].quantity,null);assert.equal(p.items[0].unitCost,null);assert.equal(p.receipt,null);
+ assert.equal((await c.documentIdentity(direct)).id,(await c.documentIdentity(variant)).id);
+ const rich=c.parseDocumentCandidates(direct+"\nManufacturer: Fixture Brake\nManufacturer Part Number: FIX-42\nASIN: B000TEST02");
+ assert.equal(rich.product.partNumber,"FIX-42");assert.equal(rich.product.manufacturer,"Fixture Brake");assert.equal(rich.product.linkOnly,undefined);
+ assert.deepEqual(s.matches(p.product,[{id:1,partNumber:"FIX-42",productSpec:{asin:"B000TEST02"}}]).map(x=>x.id),[1]);
+ for(const invalid of ["https://www.amazon.com/gp/your-account/order-details?orderID=111-2222222-3333333","https://amzn.to/example","https://amazon.com.example.com/dp/B000TEST02","http://amazon.com/dp/B000TEST02",direct+"\nASIN: B000TEST03",direct+"\nhttps://www.amazon.com/dp/B000TEST03"])assert.throws(()=>c.parseDocumentCandidates(invalid));
+ assert.equal(c.parseDocumentCandidates(historicalPrint).kind,"purchase");
 });

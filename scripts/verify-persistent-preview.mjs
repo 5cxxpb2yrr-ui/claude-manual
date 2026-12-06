@@ -30,7 +30,11 @@ for(let attempt=1;attempt<=8;attempt++){
  if(attempt<8)await new Promise(resolve=>setTimeout(resolve,10000));
 }
 assert.ok(ready,"Dedicated preview failed exact build identity verification");
-await checked("/api/factory-corpus/build?verify="+build,204);
+const confirmed=await checked("/api/factory-corpus/build?verify="+build,204);
+assert.equal(confirmed.headers.get("x-motornote-corpus-build"),build,"Stable preview build changed during verification");
+assert.equal(confirmed.headers.get("x-motornote-corpus-implementation"),"jwks-v2");
+console.log("Persistent preview deployment confirmed: "+build+" at "+base);
+console.log("Cross-deployment browser acceptance: reopen this same origin without importing a backup.");
 const garage=await checked("/garage");
 assert.match(garage.headers.get("content-type")||"",/^text\/html/i);
 await garage.body?.cancel();

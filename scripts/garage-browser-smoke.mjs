@@ -1717,7 +1717,7 @@ async function run(name,launcher){
    assert.equal(diagnostic.controlled,true);
    assert.equal(diagnostic.activeController,true,"Offline probe must use the fully activated controller");
    assert.deepEqual(diagnostic.caches,[prefix+version]);
-   const expectedAssets=version===recoveryShell?12:14;
+   const expectedAssets=version===recoveryShell?12:15;
    assert.equal(diagnostic.pinned.length,expectedAssets);
    assert.deepEqual(diagnostic.pinned,Array(expectedAssets).fill(version),"Offline resources must all use the selected build");
    if(name==="chromium")assert.equal(response.fromServiceWorker(),true);

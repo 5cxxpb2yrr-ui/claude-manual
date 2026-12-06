@@ -805,6 +805,11 @@ async function run(name,launcher){
  assert.equal(await guidedFactory.locator("[data-guided-inline-source]").first().isVisible(),false);
  assert.equal(await guidedFactory.locator("[data-guided-nav-details]").isVisible(),false);
  assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
+ await app(page,a=>{a.factoryReference={...a.factoryReference,diagrams:[]};});
+ await primaryReference.getByText("No illustration in original factory procedure.",{exact:true}).waitFor({state:"visible"});
+ await app(page,a=>{a.factoryReference={...a.factoryReference,diagrams:[{id:"missing-asset",assetExists:false,url:null}]};});
+ await primaryReference.locator("[data-guided-image-unavailable]").waitFor({state:"visible"});
+ assert.equal(await primaryReference.locator("[data-guided-image-status]").isVisible(),false);
  await app(page,a=>{a.factoryReference={...a.factoryReference,diagrams:[{id:a.factoryReference.id+":fixture-image",assetExists:true,url:"/m/scion-service-manual/2006%20Scion%20xB%20Standard/images/synthetic-substep.gif",label:"Synthetic original page illustration"}]};});
  const image=primaryReference.locator("[data-guided-primary-image]");
  await image.waitFor({state:"visible"});
@@ -835,6 +840,18 @@ async function run(name,launcher){
  assert.deepEqual(subaruFigures.outlineMissing,expectedSubaru);
  assert.deepEqual(subaruFigures.foreign,[]);
  assert.deepEqual(subaruFigures.wrongPage,[]);
+ const relatedRemoval=await app(page,a=>{
+  const removal={id:"factory-0-7655",route:"#/v/0/0/7655",sourcePath:"/v/0/0/7655",title:"Front Oxygen (A/F) Sensor: Removal"};
+  const install={id:"factory-0-7656",route:"#/v/0/0/7656",sourcePath:"/v/0/0/7656",title:"Front Oxygen (A/F) Sensor: Installation"};
+  const other={id:"factory-0-7658",route:"#/v/0/0/7658",sourcePath:"/v/0/0/7658",title:"Rear Oxygen Sensor: Removal"};
+  const p={vehicleId:"subaru-crosstrek",repairPlan:{documents:[other,removal,install]}};
+  return {match:a.guidedRelatedRemoval(p,install)?.id,wrongVehicle:a.guidedRelatedRemoval({...p,vehicleId:"scion-xb"},install),ambiguous:a.guidedRelatedRemoval({...p,repairPlan:{documents:[removal,{...removal,id:"duplicate"},install]}},install)};
+ });
+ assert.equal(relatedRemoval.match,"factory-0-7655");
+ assert.equal(relatedRemoval.wrongVehicle,null);
+ assert.equal(relatedRemoval.ambiguous,null);
+ console.log(name,"Original image absence distinguished from unavailable evidence; related removal stays vehicle scoped");
+
  console.log(name,"Subaru 14687 exact corpus image associations survive missing outline and reject foreign pages");
 
  await guidedFactory.getByRole("button",{name:"Exit",exact:true}).click();

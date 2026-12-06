@@ -183,7 +183,12 @@ function parseRetailText(text){
 // Explicit copied order tables: header names establish column meaning, never guess fitment.
 function parseCopiedOrder(text){
  const rows=String(text??"").slice(0,50000).split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
- const header=rows.findIndex(s=>/^(?:description|product|item)\s*(?:\t|\|)\s*(?:manufacturer part number|part number|mpn)\s*(?:\t|\|)\s*(?:qty|quantity)\s*(?:\t|\|)\s*(?:unit price|unit cost)(?:\s*(?:\t|\|)\s*(?:line total|extended price))?$/i.test(s));
+ // Normalize Markdown table borders and alignment separators before strict column parsing.
+ for(let i=rows.length-1;i>=0;i--){
+  if(/^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(rows[i])){rows.splice(i,1);continue;}
+  if(rows[i].startsWith("|")&&rows[i].endsWith("|"))rows[i]=rows[i].slice(1,-1).trim();
+ }
+ const header=rows.findIndex(s=>/^(?:description|product|item)\s*(?:\t|\|)\s*(?:manufacturer part number|part number|mpn|sku|retailer item code)\s*(?:\t|\|)\s*(?:qty|quantity)\s*(?:\t|\|)\s*(?:unit price|unit cost)(?:\s*(?:\t|\|)\s*(?:line total|extended price))?$/i.test(s));
  if(header<0)return null;
  if(/\b(?:refund|return receipt|credit memo|core charge|core deposit|exchange)\b/i.test(rows.join(" ")))throw Error("Returns and core charges require manual review.");
  const metadata=rows.slice(0,header);
@@ -200,13 +205,13 @@ function parseCopiedOrder(text){
  const shipping=money(/^shipping\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"shipping");
  const total=money(/^(?:grand total|total)\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"totals");
  if(/\b(?:discount|coupon|savings)\b/i.test(rows.join(" ")))throw Error("Discounted orders require manual review.");
- const columns=rows[header].split(/\t|\|/).length,lines=[];
+ const fields=rows[header].split(/\t|\|/).map(s=>s.trim()),columns=fields.length,retailerCode=/^(?:sku|retailer item code)$/i.test(fields[1]),lines=[];
  for(const row of rows.slice(header+1)){
   if(/^(?:subtotal|sales tax|tax|shipping|grand total|total)\s*:?\s*\$?[\d,]+\.\d{2}$/i.test(row))continue;
   const p=row.split(/\t|\|/).map(s=>s.trim());
   if(p.length!==columns||!p[0]||p[0].length>500||p[1].length>100||!/^\d{1,4}$/.test(p[2]))throw Error("Copied table has an ambiguous item row. Review manually.");
   const quantity=Number(p[2]),price=cents(p[3]);if(quantity<1||(columns===5&&cents(p[4])!==quantity*price))throw Error("Item quantity or extension does not reconcile.");
-  lines.push({description:p[0],partNumber:p[1],quantity,unitCost:price/100,unit:"each",vehicleCompatibility:"Not verified",inventoryId:"",demandKey:"",barcode:""});
+  lines.push({description:p[0],partNumber:retailerCode?"":p[1],...(retailerCode?{retailerItemCode:p[1]}:{}),quantity,unitCost:price/100,unit:"each",vehicleCompatibility:"Not verified",inventoryId:"",demandKey:"",barcode:""});
  }
  if(!lines.length||lines.length>100||subtotal===null||lines.reduce((sum,l)=>sum+Math.round(l.unitCost*100)*l.quantity,0)!==subtotal)throw Error("Item rows must reconcile with the printed subtotal.");
  if(total!==null&&(tax===null||subtotal+tax+(shipping??0)!==total))throw Error("Order totals do not reconcile.");

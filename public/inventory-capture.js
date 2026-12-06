@@ -77,7 +77,39 @@ function parseAmazonPrintOrder(text){
  const receiptQuantityWarning=quantityWarning;
  return {vendor:"Amazon",orderNumber:order[1],orderedDate:date.toISOString().slice(0,10),lines,receiptSelection:true,receiptQuantityWarning,receiptTotals:{subtotal:subtotal/100,shipping:shipping===null?null:shipping/100,discount:discount===null?null:discount/100,tax:tax/100,total:total/100},notice:[quantityWarning,"Select only items belonging in MotorNote. Full invoice totals are source evidence; discounts and tax are not allocated to selected items. Verify quantities, part numbers and fitment."].filter(Boolean).join(" ")};
 }
+// Historical Amazon print summaries omit return and tax details. Do not infer tax,
+// quantities or fitment from the product title. Reconcile every displayed item.
+function parseAmazonHistoricalPrintOrder(text){
+ const flat=String(text||"").slice(0,50000).replace(/\s+/g," ").trim();
+ const retention=/Due to data retention policies,\s*Tax information is not shown for orders older than 10 years\./i;
+ if(!retention.test(flat))return null;
+ const order=flat.match(/Order\s*#\s*(\d{3}-\d{7}-\d{7})/i),placed=flat.match(/Order placed\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})/i);
+ if(!order||!placed)throw Error("Historical Amazon order identity missing.");
+ const date=new Date(placed[1]+" UTC");if(!Number.isFinite(date.getTime()))throw Error("Check historical order date.");
+ const cents=s=>Math.round(Number(s.replace(/[$,]/g,""))*100);
+ const money=label=>{const m=flat.match(new RegExp(label+"\\s*:?\\s*(\\$[\\d,]+\\.\\d{2})","i"));return m?cents(m[1]):null;};
+ const subtotal=money("Item\\(s\\) Subtotal"),shipping=money("Shipping & Handling"),beforeTax=money("Total before tax"),total=money("Grand Total");
+ if([subtotal,shipping,beforeTax,total].some(n=>!Number.isSafeInteger(n))||subtotal+shipping!==beforeTax||total<beforeTax||/Your Coupon Savings|Subscribe & Save|Promotion Applied|Estimated tax to be collected/i.test(flat))throw Error("Historical Amazon totals require manual review.");
+ let body=flat.slice(flat.search(retention)).replace(retention,"").trim()
+ .replace(/https?:\/\/(?:www\.)?amazon\.com\/gp\/css\/summary\/print\.html[^\n]{0,650}?Page\s+\d+\s+of\s+\d+\s*/gi," ")
+ .split(/Customer Service About Amazon/i)[0].trim();
+ const lines=[];let offset=0;
+ const card=/(.{1,600}?)\s+(?:Sold by:\s*([^$]{1,200}?)\s+)?Supplied by:\s*([^$]{1,200}?)\s+(\$[\d,]+\.\d{2})(?=\s|$)/y;
+ while(offset<body.length){
+  card.lastIndex=offset;const m=card.exec(body);if(!m)throw Error("Historical Amazon item boundary requires manual review.");
+  const description=m[1].trim();if(!description||/Sold by:|Supplied by:|https?:\/\/|\$[\d,]+\.\d{2}/i.test(description)||/Sold by:|Supplied by:/i.test(m[2]||"")||/Sold by:|Supplied by:/i.test(m[3]))throw Error("Ambiguous historical Amazon item.");
+  const mpn=description.match(/\b(?:Autospecialty\s+(KOE\d+)|ACDelco\s+(\d+E\d+)|Wagner\s+(?:QuickStop\s+)?(Z\d+)|Raybestos\s+(H\d+)|WIX\s+(\d{4,}[A-Z0-9]*))\b/i);
+  lines.push({description,partNumber:mpn?.slice(1).find(Boolean)?.toUpperCase()||"",quantity:1,unitCost:cents(m[4])/100,unit:"each",vehicleCompatibility:"Not verified",inventoryId:"",demandKey:"",barcode:"",receiptIncluded:false,receiptQuantityExplicit:false});
+  offset=card.lastIndex;while(/\s/.test(body[offset]||"")&&offset<body.length)offset++;
+  if(lines.length>100)throw Error("Too many historical Amazon items.");
+ }
+ if(!lines.length||lines.reduce((n,l)=>n+Math.round(l.unitCost*100),0)!==subtotal)throw Error("Historical Amazon item prices do not reconcile with printed subtotal; review quantities manually.");
+ const receiptQuantityWarning="Displayed prices reconcile with one per row; quantities and part numbers are unverified. This historical order does not establish current stock or completed service.";
+ return {vendor:"Amazon",orderNumber:order[1],orderedDate:date.toISOString().slice(0,10),lines,receiptSelection:true,receiptQuantityWarning,receiptTotals:{subtotal:subtotal/100,shipping:shipping/100,discount:null,tax:null,total:total/100},notice:receiptQuantityWarning+" Tax not shown by Amazon. Select only relevant items; invoice totals are source evidence."};
+}
+
 function parseAmazonText(text){
+ const historical=parseAmazonHistoricalPrintOrder(text);if(historical)return historical;
  const printed=parseAmazonPrintOrder(text);if(printed)return printed;
  const raw=String(text||""),flat=raw.replace(/\s+/g," ").trim();
  const order=flat.match(/Order\s*#\s*(\d{3}-\d{7}-\d{7})/i),placed=flat.match(/Order placed\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})/i);
@@ -389,8 +421,8 @@ function parseDocumentCandidates(value, specs=root.MotorNoteAmazonSpecs){
  const text=String(value??"").trim();
  if(!text||text.length>50000)throw Error("Enter 1–50,000 characters of document text.");
  let receipt=null,product=null;const warnings=[];
- try{receipt=parseReceiptText(text);}catch(e){warnings.push(e.message);}
- if(!receipt&&specs){try{product=specs.parse(text);}catch(e){warnings.push(e.message);}}
+ try{receipt=parseReceiptText(text);if(receipt.notice)warnings.push(receipt.notice);}catch(e){warnings.push(e.message);}
+ if(!receipt&&specs&&detectReceiptVendor(text)!=="Amazon"){try{product=specs.parse(text);}catch(e){warnings.push(e.message);}}
  const explicit=(re)=>{const values=[...new Set(text.split(/\r?\n/).map(s=>s.match(re)?.[1]?.trim()).filter(Boolean))];return values.length===1?values[0]:"";};
  const items=receipt?receipt.lines.map((l,i)=>({key:"line-"+i,description:l.description,partNumber:l.partNumber||"",quantity:l.quantity,unitCost:l.unitCost,partEligible:!!l.partNumber&&!/\b(?:labor|labour|diagnostic fee|shop supplies)\b/i.test(l.description)})):product?[{key:"product",description:product.description,partNumber:product.partNumber,quantity:null,unitCost:null,partEligible:true}]:[];
  return {receipt,product,items,warnings,kind:receipt?"purchase":product?"part":classifyDocument(text),service:{date:receipt?.orderedDate||explicit(/^(?:service date|invoice date|date)\s*:\s*(\d{4}-\d{2}-\d{2})$/i),vehicle:explicit(/^vehicle\s*:\s*(.{1,100})$/i),mileage:explicit(/^(?:odometer|mileage)\s*:\s*([\d,]+)(?:\s*(?:mi|miles))?$/i).replace(/,/g,""),title:explicit(/^(?:service performed|service description|repair performed)\s*:\s*(.{1,500})$/i)}};

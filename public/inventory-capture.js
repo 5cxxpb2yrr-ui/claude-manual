@@ -13,11 +13,13 @@ function applyBarcode(value,line,inventory=[]){
  if(!found.length)return {...line,barcode:code,inventoryId:""};
  const p=found[0];return {...line,barcode:code,inventoryId:String(p.id),description:p.description||line.description,partNumber:p.partNumber||"",unit:p.unit||"each",vehicleCompatibility:p.vehicleCompatibility||"Not verified"};
 }
-async function receiptFile(file){
- if(!file||file.size<=0||file.size>2*1024*1024)throw Error("Choose a nonempty receipt file up to 2 MB.");
+async function receiptFile(file,{maxBytes=2*1024*1024}={}){
+ if(!file||!Number.isFinite(file.size)||file.size<=0)throw Error("The selected file is empty or unreadable. Choose it again.");
+ if(!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>15*1024*1024)throw Error("Invalid document size limit.");
+ if(file.size>maxBytes)throw Error("Selected file is "+(file.size/1048576).toFixed(1)+" MB; limit is "+(maxBytes/1048576)+" MB. Split the PDF or choose a smaller file.");
  const allowed=["application/pdf","image/jpeg","image/png","image/webp","image/heic","image/heif","text/plain","text/csv","text/tab-separated-values"];
  const ext={pdf:"application/pdf",jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",heic:"image/heic",heif:"image/heif",txt:"text/plain",csv:"text/csv",tsv:"text/tab-separated-values"};
- const type=file.type||ext[String(file.name).split(".").pop().toLowerCase()];
+ const type=file.type&&file.type!=="application/octet-stream"?file.type:ext[String(file.name).split(".").pop().toLowerCase()];
  if(!allowed.includes(type))throw Error("Unsupported receipt format.");
  const bytes=new Uint8Array(await file.arrayBuffer());
  if(bytes.length!==file.size)throw Error("Receipt file could not be read completely.");

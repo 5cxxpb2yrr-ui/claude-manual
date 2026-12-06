@@ -1775,6 +1775,7 @@ async function run(name,launcher){
  assert.equal(await setCard.getByText("Downstream oxygen sensor",{exact:true}).isVisible(),true);
  console.log(name,"nested set cards retain component search and aggregated balances");
 
+ {
  phase="universal product specification import";
  const productText=["Manufacturer: Fixture Brake","Brand: Fixture","Manufacturer Part Number: SPEC-FIXTURE","Item model number: SPEC-FIXTURE","Position: Rear","ASIN: B000TEST01"].join("\n");
  const beforeSpecs=await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,projects:a.projects}));
@@ -1799,6 +1800,7 @@ async function run(name,launcher){
  assert.deepEqual(await partInfo(),imported,"Existing metadata import must not duplicate inventory");
  await app(page,a=>{a.modals.newPart=false;});
  console.log(name,"universal import review, zero-stock reference, duplicate matching and reload/search passed");
+ }
 
 
 

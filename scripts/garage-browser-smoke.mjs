@@ -1866,6 +1866,31 @@ async function run(name,launcher){
  assert.deepEqual(sizes,{legacyRejected:true,oversizedRejected:true,emptyRejected:true,size:3*1048576,backup:true});
  console.log(name,"large original intake, specific size errors and portable backup validation passed");
 
+ phase="shared document library and additional records";
+ await app(page,a=>{a.intakeText="";a.intakeSource=null;a.documentReview=null;a.openDocumentLibrary();});
+ const library=page.getByRole("dialog",{name:"Document library",exact:true});
+ await library.getByRole("searchbox",{name:"Search documents"}).fill("V26-INVOICE-001");
+ assert.equal(await app(page,a=>a.filteredDocumentLibrary.length),1,"Shared source and purchase receipt appear once");
+ await library.getByRole("button",{name:/Pasted document.txt/}).click();
+ await library.getByText("Linked records",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.selectedLibraryDocument.links.length),3);
+ assert.ok(await app(page,a=>a.searchGarageRecords("V26-INVOICE-001").some(x=>x.target.documentKey==="shared:"+a.selectedLibraryDocument.id)));
+ await library.getByRole("button",{name:/part: Fixture V26 brake shoe/}).click();
+ await page.getByText("Related records",{exact:true}).waitFor({state:"visible"});
+ await page.getByRole("button",{name:/Source document · Pasted document.txt/}).click();
+ await library.getByRole("button",{name:"Create additional linked records",exact:true}).click();
+ await review.getByText("Fixture V26 fluid",{exact:true}).waitFor({state:"visible"});
+ const reopenedBefore=await state();
+ await app(page,a=>{a.documentReview.items[0].part=true;});
+ assert.equal(await app(page,a=>a.commitUniversalDocument()),false);assert.equal(await state(),reopenedBefore);
+ await app(page,a=>{a.documentReview.items[0].part=false;a.documentReview.items[1].part=true;});
+ await review.getByRole("button",{name:"Save selected records",exact:true}).click();await saved(page);
+ await page.reload();await saved(page);
+ const extended=await app(page,a=>{const doc=a.sourceDocuments.find(d=>d.invoice?.orderNumber==="V26-INVOICE-001");return {id:doc.id,text:doc.text,links:doc.links.length,docs:a.sourceDocuments.filter(d=>d.id===doc.id).length,orders:a.vendorOrders.filter(o=>o.sourceDocumentId===doc.id).length,logs:a.logs.filter(l=>l.sourceDocumentId===doc.id).length,part:a.inventory.find(p=>p.partNumber==="V26-FLUID")?.quantity};});
+ assert.deepEqual(extended,{id:result.doc.id,text:invoice,links:4,docs:1,orders:1,logs:1,part:0});
+ console.log(name,"shared document search, two-way part navigation, additional record deduplication and persistence passed");
+
+
  }
 
  assert.deepEqual(external,[],"Unexpected external requests");assert.deepEqual(errors,[],"Browser runtime errors");assert.deepEqual(runtimeDetails,[],"Browser runtime diagnostics");

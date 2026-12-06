@@ -19,6 +19,7 @@ const ASSETS = [
   "/inventory-purchasing.js",
   "/inventory-capture.js",
   "/inventory-prices.js",
+  "/amazon-product-specs.js",
   "/factory-corpus-adapter.mjs",
   "/factory-candidate-store.mjs",
   "/factory-reconciliation.mjs"

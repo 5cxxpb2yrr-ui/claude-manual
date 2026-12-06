@@ -1189,9 +1189,17 @@ async function run(name,launcher){
  await currentSub.locator("[data-guided-substep-note]").click();
  const noteDialog=page.getByRole("dialog",{name:"Repair note",exact:true});
  await noteDialog.getByRole("textbox",{name:"Note",exact:true}).fill("Synthetic substep observation");
+ await noteDialog.locator("[data-guided-note-files]").setInputFiles([{name:"substep-evidence.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4 note fixture")},{name:"discard.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4 discarded")}]);
+ await noteDialog.getByText("substep-evidence.pdf",{exact:true}).waitFor({state:"visible"});
+ await noteDialog.getByRole("button",{name:"Remove",exact:true}).last().click();
+ await noteDialog.getByText("discard.pdf",{exact:true}).waitFor({state:"hidden"});
  await noteDialog.getByRole("button",{name:"Save note",exact:true}).click();await saved(page);await noteDialog.waitFor({state:"hidden"});
  const noteRecord=await app(page,async(a,id)=>{const e=(await a.loadGarageState()).projects.find(p=>p.id===id).guidedExecution;return e.notes.find(n=>n.text==="Synthetic substep observation");},ids.p);
  assert.equal(noteRecord.context.substepLabel,"1a");assert.equal(noteRecord.context.stepTitle,"Synthetic cross-reference operation");assert.ok(noteRecord.timestamp);assert.ok(noteRecord.workElapsedMs>=0);assert.equal(noteRecord.timerRunning,true);
+ const noteFile=await app(page,async(a,id)=>{const p=(await a.loadGarageState()).projects.find(p=>p.id===id),note=p.guidedExecution.notes.find(n=>n.text==="Synthetic substep observation"),att=p.attachments.find(x=>x.id===note.attachmentIds[0]),blob=await a.readGarageAttachment(att.storageKey);return {noteId:note.id,owner:att.noteId,count:note.attachmentIds.length,name:att.name,content:await blob.text()};},ids.p);
+ assert.equal(noteFile.owner,noteFile.noteId);assert.equal(noteFile.count,1);assert.equal(noteFile.name,"substep-evidence.pdf");assert.equal(noteFile.content,"%PDF-1.4 note fixture");
+ console.log(name,"step note attachment committed with source context and verified bytes");
+
  await currentSub.locator("[data-guided-substep-confirm]").click();await saved(page);
  await currentSub.getByText("Current substep 1b",{exact:true}).waitFor({state:"visible"});
  assert.equal(await durableCurrent.locator('[data-guided-substep-position="next"]').count(),0);
@@ -1253,7 +1261,7 @@ async function run(name,launcher){
  const att=p.attachments?.[0],blob=att?.storageKey?await a.readGarageAttachment(att.storageKey):null;
  return {ok,count:p.attachments?.length||0,storedBytes:blob?.size||0,storageKey:att?.storageKey||null};
  },ids.p);
- assert.equal(uploaded.ok,true,"Attachment metadata save");assert.equal(uploaded.count,1,"Attachment reference created");assert.equal(uploaded.storedBytes,17,"Committed attachment bytes readable");await saved(page);
+ assert.equal(uploaded.ok,true,"Attachment metadata save");assert.equal(uploaded.count,2,"Project and note attachment references retained");assert.equal(uploaded.storedBytes,17,"Committed attachment bytes readable");await saved(page);
  console.log(name,"attachment committed and read back",uploaded.storedBytes);
  await page.reload();await saved(page);await balance(page,0,0);
  phase="attachment reload";
@@ -1262,6 +1270,8 @@ async function run(name,launcher){
  phase="backup restore";
  const backup=await app(page,a=>a.portableGarageState());const payload="data:application/pdf;base64,Zml4dHVyZSBwZGYgYnl0ZXM=";
  assert.equal(backup.projects.find(p=>p.id===ids.p).attachments[0].dataUrl,payload);
+ const backupProject=backup.projects.find(p=>p.id===ids.p),backupNote=backupProject.guidedExecution.notes.find(n=>n.text==="Synthetic substep observation");
+ assert.equal(backupProject.attachments.find(x=>x.id===backupNote.attachmentIds[0]).dataUrl,"data:application/pdf;base64,"+Buffer.from("%PDF-1.4 note fixture").toString("base64"));
  phase="read-only backup inspection";
  const committedBeforeInspection=await app(page,async a=>JSON.stringify(await a.loadGarageState()));
  await app(page,a=>{a.modals.importExport=true;});
@@ -1295,6 +1305,8 @@ async function run(name,launcher){
  assert.equal(await app(page,(a,id)=>a.logs.filter(l=>l.projectId===id).length,ids.p),1);
  assert.equal(await app(page,a=>window.MotorNoteInventoryEngine.audit(a.inventoryLedger,a.inventory).length),0);
  assert.equal(await app(page,(a,id)=>a.projects.find(p=>p.id===id).attachments[0].dataUrl,ids.p),payload);
+  const restoredNoteFile=await app(page,(a,id)=>{const p=a.projects.find(x=>x.id===id),n=p.guidedExecution.notes.find(x=>x.text==="Synthetic substep observation"),att=a.guidedNoteAttachments(p,n)[0];return {name:att.name,available:!!(att.data||att.dataUrl),linked:att.noteId===n.id};},ids.p);
+ assert.deepEqual(restoredNoteFile,{name:"substep-evidence.pdf",available:true,linked:true});
  console.log(name,"reload, attachment backup and restore passed");
  phase="service history import";
  // Use synthetic records only; never commit personal service histories.
@@ -1494,7 +1506,9 @@ async function run(name,launcher){
   if(name==="chromium")assert.equal(response.fromServiceWorker(),true,"Chromium cold response must come from the service worker");
   await saved(page);
   const pinned=await page.evaluate(()=>[...document.querySelectorAll('script[src],link[rel="stylesheet"][href]')].map(el=>new URL(el.src||el.href,location.href).searchParams.get("garage-offline")));
-  assert.equal(pinned.length,14,"All essential Garage resources including reminders must be version pinned");
+  assert.equal(pinned.length,15,"All essential Garage resources including reminders and product specifications must be version pinned");
+  assert.equal(await page.locator('script[src^="/amazon-product-specs.js?garage-offline="]').count(),1);
+  assert.equal(await page.evaluate(()=>window.MotorNoteAmazonSpecs.parse("Manufacturer: Fixture Brake\nManufacturer Part Number: OFFLINE-SPEC\nASIN: B000TEST01").partNumber),"OFFLINE-SPEC","Product specification parsing must work during offline cold startup");
   assert.equal(await page.locator('script[src^="/garage-reminders.js?garage-offline="]').count(),1);
   assert.equal(await page.evaluate(()=>typeof window.MotorNoteReminders?.readVehicles),"function");
   assert.ok(pinned.every(version=>/^[a-f0-9]{64}$/.test(version||"")&&version===pinned[0]),"Offline document must load a single coherent version");
@@ -1703,7 +1717,7 @@ async function run(name,launcher){
    assert.equal(diagnostic.controlled,true);
    assert.equal(diagnostic.activeController,true,"Offline probe must use the fully activated controller");
    assert.deepEqual(diagnostic.caches,[prefix+version]);
-   const expectedAssets=version===recoveryShell?12:14;
+   const expectedAssets=version===recoveryShell?12:15;
    assert.equal(diagnostic.pinned.length,expectedAssets);
    assert.deepEqual(diagnostic.pinned,Array(expectedAssets).fill(version),"Offline resources must all use the selected build");
    if(name==="chromium")assert.equal(response.fromServiceWorker(),true);
@@ -1762,6 +1776,34 @@ async function run(name,launcher){
  await page.getByPlaceholder("Search parts, numbers, vendors…").fill("Downstream oxygen sensor");
  assert.equal(await setCard.getByText("Downstream oxygen sensor",{exact:true}).isVisible(),true);
  console.log(name,"nested set cards retain component search and aggregated balances");
+
+ {
+ phase="universal product specification import";
+ const productText=["Manufacturer: Fixture Brake","Brand: Fixture","Manufacturer Part Number: SPEC-FIXTURE","Item model number: SPEC-FIXTURE","Position: Rear","ASIN: B000TEST01"].join("\n");
+ const beforeSpecs=await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,projects:a.projects}));
+ await app(page,a=>{a.modals.captureMenu=true;});
+ const captureMenu=page.getByRole("dialog",{name:"Capture menu",exact:true});
+ await captureMenu.getByText("Universal import",{exact:true}).click();
+ await captureMenu.getByRole("combobox",{name:"Import type",exact:true}).selectOption("part");
+ await captureMenu.getByRole("textbox",{name:"Document text",exact:true}).fill(productText);
+ await captureMenu.getByRole("button",{name:"Review import →",exact:true}).click();
+ const specPanel=page.locator("[data-amazon-spec-import]");
+ await specPanel.getByText("Fixture SPEC-FIXTURE",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,projects:a.projects})),beforeSpecs,"Review must not commit");
+ await specPanel.getByRole("button",{name:"Save reference-only part",exact:true}).click();await saved(page);
+ const partInfo=()=>app(page,a=>{const p=a.inventory.find(x=>x.partNumber==="SPEC-FIXTURE");return {count:a.inventory.filter(x=>x.partNumber==="SPEC-FIXTURE").length,quantity:p?.quantity,cost:p?.unitCost,fitment:p?.vehicleCompatibility,asin:p?.productSpec?.asin,id:p?.id};});
+ const imported=await partInfo();
+ assert.equal(imported.count,1);assert.equal(imported.quantity,0);assert.equal(imported.cost,0);assert.equal(imported.fitment,"");assert.equal(imported.asin,"B000TEST01");
+ await page.reload();await saved(page);assert.deepEqual(await partInfo(),imported);
+ assert.ok(await app(page,a=>a.searchGarageRecords("B000TEST01").some(x=>x.target.stockId===a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE")?.id)));
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();a.amazonSpecPaste="Manufacturer: Fixture Brake\nManufacturer Part Number: SPEC-FIXTURE\nASIN: B000TEST01";a.amazonSpecOpen=true;a.parseAmazonSpec();});
+ await specPanel.getByRole("button",{name:/Use existing part:/}).click();
+ await specPanel.getByRole("button",{name:"Save specifications to this part",exact:true}).click();await saved(page);
+ assert.deepEqual(await partInfo(),imported,"Existing metadata import must not duplicate inventory");
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"universal import review, zero-stock reference, duplicate matching and reload/search passed");
+ }
+
 
 
 

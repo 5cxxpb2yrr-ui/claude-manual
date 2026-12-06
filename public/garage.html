@@ -2099,7 +2099,8 @@
 							</template>
 						</div>
 
-						<!-- CENTER PANEL: Media & Attachments -->
+						<section x-show="!isEditingRepair&&sourceLinksForRecord('service',selectedRepair.id).length" class="rounded-lg border border-zinc-800 p-3 space-y-2"><h4 class="font-bold text-amber-300">Source documents</h4><template x-for="link in sourceLinksForRecord('service',selectedRepair.id)" :key="link.key"><button type="button" @click="openDocumentLibrary(link.key)" class="garage-tap w-full text-left text-sm text-amber-300" x-text="link.label+' →'"></button></template></section>
+<!-- CENTER PANEL: Media & Attachments -->
 						<div
 							class="bg-zinc-950 p-4 rounded-xl border border-zinc-800 space-y-3"
 						>
@@ -3253,7 +3254,7 @@
  reopenSharedDocument(id){
  if(this.documentCommitBusy||this.intakeBusy||this.inventorySaving||this.vendorBusy)return;
  const doc=this.sourceDocuments.find(d=>d.id===id);if(!doc)return;
- if((this.intakeText.trim()||this.intakeSource)&&!confirm("Replace the current unrecorded document review?"))return;
+ if((this.intakeText.trim()||this.intakeSource)&&this.reopenedDocumentId!==id&&!confirm("Replace the current unrecorded document review?"))return;
  this.reopenedDocumentId=id;this.intakeText=doc.text;this.intakeSource=doc.source||null;this.intakeKind="";this.intakeType="";this.intakePasteOpen=false;this.modals.documentLibrary=false;this.modals.captureMenu=true;this.parseUniversalDocument();
  },
  parseUniversalDocument(){

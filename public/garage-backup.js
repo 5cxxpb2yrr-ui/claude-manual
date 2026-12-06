@@ -27,6 +27,20 @@ function validateAttachments(state){
   if(value!=null&&(typeof value!=="string"||value.length>50000||!order.receiptSource||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)))throw Error("Invalid recognized receipt text.");
  }
 }
+
+function validateSourceDocuments(state){
+ const docs=state.sourceDocuments;if(docs==null)return;
+ if(!Array.isArray(docs))throw Error("Invalid source document collection.");
+ const ids=new Set(),hashes=new Set();
+ for(const d of docs){
+  if(!d||!/^document-[a-f0-9]{64}$/.test(d.id)||ids.has(d.id)||!(/^[a-f0-9]{64}$/.test(d.textHash))||hashes.has(d.textHash)||typeof d.text!=="string"||!d.text.trim()||d.text.length>50000||!Array.isArray(d.links)||!d.links.length)throw Error("Invalid or duplicate source document.");
+  ids.add(d.id);hashes.add(d.textHash);
+  if(d.source){const a=d.source;if(!/^[a-f0-9]{64}$/.test(a.sha256)||d.id!=="document-"+a.sha256||typeof a.base64!=="string"||a.base64.length>2800000||typeof a.name!=="string"||!["application/pdf","image/jpeg","image/png","image/webp","image/heic","image/heif","text/plain","text/csv","text/tab-separated-values"].includes(a.type))throw Error("Invalid original document reference.");let bytes;try{bytes=atob(a.base64);}catch{throw Error("Invalid original document encoding.");}if(bytes.length!==a.size||btoa(bytes)!==a.base64||!bytes.length||bytes.length>2097152)throw Error("Invalid original document bytes.");}
+  else if(d.id!=="document-"+d.textHash)throw Error("Invalid pasted document identity.");
+  for(const l of d.links)if(!l||!["part","purchase","service"].includes(l.kind)||l.id==null||typeof l.label!=="string")throw Error("Invalid document record link.");
+ }
+}
+
 function validateReminders(state){
  const vehicles=state.vehicles;
  if(!Array.isArray(vehicles)||!vehicles.some(v=>v&&Object.hasOwn(v,"motorNoteRemindersV1")))return 0;
@@ -36,7 +50,7 @@ function validateReminders(state){
 async function portable(state,read){
  const out=copy(state);
  validateReminders(out);
- validateAttachments(out);
+ validateAttachments(out);validateSourceDocuments(out);
  for(const a of attachments(out)){
  const inline=a.dataUrl||a.data;
  const data=validData(inline)?inline:await read(a.storageKey||a.id);
@@ -53,6 +67,7 @@ function candidate(base,input,audit){
  for(const [alias,key] of [["serviceLogs","logs"],["partsInventory","inventory"]])if(d[alias]!==undefined){if(d[key]!==undefined)throw Error("Conflicting collections.");d[key]=d[alias];}
  if(!keys.some(k=>d[k]!==undefined))throw Error("No recognized collections.");
  for(const k of keys)if(d[k]!==undefined){if(!Array.isArray(d[k]))throw Error("Invalid collection: "+k);out[k]=d[k];}
+ if(d.sourceDocuments!==undefined){out.sourceDocuments=d.sourceDocuments;}else if(keys.every(k=>d[k]!==undefined)){delete out.sourceDocuments;}
  if(d.maintenanceSetupVersion!==undefined){if(!Number.isInteger(d.maintenanceSetupVersion)||d.maintenanceSetupVersion<0)throw Error("Invalid setup version.");out.maintenanceSetupVersion=d.maintenanceSetupVersion;}
  if(d.inventory!==undefined&&d.inventoryLedger===undefined)out.inventoryLedger=[];
  if(d.inventoryLedger!==undefined&&d.inventory===undefined)throw Error("Ledger requires stock.");
@@ -64,7 +79,7 @@ function candidate(base,input,audit){
  if(!v.has(String(r.vehicleId)))throw Error("Unknown vehicle on record "+r.id+".");
  }
  validateReminders(out);
- validateAttachments(out);
+ validateAttachments(out);validateSourceDocuments(out);
  for(const p of out.inventory){const q=Number(p.quantity),r=Number(p.reservedQuantity||0),c=Number(p.unitCost??0);if(![q,r,c].every(Number.isFinite)||q<0||r<0||r>q||c<0)throw Error("Invalid stock balance or cost.");}
  if(out.inventoryLedger.length){const issues=audit(out.inventoryLedger,out.inventory);if(issues.length)throw Error(issues.join("; "));}
  return out;

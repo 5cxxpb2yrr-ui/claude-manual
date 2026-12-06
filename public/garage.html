@@ -4836,7 +4836,7 @@
  async saveGuidedNote(){
   const project=this.selectedProject,d=this.guidedNoteDraft;
   if(!project||!d||d.projectId!==project.id||this.guidedSaving||this.inventorySaving||this.vendorBusy||/^(completed|cancelled|canceled|archived)$/i.test(project.status||""))return false;
-  const c=d.context,phaseId=c?.phaseId||d.phaseId,phase=this.guidedActivePhase(project);
+  const c=d.context,phaseId=c?.phaseId||d.phaseId,phase=c?null:this.guidedActivePhase(project);
   const context=c?this.guidedNoteContext(project,phaseId,{id:c.documentId,route:c.route},{key:c.stepKey},c.substepKey?{key:c.substepKey}:null):null;
   if(c?(!context||JSON.stringify(c)!==JSON.stringify(context)):(phase?.id!==phaseId||!this.guidedCanRecord(project,phase))){this.guidedNoteError="Factory step or phase changed; reopen the note.";return false;}
   const note=String(d.text||"").trim(),files=Array.from(d.files||[]);if((!note&&!files.length)||note.length>4000)return false;

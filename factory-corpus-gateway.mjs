@@ -84,7 +84,7 @@ export function validManifest(m){
 export async function serveFactoryCorpus(request,env,{authorize=verifyCorpusAccess}={}){
  if(!["GET","HEAD"].includes(request.method))return new Response(null,{status:405,headers:{...HEADERS,Allow:"GET, HEAD"}});
  const hostname=new URL(request.url).hostname;
- const previewHost=hostname==="preview-v22-factory-intelligence-claude-manual.phillipstg.workers.dev"||/^[a-f0-9]{8}-claude-manual\.phillipstg\.workers\.dev$/.test(hostname);
+ const previewHost=hostname==="motornote-preview.phillipstg.workers.dev"||hostname==="preview-v22-factory-intelligence-claude-manual.phillipstg.workers.dev"||/^[a-f0-9]{8}-claude-manual\.phillipstg\.workers\.dev$/.test(hostname);
  const diagnostic=env.FACTORY_ACCESS_DIAGNOSTICS==="true"&&previewHost;
  const build=diagnostic&&typeof env.FACTORY_BUILD_ID==="string"&&/^[a-f0-9]{40}$/.test(env.FACTORY_BUILD_ID)?env.FACTORY_BUILD_ID:null;
  // Identity contains no corpus or credentials; the outer Access gate still applies.

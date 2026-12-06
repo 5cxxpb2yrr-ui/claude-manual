@@ -1,6 +1,7 @@
 // Verify only the fixed protected development origin; never follow redirects.
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
+import {checkManifest} from "./verify-factory-preview.mjs";
 const base="https://motornote-preview.phillipstg.workers.dev";
 const build=process.argv[2];
 assert.match(build||"",/^[a-f0-9]{40}$/);
@@ -21,6 +22,9 @@ let ready=false;
 for(let attempt=1;attempt<=8;attempt++){
  const r=await request("/api/factory-corpus/build?verify="+build,true);
  ready=r.status===204&&r.headers.get("x-motornote-corpus-build")===build&&r.headers.get("x-motornote-corpus-implementation")==="jwks-v2";
+ const reason=r.headers.get("x-motornote-corpus-auth")||"absent";
+ const safeReason=/^(configuration|missing-assertion|malformed-assertion|algorithm-or-key-id|issuer-mismatch|audience-mismatch|expiry-invalid|issued-at-invalid|not-before-invalid|key-fetch-failed|key-network-failed|key-redirect-blocked|key-http-[1-5][0-9][0-9]|key-response-invalid|key-not-found|signature-invalid|signature-check-failed|absent)$/.test(reason)?reason:"other";
+ console.log("Persistent identity attempt "+attempt+": HTTP "+r.status+"; auth="+safeReason+"; buildMatch="+(r.headers.get("x-motornote-corpus-build")===build)+"; implementationMatch="+(r.headers.get("x-motornote-corpus-implementation")==="jwks-v2"));
  await r.body?.cancel();
  if(ready)break;
  if(attempt<8)await new Promise(resolve=>setTimeout(resolve,10000));
@@ -32,8 +36,7 @@ assert.match(garage.headers.get("content-type")||"",/^text\/html/i);
 await garage.body?.cancel();
 const manifest=await checked("/api/factory-corpus/manifest.json");
 const m=await manifest.json();
-assert.equal(m.status,"candidate-only");
-assert.equal(m.executionEnabled,false);
+checkManifest(m);
 const vehicle="subaru-crosstrek",filename="evidence-0058.json";
 const file=m.vehicles[vehicle].files.find(x=>x.path===filename);
 assert.ok(file,"Subaru exact-source shard must exist");

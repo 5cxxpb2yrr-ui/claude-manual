@@ -1775,6 +1775,32 @@ async function run(name,launcher){
  assert.equal(await setCard.getByText("Downstream oxygen sensor",{exact:true}).isVisible(),true);
  console.log(name,"nested set cards retain component search and aggregated balances");
 
+ phase="universal product specification import";
+ const productText=["Manufacturer: Fixture Brake","Brand: Fixture","Manufacturer Part Number: SPEC-FIXTURE","Item model number: SPEC-FIXTURE","Position: Rear","ASIN: B000TEST01"].join("\n");
+ const beforeSpecs=await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,projects:a.projects}));
+ await app(page,a=>{a.modals.captureMenu=true;});
+ const importer=page.getByRole("dialog",{name:"Capture menu",exact:true});
+ await importer.getByText("Universal import",{exact:true}).click();
+ await importer.getByRole("combobox",{name:"Import type",exact:true}).selectOption("part");
+ await importer.getByRole("textbox",{name:"Document text",exact:true}).fill(productText);
+ await importer.getByRole("button",{name:"Review import →",exact:true}).click();
+ const specPanel=page.locator("[data-amazon-spec-import]");
+ await specPanel.getByText("Fixture SPEC-FIXTURE",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,projects:a.projects})),beforeSpecs,"Review must not commit");
+ await specPanel.getByRole("button",{name:"Save reference-only part",exact:true}).click();await saved(page);
+ const partInfo=()=>app(page,a=>{const p=a.inventory.find(x=>x.partNumber==="SPEC-FIXTURE");return {count:a.inventory.filter(x=>x.partNumber==="SPEC-FIXTURE").length,quantity:p?.quantity,cost:p?.unitCost,fitment:p?.vehicleCompatibility,asin:p?.productSpec?.asin,id:p?.id};});
+ const imported=await partInfo();
+ assert.equal(imported.count,1);assert.equal(imported.quantity,0);assert.equal(imported.cost,0);assert.equal(imported.fitment,"");assert.equal(imported.asin,"B000TEST01");
+ await page.reload();await saved(page);assert.deepEqual(await partInfo(),imported);
+ assert.ok(await app(page,a=>a.searchGarageRecords("B000TEST01").some(x=>x.target.stockId===a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE")?.id)));
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();a.amazonSpecPaste="Manufacturer: Fixture Brake\nManufacturer Part Number: SPEC-FIXTURE\nASIN: B000TEST01";a.amazonSpecOpen=true;a.parseAmazonSpec();});
+ await specPanel.getByRole("button",{name:/Use existing part:/}).click();
+ await specPanel.getByRole("button",{name:"Save specifications to this part",exact:true}).click();await saved(page);
+ assert.deepEqual(await partInfo(),imported,"Existing metadata import must not duplicate inventory");
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"universal import review, zero-stock reference, duplicate matching and reload/search passed");
+
+
 
 
  assert.deepEqual(external,[],"Unexpected external requests");assert.deepEqual(errors,[],"Browser runtime errors");assert.deepEqual(runtimeDetails,[],"Browser runtime diagnostics");

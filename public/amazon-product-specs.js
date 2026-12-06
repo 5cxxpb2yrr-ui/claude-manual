@@ -5,6 +5,7 @@ const clean=s=>String(s??"").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
 const keys={"manufacturer":"manufacturer","brand":"brand","item weight":"weight","product dimensions":"dimensions","item model number":"modelNumber","manufacturer part number":"manufacturerPartNumber","oem part number":"oemPartNumber","position":"position","asin":"asin","customer reviews":"reviews","best sellers rank":"rank","date first available":"dateFirstAvailable","product title":"title","title":"title"};
 const label=s=>clean(s).replace(/^\*\*|\*\*$/g,"").replace(/:$/,"").trim().toLowerCase();
 const identity=s=>clean(s).toUpperCase().replace(/[^A-Z0-9]/g,"");
+const knownKey=s=>Object.hasOwn(keys,label(s))?keys[label(s)]:null;
 function amazonAsin(url){
  const s=clean(url);if(!s)return "";
  let u;try{u=new URL(s);}catch{throw Error("Enter an Amazon product URL.");}
@@ -21,9 +22,9 @@ function parse(text,url="",title=""){
   let line=clean(original).replace(/^\d+\.\s*/,"").replace(/^[-*]\s+/,"").trim();
   if(!line||/^[-|:\s]+$/.test(line)||/^#{1,6}\s/.test(line)||/^additional information$/i.test(line))continue;
   let parts=line.startsWith("|")?line.slice(1).replace(/\|$/,"").split("|"):line.includes("\t")?line.split(/\t+/):null;
-  let k=parts&&keys[label(parts[0])],v=parts&&parts.slice(1).join(" ").trim();
-  if(!k){const m=line.match(/^([^:]{1,50}):\s*(.*)$/);if(m&&keys[label(m[1])]){k=keys[label(m[1])];v=m[2];}}
-  if(!k&&keys[label(line)]){k=keys[label(line)];v="";}
+  let k=parts&&knownKey(parts[0]),v=parts&&parts.slice(1).join(" ").trim();
+  if(!k){const m=line.match(/^([^:]{1,50}):\s*(.*)$/);if(m&&knownKey(m[1])){k=knownKey(m[1]);v=m[2];}}
+  if(!k&&knownKey(line)){k=knownKey(line);v="";}
   if(k){pending=k;if(v){set(k,v);if(k!=="rank")pending="";}continue;}
   if(pending==="rank"&&/^\\?#?[\d,]+\s+in\s/i.test(line)){rank.push(line.replace(/\\#/g,"#").replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g,"$1"));continue;}
   if(pending&&pending!=="rank"){set(pending,line);pending="";continue;}

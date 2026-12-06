@@ -1803,6 +1803,21 @@ async function run(name,launcher){
  assert.deepEqual(await partInfo(),imported,"Existing metadata import must not duplicate inventory");
  await app(page,a=>{a.modals.newPart=false;});
  console.log(name,"universal import review, zero-stock reference, duplicate matching and reload/search passed");
+
+ await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventoryArchiveFilter="active";a.inventorySearch="";a.openEditPartModal(a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE"));});
+ await page.getByRole("button",{name:"Archive reference part",exact:true}).click();await saved(page);
+ assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").manualArchive),true);
+ assert.equal(await app(page,a=>a.inventoryVisibleStock.some(r=>r.item.partNumber==="SPEC-FIXTURE")),false);
+ await page.reload();await saved(page);
+ await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventoryArchiveFilter="archive";a.inventorySearch="";});
+ assert.equal(await app(page,a=>a.inventoryVisibleStock.some(r=>r.item.partNumber==="SPEC-FIXTURE"&&r.archived)),true);
+ await app(page,a=>a.openEditPartModal(a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE")));
+ await page.getByRole("button",{name:"Restore to active inventory",exact:true}).click();await saved(page);
+ assert.deepEqual(await partInfo(),imported,"Manual archive and restore must preserve identity, stock and specifications");
+ assert.equal(await app(page,a=>!!a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").manualArchive),false);
+ await app(page,a=>{a.inventoryArchiveFilter="active";});
+ console.log(name,"reference archive and restore persist without stock changes");
+
  }
 
 

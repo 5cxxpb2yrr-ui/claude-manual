@@ -418,3 +418,28 @@ test("Amazon direct listing links produce unverified ASIN references and optiona
  for(const invalid of ["https://www.amazon.com/gp/your-account/order-details?orderID=111-2222222-3333333","https://amzn.to/example","https://amazon.com.example.com/dp/B000TEST02","http://amazon.com/dp/B000TEST02",direct+"\nASIN: B000TEST03",direct+"\nhttps://www.amazon.com/dp/B000TEST03"])assert.throws(()=>c.parseDocumentCandidates(invalid));
  assert.equal(c.parseDocumentCandidates(historicalPrint).kind,"purchase");
 });
+
+
+test("copied Markdown invoice tables support retailer SKUs without creating false manufacturer identities",()=>{
+ const c=globalThis.MotorNoteCapture;
+ const md=orderTable.split("\n").map(l=>l.includes("|")?"| "+l+" |":l);
+ md.splice(4,0,"| --- | :--- | ---: | ---: | ---: |");
+ const result=c.parseReceiptText(md.join("\n").replace("Part number","SKU"));
+ assert.equal(result.lines.length,2);assert.equal(result.lines[0].partNumber,"");assert.equal(result.lines[0].retailerItemCode,"BP-123");
+ assert.equal(result.receiptTotals.total,59);
+ assert.ok(c.parseDocumentCandidates(md.join("\n").replace("Part number","SKU")).items.every(l=>!l.partEligible));
+});
+test("invoice selection reconciles cents without allocating unknown tax, shipping or discounts",()=>{
+ const reconcile=globalThis.MotorNotePurchasing.reconcileInvoiceSelection;
+ const lines=[{quantity:1,unitCost:75.78},{quantity:1,unitCost:81.50},{quantity:1,unitCost:151.63}];
+ const totals={subtotal:308.91,shipping:0,discount:null,tax:null,total:323.52};
+ const before=JSON.stringify({lines,totals});
+ const r=reconcile(lines,totals,[true,true,false]);
+ assert.equal(r.selectedSubtotal,157.28);assert.equal(r.excludedSubtotal,151.63);assert.equal(r.unallocatedDifference,14.61);
+ assert.equal(r.tax,null);assert.equal(r.status,"partial");assert.equal(r.selectedCount,2);
+ const known=reconcile([{quantity:2,unitCost:20},{quantity:1,unitCost:10}],{subtotal:50,shipping:5,discount:-3,tax:4,total:56},[true,false]);
+ assert.equal(known.status,"reconciled");assert.equal(known.selectedSubtotal,40);assert.equal(known.unallocatedDifference,0);
+ assert.equal(reconcile(lines,{...totals,subtotal:309}).status,"review");
+ assert.equal(reconcile([{quantity:1,unitCost:null}],totals).status,"incomplete");
+ assert.equal(JSON.stringify({lines,totals}),before);
+});

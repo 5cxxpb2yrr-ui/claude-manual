@@ -1784,6 +1784,7 @@ async function run(name,launcher){
  await app(page,a=>{a.modals.captureMenu=true;});
  const captureMenu=page.getByRole("dialog",{name:"Capture menu",exact:true});
  await captureMenu.getByText("Universal import",{exact:true}).click();
+ await captureMenu.getByText("Manual import options",{exact:true}).click();
  await captureMenu.getByRole("combobox",{name:"Import type",exact:true}).selectOption("part");
  await captureMenu.getByRole("textbox",{name:"Document text",exact:true}).fill(productText);
  await captureMenu.getByRole("button",{name:"Review import →",exact:true}).click();
@@ -1816,6 +1817,7 @@ async function run(name,launcher){
  await app(page,a=>{a.modals.captureMenu=true;});
  const menu=page.getByRole("dialog",{name:"Capture menu",exact:true});
  await menu.getByText("Universal import",{exact:true}).click();
+ await menu.getByRole("button",{name:"Paste text",exact:true}).click();
  await menu.getByRole("textbox",{name:"Document text",exact:true}).fill(invoice);
  await menu.getByRole("button",{name:"Parse document →",exact:true}).click();
  const review=menu.locator("[data-universal-review]");
@@ -1834,6 +1836,21 @@ async function run(name,launcher){
  assert.equal(duplicate,false);assert.equal(await state(),duplicateBefore,"Duplicate source must not create records");
  const portable=await app(page,async a=>{const b=await a.portableGarageState();return b.sourceDocuments.some(d=>d.invoice?.orderNumber==="V26-INVOICE-001");});assert.equal(portable,true);
  console.log(name,"parse-first invoice selection, atomic rollback, linked records, duplicate source and portable persistence passed");
+
+ const sizes=await app(page,async a=>{
+ const c=window.MotorNoteCapture,large=new File([new Uint8Array(3*1048576)],"large-original.pdf",{type:"application/pdf"});
+ let legacyRejected=false,oversizedRejected=false,emptyRejected=false;
+ try{await c.receiptFile(large);}catch(e){legacyRejected=/limit is 2 MB/.test(e.message);}
+ const original=await c.receiptFile(large,{maxBytes:15*1048576});
+ try{await c.receiptFile(new File([new Uint8Array(16*1048576)],"too-large.pdf",{type:"application/pdf"}),{maxBytes:15*1048576});}catch(e){oversizedRejected=/limit is 15 MB/.test(e.message);}
+ try{await c.receiptFile(new File([],"empty.pdf",{type:"application/pdf"}),{maxBytes:15*1048576});}catch(e){emptyRejected=/empty or unreadable/.test(e.message);}
+ const portable=await a.portableGarageState();portable.sourceDocuments=[...portable.sourceDocuments,{id:"document-"+original.sha256,textHash:"f".repeat(64),name:original.name,text:"Large original fixture",source:original,links:[{kind:"part",id:a.inventory[0].id,label:"Fixture"}]}];
+ const checked=await window.MotorNoteBackup.inspect(portable,a.appSchemaVersion,window.MotorNoteInventoryEngine.audit);
+ return {legacyRejected,oversizedRejected,emptyRejected,size:original.size,backup:checked.portable};
+ });
+ assert.deepEqual(sizes,{legacyRejected:true,oversizedRejected:true,emptyRejected:true,size:3*1048576,backup:true});
+ console.log(name,"large original intake, specific size errors and portable backup validation passed");
+
  }
 
  assert.deepEqual(external,[],"Unexpected external requests");assert.deepEqual(errors,[],"Browser runtime errors");assert.deepEqual(runtimeDetails,[],"Browser runtime diagnostics");

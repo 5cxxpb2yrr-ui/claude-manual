@@ -79,3 +79,41 @@ export async function discoverPacketSources({vehicleId,objective,limit=12},{adap
  const rows=await adapter.loadScopeIndex(vehicleId);
  return {...rankScopeCandidates(vehicleId,objective,rows,{limit}),corpusRevision:CORPUS_REVISION};
 }
+
+// Vehicle knowledge map: exact factory taxonomy, not a second curated manual.
+// Every node contains unique source counts; leaves retain exact selectable IDs.
+// Explicit alternate-variant scopes are counted separately, never presumed applicable.
+export function buildVehicleKnowledgeMap(vehicleId,rows){
+ requireThat(vehicles.has(vehicleId)&&Array.isArray(rows),"Invalid vehicle knowledge scope");
+ const root={children:new Map(),all:new Set(),variant:new Set(),direct:new Set()};
+ const scopes=new Set();
+ for(const row of rows){
+  requireThat(Array.isArray(row?.scope)&&row.scope.length>0&&row.scope.length<=32&&row.scope.every(x=>typeof x==="string"&&x.trim()&&x.length<=1000)&&Array.isArray(row.sourceIds)&&row.sourceIds.every(id=>validId(vehicleId,id)),"Invalid or foreign knowledge index row");
+  const key=JSON.stringify(row.scope);
+  requireThat(!scopes.has(key),"Duplicate knowledge scope");scopes.add(key);
+  const ids=[...new Set(row.sourceIds)];
+  if(!ids.length)continue;
+  const alternate=row.scope.some(s=>/^(other variant|different variant trim)$/.test(words(s).join(" ")));
+  let node=root;
+  const add=n=>{for(const id of ids){n.all.add(id);if(alternate)n.variant.add(id);}};
+  add(node);
+  for(const label of row.scope){
+   if(!node.children.has(label))node.children.set(label,{children:new Map(),all:new Set(),variant:new Set(),direct:new Set()});
+   node=node.children.get(label);add(node);
+  }
+  for(const id of ids)node.direct.add(id);
+ }
+ const order=(a,b)=>a.localeCompare(b,"en")||(a<b?-1:a>b?1:0);
+ const sortIds=ids=>[...ids].sort((a,b)=>Number(a.split(":").at(-1))-Number(b.split(":").at(-1)));
+ const emit=(node,scope)=>({
+  scope,sourceCount:node.all.size,variantReviewSourceCount:node.variant.size,
+  directSourceIds:sortIds(node.direct),
+  children:[...node.children.keys()].sort(order).map(label=>emit(node.children.get(label),[...scope,label])),
+  status:"review-required",executionEnabled:false
+ });
+ return {vehicleId,corpusRevision:CORPUS_REVISION,...emit(root,[]),scopeCount:scopes.size,blockers:["Factory taxonomy is navigation evidence only. Unmarked sources still require vehicle applicability review; source counts do not establish repair completeness."]};
+}
+export async function loadVehicleKnowledgeMap(vehicleId,{adapter=createFactoryCorpusAdapter()}={}){
+ requireThat(vehicles.has(vehicleId),"Unknown vehicle");
+ return buildVehicleKnowledgeMap(vehicleId,await adapter.loadScopeIndex(vehicleId));
+}

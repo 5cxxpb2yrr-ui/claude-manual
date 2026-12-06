@@ -278,7 +278,7 @@ jobs:
             # Legacy V23 keeps immutable-only verification; the current repair branch
             # also verifies a stable acceptance origin to preserve IndexedDB.
             PREVIEW_ALIAS_ARGS=()
-            if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "fix-v23-8-1-factory-images" ]]; then PREVIEW_ALIAS_ARGS=(--preview-alias "$ALIAS"); fi
+            if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then PREVIEW_ALIAS_ARGS=(--preview-alias "$ALIAS"); fi
             npx --yes wrangler@4 versions upload --config wrangler.jsonc "${PREVIEW_ALIAS_ARGS[@]}" --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:825cfa27069769c01937a798cabde16f4ef0d8c5c7ec71f77b50d52938528f1a' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID" | tee "$UPLOAD_LOG"
             VERSION_ID="$(sed -nE 's/^Worker Version ID: ([a-f0-9-]{36})[[:space:]]*$/\1/p' "$UPLOAD_LOG")"
             [[ "$VERSION_ID" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || { echo "::error::Unable to establish immutable Worker version"; exit 1; }
@@ -296,7 +296,6 @@ jobs:
             ALIAS_OK=true
             IDENTITY_BASES=("$VERSION_BASE")
             if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then IDENTITY_BASES+=("$BASE"); fi
-            if [[ "$BRANCH" == "fix-v23-8-1-factory-images" ]]; then IDENTITY_BASES+=("$BASE"); fi
             for IDENTITY_BASE in "${IDENTITY_BASES[@]}"; do
               # Alias routing can briefly serve a previous version after upload.
               # Retry only the alias, keeping the immutable version and auth gates strict.
@@ -440,9 +439,11 @@ jobs:
             if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then
               test "$ALIAS_OK" = true || { echo '::error::Preview alias still does not serve the verified build'; exit 1; }
             elif [[ "$BRANCH" == "fix-v23-8-1-factory-images" ]]; then
-              test "$ALIAS_OK" = true || { echo "::error::Stable MotorNote preview alias not verified"; exit 1; }
-              echo "Verified stable MotorNote preview: $STABLE_BASE/garage"
-              echo "Stable MotorNote preview: $STABLE_BASE/garage" >> "$GITHUB_STEP_SUMMARY"
+              # Publish only the separately protected development Worker after immutable verification.
+              # Explicit name prevents production changes; dedicated config disables alternate preview origins.
+              npx --yes wrangler@4 deploy --config wrangler.preview.jsonc --name motornote-preview --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:2ebdc8f359f8944bd050d31fdb7bb619aca19273462a64e8ca54f53cad357cc4' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID"
+              node scripts/verify-persistent-preview.mjs "$BUILD_ID"\n              echo "Stable MotorNote preview: https://motornote-preview.phillipstg.workers.dev/garage" >> "$GITHUB_STEP_SUMMARY"
+
             else
               echo "Verified V23 immutable preview: $VERSION_BASE/garage"
               echo "V23 verified version preview: $VERSION_BASE/garage" >> "$GITHUB_STEP_SUMMARY"

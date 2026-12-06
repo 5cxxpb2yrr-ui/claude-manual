@@ -2454,13 +2454,15 @@
 <h4 class="font-bold text-white text-lg break-words" x-text="doc.title"></h4><p class="text-xs text-zinc-400" x-text="doc.sourceLabel"></p>
 <template x-if="guidedInlineSource(selectedProject,doc,factoryReference)"><div data-guided-primary-source class="space-y-3">
 <p class="text-xs text-amber-200" x-show="guidedPrimaryReferenceDiagrams(selectedProject,doc,factoryReference).length">Original page illustrations · may include other model variants. Verify applicability in Manual.</p>
-<template x-for="diagram in guidedPrimaryReferenceDiagrams(selectedProject,doc,factoryReference)" :key="diagram.id"><figure class="guided-inline-figure" x-data="{failed:false}"><img data-guided-primary-image :src="diagram.url" :alt="diagram.label||'Original factory illustration'" decoding="async" referrerpolicy="no-referrer" :hidden="failed" @load="failed=false" @error="failed=true"><p x-show="failed" class="text-xs text-amber-300">Illustration unavailable inline. Open Manual.</p><figcaption x-text="diagram.label||'Original factory illustration'"></figcaption><button type="button" data-guided-tone="reference" @click="openFactoryInstruction(diagram.url,diagram.label||'Factory illustration',selectedProject.vehicleId)">Enlarge illustration ↗</button></figure></template>
+<template x-for="diagram in guidedPrimaryReferenceDiagrams(selectedProject,doc,factoryReference)" :key="diagram.id"><figure class="guided-inline-figure" x-data="{failed:false,retry:0}"><img data-guided-primary-image :src="diagram.url+(retry?'?image-retry='+retry:'')" :alt="diagram.label||'Original factory illustration'" decoding="async" referrerpolicy="no-referrer" :hidden="failed" @load="failed=false" @error="failed=true"><p x-show="failed" role="status" class="text-xs text-amber-300">Factory illustration failed to load.</p><div x-show="failed" class="grid grid-cols-2 gap-2"><button type="button" data-guided-image-retry data-guided-tone="reference" @click="failed=false;retry++">Retry image</button><button type="button" data-guided-tone="reference" @click="openFactoryInstruction(manualLink(doc.sourcePath),doc.title,selectedProject.vehicleId)">Open Manual</button></div><figcaption x-text="diagram.label||'Original factory illustration'"></figcaption><button type="button" data-guided-tone="reference" @click="openFactoryInstruction(diagram.url,diagram.label||'Factory illustration',selectedProject.vehicleId)">Enlarge illustration ↗</button></figure></template>
 <h5 class="font-bold text-white">Instructions</h5>
 <p class="text-xs text-amber-200">Original source order · review applicability and precautions in Manual. Not an independently validated work sequence.</p>
 <template x-for="sourceStep in guidedInlineSteps(selectedProject,doc,factoryReference)" :key="sourceStep.id"><div data-guided-primary-source-step class="space-y-2" :style="{paddingLeft:Math.min(sourceStep.depth,2)*8+'px'}"><p class="text-sm whitespace-pre-wrap break-words" x-text="sourceStep.text"></p><template x-for="record in sourceStep.evidence" :key="record.id"><div class="border-l-2 border-amber-500 pl-2"><p class="text-xs text-amber-300">Torque candidate · verify fastener and conditions</p><p class="text-sm break-words" x-text="record.evidence"></p></div></template></div></template>
 <p x-show="!guidedInlineSteps(selectedProject,doc,factoryReference).length" class="text-sm text-amber-200">No ordered instructions extracted. Read the complete factory page.</p>
 <template x-if="guidedPrimaryUnassignedTorques(selectedProject,doc,factoryReference).length"><div class="space-y-1"><p class="text-xs text-amber-300">Page torque evidence · not assigned to an operation</p><template x-for="record in guidedPrimaryUnassignedTorques(selectedProject,doc,factoryReference)" :key="record.id"><p class="text-sm break-words" x-text="record.evidence"></p></template></div></template>
-<p class="text-xs text-zinc-400" x-show="!guidedPrimaryReferenceDiagrams(selectedProject,doc,factoryReference).length">No verified inline image available. See original Manual.</p>
+<p data-guided-image-status class="text-xs text-zinc-400" x-show="guidedPrimaryImageStatus(selectedProject,doc,factoryReference)==='none'">No illustration in original factory procedure.</p>
+<p data-guided-image-unavailable class="text-xs text-amber-300" x-show="guidedPrimaryImageStatus(selectedProject,doc,factoryReference)==='unavailable'">Some original illustration evidence is unavailable or cannot be verified. Open Manual to review.</p>
+<template x-if="guidedPrimaryImageStatus(selectedProject,doc,factoryReference)==='none'&&guidedRelatedRemoval(selectedProject,doc)"><div data-guided-related-removal class="rounded-lg border border-zinc-700 p-3 space-y-2"><p class="text-xs text-zinc-400">Related removal reference · not an installation instruction.</p><button type="button" data-guided-tone="reference" @click="openFactoryInstruction(manualLink(guidedRelatedRemoval(selectedProject,doc).sourcePath),guidedRelatedRemoval(selectedProject,doc).title,selectedProject.vehicleId)">View related removal page ↗</button></div></template>
 <p class="text-xs text-amber-300" x-show="factoryReference.offline">Saved evidence · original images may require connection.</p>
 </div></template>
 <template x-if="!guidedInlineSource(selectedProject,doc,factoryReference)"><div class="space-y-2"><p role="status" class="text-xs text-zinc-400" x-show="factoryReferenceBusy">Loading original factory evidence…</p><p role="alert" class="text-xs text-amber-300" x-show="factoryReferenceError" x-text="factoryReferenceError"></p><button type="button" data-guided-tone="reference" x-show="factoryDocumentSource(selectedProject,doc)&&!factoryReferenceBusy" @click="loadGuidedFactoryReference(selectedProject,factoryDocumentSource(selectedProject,doc).id)">Load original instructions &amp; illustration</button><button type="button" data-guided-tone="reference" x-show="factoryDocumentSource(selectedProject,doc)&&factoryOfflineIsSaved(selectedProject,factoryDocumentSource(selectedProject,doc)?.id)&&!factoryReferenceBusy" @click="loadGuidedFactoryReference(selectedProject,factoryDocumentSource(selectedProject,doc).id,true)">Open saved evidence</button><p class="text-sm text-amber-200" x-show="!factoryReferenceBusy">Review the complete factory source before confirming work.</p></div></template>
@@ -4613,6 +4615,23 @@
  const seen=new Set();
  // Page-level evidence must not depend on extracted outline or step relationships.
  return (source.diagrams||[]).filter(d=>d.assetExists===true&&d.url&&this.factoryInstructionUrl(d.url,project.vehicleId)&&!seen.has(d.id)&&seen.add(d.id));
+ },
+ guidedPrimaryImageStatus(project,doc,ref){
+ const source=this.guidedInlineSource(project,doc,ref);
+ if(!source||!Array.isArray(source.diagrams))return "unavailable";
+ if(source.diagrams.length===0)return "none";
+ return this.guidedPrimaryReferenceDiagrams(project,doc,ref).length===source.diagrams.length?"available":"unavailable";
+ },
+ guidedRelatedRemoval(project,doc){
+ const source=this.factoryDocumentSource(project,doc);
+ const title=String(doc?.title||"");
+ if(!source||!/:\s*Installation$/i.test(title))return null;
+ const expected=title.replace(/:\s*Installation$/i,": Removal").toLowerCase();
+ const rows=(project?.repairPlan?.documents||[]).filter(candidate=>{
+ const target=this.factoryDocumentSource(project,candidate);
+ return target&&target.id!==source.id&&String(candidate.title||"").toLowerCase()===expected&&candidate.sourcePath&&this.factoryInstructionUrl(this.manualLink(candidate.sourcePath),project.vehicleId);
+ });
+ return rows.length===1?rows[0]:null;
  },
  guidedPrimaryUnassignedTorques(project,doc,ref){
  const source=this.guidedInlineSource(project,doc,ref);if(!source)return [];

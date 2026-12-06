@@ -1779,11 +1779,11 @@ async function run(name,launcher){
  const productText=["Manufacturer: Fixture Brake","Brand: Fixture","Manufacturer Part Number: SPEC-FIXTURE","Item model number: SPEC-FIXTURE","Position: Rear","ASIN: B000TEST01"].join("\n");
  const beforeSpecs=await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,projects:a.projects}));
  await app(page,a=>{a.modals.captureMenu=true;});
- const importer=page.getByRole("dialog",{name:"Capture menu",exact:true});
- await importer.getByText("Universal import",{exact:true}).click();
- await importer.getByRole("combobox",{name:"Import type",exact:true}).selectOption("part");
- await importer.getByRole("textbox",{name:"Document text",exact:true}).fill(productText);
- await importer.getByRole("button",{name:"Review import →",exact:true}).click();
+ const captureMenu=page.getByRole("dialog",{name:"Capture menu",exact:true});
+ await captureMenu.getByText("Universal import",{exact:true}).click();
+ await captureMenu.getByRole("combobox",{name:"Import type",exact:true}).selectOption("part");
+ await captureMenu.getByRole("textbox",{name:"Document text",exact:true}).fill(productText);
+ await captureMenu.getByRole("button",{name:"Review import →",exact:true}).click();
  const specPanel=page.locator("[data-amazon-spec-import]");
  await specPanel.getByText("Fixture SPEC-FIXTURE",{exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,projects:a.projects})),beforeSpecs,"Review must not commit");

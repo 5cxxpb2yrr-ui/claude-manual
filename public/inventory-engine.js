@@ -108,6 +108,20 @@ function inspectInventory(inventory=[],ledger=[],context={}){
 }
 // Component conversion is a stock transformation, never a receipt or expense.
 // Stock presentation only: group live components beneath their converted parent.
+
+// Archive is a derived presentation state, not a physical location or stock mutation.
+// Only proven project consumption with zero remaining balance qualifies.
+function projectUsedArchive(part,projects=[],ledger=[],orders=[]){
+ if(!part||part.componentConversion||part.quantity==null||Number(part.quantity)!==0||Number(part.reservedQuantity||0)!==0)return [];
+ const sameId=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
+ if(Number(part.reorderMinimum||0)>0||Number(part.reorderTarget||0)>0)return [];
+ if(orders.some(o=>["Ordered","Partially received"].includes(o.status)&&(o.lines||[]).some(l=>sameId(l.inventoryId,part.id)&&Number(l.quantity)>Number(l.receivedQuantity||0))))return [];
+ if(projects.some(p=>! /^(completed|cancelled|canceled|archived)$/i.test(p.status||"")&&(p.partRequirements||[]).some(r=>sameId(r.inventoryId,part.id)&&r.status!=="Used")))return [];
+ const movement=ledger.filter(e=>sameId(e.itemId,part.id)&&e.present!==false&&e.reference?.action==="consume"&&sameId(e.reference.itemId,part.id)&&Number(e.delta?.onHand)<0&&Number(e.after?.onHand)===0).at(-1);
+ const evidence=projects.filter(p=>(p.partRequirements||[]).some(r=>sameId(r.inventoryId,part.id)&&(Number(r.consumedQuantity||0)>0||(r.consumptionHistory||[]).some(h=>sameId(h.itemId,part.id)&&Number(h.quantity)>0)))||sameId(p.id,movement?.reference?.projectId));
+ return evidence.map(p=>({id:p.id,title:p.title||"Repair project"}));
+}
+
 function groupComponentStock(inventory=[],query="",sortByValue=false,available=p=>Math.max(0,Number(p.quantity||0)-Number(p.reservedQuantity||0))){
  const q=key(query),matches=p=>!q||[p.displayDescription,p.subdescription,p.description,p.partNumber,p.vendor,p.vehicleCompatibility,p.componentSource?.parentDescription,p.productSpec?.asin,p.productSpec?.brand,p.productSpec?.manufacturer,p.productSpec?.manufacturerPartNumber,p.productSpec?.modelNumber,p.productSpec?.oemPartNumber,p.productSpec?.position].some(v=>key(v).includes(q));
  const parents=new Map(inventory.filter(p=>p.componentConversion).map(p=>[String(p.id),p]));
@@ -291,5 +305,5 @@ function updateStorage(inventory,request){
  return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,storageLocation:after,reorderMinimum:minimum,reorderTarget:target}:x),reference:{action:before===after?"reorder-settings":"storage-transfer",itemId:p.id,quantity:Number(p.quantity),from:before,to:after,minimumBefore:p.reorderMinimum??null,targetBefore:p.reorderTarget??null,minimumAfter:minimum,targetAfter:target,reason}};
 }
 
-const api={groupComponentStock,componentSplitDraft,equalComponentAllocation,splitComponents,balance,project,reconcile,audit,inspectInventory,physicalCount,mergeStock,reservationFloor,locationCode,storageSummary,updateStorage,recordConsumption,consumptionForecast};root.MotorNoteInventoryEngine=api;if(typeof module!=="undefined")module.exports=api;
+const api={projectUsedArchive,groupComponentStock,componentSplitDraft,equalComponentAllocation,splitComponents,balance,project,reconcile,audit,inspectInventory,physicalCount,mergeStock,reservationFloor,locationCode,storageSummary,updateStorage,recordConsumption,consumptionForecast};root.MotorNoteInventoryEngine=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

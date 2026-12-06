@@ -16,7 +16,14 @@ test("document intake routes to existing forms without committing records",()=>{
  const route=html.slice(html.indexOf("reviewCapturedText(kind){"),html.indexOf("get moreTabActive()"));
  for(const token of ["this.openVendorDraft()","this.applyReviewedReceiptText()","this.openNewRepairModal()","this.newRepairForm.notes=this.intakeText","if(this.vendorDraft)","this.newRepairForm.notes||this.newRepairForm.serviceTitle"])assert.ok(route.includes(token),token);
  assert.doesNotMatch(route,/saveNewRepairFromForm|commitVendor|localStorage\.setItem/);
- assert.ok(html.includes("Identify document from text"));
+ assert.ok(html.includes("Universal import"));
+ assert.ok(html.includes('aria-label="Import type"'));
+ for(const type of ["part","service","purchase"])assert.ok(html.includes('<option value="'+type+'">'));
+ assert.ok(route.includes('else if(kind==="part")'));
+ assert.ok(route.includes("this.openNewPartModal()"));
+ assert.ok(route.includes("this.amazonSpecPaste=this.intakeText"));
+ assert.ok(route.includes("this.parseAmazonSpec()"));
+ assert.doesNotMatch(route,/saveAmazonSpec\(|saveNewPart\(|saveToStorage\(/);
  assert.ok(html.includes("dedicated filing not available yet"));
 });
 

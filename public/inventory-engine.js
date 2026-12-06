@@ -109,7 +109,7 @@ function inspectInventory(inventory=[],ledger=[],context={}){
 // Component conversion is a stock transformation, never a receipt or expense.
 // Stock presentation only: group live components beneath their converted parent.
 function groupComponentStock(inventory=[],query="",sortByValue=false,available=p=>Math.max(0,Number(p.quantity||0)-Number(p.reservedQuantity||0))){
- const q=key(query),matches=p=>!q||[p.displayDescription,p.subdescription,p.description,p.partNumber,p.vendor,p.vehicleCompatibility,p.componentSource?.parentDescription].some(v=>key(v).includes(q));
+ const q=key(query),matches=p=>!q||[p.displayDescription,p.subdescription,p.description,p.partNumber,p.vendor,p.vehicleCompatibility,p.componentSource?.parentDescription,p.productSpec?.asin,p.productSpec?.brand,p.productSpec?.manufacturer,p.productSpec?.manufacturerPartNumber,p.productSpec?.modelNumber,p.productSpec?.oemPartNumber,p.productSpec?.position].some(v=>key(v).includes(q));
  const parents=new Map(inventory.filter(p=>p.componentConversion).map(p=>[String(p.id),p]));
  const children=new Map();
  for(const p of inventory){const id=p.componentSource?.parentId;if(id!=null&&parents.has(String(id))&&!p.componentConversion){const k=String(id);if(!children.has(k))children.set(k,[]);children.get(k).push(p);}}

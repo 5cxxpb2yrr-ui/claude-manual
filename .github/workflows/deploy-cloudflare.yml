@@ -433,7 +433,7 @@ jobs:
               done
             done
             echo 'Immutable corpus verification passed'
-            if [[ "$BRANCH" == "feat/v23-complete-repair-intelligence" ]]; then
+            if [[ "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" ]]; then
               MOTORNOTE_AUDIT_BASE="$VERSION_BASE" node scripts/audit-scion-repair-packet.mjs
             fi
             if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then

@@ -6,6 +6,10 @@ Baseline: V23.8.1 integrated main commit `e9b3b82faf62403f5bc4622cf433abaf2da9a2
 
 First increment: audit guided repair against the existing accepted current/next-step workflow and improve source-scoped illustration coverage without introducing redundant navigation.
 
+### V25.1 — recovered acceptance scope
+
+Earlier V25.1 acceptance remained open after automated validation. Preserve the complete removal, inspection, installation and belt procedure; factory extraction and rolling substeps; saved-project reconciliation; linked and recursive dependencies; deferred verification; conditional applicability; replacement versus overhaul scope; stage-completion safety; timestamped step/substep notes; grouped connector references and actionable completion checklist. Review these against the integrated baseline rather than duplicating existing features. Illustration coverage is the first audit within this scope, not a replacement for the earlier acceptance contract.
+
 - Preserve Prep, Steps, Torque and Verify access, current/next operations, previous step/overview, step/substep notes and work timer.
 - Preserve exact vehicle, document, source and figure identities. Distinguish source-with-no-figure, unavailable evidence and image load failure. Related illustrations must be labeled and never presented as exact installation evidence.
 - Reconcile Scion alternator/drive belt and Subaru front/rear oxygen sensor acceptance cases against the private pinned corpus. Identify actual evidence gaps, never infer torque, wiring, fitment, parts or tools.

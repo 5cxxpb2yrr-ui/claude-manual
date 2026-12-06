@@ -24,6 +24,20 @@ export function discoveryFacets(objective){
  requireThat(unique.length>0&&unique.length<=8,"Objective requires one to eight component facets");
  return unique;
 }
+// Supporting scope matches are deliberately narrower than broad keyword expansion.
+// These normalized scope shapes were checked against the pinned Scion revision.
+// They are navigation candidates only, never inferred operations or specifications.
+function supportingScope(vehicleId,facet,scope){
+ if(vehicleId!=="scion-xb")return null;
+ const key=scope.map(s=>words(s).join(" ")).join("|");
+ if(facet==="Alternator"){
+  if(key==="electrical|charging systems|charging 1nz fe|charging system")return "charging-system";
+  if(key==="electrical|charging systems|charging system 1nz fe service specifications|charging system 1nz fe"||key==="general information|oem general information|service specifications|charging system 1nz fe")return "service-specifications";
+  if(key==="general information|electrical|preparation|charging 1nz fe")return "preparation-tools";
+ }
+ if(facet==="Drive belt"&&key==="quick lookups|technical bulletins|technical service bulletins|other variant|accessory drive belts")return "bulletin-applicability-review";
+ return null;
+}
 export function rankScopeCandidates(vehicleId,objective,rows,{limit=12}={}){
  requireThat(vehicles.has(vehicleId),"Unknown vehicle");
  requireThat(Array.isArray(rows)&&Number.isInteger(limit)&&limit>=1&&limit<=24,"Invalid discovery bounds");
@@ -44,10 +58,12 @@ export function rankScopeCandidates(vehicleId,objective,rows,{limit=12}={}){
      if(score>best){best=score;matchedTerm=term;matchedSegment=i;}
     }
    }
+   const support=supportingScope(vehicleId,group.label,row.scope);
+   if(!best&&support){best=80;matchedTerm=support;matchedSegment=row.scope.length-1;}
    if(!best||!row.sourceIds.length)continue;
    group.matchedScopeCount++;
    const unique=[...new Set(row.sourceIds)];
-   group.candidates.push({scope:[...row.scope],matchedTerm,matchedSegment,score:best,sourceIds:unique.slice(0,limit),sourceCount:unique.length,sourceIdsTruncated:unique.length>limit,status:"review-required",executionEnabled:false});
+   group.candidates.push({scope:[...row.scope],matchedTerm,matchedSegment,score:best,matchKind:support?"supporting-scope":"component-match",supportingRole:support,variantReviewRequired:row.scope.some(s=>/^(other variant|different variant trim)$/.test(words(s).join(" "))),sourceIds:unique.slice(0,limit),sourceCount:unique.length,sourceIdsTruncated:unique.length>limit,status:"review-required",executionEnabled:false});
    // Bounded retained output per facet, even when the index has many hits.
    group.candidates.sort((a,b)=>b.score-a.score||a.sourceCount-b.sourceCount||JSON.stringify(a.scope).localeCompare(JSON.stringify(b.scope),"en"));
    if(group.candidates.length>limit)group.candidates.pop();

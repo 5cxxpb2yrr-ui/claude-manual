@@ -421,8 +421,20 @@ function parseDocumentCandidates(value, specs=root.MotorNoteAmazonSpecs){
  const text=String(value??"").trim();
  if(!text||text.length>50000)throw Error("Enter 1–50,000 characters of document text.");
  let receipt=null,product=null;const warnings=[];
- try{receipt=parseReceiptText(text);if(receipt.notice)warnings.push(receipt.notice);}catch(e){warnings.push(e.message);}
- if(!receipt&&specs&&detectReceiptVendor(text)!=="Amazon"){try{product=specs.parse(text);}catch(e){warnings.push(e.message);}}
+ const listingLinks=text.split(/\r?\n/).map(s=>s.trim().replace(/^Amazon (?:product )?link\s*:\s*/i,"")).filter(s=>/^https:\/\/(?:www\.|m\.|smile\.)?amazon\.com\//i.test(s));
+ const onlyUrl=/^https?:\/\/\S+$/i.test(text);
+ if(onlyUrl||listingLinks.length){
+  if(!specs)throw Error("Product link parser unavailable.");
+  const links=onlyUrl?[text]:listingLinks,asins=[...new Set(links.map(specs.amazonAsin))];
+  if(asins.length!==1)throw Error("Import one Amazon product listing at a time.");
+  const raw=text.split(/\r?\n/).filter(s=>!links.includes(s.trim().replace(/^Amazon (?:product )?link\s*:\s*/i,""))).join("\n").trim();
+  product=specs.parse(raw||"ASIN: "+asins[0],"https://www.amazon.com/dp/"+asins[0]);
+  if(!raw){product.linkOnly=true;warnings.push("ASIN identified from link only. Listing title, part number, price and fitment have not been retrieved. Open the listing and paste its Product details to enrich this reference.");}
+  else warnings.push(...product.warnings);
+ }else{
+  try{receipt=parseReceiptText(text);if(receipt.notice)warnings.push(receipt.notice);}catch(e){warnings.push(e.message);}
+  if(!receipt&&specs&&detectReceiptVendor(text)!=="Amazon"){try{product=specs.parse(text);}catch(e){warnings.push(e.message);}}
+ }
  const explicit=(re)=>{const values=[...new Set(text.split(/\r?\n/).map(s=>s.match(re)?.[1]?.trim()).filter(Boolean))];return values.length===1?values[0]:"";};
  const items=receipt?receipt.lines.map((l,i)=>({key:"line-"+i,description:l.description,partNumber:l.partNumber||"",quantity:l.quantity,unitCost:l.unitCost,partEligible:!!l.partNumber&&!/\b(?:labor|labour|diagnostic fee|shop supplies)\b/i.test(l.description)})):product?[{key:"product",description:product.description,partNumber:product.partNumber,quantity:null,unitCost:null,partEligible:true}]:[];
  return {receipt,product,items,warnings,kind:receipt?"purchase":product?"part":classifyDocument(text),service:{date:receipt?.orderedDate||explicit(/^(?:service date|invoice date|date)\s*:\s*(\d{4}-\d{2}-\d{2})$/i),vehicle:explicit(/^vehicle\s*:\s*(.{1,100})$/i),mileage:explicit(/^(?:odometer|mileage)\s*:\s*([\d,]+)(?:\s*(?:mi|miles))?$/i).replace(/,/g,""),title:explicit(/^(?:service performed|service description|repair performed)\s*:\s*(.{1,500})$/i)}};

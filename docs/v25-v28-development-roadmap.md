@@ -16,9 +16,19 @@ Earlier V25.1 acceptance remained open after automated validation. Preserve the 
 - Keep preparation inventory assignment and readiness independent of physical repair confirmations; never duplicate stock consumption.
 - Acceptance: Chromium and WebKit, live protected source/asset checks, iPhone visual acceptance, offline save/reload and existing project/attachment/history continuity at the stable preview origin.
 
+### V25.2–V25.6 — Shared repair model and evidence contract
+
+The owner-supplied alternator checklist and vehicle-wide interactive repair guide are design references, not authoritative manuals or approved executable recipes. Preserve their useful patterns (structured actions, source evidence, original figures, expected outcomes, vehicle/system/module navigation) without copying technical claims, simplified step order, generic circuit diagrams or variant-dependent specs into executable instructions.
+
+- V25.2: exact original figure identity and byte verification, with step-level vs procedure-level vs explicitly related illustrations. Live audit passed for 17 source pages, 26 associations, 25 distinct images and three image-free pages (run 47654215522).
+- V25.3: build a vehicle-scoped knowledge map and repair recipe candidate model from the existing manifest-verified scope index and candidate reconciliation engine. Include exact source IDs, source hashes, review-required state, procedure/step identity and outstanding coverage. Do not hardcode an alternate manual catalog or grant execution rights.
+- V25.4: extend evidence validation for fastener/operation identity, quantities, units, conditions, source-specific illustration associations, explicit cross-source relationships and applicability. A number or quote match is insufficient; source order alone is not cross-page repair order. Treat bulletin and overhaul evidence as candidates until reviewed. Include operation-specific expected outcomes only with verified evidence or clearly identified user-confirmed observations.
+- V25.5: use the reviewed model within the existing Guided Repair workspace; retain current/next, previous/overview, large Done/Manual buttons, step/substep/phase notes with photos/PDFs, work timer and existing inventory linkage. Note attachments use the existing project attachment store; browser CI and backup/restore passed, real-device acceptance and saved-note editing/removal remain open.
+- V25.6: run exact-source, negative-case, Chromium/WebKit, offline and iPhone acceptance on Scion alternator/belt and Subaru oxygen sensors. Preserve existing repair progress; review any recipe revision change rather than overwriting confirmations. Distinguish candidate coverage from complete approved repair coverage.
+
 ## V26 — Diagnostic Intelligence
 
-Interactive symptom/DTC-to-factory-source review, exact vehicle and circuit matching, electrical diagrams, measurement records, expected-vs-observed values where verified, and post-repair verification. Candidate findings are not approved diagnosis. Preserve the earlier separately scoped native BLE/ELM327 work; no code clearing, actuator testing or programming in this milestone by implication.
+Capture pre-repair scan, freeze frame, symptom and live measurements; route to candidate vehicle-specific systems, select verified diagnostic tests, compare measured values with source-specific conditions and retain before/after evidence. Do not infer fault causes from code alone or auto-clear codes. Interactive symptom/DTC-to-factory-source review, exact vehicle and circuit matching, electrical diagrams, measurement records, expected-vs-observed values where verified, and post-repair verification. Candidate findings are not approved diagnosis. Preserve the earlier separately scoped native BLE/ELM327 work; no code clearing, actuator testing or programming in this milestone by implication.
 
 ## V27 — Unified Printable Repair Guides
 

@@ -49,7 +49,7 @@ test("copied order tables fail closed on ambiguous rows and mismatched totals",(
 test("universal document upload uses existing local readers and carries source only to review",()=>{
  const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
  const route=html.slice(html.indexOf("async readIntakeDocument(event){"),html.indexOf("get moreTabActive()"));
- for(const token of ["receiptFile(file)","extractPdfText(file,progress)","extractImageText(file,progress)","await file.text()","duplicateReceipt(this.intakeSource,this.vendorOrders)","this.vendorDraft.receiptSource=this.intakeSource","this.intakeBusy=false"])assert.ok(route.includes(token),token);
+ for(const token of ["receiptFile(file,{maxBytes:(this.garageDB?15:2)*1048576})","extractPdfText(file,progress)","extractImageText(file,progress)","await file.text()","this.parseUniversalDocument()","duplicateReceipt(this.intakeSource,this.vendorOrders)","this.vendorDraft.receiptSource=this.intakeSource","this.intakeBusy=false"])assert.ok(route.includes(token),token);
  assert.ok(html.includes('capture="environment" @change="readIntakeDocument($event)"'));
  assert.doesNotMatch(route,/saveNewRepairFromForm|commitVendor|localStorage\.setItem/);
 });
@@ -335,4 +335,18 @@ test("component inventory groups parents and children once and finds children by
  assert.equal(e.groupComponentStock(stock,"DOWN-1")[0].item.id,"kit");assert.equal(e.groupComponentStock(stock,"DOWN-1")[0].children.length,2);
  assert.equal(e.groupComponentStock(stock,"",true)[0].item.id,"kit");assert.equal(e.groupComponentStock(stock.slice(1),"UP-1")[0].item.id,"up");
  assert.equal(JSON.stringify(stock),before);
+});
+
+test("universal intake accepts larger original bytes only under the explicit bounded policy",async()=>{
+ const capture=globalThis.MotorNoteCapture;
+ const bytes=new Uint8Array(3*1048576);bytes[0]=65;bytes[bytes.length-1]=90;
+ const file=new File([bytes],"large-original.pdf",{type:"application/pdf"});
+ await assert.rejects(capture.receiptFile(file),/limit is 2 MB/);
+ const source=await capture.receiptFile(file,{maxBytes:15*1048576});
+ assert.equal(source.size,bytes.length);
+ assert.deepEqual(Buffer.from(source.base64,"base64"),Buffer.from(bytes));
+ assert.match(source.sha256,/^[a-f0-9]{64}$/);
+ await assert.rejects(capture.receiptFile(new File([],"empty.pdf",{type:"application/pdf"}),{maxBytes:15*1048576}),/empty or unreadable/);
+ await assert.rejects(capture.receiptFile(new File([new Uint8Array(16*1048576)],"oversized.pdf",{type:"application/pdf"}),{maxBytes:15*1048576}),/limit is 15 MB/);
+ await assert.rejects(capture.receiptFile(file,{maxBytes:16*1048576}),/Invalid document size limit/);
 });

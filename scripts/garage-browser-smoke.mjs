@@ -1807,6 +1807,35 @@ async function run(name,launcher){
 
 
 
+
+ {
+ phase="parse-first multi-record document transaction";
+ const invoice=["Vendor: Fixture supplier","Order Number: V26-INVOICE-001","Order Date: 2026-11-28","Vehicle: Scion xB","Mileage: 219000","Service performed: Fixture brake service V26","Product: Fixture V26 brake shoe","Part Number: V26-SHOE","Quantity: 1","Unit Price: $40.00","Product: Fixture V26 fluid","Part Number: V26-FLUID","Quantity: 1","Unit Price: $10.00","Subtotal: $50.00","Tax: $0.00","Total: $50.00"].join("\n");
+ const state=()=>app(page,a=>JSON.stringify({stock:a.inventory,orders:a.vendorOrders,logs:a.logs,docs:a.sourceDocuments,ledger:a.inventoryLedger}));
+ const before=await state();
+ await app(page,a=>{a.modals.captureMenu=true;});
+ const menu=page.getByRole("dialog",{name:"Capture menu",exact:true});
+ await menu.getByText("Universal import",{exact:true}).click();
+ await menu.getByRole("textbox",{name:"Document text",exact:true}).fill(invoice);
+ await menu.getByRole("button",{name:"Parse document →",exact:true}).click();
+ const review=menu.locator("[data-universal-review]");
+ await review.getByText("Fixture V26 brake shoe",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await state(),before,"Parsing must not mutate records");
+ await app(page,a=>{const d=a.documentReview;d.purchase=true;d.items[0].purchase=true;d.items[0].part=true;d.serviceSelected=true;d.service.vehicleId=String(a.vehicles.find(v=>/scion/i.test(v.name)).id);d.service.confirmed=true;});
+ const failed=await app(page,async a=>{const save=a.saveToStorage;a.saveToStorage=async()=>false;try{return await a.commitUniversalDocument();}finally{a.saveToStorage=save;}});
+ assert.equal(failed,false);assert.equal(await state(),before,"All selected changes roll back on failed save");
+ await review.getByRole("button",{name:"Save selected records",exact:true}).click();await saved(page);
+ const result=await app(page,a=>{const doc=a.sourceDocuments.find(d=>d.invoice?.orderNumber==="V26-INVOICE-001"),order=a.vendorOrders.find(o=>o.sourceDocumentId===doc?.id),log=a.logs.find(l=>l.sourceDocumentId===doc?.id),part=a.inventory.find(p=>p.partNumber==="V26-SHOE");return {doc,order,log,part,excluded:a.inventory.some(p=>p.partNumber==="V26-FLUID")};});
+ assert.equal(result.doc.links.length,3);assert.equal(result.doc.text,invoice);assert.equal(result.order.lines.length,1);assert.equal(result.order.lines[0].receivedQuantity,0);assert.equal(result.part.quantity,0);assert.equal(result.part.unitCost,0);assert.equal(result.log.cost,null);assert.equal(result.excluded,false);
+ await page.reload();await saved(page);
+ assert.equal(await app(page,a=>a.sourceDocuments.some(d=>d.invoice?.orderNumber==="V26-INVOICE-001")),true);
+ const duplicateBefore=await state();
+ const duplicate=await app(page,async(a,text)=>{a.intakeText=text;a.parseUniversalDocument();a.documentReview.items[0].part=true;return await a.commitUniversalDocument();},invoice);
+ assert.equal(duplicate,false);assert.equal(await state(),duplicateBefore,"Duplicate source must not create records");
+ const portable=await app(page,async a=>{const b=await a.portableGarageState();return b.sourceDocuments.some(d=>d.invoice?.orderNumber==="V26-INVOICE-001");});assert.equal(portable,true);
+ console.log(name,"parse-first invoice selection, atomic rollback, linked records, duplicate source and portable persistence passed");
+ }
+
  assert.deepEqual(external,[],"Unexpected external requests");assert.deepEqual(errors,[],"Browser runtime errors");assert.deepEqual(runtimeDetails,[],"Browser runtime diagnostics");
  await verifyOwnerNeutralStartup(browser,name);
  await verifyManualIsolation(browser,name);

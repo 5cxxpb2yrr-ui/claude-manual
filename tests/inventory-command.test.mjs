@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 const garage=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
-test("command center uses actual stock, project requirements and open orders",()=>{
+test("command center uses actual stock, project requirements and open orders",async()=>{
  const source=garage.slice(garage.indexOf("inventoryMoney(value){"),garage.indexOf("get maintenancePlannerItems() {"));
  const module={exports:{}};
  new Function("module",readFileSync(new URL("../public/inventory-demand.js",import.meta.url),"utf8"))(module);
@@ -36,4 +36,20 @@ test("command center uses actual stock, project requirements and open orders",()
  mock.inventoryArchiveFilter="archive";assert.deepEqual(mock.inventoryVisibleStock.map(r=>r.item.id),[3]);
  mock.maintenancePlans=[{id:"legacy",status:"Planned",parts:[{inventoryId:3,reserved:true,quantity:1}]}];
  assert.equal(mock.inventoryArchivedCount,0);assert.equal(mock.inventoryVisibleStock.length,0);
+ mock.maintenancePlans=[];mock.modals={newPart:true};mock.editingInventoryId=4;
+ mock.inventory.push({id:4,description:"Reference brake kit",partNumber:"REF-4",quantity:0,reservedQuantity:0,unitCost:0,productSpec:{asin:"B000TEST02"}});
+ const before=JSON.stringify(mock.inventory);mock.saveToStorage=async()=>false;
+ assert.equal(await mock.setInventoryPartArchived(4,true),false);assert.equal(JSON.stringify(mock.inventory),before);
+ mock.saveToStorage=async()=>true;
+ assert.equal(await mock.setInventoryPartArchived(4,true),true);assert.equal(mock.inventoryArchivedCount,2);
+ assert.equal(mock.inventory.find(p=>p.id===4).productSpec.asin,"B000TEST02");
+ assert.equal(mock.inventory.find(p=>p.id===4).quantity,0);
+ assert.deepEqual(mock.inventoryVisibleStock.map(r=>r.item.id),[3,4]);
+ mock.inventoryArchiveFilter="active";assert.ok(!mock.inventoryVisibleStock.some(r=>r.item.id===4));
+ mock.inventorySearch="REF-4";assert.equal(mock.inventoryVisibleStock[0].item.id,4);assert.equal(mock.inventoryVisibleStock[0].archived,true);
+ mock.inventorySearch="";mock.inventory.find(p=>p.id===4).quantity=1;assert.ok(mock.inventoryVisibleStock.some(r=>r.item.id===4));
+ assert.equal(await mock.setInventoryPartArchived(1,true),false);
+ mock.inventory.find(p=>p.id===4).quantity=0;
+ assert.equal(await mock.setInventoryPartArchived(4,false),true);assert.ok(mock.inventoryVisibleStock.some(r=>r.item.id===4));assert.equal(mock.inventoryArchivedCount,1);
+
 });

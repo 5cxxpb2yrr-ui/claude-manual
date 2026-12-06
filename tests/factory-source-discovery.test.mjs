@@ -43,3 +43,32 @@ test("real adapter discovery reads only manifest and selected vehicle scope inde
  corrupt=true;
  await assert.rejects(discoverPacketSources({vehicleId:V,objective:"alternator"},{adapter}),/hash mismatch/);
 });
+
+test("Scion exact supporting scopes recover charging and bulletin candidates without unrelated scope expansion",()=>{
+ const actual=[
+  {scope:["Electrical","Charging Systems","Charging (1NZ-FE)","Generator"],sourceIds:[id(1877)]},
+  {scope:["Electrical","Charging Systems","Charging (1NZ-FE)","Charging System"],sourceIds:[1872,1873,1874,1875].map(id)},
+  {scope:["Electrical","Charging Systems","Charging System (1NZ-FE) - Service Specifications","Charging System (1NZ-FE)"],sourceIds:[1882,1883].map(id)},
+  {scope:["General Information","OEM General Information","Service Specifications","Charging System (1NZ-FE)"],sourceIds:[5491,5492].map(id)},
+  {scope:["General Information","Electrical","Preparation","Charging (1NZ-FE)"],sourceIds:[4355,4356,4357].map(id)},
+  {scope:["Quick Lookups","Technical Bulletins","Technical Service Bulletins","Other Variant","Accessory Drive Belts"],sourceIds:[9922,14075].map(id)},
+  {scope:["Engine Mechanical","Accessory Drive Belts","Engine Mechanical (1NZ-FE)","Drive Belt"],sourceIds:[id(2722)]},
+  {scope:["General Information","Brakes","Preparation","Charging (1NZ-FE)"],sourceIds:[id(3811)]},
+  {scope:["Electrical","Wiring Diagrams","OEM Connector End Views","Connector List"],sourceIds:[id(2601)]},
+  {scope:["Engine Mechanical","Accessory Drive Belts","Engine Mechanical (1NZ-FE)","Timing Chain"],sourceIds:[id(2725)]}
+ ];
+ const result=rankScopeCandidates(V,"Replace alternator and drive belt",actual);
+ const [alternator,belt]=result.groups;
+ assert.equal(alternator.candidates[0].matchKind,"component-match");
+ assert.deepEqual(alternator.candidates.filter(c=>c.matchKind==="supporting-scope").flatMap(c=>c.sourceIds).sort(),[1872,1873,1874,1875,1882,1883,4355,4356,4357,5491,5492].map(id).sort());
+ const bulletin=belt.candidates.find(c=>c.supportingRole==="bulletin-applicability-review");
+ assert.deepEqual(bulletin.sourceIds,[id(9922),id(14075)]);
+ assert.equal(bulletin.variantReviewRequired,true);
+ assert.equal(bulletin.executionEnabled,false);
+ assert.ok(result.groups.every(g=>g.candidates.every(c=>c.executionEnabled===false&&c.status==="review-required")));
+ const found=result.groups.flatMap(g=>g.candidates.flatMap(c=>c.sourceIds));
+ for(const n of [3811,2601,2725])assert.ok(!found.includes(id(n)));
+ const subaru=rankScopeCandidates(S,"alternator and drive belt",actual.map(r=>({...r,sourceIds:r.sourceIds.map(x=>x.replace(V,S))})));
+ assert.ok(subaru.groups.every(g=>g.candidates.every(c=>c.matchKind!=="supporting-scope")));
+ assert.equal(rankScopeCandidates(V,"rear brakes",actual).groups[0].candidates.length,0);
+});

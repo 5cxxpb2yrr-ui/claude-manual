@@ -121,10 +121,38 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID: ${{ secrets.MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID }}
+          MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET: ${{ secrets.MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET }}
+          FACTORY_ACCESS_ISSUER: ${{ vars.FACTORY_ACCESS_ISSUER }}
+          FACTORY_ACCESS_AUD: ${{ vars.FACTORY_ACCESS_AUD }}
         run: |
+          set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN secret"; exit 1; }
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID secret"; exit 1; }
-          npx --yes wrangler@4 deploy --config wrangler.jsonc
+          test -n "$MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID" && test -n "$MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET" || { echo "::error::Production Access service credentials required"; exit 1; }
+          [[ "$FACTORY_ACCESS_ISSUER" =~ ^https://[a-z0-9-]+\.cloudflareaccess\.com$ ]] || { echo "::error::Production Access issuer required"; exit 1; }
+          [[ "$FACTORY_ACCESS_AUD" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Production Access audience required"; exit 1; }
+          npx --yes wrangler@4 deploy --config wrangler.jsonc --var "FACTORY_ACCESS_ISSUER:$FACTORY_ACCESS_ISSUER" --var "FACTORY_ACCESS_AUD:$FACTORY_ACCESS_AUD" --var 'FACTORY_ACCESS_DIAGNOSTICS:false'
+          BASE="https://claude-manual.phillipstg.workers.dev"
+          CHECK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$CHECK_DIR"' EXIT
+          chmod 700 "$CHECK_DIR"
+          ACCESS_HEADERS=(-H "CF-Access-Client-Id: $MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET")
+          for path in '/api/factory-corpus/manifest.json' '/api/factory-corpus/subaru-crosstrek/evidence-0058.json' '/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/images/G11246458.png' '/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/images/G12399174.png'; do
+            status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 90 -D "$CHECK_DIR/headers" -o "$CHECK_DIR/object" -w '%{http_code}' "$BASE$path")
+            test "$status" = 200 || { echo "::error::Authenticated production retrieval failed ($status): $path"; exit 1; }
+            case "$path" in
+              */manifest.json) node scripts/verify-factory-preview.mjs manifest "$CHECK_DIR/object" ;;
+              */evidence-0058.json) node -e 'const rows=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const r=rows.find(x=>x.source?.id==="subaru-crosstrek:page:14687");if(!["images/G11246458.png","images/G12399174.png"].every(p=>r?.source?.diagrams?.some(d=>d.path===p&&d.assetExists===true)))process.exit(1)' "$CHECK_DIR/object" ;;
+              *.png) grep -Eiq '^content-type: *image/png' "$CHECK_DIR/headers"; node -e 'const b=require("fs").readFileSync(process.argv[1]);if(b.length<1000||b.subarray(0,8).toString("hex")!=="89504e470d0a1a0a")process.exit(1)' "$CHECK_DIR/object" ;;
+            esac
+            status=$(curl --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' "$BASE$path")
+            case "$status" in
+              302|303|307|308|401|403) echo "Production authenticated retrieval and anonymous denial verified: $path" ;;
+              *) echo "::error::Anonymous production access not blocked ($status): $path"; exit 1 ;;
+            esac
+          done
+
 
   # Event-driven handoff on the V23 branch. No polling, no checkout, no agent
   # credentials, no production access. This job cannot change repository code.
@@ -171,7 +199,7 @@ jobs:
   deploy-preview:
     name: Deploy isolated preview Worker
     needs: validate
-    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125' || github.ref == 'refs/heads/feat/v22-factory-intelligence' || github.ref == 'refs/heads/feat/v23-complete-repair-intelligence')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation' || github.event.pull_request.head.ref == 'feat/v21-intelligent-capture' || github.event.pull_request.head.ref == 'fix/v21-project-management' || github.event.pull_request.head.ref == 'feat/v21-1-project-matching' || github.event.pull_request.head.ref == 'feat/v21-1-receiving' || github.event.pull_request.head.ref == 'feat/v21-1-next-action' || github.event.pull_request.head.ref == 'feat/v21-1-inventory-intelligence' || github.event.pull_request.head.ref == 'feat/v22-factory-intelligence' || github.event.pull_request.head.ref == 'feat/v23-complete-repair-intelligence'))
+    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125' || github.ref == 'refs/heads/feat/v22-factory-intelligence' || github.ref == 'refs/heads/feat/v23-complete-repair-intelligence')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation' || github.event.pull_request.head.ref == 'feat/v21-intelligent-capture' || github.event.pull_request.head.ref == 'fix/v21-project-management' || github.event.pull_request.head.ref == 'feat/v21-1-project-matching' || github.event.pull_request.head.ref == 'feat/v21-1-receiving' || github.event.pull_request.head.ref == 'feat/v21-1-next-action' || github.event.pull_request.head.ref == 'feat/v21-1-inventory-intelligence' || github.event.pull_request.head.ref == 'feat/v22-factory-intelligence' || github.event.pull_request.head.ref == 'feat/v23-complete-repair-intelligence' || github.event.pull_request.head.ref == 'fix-v23-8-1-factory-images'))
     runs-on: ubuntu-latest
     environment: preview
     steps:
@@ -232,6 +260,7 @@ jobs:
             feat/v21-1-inventory-intelligence) ALIAS=preview-v21-1-intelligence ;;
             feat/v22-factory-intelligence) ALIAS=preview-v22-factory-intelligence ;;
             feat/v23-complete-repair-intelligence) ALIAS=preview-v23-complete-repair ;;
+            fix-v23-8-1-factory-images) ALIAS=preview-motornote ;;
             *) echo "Unexpected preview branch"; exit 1 ;;
           esac
           test -s node_modules/pdfjs-dist/legacy/build/pdf.mjs
@@ -239,15 +268,15 @@ jobs:
           echo "UI asset hashes before Wrangler build:"
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
           # Only the protected V22/V23 preview versions receive the corpus audience.
-          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" ]]; then
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "fix-v23-8-1-factory-images" ]]; then
             test -n "$MOTORNOTE_ACCESS_CLIENT_ID" && test -n "$MOTORNOTE_ACCESS_CLIENT_SECRET" || { echo "::error::Protected corpus preview requires Access service credentials"; exit 1; }
             export MOTORNOTE_PREVIEW_ACCESS_REQUIRED=true
             BUILD_ID="$(git rev-parse HEAD)"
             [[ "$BUILD_ID" =~ ^[a-f0-9]{40}$ ]] || exit 1
             UPLOAD_LOG="$(mktemp)"
             trap 'rm -f "$UPLOAD_LOG"' EXIT
-            # V23 uses the immutable Version URL; the registered human-readable alias
-            # repeatedly returned 404 despite the uploaded version working.
+            # Legacy V23 keeps immutable-only verification; the current repair branch
+            # also verifies a stable acceptance origin to preserve IndexedDB.
             PREVIEW_ALIAS_ARGS=()
             if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then PREVIEW_ALIAS_ARGS=(--preview-alias "$ALIAS"); fi
             npx --yes wrangler@4 versions upload --config wrangler.jsonc "${PREVIEW_ALIAS_ARGS[@]}" --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:825cfa27069769c01937a798cabde16f4ef0d8c5c7ec71f77b50d52938528f1a' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID" | tee "$UPLOAD_LOG"
@@ -262,7 +291,7 @@ jobs:
           echo "UI asset hashes after Wrangler build:"
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
           BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"
-          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" ]]; then
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "fix-v23-8-1-factory-images" ]]; then
             # Verify the immutable origin first; alias failures remain a release gate.
             ALIAS_OK=true
             IDENTITY_BASES=("$VERSION_BASE")
@@ -292,6 +321,7 @@ jobs:
                 *) echo "::error::Anonymous identity access not blocked ($status)"; exit 1 ;;
               esac
             done
+            STABLE_BASE="$BASE"
             BASE="$VERSION_BASE"
           fi
           for asset in pdf.mjs pdf.worker.mjs; do
@@ -378,7 +408,7 @@ jobs:
             esac
           fi
 
-          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" ]]; then
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "fix-v23-8-1-factory-images" ]]; then
             # Private content stays in temporary files; never log bodies or upload artifacts.
             umask 077
             CHECK_DIR="$(mktemp -d)"
@@ -408,6 +438,13 @@ jobs:
             fi
             if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then
               test "$ALIAS_OK" = true || { echo '::error::Preview alias still does not serve the verified build'; exit 1; }
+            elif [[ "$BRANCH" == "fix-v23-8-1-factory-images" ]]; then
+              # Publish only the separately protected development Worker after immutable verification.
+              # Explicit name prevents production changes; dedicated config disables alternate preview origins.
+              npx --yes wrangler@4 deploy --config wrangler.preview.jsonc --name motornote-preview --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:2ebdc8f359f8944bd050d31fdb7bb619aca19273462a64e8ca54f53cad357cc4' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID"
+              node scripts/verify-persistent-preview.mjs "$BUILD_ID"
+              echo "Stable MotorNote preview: https://motornote-preview.phillipstg.workers.dev/garage" >> "$GITHUB_STEP_SUMMARY"
+
             else
               echo "Verified V23 immutable preview: $VERSION_BASE/garage"
               echo "V23 verified version preview: $VERSION_BASE/garage" >> "$GITHUB_STEP_SUMMARY"

@@ -41,9 +41,16 @@ for(const [v,manualRoot] of [["scion-xb","scion-service-manual/2006 Scion xB Sta
  main.source.procedure={...candidate,id:id+":procedure",orderedItems:1,blocks:[{kind:"ordered-list",id:id+":dom:0",children:[{kind:"item",id:id+":dom:0.0",children:[{kind:"text",text:"Synthetic ordered operation"}]}]}]};
  main.source.technicalRecords=[{...candidate,id:id+":technical:0",kind:"torque",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic torque evidence — not a service specification",fastener:null,applicability:null},{...candidate,id:id+":technical:1",kind:"tool",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic tool evidence",toolNumbers:["00000-00000"]},{...candidate,id:id+":technical:2",kind:"consumable",procedureId:id+":procedure",stepId:id+":dom:0.0",evidence:"Synthetic material evidence",mentions:["Fixture filter"],quantity:null}];
  main.source.diagnostic={...candidate,id:id+":diagnostic",codes:["P0001"],decisions:[{id:id+":dom:0.0:decision",stepId:id+":dom:0.0",review:"candidate",question:{text:"Synthetic diagnostic question?"},criteria:[{text:"Synthetic expected condition"}],branches:[{label:"yes",evidence:"YES: See referenced test",references:[{targetId:other,targetExists:true,anchor:"fixture-test"}]},{label:"no",evidence:"NO: Consult source",references:[]}]}],tables:[]};
- add("evidence-0000.json",[main,linked]);add("component-scope-index.json",[]);add("dtc-index.json",[]);
+ const original=v==="subaru-crosstrek"?row(14687,"Front Under Cover: Removal"):null;
+ if(original){
+  const sid=original.source.id;entry.counts.pages++;
+  original.source.procedure={review:"candidate",executionEnabled:false,sourceId:sid,id:sid+":procedure",orderedItems:2,blocks:[{kind:"ordered-list",id:sid+":dom:1.1",children:[{kind:"item",id:sid+":dom:1.1.1",children:[{kind:"text",text:"Lift up the vehicle."}]},{kind:"item",id:sid+":dom:1.1.3",children:[{kind:"text",text:"Remove the bolts and clips, and remove the under cover - front."}]}]}]};
+  original.source.diagrams=["G11246458","G12399174"].map((label,i)=>({id:sid+":image:"+i,path:"images/"+label+".png",label,assetExists:true,calloutReview:"unverified"}));
+  original.source.illustrationRelationships=original.source.diagrams.map((d,i)=>({kind:"procedure-illustration",sourceId:sid,diagramId:d.id,procedureId:sid+":procedure",stepId:i===0?sid+":dom:1.1.3":null,association:i===0?"dom-containment":"procedure-only",review:"candidate",executionEnabled:false}));
+ }
+ add("evidence-0000.json",original?[main,linked,original]:[main,linked]);add("component-scope-index.json",[]);add("dtc-index.json",[]);
  add("relationships-0000.json",[{sourceId:id,targetId:other,status:"page-resolved"}]);
- add("source-directory.json",{schemaVersion:1,vehicleId:v,review:"candidate",executionEnabled:false,relationshipCount:1,sources:{[id]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]},[other]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]}}});
+ add("source-directory.json",{schemaVersion:1,vehicleId:v,review:"candidate",executionEnabled:false,relationshipCount:1,sources:{[id]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]},[other]:{evidence:"evidence-0000.json",relationships:["relationships-0000.json"]},...(original?{[original.source.id]:{evidence:"evidence-0000.json",relationships:[]}}:{})}});
 }
 factoryFiles.set("manifest.json",JSON.stringify(factoryManifest));
 let factoryDenied=false;
@@ -798,6 +805,11 @@ async function run(name,launcher){
  assert.equal(await guidedFactory.locator("[data-guided-inline-source]").first().isVisible(),false);
  assert.equal(await guidedFactory.locator("[data-guided-nav-details]").isVisible(),false);
  assert.equal(await app(page,a=>a.factoryReference.executionEnabled),false);
+ await app(page,a=>{a.factoryReference={...a.factoryReference,diagrams:[]};});
+ await primaryReference.getByText("No illustration in original factory procedure.",{exact:true}).waitFor({state:"visible"});
+ await app(page,a=>{a.factoryReference={...a.factoryReference,diagrams:[{id:"missing-asset",assetExists:false,url:null}]};});
+ await primaryReference.locator("[data-guided-image-unavailable]").waitFor({state:"visible"});
+ assert.equal(await primaryReference.locator("[data-guided-image-status]").isVisible(),false);
  await app(page,a=>{a.factoryReference={...a.factoryReference,diagrams:[{id:a.factoryReference.id+":fixture-image",assetExists:true,url:"/m/scion-service-manual/2006%20Scion%20xB%20Standard/images/synthetic-substep.gif",label:"Synthetic original page illustration"}]};});
  const image=primaryReference.locator("[data-guided-primary-image]");
  await image.waitFor({state:"visible"});
@@ -811,6 +823,37 @@ async function run(name,launcher){
  await guidedEvidence.waitFor({state:"hidden"});
  await checkGuidedTargets();
  console.log(name,"unnumbered factory reference primary illustration, instructions, torque and collapsed extras passed");
+ // Actual Subaru page identities and association shapes, through the hashed adapter.
+ const subaruFigures=await app(page,async a=>{
+  const {createFactoryCorpusAdapter}=await import("/factory-corpus-adapter.mjs");
+  const ref=await createFactoryCorpusAdapter().loadSource("subaru-crosstrek","subaru-crosstrek:page:14687");
+  const doc={id:"factory-0-14687",route:"#/v/0/0/14687",sourcePath:"/v/0/0/14687",steps:[],title:"Front Under Cover: Removal"};
+  const project={vehicleId:"subaru-crosstrek"};
+  const original=a.guidedPrimaryReferenceDiagrams(project,doc,ref).map(d=>d.url);
+  const outlineMissing=a.guidedPrimaryReferenceDiagrams(project,doc,{...ref,procedure:null}).map(d=>d.url);
+  const foreign=a.guidedPrimaryReferenceDiagrams({vehicleId:"scion-xb"},doc,ref);
+  const wrongPage=a.guidedPrimaryReferenceDiagrams(project,{...doc,route:"#/v/0/0/14688"},ref);
+  return {original,outlineMissing,foreign,wrongPage};
+ });
+ const expectedSubaru=["G11246458","G12399174"].map(n=>"/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/images/"+n+".png");
+ assert.deepEqual(subaruFigures.original,expectedSubaru);
+ assert.deepEqual(subaruFigures.outlineMissing,expectedSubaru);
+ assert.deepEqual(subaruFigures.foreign,[]);
+ assert.deepEqual(subaruFigures.wrongPage,[]);
+ const relatedRemoval=await app(page,a=>{
+  const removal={id:"factory-0-7655",route:"#/v/0/0/7655",sourcePath:"/v/0/0/7655",title:"Front Oxygen (A/F) Sensor: Removal"};
+  const install={id:"factory-0-7656",route:"#/v/0/0/7656",sourcePath:"/v/0/0/7656",title:"Front Oxygen (A/F) Sensor: Installation"};
+  const other={id:"factory-0-7658",route:"#/v/0/0/7658",sourcePath:"/v/0/0/7658",title:"Rear Oxygen Sensor: Removal"};
+  const p={vehicleId:"subaru-crosstrek",repairPlan:{documents:[other,removal,install]}};
+  return {match:a.guidedRelatedRemoval(p,install)?.id,wrongVehicle:a.guidedRelatedRemoval({...p,vehicleId:"scion-xb"},install),ambiguous:a.guidedRelatedRemoval({...p,repairPlan:{documents:[removal,{...removal,id:"duplicate"},install]}},install)};
+ });
+ assert.equal(relatedRemoval.match,"factory-0-7655");
+ assert.equal(relatedRemoval.wrongVehicle,null);
+ assert.equal(relatedRemoval.ambiguous,null);
+ console.log(name,"Original image absence distinguished from unavailable evidence; related removal stays vehicle scoped");
+
+ console.log(name,"Subaru 14687 exact corpus image associations survive missing outline and reject foreign pages");
+
  await guidedFactory.getByRole("button",{name:"Exit",exact:true}).click();
  await app(page,(a,id)=>a.openProjectDetail(a.projects.find(p=>p.id===id)),ids.p);
  assert.equal(await app(page,a=>a.factoryReference),null);
@@ -1001,7 +1044,7 @@ async function run(name,launcher){
 
 
  phase="guided execution";
- await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");p.repairPlan.documents[0].route="#/v/1/0/1270";p.repairPlan.documents[0].sourcePath="/v/1/0/1270";p.repairPlan.documents[0].steps=[{number:1,title:"Synthetic durable step one"},{number:2,title:"Synthetic durable step two"},{number:3,title:"Synthetic durable step three"}];p.repairPlan.documents.push({...p.repairPlan.documents[0],id:"durable-next-doc",title:"Synthetic next work reference: Installation",sourceLabel:"Factory manual #1271",route:"#/v/1/0/1271",sourcePath:"/v/1/0/1271",steps:[{number:1,title:"Synthetic cross-reference operation"}],structuredSteps:[{number:1,title:"Synthetic cross-reference operation",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},references:[{page:999003,label:"Adjustment fixture",route:"#/v/1/0/999003"}],substeps:[{label:"1a",detail:"Install fixture.\nFig 1: Synthetic substep diagram\nSynthetic credit",images:["../images/synthetic-substep.gif"],torqueAssociations:[{association:{component:"Synthetic fixture",fastener:"Synthetic fastener"},values:[{value:17,unit:"N·m"}],review:"candidate"}]},{label:"1b",detail:"If equipped, attach optional fixture."}]}]});if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,0);
+ await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");p.repairPlan.documents[0].route="#/v/1/0/1270";p.repairPlan.documents[0].sourcePath="/v/1/0/1270";p.repairPlan.documents[0].steps=[{number:1,title:"Synthetic durable step one"},{number:2,title:"Synthetic durable step two"},{number:3,title:"Synthetic durable step three"}];p.repairPlan.documents.push({...p.repairPlan.documents[0],id:"durable-next-doc",title:"Synthetic next work reference: Installation",sourceLabel:"Factory manual #1271",route:"#/v/1/0/1271",sourcePath:"/v/1/0/1271",steps:[{number:1,title:"Synthetic cross-reference operation"}],structuredSteps:[{number:1,title:"Synthetic cross-reference operation",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},references:[{page:999003,label:"Adjustment fixture",route:"#/v/1/0/999003"}],substeps:[{label:"1a",detail:"Install fixture.\nFig 1: Synthetic substep diagram\nSynthetic credit",images:["/images/synthetic-substep.gif"],torqueAssociations:[{association:{component:"Synthetic fixture",fastener:"Synthetic fastener"},values:[{value:17,unit:"N·m"}],review:"candidate"}]},{label:"1b",detail:"If equipped, attach optional fixture."}]}]});if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,0);
  const guided=page.locator('[x-show="modals.projectGuided"]');
  const complete=label=>guided.getByRole("button",{name:label,exact:true}).click();
  const assertPrep=async()=>{assert.equal(await guided.getByText("Record applied torque (if applicable)",{exact:true}).count(),0);assert.equal(await guided.locator('[x-model="guidedDraft.installId"]').count(),0);assert.equal(await guided.getByText("Work timer & recorded costs",{exact:true}).count(),0);};

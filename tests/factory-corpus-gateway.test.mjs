@@ -34,9 +34,10 @@ test("reject arbitrary paths, writes, revision mismatch and altered bytes",async
 test("JWT diagnostics remain bounded and preview-only; no R2 read on rejection",async()=>{
  const env={...fixture(),FACTORY_ACCESS_ISSUER:"https://example.cloudflareaccess.com",FACTORY_ACCESS_AUD:"aud",FACTORY_ACCESS_DIAGNOSTICS:"true"};
  assert.equal(await corpusAccessResult(request("manifest.json"),env),"missing-assertion");
- const preview=new Request("https://preview-v22-factory-intelligence-claude-manual.phillipstg.workers.dev/api/factory-corpus/manifest.json");
- const res=await serveFactoryCorpus(preview,env);
- assert.equal(res.status,403);assert.equal(res.headers.get("x-motornote-corpus-auth"),"missing-assertion");
+ for(const host of ["preview-v22-factory-intelligence-claude-manual.phillipstg.workers.dev","motornote-preview.phillipstg.workers.dev"]){
+  const res=await serveFactoryCorpus(new Request("https://"+host+"/api/factory-corpus/manifest.json"),env);
+  assert.equal(res.status,403);assert.equal(res.headers.get("x-motornote-corpus-auth"),"missing-assertion");
+ }
  assert.equal((await serveFactoryCorpus(request("manifest.json"),env)).headers.get("x-motornote-corpus-auth"),null);
  assert.deepEqual(env.calls,[]);
 });
@@ -103,11 +104,15 @@ test("validated signing keys are cached and an unknown kid refreshes the set",as
 
 test("preview build probe is bounded, no corpus reads, disabled outside preview",async()=>{
  const env={...fixture(),FACTORY_ACCESS_DIAGNOSTICS:"true",FACTORY_BUILD_ID:"a".repeat(40)};
- for(const host of ["preview-v22-factory-intelligence-claude-manual.phillipstg.workers.dev","abcdef12-claude-manual.phillipstg.workers.dev"]){
+ for(const host of ["preview-v22-factory-intelligence-claude-manual.phillipstg.workers.dev","abcdef12-claude-manual.phillipstg.workers.dev","motornote-preview.phillipstg.workers.dev"]){
   const res=await serveFactoryCorpus(new Request("https://"+host+"/api/factory-corpus/build"),env);
   assert.equal(res.status,204);assert.equal(res.headers.get("x-motornote-corpus-build"),"a".repeat(40));assert.equal(res.headers.get("x-motornote-corpus-implementation"),"jwks-v2");
  }
  assert.equal((await serveFactoryCorpus(request("build"),env)).status,404);
+ for(const host of ["claude-manual.phillipstg.workers.dev","motornote-preview.phillipstg.workers.dev.example.com","other-preview.phillipstg.workers.dev"]){
+  assert.equal((await serveFactoryCorpus(new Request("https://"+host+"/api/factory-corpus/build"),env)).status,404);
+ }
+ assert.equal((await serveFactoryCorpus(new Request("https://motornote-preview.phillipstg.workers.dev/api/factory-corpus/build"),{...env,FACTORY_ACCESS_DIAGNOSTICS:"false"})).status,404);
  assert.equal((await serveFactoryCorpus(new Request("https://abcdef12-claude-manual.phillipstg.workers.dev/api/factory-corpus/build"),{...env,FACTORY_ACCESS_DIAGNOSTICS:"false"})).status,404);
  assert.deepEqual(env.calls,[]);
 });

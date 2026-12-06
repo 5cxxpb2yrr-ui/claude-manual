@@ -350,3 +350,36 @@ test("universal intake accepts larger original bytes only under the explicit bou
  await assert.rejects(capture.receiptFile(new File([new Uint8Array(16*1048576)],"oversized.pdf",{type:"application/pdf"}),{maxBytes:15*1048576}),/limit is 15 MB/);
  await assert.rejects(capture.receiptFile(file,{maxBytes:16*1048576}),/Invalid document size limit/);
 });
+
+
+const historicalPrint=[
+ "Order Summary","Order placed June 2, 2014","Order # 111-2222222-3333333",
+ "Item(s) Subtotal: $70.00","Shipping &","Handling: $0.00","Total before tax: $70.00","Grand Total: $75.60",
+ "Due to data retention policies, Tax","information is not shown for orders","older than 10 years.",
+ "Autospecialty KOE999 Fixture Brake Kit","Sold by: Amazon.com","Supplied by: Other","$20.00",
+ "ACDelco 18E999 Fixture Cylinder","https://www.amazon.com/gp/css/summary/print.html?orderID","=","3333333&ref_=fixture 12/6/26, 12",":","49","Page 1 of 2",
+ "Sold by: Amazon.com","Supplied by: Other","$15.00",
+ "35 Fixture Household Pack","Sold by: Fixture seller","Supplied by: Other","$10.00",
+ "Wagner QuickStop Z999 Fixture Shoes","Sold by: Amazon.com","Supplied by: Other","$12.00",
+ "Raybestos H99999 Fixture Hardware","Sold by: Amazon.com","Supplied by: Other","$8.00",
+ "Fixture soap","Supplied by: Other","$5.00",
+ "Customer Service About Amazon Conditions of Use Privacy Notice","Page 2 of 2"
+].join("\n");
+test("historical Amazon invoices reconcile without inventing tax, quantities or part fitment",()=>{
+ const c=globalThis.MotorNoteCapture,p=c.parseReceiptText(historicalPrint);
+ assert.equal(p.lines.length,6);
+ assert.deepEqual(p.lines.map(l=>l.partNumber),["KOE999","18E999","","Z999","H99999",""]);
+ assert.ok(p.lines.every(l=>l.quantity===1&&!l.receiptQuantityExplicit&&!l.receiptIncluded&&l.vehicleCompatibility==="Not verified"));
+ assert.equal(p.lines[2].description,"35 Fixture Household Pack");
+ assert.equal(p.lines[1].description,"ACDelco 18E999 Fixture Cylinder");
+ assert.deepEqual(p.receiptTotals,{subtotal:70,shipping:0,discount:null,tax:null,total:75.6});
+ const review=c.parseDocumentCandidates(historicalPrint);
+ assert.equal(review.kind,"purchase");assert.equal(review.items.filter(i=>i.partEligible).length,4);
+ assert.ok(review.warnings.some(w=>w.includes("Tax not shown")));
+ const order=globalThis.MotorNotePurchasing.validateDraft({...p,lines:p.lines.map(l=>({...l,receiptIncluded:!!l.partNumber}))});
+ assert.equal(order.lines.length,4);assert.ok(order.lines.every(l=>l.receivedQuantity===0));
+});
+test("historical Amazon parsing rejects incomplete item cards and inconsistent printed totals",()=>{
+ const c=globalThis.MotorNoteCapture;
+ for(const bad of [historicalPrint.replace("$15.00","$16.00"),historicalPrint.replace("Total before tax: $70.00","Total before tax: $71.00"),historicalPrint.replace("Grand Total: $75.60","Grand Total: $69.99"),historicalPrint.replace("Supplied by: Other\n$15.00","$15.00")])assert.throws(()=>c.parseReceiptText(bad));
+});

@@ -51,5 +51,5 @@ function applyToPart(part,spec,{existing=false}={}){
  if(existing)return {...part,...fields};
  return {...part,...fields,description:spec.description,partNumber:spec.partNumber,vendor:"Amazon",quantity:0,unitCost:0,vehicleCompatibility:""};
 }
-const api={parse,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
+const api={amazonAsin,parse,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof window!=="undefined"?window:globalThis);

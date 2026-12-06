@@ -383,3 +383,23 @@ test("historical Amazon parsing rejects incomplete item cards and inconsistent p
  const c=globalThis.MotorNoteCapture;
  for(const bad of [historicalPrint.replace("$15.00","$16.00"),historicalPrint.replace("Total before tax: $70.00","Total before tax: $71.00"),historicalPrint.replace("Grand Total: $75.60","Grand Total: $69.99"),historicalPrint.replace("Supplied by: Other\n$15.00","$15.00")])assert.throws(()=>c.parseReceiptText(bad));
 });
+
+
+test("used project archive distinguishes consumed stock from references and replenishable items",()=>{
+ const archive=globalThis.MotorNoteInventoryEngine.projectUsedArchive;
+ const part={id:"alternator-fixture",quantity:0,reservedQuantity:0};
+ const project={id:"repair-fixture",title:"Replace alternator",status:"Completed",partRequirements:[{inventoryId:part.id,status:"Used",consumedQuantity:1}]};
+ const before=JSON.stringify([part,project]);
+ assert.deepEqual(archive(part,[project]),[{id:project.id,title:project.title}]);
+ assert.deepEqual(archive(part,[]),[]);
+ assert.deepEqual(archive({...part,quantity:1},[project]),[]);
+ assert.deepEqual(archive({...part,reservedQuantity:1},[project]),[]);
+ assert.deepEqual(archive({...part,reorderMinimum:1},[project]),[]);
+ assert.deepEqual(archive(part,[project,{status:"Active",partRequirements:[{inventoryId:part.id,status:"Required"}]}]),[]);
+ assert.deepEqual(archive(part,[project],[],[{status:"Ordered",lines:[{inventoryId:part.id,quantity:1,receivedQuantity:0}]}]),[]);
+ assert.deepEqual(archive({...part,componentConversion:{}},[project]),[]);
+ assert.deepEqual(archive(part,[{...project,partRequirements:[{inventoryId:part.id,status:"Used"}]}]),[]);
+ const ledger=[{itemId:part.id,present:true,reference:{action:"consume",itemId:part.id,projectId:project.id},delta:{onHand:-1},after:{onHand:0}}];
+ assert.equal(archive(part,[{...project,partRequirements:[]}],ledger).length,1);
+ assert.equal(JSON.stringify([part,project]),before);
+});

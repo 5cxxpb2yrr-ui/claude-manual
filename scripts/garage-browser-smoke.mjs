@@ -1936,6 +1936,35 @@ async function run(name,launcher){
  assert.equal(legacyAfter.part.productSpec.asin,"B000LEG001");assert.equal(legacyAfter.part.productSpec.listingEvidence,"Amazon public product page");
  console.log(name,"Amazon lookup fixture reconciled existing ASIN-free stock and preserved quantity, cost and identity");
 
+ phase="Amazon product identity conflict protection";
+ const conflictResult=await app(page,a=>{
+  const api=window.MotorNoteAmazonSpecs;
+  const existing={id:"identity-conflict-fixture",partNumber:"FIX-123",brand:"Fixture A",quantity:3,unitCost:12.5,productSpec:{asin:"B000CNF001",brand:"Fixture A"}};
+  const snapshot=JSON.stringify(existing);
+  const cases=[
+   api.parse("ASIN: B000CNF001\nBrand: Fixture A\nManufacturer Part Number: FIX-999"),
+   api.parse("ASIN: B000CNF002\nBrand: Fixture A\nManufacturer Part Number: FIX-123"),
+   api.parse("ASIN: B000CNF001\nBrand: Fixture B\nManufacturer Part Number: FIX-123")
+  ];
+  const results=cases.map(spec=>{
+   const evidence=api.matchEvidence(spec,existing);
+   const candidateCount=api.matches(spec,[existing]).length;
+   let fullBlocked=false,listingBlocked=false;
+   try{api.applyToPart(existing,spec,{existing:true});}catch{fullBlocked=true;}
+   try{api.mergeListingReference(existing,{...spec,listingTitles:[]});}catch{listingBlocked=true;}
+   return {conflict:evidence.startsWith("Conflicting"),candidateCount,fullBlocked,listingBlocked};
+  });
+  const good=api.parse("ASIN: B000CNF001\nBrand: Fixture A\nManufacturer Part Number: FIX-123");
+  const merged=api.mergeListingReference(existing,{...good,listingTitles:["Fixture A FIX-123"]});
+  return {results,unchanged:JSON.stringify(existing)===snapshot,positive:{id:merged.id,quantity:merged.quantity,unitCost:merged.unitCost,asin:merged.productSpec.asin},ambiguous:api.matches(good,[existing,{...existing,id:"other"}]).length};
+ });
+ assert.deepEqual(conflictResult.results,Array.from({length:3},()=>({conflict:true,candidateCount:1,fullBlocked:true,listingBlocked:true})));
+ assert.equal(conflictResult.unchanged,true);
+ assert.deepEqual(conflictResult.positive,{id:"identity-conflict-fixture",quantity:3,unitCost:12.5,asin:"B000CNF001"});
+ assert.equal(conflictResult.ambiguous,2);
+ console.log(name,"Amazon identity conflicts block full and copied listing enrichment; positive identity and ambiguous candidates preserved");
+
+
  phase="barcode-first inventory capture";
  await app(page,a=>{a.modals.captureMenu=true;a.openBarcodeInventory();});
  const barcodePanel=page.locator('section[aria-label="Inventory barcode"]:visible');

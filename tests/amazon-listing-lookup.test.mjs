@@ -1,0 +1,32 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {parseAmazonListingHtml,serveAmazonListing} from "../amazon-listing-lookup.mjs";
+import "../public/amazon-product-specs.js";
+const asin="B000IYKXDW",url="https://www.amazon.com/dp/"+asin;
+const html='<span id="productTitle">Raybestos H17387 Drum Brake Hardware Kit</span><input id="ASIN" value="'+asin+'"><table id="productDetails_techSpec_section_1"><tr><th>Brand</th><td>Raybestos</td></tr><tr><th>Manufacturer Part Number</th><td>H17387</td></tr><tr><th>Position</th><td>Rear</td></tr></table>';
+test("public product page resolves exact ASIN and labeled manufacturer number, rejects mismatched and challenge pages",()=>{
+ const p=parseAmazonListingHtml(html,asin);assert.equal(p.sourceUrl,url);assert.match(p.specText,/Manufacturer Part Number: H17387/);
+ assert.throws(()=>parseAmazonListingHtml(html,"B000WRONG1"),/verify/);
+ assert.throws(()=>parseAmazonListingHtml('<title>Robot Check</title>'+html,asin),/challenge/);
+ assert.throws(()=>parseAmazonListingHtml(html.replace("Manufacturer Part Number","Seller item number"),asin),/labeled/);
+});
+test("lookup endpoint requires same-origin authenticated exact-ASIN POST and refuses upstream redirects",async()=>{
+ const origin="https://motornote.example",request=(path="/api/product-lookup/amazon/"+asin,headers={origin,"x-motornote-product-lookup":"1"})=>new Request(origin+path,{method:"POST",headers});
+ let calls=0;
+ const fetcher=async(target,options)=>{calls++;assert.equal(target,url);assert.equal(options.redirect,"manual");assert.equal(options.headers.Cookie,undefined);return new Response(html,{headers:{"content-type":"text/html"}});};
+ assert.equal((await serveAmazonListing(request(),{},{authorize:async()=>false,fetcher})).status,403);assert.equal(calls,0);
+ assert.equal((await serveAmazonListing(request("/api/product-lookup/amazon/"+asin+"?url=evil"),{},{authorize:async()=>true,fetcher})).status,400);
+ assert.equal((await serveAmazonListing(request(undefined,{}),{},{authorize:async()=>true,fetcher})).status,403);
+ const result=await serveAmazonListing(request(),{},{authorize:async()=>true,fetcher});assert.equal(result.status,200);assert.equal((await result.json()).asin,asin);assert.equal(calls,1);
+ assert.equal((await serveAmazonListing(request(),{},{authorize:async()=>true,fetcher:async()=>new Response(null,{status:302,headers:{location:"https://example.com"}})})).status,422);
+});
+test("resolved product page matches legacy manufacturer number without ASIN and preserves physical stock and original record",async()=>{
+ const s=globalThis.MotorNoteAmazonSpecs;
+ const spec=await s.retrieveListing(url,async(path,opts)=>{assert.equal(path,"/api/product-lookup/amazon/"+asin);assert.equal(opts.method,"POST");return new Response(JSON.stringify(parseAmazonListingHtml(html,asin)));});
+ const legacy={id:7,description:"Existing brake hardware",partNumber:"H-17387",quantity:2,unitCost:13.9,vehicleCompatibility:"Scion xB",productSpec:{weight:"Prior value"}};
+ assert.deepEqual(s.matches(spec,[legacy]).map(p=>p.id),[7]);assert.match(s.matchEvidence(spec,legacy),/manufacturer number/i);
+ const updated=s.applyToPart(legacy,spec,{existing:true});assert.equal(updated.productSpec.asin,asin);assert.equal(updated.productSpec.weight,"Prior value");for(const key of ["id","description","partNumber","quantity","unitCost","vehicleCompatibility"])assert.equal(updated[key],legacy[key]);
+ assert.throws(()=>s.applyToPart({...legacy,brand:"Unrelated brand"},spec,{existing:true}),/conflict/i);
+ assert.equal(s.lookupSuggestions(spec,[{id:9,description:"Raybestos H17387 hardware",partNumber:""}]).length,1);
+ await assert.rejects(()=>s.retrieveListing(url,async()=>new Response(JSON.stringify({error:"Amazon blocked lookup"}),{status:422})),/blocked/);
+});

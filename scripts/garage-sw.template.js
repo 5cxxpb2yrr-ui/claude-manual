@@ -7,6 +7,7 @@ const ASSETS = [
   "/garage",
   "/garage-ui-v1/garage.css",
   "/garage-ui-v1/alpine.min.js",
+  "/garage-ui-v1/zxing.min.js",
   "/repair-workspace.js",
   "/repair-planner.js",
   "/inventory-engine.js",

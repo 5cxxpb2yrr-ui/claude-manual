@@ -4,7 +4,7 @@ import { PDF_READER_FILES } from "./pdf-reader-data.mjs";
 
 const OCR_TYPES={"tesseract.min.js":"text/javascript","worker.min.js":"text/javascript","tesseract-core-lstm.wasm.js":"text/javascript","tesseract-core-lstm.wasm":"application/wasm","eng.traineddata.gz":"application/octet-stream"};
 export async function serveGarageUi(request,env){
- const name=new URL(request.url).pathname.slice("/garage-ui-v1/".length),types={"garage.css":"text/css; charset=utf-8","alpine.min.js":"text/javascript; charset=utf-8","tailwindcss-LICENSE.txt":"text/plain; charset=utf-8","alpinejs-LICENSE.txt":"text/plain; charset=utf-8"};
+ const name=new URL(request.url).pathname.slice("/garage-ui-v1/".length),types={"garage.css":"text/css; charset=utf-8","alpine.min.js":"text/javascript; charset=utf-8","zxing.min.js":"text/javascript; charset=utf-8","zxing-LICENSE.txt":"text/plain; charset=utf-8","tailwindcss-LICENSE.txt":"text/plain; charset=utf-8","alpinejs-LICENSE.txt":"text/plain; charset=utf-8"};
  if(!Object.hasOwn(types,name))return new Response("Not found",{status:404});
  if(!["GET","HEAD"].includes(request.method))return new Response("Method not allowed",{status:405});
  const response=await env.ASSETS.fetch(new Request(request.url,{method:request.method,headers:{Accept:"*/*"}}));

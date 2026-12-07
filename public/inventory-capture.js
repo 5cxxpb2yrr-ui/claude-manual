@@ -47,6 +47,50 @@ async function scanImage(file){
  }finally{reader.reset();root.URL.revokeObjectURL(url);}
 }
 
+// Live camera frames are decoded locally. No photos are taken or uploaded.
+function decodeBarcodeFrame(canvas,reader){
+ const z=root.ZXing;if(!z?.RGBLuminanceSource||!z?.HybridBinarizer||!z?.BinaryBitmap)throw Error("Local barcode decoder unavailable.");
+ const w=canvas.width,h=canvas.height,data=canvas.getContext("2d",{willReadFrequently:true}).getImageData(0,0,w,h).data;
+ const gray=new Uint8ClampedArray(w*h);
+ for(let i=0,j=0;i<gray.length;i++,j+=4)gray[i]=(data[j]+2*data[j+1]+data[j+2])>>2;
+ try{return barcode(reader.decode(new z.BinaryBitmap(new z.HybridBinarizer(new z.RGBLuminanceSource(gray,w,h)))).getText());}
+ catch(e){if(["NotFoundException","ChecksumException","FormatException"].some(k=>typeof z[k]==="function"&&e instanceof z[k]))return null;throw e;}
+ finally{reader.reset();}
+}
+function startLiveBarcode(video,{onResult=()=>{},onError=()=>{},onReady=()=>{},requestStream=constraints=>root.navigator.mediaDevices.getUserMedia(constraints),decodeFrame=null}={}){
+ let closed=false,stream=null,timer=null,deadline=null,track=null;
+ const stop=()=>{if(closed)return;closed=true;root.clearTimeout(timer);root.clearTimeout(deadline);root.removeEventListener?.("pagehide",hidden);root.document?.removeEventListener("visibilitychange",visibility);track?.removeEventListener?.("ended",ended);if(stream)stream.getTracks().forEach(t=>t.stop());try{video.pause();video.srcObject=null;}catch{}};
+ const fail=message=>{if(closed)return;stop();onError(message);};
+ const hidden=()=>fail("Scanner stopped when leaving the page. Reopen it to continue.");
+ const visibility=()=>{if(root.document.hidden)hidden();};
+ const ended=()=>fail("Camera disconnected. Reopen the scanner or enter the barcode manually.");
+ root.addEventListener?.("pagehide",hidden);root.document?.addEventListener("visibilitychange",visibility);
+ deadline=root.setTimeout(()=>fail("No barcode detected within 60 seconds. Try again or use a photo."),60000);
+ (async()=>{
+  try{
+   if(!root.ZXing?.MultiFormatReader&&!decodeFrame)throw Error("Local barcode decoder unavailable. Reload MotorNote or enter the number manually.");
+   const next=await requestStream({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}});
+   if(closed){next.getTracks().forEach(t=>t.stop());return;}
+   stream=next;track=stream.getVideoTracks()[0];track?.addEventListener?.("ended",ended);video.muted=true;video.playsInline=true;video.srcObject=stream;await video.play();if(closed)return;
+   onReady();const canvas=root.document.createElement("canvas"),reader=decodeFrame?null:new root.ZXing.MultiFormatReader();
+   const tick=()=>{
+    if(closed)return;
+    try{
+     if(video.readyState>=2&&video.videoWidth&&video.videoHeight){
+      const scale=Math.min(1,1280/video.videoWidth,960/video.videoHeight);
+      canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+      let code;if(decodeFrame)code=decodeFrame(video,canvas);else{canvas.getContext("2d",{willReadFrequently:true}).drawImage(video,0,0,canvas.width,canvas.height);code=decodeBarcodeFrame(canvas,reader);}
+      if(code){const value=barcode(code);stop();onResult(value);return;}
+     }
+     timer=root.setTimeout(tick,180);
+    }catch(e){fail(e.message||"Barcode scanning failed. Try again.");}
+   };
+   tick();
+  }catch(e){const message=e.name==="NotAllowedError"||e.name==="SecurityError"?"Camera permission denied. Allow camera access for MotorNote in Safari or use a photo.":e.name==="NotFoundError"?"No camera available. Use a photo or enter the barcode.":e.message||"Camera could not start.";fail(message);}
+ })();
+ return stop;
+}
+
 function parseAmazonPrintOrder(text){
  const raw=String(text||"").slice(0,50000),flat=raw.replace(/\s+/g," ").trim();
  if(!/Return or replace items:/i.test(flat))return null;
@@ -472,5 +516,5 @@ function findDocumentDuplicate(docs,identity,receipt){
  return (docs||[]).find(d=>d.id===identity.id||d.textHash===identity.textHash||(receipt&&d.invoice&&norm(d.invoice.vendor)===norm(receipt.vendor)&&norm(d.invoice.orderNumber)===norm(receipt.orderNumber)));
 }
 
-const api={parseDocumentCandidates,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

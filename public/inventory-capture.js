@@ -425,11 +425,15 @@ function classifyDocument(value){
 function parseDocumentCandidates(value, specs=root.MotorNoteAmazonSpecs){
  const text=String(value??"").trim();
  if(!text||text.length>50000)throw Error("Enter 1–50,000 characters of document text.");
- let receipt=null,product=null;const warnings=[];
+ let receipt=null,product=null,listingProducts=[];const warnings=[];
  const onlyUrl=/^https?:\/\/\S+$/i.test(text);
  const listingLinks=text.split(/\r?\n/).map(s=>s.trim().replace(/^Amazon (?:product )?link\s*:\s*/i,"")).filter(s=>/^https:\/\/(?:www\.|m\.|smile\.)?amazon\.com\/\S*\/?(?:dp|gp\/product|gp\/aw\/d)\/[A-Z0-9]{10}(?:[/?#]|$)/i.test(s)&&!/\s/.test(s));
  if(!onlyUrl){try{receipt=parseReceiptText(text);if(receipt.notice)warnings.push(receipt.notice);}catch(e){warnings.push(e.message);}}
- if(!receipt&&(onlyUrl||listingLinks.length)&&detectReceiptVendor(text)!=="Amazon"){
+ if(!receipt&&!onlyUrl&&specs?.parseListingLinks){listingProducts=specs.parseListingLinks(text);}
+ if(listingProducts.length){
+ warnings.length=0;warnings.push("Copied Amazon product links: "+listingProducts.length+" unique products. Titles and part numbers are listing evidence only. No purchase quantity, price, stock or fitment is established.");
+ if(listingProducts.length===1){product=listingProducts[0].spec;}
+ }else if(!receipt&&(onlyUrl||listingLinks.length)&&detectReceiptVendor(text)!=="Amazon"){
   if(!specs)throw Error("Product link parser unavailable.");
   const links=onlyUrl?[text]:listingLinks,asins=[...new Set(links.map(specs.amazonAsin))];
   if(asins.length!==1)throw Error("Import one Amazon product listing at a time.");
@@ -440,8 +444,8 @@ function parseDocumentCandidates(value, specs=root.MotorNoteAmazonSpecs){
   else warnings.push(...product.warnings);
  }else if(!receipt&&specs&&detectReceiptVendor(text)!=="Amazon"){try{product=specs.parse(text);}catch(e){warnings.push(e.message);}}
  const explicit=(re)=>{const values=[...new Set(text.split(/\r?\n/).map(s=>s.match(re)?.[1]?.trim()).filter(Boolean))];return values.length===1?values[0]:"";};
- const items=receipt?receipt.lines.map((l,i)=>({key:"line-"+i,description:l.description,partNumber:l.partNumber||"",quantity:l.quantity,unitCost:l.unitCost,partEligible:!!l.partNumber&&!/\b(?:labor|labour|diagnostic fee|shop supplies)\b/i.test(l.description)})):product?[{key:"product",description:product.description,partNumber:product.partNumber,quantity:null,unitCost:null,partEligible:true}]:[];
- return {receipt,product,items,warnings,kind:receipt?"purchase":product?"part":classifyDocument(text),service:{date:receipt?.orderedDate||explicit(/^(?:service date|invoice date|date)\s*:\s*(\d{4}-\d{2}-\d{2})$/i),vehicle:explicit(/^vehicle\s*:\s*(.{1,100})$/i),mileage:explicit(/^(?:odometer|mileage)\s*:\s*([\d,]+)(?:\s*(?:mi|miles))?$/i).replace(/,/g,""),title:explicit(/^(?:service performed|service description|repair performed)\s*:\s*(.{1,500})$/i)}};
+ const items=receipt?receipt.lines.map((l,i)=>({key:"line-"+i,description:l.description,partNumber:l.partNumber||"",quantity:l.quantity,unitCost:l.unitCost,partEligible:!!l.partNumber&&!/\b(?:labor|labour|diagnostic fee|shop supplies)\b/i.test(l.description)})):listingProducts.length?listingProducts.map(({spec,automotive,conflicting})=>({key:"asin-"+spec.asin,description:spec.description,partNumber:spec.partNumber,quantity:null,unitCost:null,partEligible:!conflicting,productSpec:spec,automotiveSuggestion:automotive,identityConflict:conflicting})):product?[{key:"product",description:product.description,partNumber:product.partNumber,quantity:null,unitCost:null,partEligible:true}]:[];
+ return {receipt,product,listingProducts:listingProducts.length,items,warnings,kind:receipt?"purchase":product||listingProducts.length?"part":classifyDocument(text),service:{date:receipt?.orderedDate||explicit(/^(?:service date|invoice date|date)\s*:\s*(\d{4}-\d{2}-\d{2})$/i),vehicle:explicit(/^vehicle\s*:\s*(.{1,100})$/i),mileage:explicit(/^(?:odometer|mileage)\s*:\s*([\d,]+)(?:\s*(?:mi|miles))?$/i).replace(/,/g,""),title:explicit(/^(?:service performed|service description|repair performed)\s*:\s*(.{1,500})$/i)}};
 }
 async function documentIdentity(text,source){
  let canonical=String(text).trim().replace(/\s+/g," ");

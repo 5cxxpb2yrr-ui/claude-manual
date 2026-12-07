@@ -81,6 +81,7 @@ function parseListingLinks(text){
 // A reference-only enrichment must not erase previously captured specifications or stock.
 function mergeListingReference(part,spec){
  const prior=part.productSpec;
+ if(matchEvidence(spec,part).startsWith("Conflicting"))throw Error("Product identity conflicts with the existing record. Verify before linking.");
  if(part.partNumber&&spec.partNumber&&identity(part.partNumber)!==identity(spec.partNumber))throw Error("Manufacturer part number differs from this record. Verify the correct part.");
  if(prior?.asin&&prior.asin!==spec.asin)throw Error("ASIN differs from the saved listing. Review identity before replacing.");
  const productSpec={...spec,...prior,asin:spec.asin,sourceUrl:spec.sourceUrl,listingTitles:[...new Set([...(prior?.listingTitles||[]),...spec.listingTitles])].slice(0,20),importedAt:prior?.importedAt||new Date().toISOString()};

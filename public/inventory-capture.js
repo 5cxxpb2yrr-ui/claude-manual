@@ -449,7 +449,8 @@ function parseDocumentCandidates(value, specs=root.MotorNoteAmazonSpecs){
 }
 async function documentIdentity(text,source){
  let canonical=String(text).trim().replace(/\s+/g," ");
- if(/^https:\/\/\S+$/i.test(canonical)&&root.MotorNoteAmazonSpecs){try{canonical="https://www.amazon.com/dp/"+root.MotorNoteAmazonSpecs.amazonAsin(canonical);}catch{}}
+ const wrapped=canonical.match(/^\[(https:\/\/[^\]\s]+)\]\((https:\/\/[^\s)]+)\)$/i);
+ if(root.MotorNoteAmazonSpecs){try{const asin=root.MotorNoteAmazonSpecs.amazonAsin(wrapped?wrapped[2]:canonical);if(!wrapped||root.MotorNoteAmazonSpecs.amazonAsin(wrapped[1])===asin)canonical="https://www.amazon.com/dp/"+asin;}catch{}}
  if(!canonical||!root.crypto?.subtle)throw Error("Secure document identity unavailable.");
  const textHash=Array.from(new Uint8Array(await root.crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical))),b=>b.toString(16).padStart(2,"0")).join("");
  return {id:"document-"+(source?.sha256||textHash),textHash};

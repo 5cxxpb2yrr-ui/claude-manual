@@ -1925,10 +1925,33 @@ async function run(name,launcher){
   canvas.width=460;canvas.height=160;const ctx=canvas.getContext("2d");
   ctx.fillStyle="#fff";ctx.fillRect(0,0,460,160);ctx.fillStyle="#000";
   [...bits].forEach((bit,i)=>{if(bit==="1")ctx.fillRect(40+i*4,20,4,120);});
+  assertLocalFrame: {
+   const result=window.MotorNoteCapture.decodeBarcodeFrame(canvas,new window.ZXing.MultiFormatReader());
+   if(result!==code)throw Error("Live frame decoder returned "+result);
+  }
   const file=new File([await new Promise(resolve=>canvas.toBlob(resolve,"image/png"))],"fixture.png",{type:"image/png"});
   const original=window.BarcodeDetector;try{window.BarcodeDetector=undefined;return await window.MotorNoteCapture.scanImage(file);}finally{window.BarcodeDetector=original;}
  });
  assert.equal(decoded,"5901234123457");
+ const live=await app(page,async a=>{
+  const c=window.MotorNoteCapture;let stops=0,frames=0,ready=0;
+  const track={stop(){stops++},addEventListener(){},removeEventListener(){}};
+  const stream={getTracks:()=>[track],getVideoTracks:()=>[track]};
+  const video={readyState:2,videoWidth:640,videoHeight:480,play:async()=>{},pause(){},srcObject:null};
+  const code=await new Promise((resolve,reject)=>c.startLiveBarcode(video,{requestStream:async()=>stream,decodeFrame:()=>++frames===2?"5901234123457":null,onReady:()=>ready++,onResult:resolve,onError:reject}));
+  let resolveStream;const pending=new Promise(resolve=>resolveStream=resolve);
+  const cancel=c.startLiveBarcode(video,{requestStream:()=>pending,decodeFrame:()=>null});
+  cancel();resolveStream(stream);await Promise.resolve();await Promise.resolve();
+  return {code,stops,frames,ready,released:video.srcObject===null};
+ });
+ assert.deepEqual(live,{code:"5901234123457",stops:2,frames:2,ready:1,released:true});
+ await app(page,a=>{
+  const c=window.MotorNoteCapture,original=c.startLiveBarcode;
+  c.startLiveBarcode=(video,options)=>{c.startLiveBarcode=original;options.onReady();const timer=setTimeout(()=>options.onResult("5901234123457"),100);return ()=>clearTimeout(timer);};
+ });
+ await barcodePanel.getByRole("button",{name:"Start live barcode scanner"}).click();
+ await page.waitForFunction(()=>document.querySelector('[aria-label="Inventory barcode number"]').value==="5901234123457");
+ assert.equal(await app(page,a=>a.inventoryBarcodeLive),false);
  const barcodeInput=barcodePanel.getByRole("textbox",{name:"Inventory barcode number"});
  await barcodeInput.fill(decoded);
  await barcodePanel.getByRole("button",{name:"Find existing inventory"}).click();

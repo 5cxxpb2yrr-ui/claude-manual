@@ -3262,7 +3262,12 @@
  },
  async parseUniversalDocumentAndLookup(){
  this.parseUniversalDocument();const review=this.documentReview;
- if(review?.items.length===1&&(review.items[0].productSpec||review.product)?.linkOnly)await this.lookupDocumentProduct(review.items[0]);
+ if(!review)return;
+ for(const item of review.items){
+ if(this.documentReview!==review)break;
+ const spec=item.productSpec||(review.items.length===1?review.product:null);
+ if(spec?.sourceUrl&&(spec.linkOnly||spec.listingReference)&&!item.identityConflict)await this.lookupDocumentProduct(item);
+ }
  },
  async lookupDocumentProduct(item){
  const review=this.documentReview,spec=item.productSpec||review?.product;
@@ -3310,6 +3315,7 @@
  const id=kind=>kind+"-"+crypto.randomUUID();
  for(const item of review.items.filter(i=>i.part)){
  if(!item.partEligible)throw Error("Only identified part candidates can create references.");
+ if(item.lookupError||item.identityConflict)throw Error("Resolve product lookup or conflicting identifiers before importing "+item.description+".");
  const matches=this.documentPartMatches(item,review,nextStock);if(matches.length>1)throw Error("Multiple matches for "+item.description+". Resolve inventory identity first.");
  let record=matches[0];const spec=item.productSpec||review.product;
  if(spec?.linkOnly&&!record)throw Error("Retrieve product details or paste specifications before creating a new reference. ASIN alone cannot rule out older inventory matches.");

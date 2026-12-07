@@ -54,6 +54,7 @@ for(const [v,manualRoot] of [["scion-xb","scion-service-manual/2006 Scion xB Sta
 }
 factoryFiles.set("manifest.json",JSON.stringify(factoryManifest));
 let factoryDenied=false;
+let legacyListingRequests=0;
 const server=createServer(async(req,res)=>{
  // Avoid reusing connections across simulated connectivity transitions.
  // A graceful TCP FIN before any HTTP response is still a transport
@@ -65,6 +66,11 @@ const server=createServer(async(req,res)=>{
  }
  res.shouldKeepAlive=false;
  res.setHeader("Connection","close");
+ if(req.url==="/api/product-lookup/amazon/B000LEG001"){
+  if(req.method!=="POST"){res.writeHead(405).end();return;}
+  legacyListingRequests++;
+  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({asin:"B000LEG001",sourceUrl:"https://www.amazon.com/dp/B000LEG001",title:"Fixture Brand LEGACY-17387 Brake Hardware",specText:"ASIN: B000LEG001\nBrand: Fixture Brand\nManufacturer Part Number: LEGACY-17387\nPosition: Rear",retrievedAt:"2026-12-06T00:00:00.000Z"}));return;
+ }
  if(req.url.startsWith("/api/factory-corpus/")){
   const raw=factoryFiles.get(req.url.slice("/api/factory-corpus/".length));
   if(factoryDenied){res.writeHead(403).end();return;}
@@ -1916,20 +1922,18 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>a.saveNewPart()),true);await saved(page);
  const legacyBefore=await app(page,a=>({part:a.inventory.find(p=>p.partNumber==="LEGACY-17387"),count:a.inventory.length,orders:a.vendorOrders.length,logs:a.logs.length}));
  assert.ok(!legacyBefore.part.productSpec?.asin);
- let listingRequests=0;
- const lookupRoute="**/api/product-lookup/amazon/B000TEST01";
- await page.route(lookupRoute,route=>{listingRequests++;assert.equal(route.request().method(),"POST");return route.fulfill({contentType:"application/json",body:JSON.stringify({asin:"B000TEST01",sourceUrl:"https://www.amazon.com/dp/B000TEST01",title:"Fixture Brand LEGACY-17387 Brake Hardware",specText:"ASIN: B000TEST01\nBrand: Fixture Brand\nManufacturer Part Number: LEGACY-17387\nPosition: Rear",retrievedAt:"2026-12-06T00:00:00.000Z"})});});
- await app(page,async a=>{a.modals.captureMenu=true;a.intakeText="https://www.amazon.com/dp/B000TEST01";await a.parseUniversalDocumentAndLookup();});
- assert.equal(listingRequests,1);
+ const requestsBefore=legacyListingRequests;
+ await app(page,async a=>{a.modals.captureMenu=true;a.intakeText="https://www.amazon.com/dp/B000LEG001";await a.parseUniversalDocumentAndLookup();});
+ assert.equal(legacyListingRequests,requestsBefore+1);
  assert.equal(await app(page,a=>a.documentReview.items[0].lookupComplete),true);
  assert.equal(await app(page,a=>a.documentPartMatches(a.documentReview.items[0])[0]?.id),legacyBefore.part.id);
  await review.getByText("Reference part (no stock)",{exact:true}).click();
  await review.getByRole("button",{name:"Save selected records",exact:true}).click();await saved(page);
- await page.unroute(lookupRoute);await page.reload();await saved(page);
+ await page.reload();await saved(page);
  const legacyAfter=await app(page,a=>({part:a.inventory.find(p=>p.partNumber==="LEGACY-17387"),count:a.inventory.length,orders:a.vendorOrders.length,logs:a.logs.length}));
  assert.equal(legacyAfter.count,legacyBefore.count);assert.equal(legacyAfter.orders,legacyBefore.orders);assert.equal(legacyAfter.logs,legacyBefore.logs);
  assert.equal(legacyAfter.part.id,legacyBefore.part.id);assert.equal(legacyAfter.part.quantity,2);assert.equal(legacyAfter.part.unitCost,13.9);assert.equal(legacyAfter.part.description,legacyBefore.part.description);
- assert.equal(legacyAfter.part.productSpec.asin,"B000TEST01");assert.equal(legacyAfter.part.productSpec.listingEvidence,"Amazon public product page");
+ assert.equal(legacyAfter.part.productSpec.asin,"B000LEG001");assert.equal(legacyAfter.part.productSpec.listingEvidence,"Amazon public product page");
  console.log(name,"Amazon lookup fixture reconciled existing ASIN-free stock and preserved quantity, cost and identity");
 
  phase="barcode-first inventory capture";

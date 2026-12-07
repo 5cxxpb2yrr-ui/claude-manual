@@ -86,14 +86,42 @@ function mergeListingReference(part,spec){
  const productSpec={...spec,...prior,asin:spec.asin,sourceUrl:spec.sourceUrl,listingTitles:[...new Set([...(prior?.listingTitles||[]),...spec.listingTitles])].slice(0,20),importedAt:prior?.importedAt||new Date().toISOString()};
  return {...part,productSpec};
 }
-function matches(spec,parts=[]){return parts.filter(p=>!p.componentConversion&&((spec.asin&&p.productSpec?.asin===spec.asin)||(spec.partNumber&&identity(p.partNumber)===identity(spec.partNumber))));}
+function matchEvidence(spec,part){
+ if(!part||part.componentConversion)return "";
+ const asin=spec.asin&&part.productSpec?.asin===spec.asin;
+ const number=identity(spec.partNumber),partNumber=identity(part.partNumber);
+ const exactNumber=!!number&&number===partNumber;
+ const brand=identity(spec.brand||spec.manufacturer),storedBrand=identity(part.productSpec?.brand||part.brand||part.manufacturer||part.productSpec?.manufacturer);
+ if(!asin&&!exactNumber)return "";
+ const conflict=(spec.asin&&part.productSpec?.asin&&part.productSpec.asin!==spec.asin)||(number&&partNumber&&number!==partNumber)||(brand&&storedBrand&&brand!==storedBrand&&identity(spec.manufacturer)!==storedBrand&&identity(part.productSpec?.manufacturer)!==brand);
+ return conflict?"Conflicting identity — review existing record":asin?"Exact ASIN":brand&&storedBrand?"Manufacturer number + brand":"Exact manufacturer number — existing record has no verified brand";
+}
+function lookupSuggestions(spec,parts=[]){
+ const number=String(spec.partNumber||"").trim().toUpperCase(),brand=String(spec.brand||spec.manufacturer||"").trim().toUpperCase();
+ if(!number)return [];
+ const tokens=s=>String(s||"").toUpperCase().match(/[A-Z0-9]+/g)||[];
+ return parts.filter(p=>!p.componentConversion&&!matchEvidence(spec,p)&&!identity(p.partNumber)&&tokens(p.description).includes(number)&&(!brand||tokens(p.description).includes(brand))).map(p=>({id:p.id,description:p.description,reason:"Part number appears in existing description; confirm manually"}));
+}
+async function retrieveListing(url,fetcher=root.fetch){
+ const asin=amazonAsin(url);
+ const response=await fetcher("/api/product-lookup/amazon/"+asin,{method:"POST",credentials:"same-origin",headers:{"x-motornote-product-lookup":"1","Accept":"application/json"}});
+ const data=await response.json().catch(()=>null);
+ if(!response.ok||!data||data.asin!==asin||data.sourceUrl!=="https://www.amazon.com/dp/"+asin||typeof data.specText!=="string")throw Error(data?.error||"Product lookup unavailable. Open the Amazon page and paste its Product details.");
+ const spec=parse(data.specText,data.sourceUrl,data.title);
+ if(!spec.partNumber||spec.asin!==asin)throw Error("No reliable listing part number; review manually.");
+ return {...spec,listingRetrievedAt:data.retrievedAt,listingEvidence:"Amazon public product page",listingReference:false,linkOnly:false};
+}
+function matches(spec,parts=[]){return parts.filter(p=>!!matchEvidence(spec,p));}
 function applyToPart(part,spec,{existing=false}={}){
  if(!spec||spec.provider!=="Amazon"||spec.schemaVersion!==1)throw Error("Review a parsed Amazon specification first.");
  if(existing&&part.partNumber&&spec.partNumber&&identity(part.partNumber)!==identity(spec.partNumber))throw Error("Manufacturer part number differs from this record. Verify the correct part.");
  if(existing&&part.productSpec?.asin&&spec.asin&&part.productSpec.asin!==spec.asin)throw Error("ASIN differs from the saved listing. Review identity before replacing.");
- const fields={productSpec:{...spec,importedAt:new Date().toISOString()}};
+ if(existing&&matchEvidence(spec,part).startsWith("Conflicting"))throw Error("Product identity conflicts with the existing record. Verify before linking.");
+ const previous=existing?part.productSpec||{}:{};
+ const metadata=spec.listingRetrievedAt?{...previous,...Object.fromEntries(Object.entries(spec).filter(([,value])=>value!==""&&value!=null)),listingTitles:previous.listingTitles||spec.listingTitles||[]}:spec;
+ const fields={productSpec:{...metadata,importedAt:new Date().toISOString()}};
  if(existing)return {...part,...fields};
  return {...part,...fields,description:spec.description,partNumber:spec.partNumber,vendor:"Amazon",quantity:0,unitCost:0,vehicleCompatibility:""};
 }
-const api={amazonAsin,parse,parseListingLinks,mergeListingReference,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
+const api={amazonAsin,parse,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof window!=="undefined"?window:globalThis);

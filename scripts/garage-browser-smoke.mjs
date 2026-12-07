@@ -1506,7 +1506,7 @@ async function run(name,launcher){
   if(name==="chromium")assert.equal(response.fromServiceWorker(),true,"Chromium cold response must come from the service worker");
   await saved(page);
   const pinned=await page.evaluate(()=>[...document.querySelectorAll('script[src],link[rel="stylesheet"][href]')].map(el=>new URL(el.src||el.href,location.href).searchParams.get("garage-offline")));
-  assert.equal(pinned.length,15,"All essential Garage resources including reminders and product specifications must be version pinned");
+  assert.equal(pinned.length,16,"All essential Garage resources including reminders and product specifications must be version pinned");
   assert.equal(await page.locator('script[src^="/amazon-product-specs.js?garage-offline="]').count(),1);
   assert.equal(await page.evaluate(()=>window.MotorNoteAmazonSpecs.parse("Manufacturer: Fixture Brake\nManufacturer Part Number: OFFLINE-SPEC\nASIN: B000TEST01").partNumber),"OFFLINE-SPEC","Product specification parsing must work during offline cold startup");
   assert.equal(await page.locator('script[src^="/garage-reminders.js?garage-offline="]').count(),1);
@@ -1717,7 +1717,7 @@ async function run(name,launcher){
    assert.equal(diagnostic.controlled,true);
    assert.equal(diagnostic.activeController,true,"Offline probe must use the fully activated controller");
    assert.deepEqual(diagnostic.caches,[prefix+version]);
-   const expectedAssets=version===recoveryShell?12:15;
+   const expectedAssets=version===recoveryShell?12:16;
    assert.equal(diagnostic.pinned.length,expectedAssets);
    assert.deepEqual(diagnostic.pinned,Array(expectedAssets).fill(version),"Offline resources must all use the selected build");
    if(name==="chromium")assert.equal(response.fromServiceWorker(),true);
@@ -1904,6 +1904,38 @@ async function run(name,launcher){
  await app(page,a=>{a.intakeText="[https://www.amazon.com/dp/B000IYKXDW](https://www.amazon.com/dp/B000IYKXDW)";a.parseUniversalDocument();});
  assert.equal(await app(page,a=>a.documentPartMatches(a.documentReview.items[0]).length),1);
  console.log(name,"Amazon copied cards, explicit automotive selection and subsequent URL identity matching passed");
+ phase="barcode-first inventory capture";
+ await app(page,a=>{a.modals.captureMenu=true;a.openBarcodeInventory();});
+ const barcodePanel=page.locator('section[aria-label="Inventory barcode"]:visible');
+ await barcodePanel.waitFor({state:"visible"});
+ // Force the actual local decoder path with a generated Code 128 label.
+ const decoded=await app(page,async a=>{
+  const z=window.ZXing,code="0123456789012",canvas=document.createElement("canvas");
+  const writer=new z.BrowserQRCodeSvgWriter();
+  const svg=writer.write(code,250,250);const source=new XMLSerializer().serializeToString(svg);
+  const url=URL.createObjectURL(new Blob([source],{type:"image/svg+xml"}));
+  try{const img=await new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=reject;i.src=url;});canvas.width=300;canvas.height=300;const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,300,300);ctx.drawImage(img,25,25,250,250);
+   const file=new File([await new Promise(resolve=>canvas.toBlob(resolve,"image/png"))],"fixture.png",{type:"image/png"});
+   const original=window.BarcodeDetector;try{window.BarcodeDetector=undefined;return await window.MotorNoteCapture.scanImage(file);}finally{window.BarcodeDetector=original;}
+  }finally{URL.revokeObjectURL(url);}
+ });
+ assert.equal(decoded,"0123456789012");
+ const barcodeInput=barcodePanel.getByRole("textbox",{name:"Inventory barcode number"});
+ await barcodeInput.fill(decoded);
+ await barcodePanel.getByRole("button",{name:"Find existing inventory"}).click();
+ await app(page,a=>{a.newPartForm.description="Barcode fixture filter";a.newPartForm.quantity=2;a.newPartForm.unitCost=8;});
+ assert.equal(await app(page,a=>a.saveNewPart()),true);await saved(page);
+ await page.reload();await saved(page);
+ await app(page,a=>a.openBarcodeInventory());
+ await barcodeInput.fill(decoded);
+ await barcodePanel.getByRole("button",{name:"Find existing inventory"}).click();
+ assert.equal(await app(page,a=>a.newPartForm.quantity),2);
+ assert.equal(await app(page,a=>a.inventory.filter(p=>p.barcode==="0123456789012").length),1);
+ await app(page,a=>{a.modals.newPart=false;a.openNewPartModal();a.newPartForm={...a.newPartForm,barcode:"0123456789012",description:"Duplicate fixture",quantity:1,unitCost:1};});
+ assert.equal(await app(page,a=>a.saveNewPart()),false);
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"local barcode decoder, direct inventory save, reload, existing match and duplicate rejection passed");
+
 
 
 

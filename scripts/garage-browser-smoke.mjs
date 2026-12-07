@@ -66,6 +66,12 @@ const server=createServer(async(req,res)=>{
  }
  res.shouldKeepAlive=false;
  res.setHeader("Connection","close");
+ if(req.url==="/api/product-lookup/amazon/B000BAT002"){
+  res.writeHead(503,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({error:"Fixture lookup unavailable"}));return;
+ }
+ if(req.url==="/api/product-lookup/amazon/B000BAT003"){
+  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({asin:"B000BAT003",sourceUrl:"https://www.amazon.com/dp/B000BAT003",title:"Raybestos H99999",specText:"ASIN: B000BAT003\nBrand: Raybestos\nManufacturer Part Number: H99999",retrievedAt:"2026-12-06T00:00:00.000Z"}));return;
+ }
  if(req.url==="/api/product-lookup/amazon/B000LEG001"){
   if(req.method!=="POST"){res.writeHead(405).end();return;}
   legacyListingRequests++;
@@ -1964,6 +1970,30 @@ async function run(name,launcher){
  assert.equal(conflictResult.ambiguous,2);
  console.log(name,"Amazon identity conflicts block full and copied listing enrichment; positive identity and ambiguous candidates preserved");
 
+
+ phase="Amazon mixed batch lookup";
+ const batchBefore=await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,logs:a.logs}));
+ await app(page,async a=>{
+  a.modals.captureMenu=true;
+  a.intakeText=["[Fixture brake hardware](https://www.amazon.com/dp/B000LEG001)","[Raybestos H88888 brake hardware](https://www.amazon.com/dp/B000BAT002)","[Raybestos H77777 brake hardware](https://www.amazon.com/dp/B000BAT003)"].join("\n");
+  await a.parseUniversalDocumentAndLookup();
+ });
+ const mixed=await app(page,a=>a.documentReview.items.map(i=>({asin:i.productSpec.asin,complete:!!i.lookupComplete,error:i.lookupError||"",selected:!!i.part,matches:a.documentPartMatches(i).map(p=>p.id)})));
+ assert.equal(mixed.length,3);
+ assert.equal(mixed[0].complete,true);assert.deepEqual(mixed[0].matches,[legacyAfter.part.id]);
+ assert.equal(mixed[1].complete,false);assert.match(mixed[1].error,/Fixture lookup unavailable/);
+ assert.equal(mixed[2].complete,false);assert.match(mixed[2].error,/conflicts/);
+ assert.ok(mixed.every(i=>!i.selected));
+ assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,logs:a.logs})),batchBefore);
+ await app(page,a=>{a.documentReview.items[0].part=true;a.documentReview.items[1].part=true;});
+ assert.equal(await app(page,a=>a.commitUniversalDocument()),false);
+ assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,logs:a.logs})),batchBefore);
+ await app(page,a=>{a.documentReview.items[1].part=false;});
+ assert.equal(await app(page,a=>a.commitUniversalDocument()),true);await saved(page);
+ await page.reload();await saved(page);
+ assert.equal(await app(page,a=>a.inventory.length),legacyAfter.count);
+ assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="LEGACY-17387").quantity),2);
+ console.log(name,"Amazon mixed batch isolates lookup failures, rejects invalid selection and saves verified reference only");
 
  phase="barcode-first inventory capture";
  await app(page,a=>{a.modals.captureMenu=true;a.openBarcodeInventory();});

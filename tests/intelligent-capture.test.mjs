@@ -443,3 +443,28 @@ test("invoice selection reconciles cents without allocating unknown tax, shippin
  assert.equal(reconcile([{quantity:1,unitCost:null}],totals).status,"incomplete");
  assert.equal(JSON.stringify({lines,totals}),before);
 });
+
+
+test("Amazon copied order cards group repeated ASINs, identify title-derived part numbers and ignore image and seller links",()=>{
+ const c=globalThis.MotorNoteCapture,s=globalThis.MotorNoteAmazonSpecs;
+ const automotive=[
+ ["B00AN5RX70","PowerStop Z17 Replacement Brake Pad & Rotor Kit Front KOE109 | Scion xB 2004-06","Autospecialty KOE109 1-Click OE Replacement Brake Kit","KOE109"],
+ ["B000NSND2G","ACDelco Professional 18E824 (19157871) Rear Passenger Side Drum Brake Wheel Cylinder","ACDelco 18E824 Professional Rear Passenger Side Drum Brake Wheel Cylinder","18E824"],
+ ["B004JAXEOQ","Wagner QuickStop Brake Z832 Drum Brake Shoe | Compatible with 2004-2006 Scion xB","Wagner QuickStop Z832 Brake Shoe Set, Rear","Z832"],
+ ["B000IYKXDW","Raybestos R-Line Automotive Replacement Rear Parking Brake Hardware Kit for Select Scion, Toyota (H17387)","Raybestos H17387 Professional Grade Drum Brake Hardware Kit","H17387"],
+ ["B000NSND3A","ACDelco Professional 18E825 (19157872) Rear Driver Side Drum Brake Wheel Cylinder","ACDelco 18E825 Professional Rear Driver Side Drum Brake Wheel Cylinder","18E825"]];
+ const other=Array.from({length:10},(_,i)=>["B000OTHER"+i,"image","Fixture household product "+i,""]);
+ const text=[...automotive,...other].map(([asin,title,original],i)=>"["+title+"](https://www.amazon.com/dp/"+asin+"?ref_=ppx_printOD_image_mob_b_fed_asin_title_"+i+"_0) ([image](https://m.media-amazon.com/images/I/fixture.jpg))\n\n["+original+"](https://www.amazon.com/dp/"+asin+"?ref_=ppx_printOD_title_mob_b_fed_asin_title_"+i+"_0)\n\nSold by: [Fixture](https://www.amazon.com/gp/aag/main?seller=TEST)\n\nSupplied by: Other").join("\n\n###\n\n");
+ const r=c.parseDocumentCandidates(text);
+ assert.equal(r.kind,"part");assert.equal(r.receipt,null);assert.equal(r.listingProducts,15);assert.equal(r.items.length,15);
+ assert.deepEqual(r.items.filter(i=>i.automotiveSuggestion).map(i=>[i.productSpec.asin,i.partNumber]),automotive.map(x=>[x[0],x[3]]));
+ assert.ok(r.items.every(i=>i.quantity===null&&i.unitCost===null));assert.equal(r.items[0].description,automotive[0][2]);assert.equal(r.items[0].productSpec.listingTitles.length,2);
+ const single=c.parseDocumentCandidates("[https://www.amazon.com/dp/B000IYKXDW](https://www.amazon.com/dp/B000IYKXDW)");
+ assert.equal(single.items.length,1);assert.equal(single.product.asin,"B000IYKXDW");assert.equal(single.product.linkOnly,true);assert.equal(single.product.partNumber,"");
+ const prior={id:1,description:"Existing brake hardware",partNumber:"H17387",quantity:3,unitCost:12,vehicleCompatibility:"Scion xB",productSpec:{brand:"Raybestos",weight:"1 lb",rawText:"Prior specifications"}};
+ const updated=s.mergeListingReference(prior,r.items[3].productSpec);
+ assert.equal(updated.productSpec.asin,"B000IYKXDW");assert.equal(updated.productSpec.weight,"1 lb");assert.equal(updated.quantity,3);assert.equal(updated.unitCost,12);assert.equal(updated.description,prior.description);
+ assert.throws(()=>s.mergeListingReference({...prior,productSpec:{asin:"B000WRONG1"}},r.items[3].productSpec));
+ const conflict=c.parseDocumentCandidates("[Wagner Z832](https://www.amazon.com/dp/B004JAXEOQ)\n[Wagner Z833](https://www.amazon.com/dp/B004JAXEOQ)");
+ assert.equal(conflict.items[0].partEligible,false);assert.equal(conflict.items[0].identityConflict,true);
+});

@@ -1891,6 +1891,21 @@ async function run(name,launcher){
  assert.deepEqual(extended,{id:result.doc.id,text:invoice,links:4,docs:1,orders:1,logs:1,part:0});
  console.log(name,"shared document search, two-way part navigation, additional record deduplication and persistence passed");
 
+ phase="copied Amazon linked products";
+ const linkedProducts=["[Raybestos H17387 Rear Brake Hardware Kit](https://www.amazon.com/dp/B000IYKXDW?ref_=ppx_printOD_image_mob) ([image](https://m.media-amazon.com/images/I/fixture.jpg))","[Raybestos H17387 Professional Grade Drum Brake Hardware Kit](https://www.amazon.com/dp/B000IYKXDW?ref_=ppx_printOD_title_mob)","Sold by: Amazon.com","Supplied by: Other","[Household fixture](https://www.amazon.com/dp/B000OTHER0?ref_=ppx_printOD_title_mob)","Supplied by: Other"].join("\n\n");
+ const beforeBatch=await app(page,a=>({orders:a.vendorOrders.length,logs:a.logs.length,ledger:JSON.stringify(a.inventoryLedger),stock:a.inventory.length,docs:a.sourceDocuments.length}));
+ await app(page,(a,t)=>{a.modals.captureMenu=true;a.intakeText=t;a.parseUniversalDocument();},linkedProducts);
+ await review.getByRole("button",{name:"Select likely automotive parts",exact:true}).click();
+ assert.deepEqual(await app(page,a=>a.documentReview.items.map(i=>[i.productSpec.asin,i.part])),[["B000IYKXDW",true],["B000OTHER0",false]]);
+ await review.getByRole("button",{name:"Save selected records",exact:true}).click();await saved(page);
+ await page.reload();await saved(page);
+ const batch=await app(page,a=>({orders:a.vendorOrders.length,logs:a.logs.length,ledger:JSON.stringify(a.inventoryLedger),stock:a.inventory.length,docs:a.sourceDocuments.length,part:a.inventory.find(p=>p.productSpec?.asin==="B000IYKXDW"),excluded:a.inventory.some(p=>p.productSpec?.asin==="B000OTHER0")}));
+ assert.equal(batch.orders,beforeBatch.orders);assert.equal(batch.logs,beforeBatch.logs);assert.equal(batch.ledger,beforeBatch.ledger);assert.equal(batch.stock,beforeBatch.stock+1);assert.equal(batch.docs,beforeBatch.docs+1);assert.equal(batch.part.partNumber,"H17387");assert.equal(batch.part.quantity,0);assert.equal(batch.part.unitCost,0);assert.equal(batch.excluded,false);
+ await app(page,a=>{a.intakeText="[https://www.amazon.com/dp/B000IYKXDW](https://www.amazon.com/dp/B000IYKXDW)";a.parseUniversalDocument();});
+ assert.equal(await app(page,a=>a.documentPartMatches(a.documentReview.items[0]).length),1);
+ console.log(name,"Amazon copied cards, explicit automotive selection and subsequent URL identity matching passed");
+
+
 
  }
 

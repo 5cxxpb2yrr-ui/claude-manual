@@ -1900,7 +1900,13 @@ async function run(name,launcher){
  await review.getByRole("button",{name:"Save selected records",exact:true}).click();await saved(page);
  await page.reload();await saved(page);
  const batch=await app(page,a=>({orders:a.vendorOrders.length,logs:a.logs.length,ledger:JSON.stringify(a.inventoryLedger),stock:a.inventory.length,docs:a.sourceDocuments.length,part:a.inventory.find(p=>p.productSpec?.asin==="B000IYKXDW"),excluded:a.inventory.some(p=>p.productSpec?.asin==="B000OTHER0")}));
- assert.equal(batch.orders,beforeBatch.orders);assert.equal(batch.logs,beforeBatch.logs);assert.equal(batch.ledger,beforeBatch.ledger);assert.equal(batch.stock,beforeBatch.stock+1);assert.equal(batch.docs,beforeBatch.docs+1);assert.equal(batch.part.partNumber,"H17387");assert.equal(batch.part.quantity,0);assert.equal(batch.part.unitCost,0);assert.equal(batch.excluded,false);
+ assert.equal(batch.orders,beforeBatch.orders);assert.equal(batch.logs,beforeBatch.logs);const priorLedger=JSON.parse(beforeBatch.ledger),afterLedger=JSON.parse(batch.ledger);
+ assert.deepEqual(afterLedger.slice(0,priorLedger.length),priorLedger,"Prior inventory movements must remain intact");
+ const addedLedger=afterLedger.slice(priorLedger.length);
+ assert.equal(addedLedger.length,1,"One new reference ledger entry expected");
+ assert.equal(String(addedLedger[0].itemId),String(batch.part.id));
+ assert.equal(addedLedger[0].delta.onHand,0);assert.equal(addedLedger[0].delta.reserved,0);
+ assert.equal(addedLedger[0].after.onHand,0);assert.equal(addedLedger[0].after.reserved,0);assert.equal(batch.stock,beforeBatch.stock+1);assert.equal(batch.docs,beforeBatch.docs+1);assert.equal(batch.part.partNumber,"H17387");assert.equal(batch.part.quantity,0);assert.equal(batch.part.unitCost,0);assert.equal(batch.excluded,false);
  await app(page,a=>{a.intakeText="[https://www.amazon.com/dp/B000IYKXDW](https://www.amazon.com/dp/B000IYKXDW)";a.parseUniversalDocument();});
  assert.equal(await app(page,a=>a.documentPartMatches(a.documentReview.items[0]).length),1);
  console.log(name,"Amazon copied cards, explicit automotive selection and subsequent URL identity matching passed");

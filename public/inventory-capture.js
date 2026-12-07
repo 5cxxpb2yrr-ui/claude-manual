@@ -30,9 +30,21 @@ async function receiptFile(file,{maxBytes=2*1024*1024}={}){
 }
 function duplicateReceipt(receipt,orders=[]){return !!receipt?.sha256&&orders.some(o=>o.receiptSource?.sha256===receipt.sha256);}
 async function scanImage(file){
- if(typeof root.BarcodeDetector!=="function"||typeof root.createImageBitmap!=="function")throw Error("Image barcode recognition is unavailable here. Use the iPhone scanner or enter the barcode manually.");
- const bitmap=await root.createImageBitmap(file);
- try{const detector=new root.BarcodeDetector();const results=await detector.detect(bitmap);const values=[...new Set(results.map(r=>barcode(r.rawValue)))];if(values.length!==1)throw Error(values.length?"Multiple barcodes found. Capture a single label.":"No barcode found. Enter it manually.");return values[0];}finally{bitmap.close?.();}
+ if(!file||file.size<=0||file.size>15*1048576||!String(file.type||"").startsWith("image/"))throw Error("Choose a readable barcode photo up to 15 MB.");
+ if(typeof root.BarcodeDetector==="function"&&typeof root.createImageBitmap==="function"){
+  const bitmap=await root.createImageBitmap(file).catch(()=>null);
+  if(bitmap){try{let results=null;try{results=await new root.BarcodeDetector().detect(bitmap);}catch{}if(results){const values=[...new Set(results.map(r=>barcode(r.rawValue)))];if(values.length>1)throw Error("Multiple barcodes found. Capture a single label.");if(values.length===1)return values[0];}}finally{bitmap.close?.();}}
+ }
+ // Safari-compatible same-origin ZXing bundle. Decode one photographed label locally.
+ if(typeof root.ZXing?.BrowserMultiFormatReader!=="function")throw Error("Local barcode decoder unavailable. Enter the barcode manually.");
+ const url=root.URL.createObjectURL(file);const reader=new root.ZXing.BrowserMultiFormatReader();
+ try{
+  const image=await new Promise((resolve,reject)=>{const img=new root.Image();img.onload=()=>resolve(img);img.onerror=()=>reject(Error("Photo could not be decoded. Try JPEG or PNG."));img.src=url;});
+  if(image.naturalWidth*image.naturalHeight>40e6)throw Error("Photo is too large. Retake a closer barcode photo.");
+  const result=await reader.decodeFromImageElement(image).catch(()=>null);
+  if(!result)throw Error("No barcode found. Capture one sharp label or enter its printed number.");
+  return barcode(result.getText());
+ }finally{reader.reset();root.URL.revokeObjectURL(url);}
 }
 
 function parseAmazonPrintOrder(text){

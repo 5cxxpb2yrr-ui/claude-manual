@@ -1908,18 +1908,21 @@ async function run(name,launcher){
  await app(page,a=>{a.modals.captureMenu=true;a.openBarcodeInventory();});
  const barcodePanel=page.locator('section[aria-label="Inventory barcode"]:visible');
  await barcodePanel.waitFor({state:"visible"});
- // Force the actual local decoder path with a generated Code 128 label.
+ // Force the actual local decoder path with a known valid EAN-13 label.
  const decoded=await app(page,async a=>{
-  const z=window.ZXing,code="0123456789012",canvas=document.createElement("canvas");
-  const writer=new z.BrowserQRCodeSvgWriter();
-  const svg=writer.write(code,250,250);const source=new XMLSerializer().serializeToString(svg);
-  const url=URL.createObjectURL(new Blob([source],{type:"image/svg+xml"}));
-  try{const img=await new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=reject;i.src=url;});canvas.width=300;canvas.height=300;const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,300,300);ctx.drawImage(img,25,25,250,250);
-   const file=new File([await new Promise(resolve=>canvas.toBlob(resolve,"image/png"))],"fixture.png",{type:"image/png"});
-   const original=window.BarcodeDetector;try{window.BarcodeDetector=undefined;return await window.MotorNoteCapture.scanImage(file);}finally{window.BarcodeDetector=original;}
-  }finally{URL.revokeObjectURL(url);}
+  const code="5901234123457",canvas=document.createElement("canvas");
+  const L=["0001101","0011001","0010011","0111101","0100011","0110001","0101111","0111011","0110111","0001011"];
+  const invert=s=>s.replace(/[01]/g,x=>x==="0"?"1":"0");
+  const G=L.map(s=>invert([...s].reverse().join(""))),R=L.map(invert);
+  const parity="LGGLLG"; // EAN-13 first digit 5.
+  const bits="101"+[...code.slice(1,7)].map((d,i)=>(parity[i]==="L"?L:G)[Number(d)]).join("")+"01010"+[...code.slice(7)].map(d=>R[Number(d)]).join("")+"101";
+  canvas.width=460;canvas.height=160;const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,460,160);ctx.fillStyle="#000";
+  [...bits].forEach((bit,i)=>{if(bit==="1")ctx.fillRect(40+i*4,20,4,120);});
+  const file=new File([await new Promise(resolve=>canvas.toBlob(resolve,"image/png"))],"fixture.png",{type:"image/png"});
+  const original=window.BarcodeDetector;try{window.BarcodeDetector=undefined;return await window.MotorNoteCapture.scanImage(file);}finally{window.BarcodeDetector=original;}
  });
- assert.equal(decoded,"0123456789012");
+ assert.equal(decoded,"5901234123457");
  const barcodeInput=barcodePanel.getByRole("textbox",{name:"Inventory barcode number"});
  await barcodeInput.fill(decoded);
  await barcodePanel.getByRole("button",{name:"Find existing inventory"}).click();
@@ -1930,8 +1933,8 @@ async function run(name,launcher){
  await barcodeInput.fill(decoded);
  await barcodePanel.getByRole("button",{name:"Find existing inventory"}).click();
  assert.equal(await app(page,a=>a.newPartForm.quantity),2);
- assert.equal(await app(page,a=>a.inventory.filter(p=>p.barcode==="0123456789012").length),1);
- await app(page,a=>{a.modals.newPart=false;a.openNewPartModal();a.newPartForm={...a.newPartForm,barcode:"0123456789012",description:"Duplicate fixture",quantity:1,unitCost:1};});
+ assert.equal(await app(page,a=>a.inventory.filter(p=>p.barcode==="5901234123457").length),1);
+ await app(page,a=>{a.modals.newPart=false;a.openNewPartModal();a.newPartForm={...a.newPartForm,barcode:"5901234123457",description:"Duplicate fixture",quantity:1,unitCost:1};});
  assert.equal(await app(page,a=>a.saveNewPart()),false);
  await app(page,a=>{a.modals.newPart=false;});
  console.log(name,"local barcode decoder, direct inventory save, reload, existing match and duplicate rejection passed");

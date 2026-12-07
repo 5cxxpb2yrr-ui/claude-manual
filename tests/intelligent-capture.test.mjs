@@ -468,3 +468,17 @@ test("Amazon copied order cards group repeated ASINs, identify title-derived par
  const conflict=c.parseDocumentCandidates("[Wagner Z832](https://www.amazon.com/dp/B004JAXEOQ)\n[Wagner Z833](https://www.amazon.com/dp/B004JAXEOQ)");
  assert.equal(conflict.items[0].partEligible,false);assert.equal(conflict.items[0].identityConflict,true);
 });
+
+
+test("inventory live scanner is wired to the deployed local decoder, with explicit photo fallback",()=>{
+ const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+ const worker=readFileSync(new URL("../worker.js",import.meta.url),"utf8");
+ const sw=readFileSync(new URL("../scripts/garage-sw.template.js",import.meta.url),"utf8");
+ assert.ok(worker.includes('"zxing.min.js":"text/javascript; charset=utf-8"'));
+ assert.ok(sw.includes('"/garage-ui-v1/zxing.min.js"'));
+ assert.ok(html.includes('@click="openBarcodeInventory(true)"'));
+ assert.ok(html.includes('x-ref="inventoryBarcodeVideo" autoplay muted playsinline'));
+ assert.ok(html.includes('Scan from photo instead'));
+ assert.ok(html.includes('if(!modals.newPart&&inventoryBarcodeLive)stopInventoryBarcode()'));
+ assert.equal(typeof globalThis.MotorNoteCapture.startLiveBarcode,"function");
+});

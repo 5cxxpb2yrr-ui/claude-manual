@@ -18,22 +18,24 @@ async function checked(path,expected=200){
  assert.equal(authorized.status,expected,"Authenticated retrieval: "+path);
  return authorized;
 }
-let ready=false;
+const exactIdentity=r=>r.status===204&&r.headers.get("x-motornote-corpus-build")===build&&r.headers.get("x-motornote-corpus-implementation")==="jwks-v2";
+let ready=false, consecutive=0;
 for(let attempt=1;attempt<=8;attempt++){
- const r=await request("/api/factory-corpus/build?verify="+build,true);
- ready=r.status===204&&r.headers.get("x-motornote-corpus-build")===build&&r.headers.get("x-motornote-corpus-implementation")==="jwks-v2";
+ const path="/api/factory-corpus/build?verify="+build+"&probe="+attempt;
+ const anonymous=await request(path,false);
+ assert.ok(denied.has(anonymous.status),"Anonymous preview identity access not denied ("+anonymous.status+")");
+ await anonymous.body?.cancel();
+ const r=await request(path,true);
+ const match=exactIdentity(r);
+ consecutive=match?consecutive+1:0;
  const reason=r.headers.get("x-motornote-corpus-auth")||"absent";
  const safeReason=/^(configuration|missing-assertion|malformed-assertion|algorithm-or-key-id|issuer-mismatch|audience-mismatch|expiry-invalid|issued-at-invalid|not-before-invalid|key-fetch-failed|key-network-failed|key-redirect-blocked|key-http-[1-5][0-9][0-9]|key-response-invalid|key-not-found|signature-invalid|signature-check-failed|absent)$/.test(reason)?reason:"other";
- console.log("Persistent identity attempt "+attempt+": HTTP "+r.status+"; auth="+safeReason+"; buildMatch="+(r.headers.get("x-motornote-corpus-build")===build)+"; implementationMatch="+(r.headers.get("x-motornote-corpus-implementation")==="jwks-v2"));
+ console.log("Persistent identity attempt "+attempt+": HTTP "+r.status+"; auth="+safeReason+"; buildMatch="+(r.headers.get("x-motornote-corpus-build")===build)+"; implementationMatch="+(r.headers.get("x-motornote-corpus-implementation")==="jwks-v2")+"; consecutive="+consecutive);
  await r.body?.cancel();
- if(ready)break;
+ if(consecutive>=2){ready=true;break;}
  if(attempt<8)await new Promise(resolve=>setTimeout(resolve,10000));
 }
-assert.ok(ready,"Dedicated preview failed exact build identity verification");
-const confirmed=await checked("/api/factory-corpus/build?verify="+build,204);
-assert.equal(confirmed.headers.get("x-motornote-corpus-build"),build,"Stable preview build changed during verification");
-assert.equal(confirmed.headers.get("x-motornote-corpus-implementation"),"jwks-v2");
-console.log("Persistent preview deployment confirmed: "+build+" at "+base);
+assert.ok(ready,"Dedicated preview failed consecutive exact build identity verification");
 console.log("Cross-deployment browser acceptance: reopen this same origin without importing a backup.");
 const garage=await checked("/garage");
 assert.match(garage.headers.get("content-type")||"",/^text\/html/i);
@@ -58,4 +60,8 @@ for(const image of ["G11246458.png","G12399174.png"]){
  assert.equal(b.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
  console.log("Verified protected Subaru illustration "+image);
 }
+const confirmed=await checked("/api/factory-corpus/build?verify="+build+"&probe=final",204);
+assert.ok(exactIdentity(confirmed),"Stable preview build changed during verification");
+await confirmed.body?.cancel();
+console.log("Persistent preview deployment confirmed: "+build+" at "+base);
 console.log("Verified stable MotorNote preview: "+base+"/garage");

@@ -42,7 +42,7 @@ function history({logs=[],vehicle,vehicles=[],query="",predictions=[]}={}){
 }
 // Evidence is limited to explicit service actions, never notes or generic inspections.
 function maintenanceEvidence(schedule, log){
- const a=words(log?.serviceType), actions=String(log?.serviceType||"").toLowerCase().split(/[,;\n]+/).map(words);
+ const actions=String(log?.serviceType||"").toLowerCase().replace(/\(s\)/g,"s").replace(/(\d),(?=\d{3}\b)/g,"$1").split(/[,;\n]+/).map(words);
  const done=re=>actions.some(x=>re.test(x)&&!/\b(?:not|declined|recommended|due|needs?|pending|planned)\b/.test(x));
  const oil=done(/^(?:(?:synthetic|engine|motor) )?oil(?: and filter| filter)? (?:changed|change|replacement|replaced)$|^(?:synthetic )?oil change$/);
  const tire=done(/^(?:tires? rotated|tire rotation)(?: and (?:brake|tire) inspection)?$/);
@@ -60,7 +60,7 @@ function maintenanceEvidence(schedule, log){
  case "subaru_brake_fluid":full=done(/^brake fluid (?:flushed changed|flush|flushed|changed|change|replacement|replaced)$/);break;
  case "subaru_fuel_filter":full=done(/^fuel filter (?:replaced|replacement|changed|change)$/);break;
  case "subaru_annual_inspection":full=done(/^annual brake axle and chassis inspection$|^annual brake axle chassis inspection$/);partial=brake;break;
- case "subaru_30k_inspection":full=done(/^30 000 mile (?:drive belt fuel cooling and wheel bearing )?inspection$|^30k inspection$/);break;
+ case "subaru_30k_inspection":full=done(/^30000 mile inspection$|^30k inspection$/)||/^30000 mile drive belt fuel cooling and wheel bearing inspection$/.test(words(String(log?.serviceType||"").replace(/(\d),(?=\d{3}\b)/g,"$1")));break;
  case "subaru_cvt_inspection":full=done(/^(?:tr580 )?cvt fluid (?:inspection|checked|inspected|changed|replaced|replacement)$/);break;
  case "subaru_front_diff_inspection":full=done(/^front differential (?:gear oil |fluid )?(?:inspection|checked|inspected|changed|replaced|replacement)$/);break;
  case "subaru_rear_diff_inspection":full=done(/^rear differential (?:gear oil |fluid )?(?:inspection|checked|inspected|changed|replaced|replacement)$/);break;

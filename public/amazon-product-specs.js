@@ -97,11 +97,29 @@ function matchEvidence(spec,part){
  const conflict=(spec.asin&&part.productSpec?.asin&&part.productSpec.asin!==spec.asin)||(number&&partNumber&&number!==partNumber)||(brand&&storedBrand&&brand!==storedBrand&&identity(spec.manufacturer)!==storedBrand&&identity(part.productSpec?.manufacturer)!==brand);
  return conflict?"Conflicting identity — review existing record":asin?"Exact ASIN":brand&&storedBrand?"Manufacturer number + brand":"Exact manufacturer number — existing record has no verified brand";
 }
+function isAutomotive(spec){
+ return /\b(?:brake (?:pad|shoe|rotor|hardware|kit|wheel cylinder)s?|drum brake|parking brake|alternator|oxygen sensors?|air[ /-]fuel(?: ratio)? sensors?|spark plugs?|oil filters?|water pumps?)\b/i.test([spec.description,...(spec.listingTitles||[])].join(" "));
+}
+function isSetListing(spec){
+ const title=String(spec.description||"");
+ return /\b(?:\d+\s*(?:pcs?|pieces?|pack)\b|set of \d+|pair of|sensor set|sensor kit)\b/i.test(title)||(/\bupstream\b/i.test(title)&&/\bdownstream\b/i.test(title));
+}
+function relatedSetSuggestions(spec,parts=[]){
+ if(!spec.listingRetrievedAt||!isSetListing(spec))return [];
+ const text=String(spec.description||"").toUpperCase();
+ const titleNumbers=new Set((text.match(/\b[A-Z0-9]+(?:[-/][A-Z0-9]+)*\b/g)||[]).filter(t=>/\d/.test(t)&&/[A-Z]/.test(t)).map(identity).filter(t=>t.length>=5&&t!==identity(spec.asin)));
+ return parts.filter(p=>{
+  if(!p||matchEvidence(spec,p))return false;
+  const number=identity(p.partNumber);
+  return (p.componentConversion&&(p.productSpec?.asin===spec.asin||number&&number===identity(spec.partNumber)))||(number&&titleNumbers.has(number));
+ }).map(p=>({id:p.id,description:p.description,reason:p.componentConversion?"Existing set parent — review component history before importing":"Number referenced in set listing — review as related part, not a verified set match"}));
+}
 function lookupSuggestions(spec,parts=[]){
  const number=String(spec.partNumber||"").trim().toUpperCase(),brand=String(spec.brand||spec.manufacturer||"").trim().toUpperCase();
  if(!number)return [];
  const tokens=s=>String(s||"").toUpperCase().match(/[A-Z0-9]+/g)||[];
- return parts.filter(p=>!p.componentConversion&&!matchEvidence(spec,p)&&!identity(p.partNumber)&&tokens(p.description).includes(number)&&(!brand||tokens(p.description).includes(brand))).map(p=>({id:p.id,description:p.description,reason:"Part number appears in existing description; confirm manually"}));
+ const descriptions=parts.filter(p=>!p.componentConversion&&!matchEvidence(spec,p)&&!identity(p.partNumber)&&tokens(p.description).includes(number)&&(!brand||tokens(p.description).includes(brand))).map(p=>({id:p.id,description:p.description,reason:"Part number appears in existing description; confirm manually"}));
+ return [...new Map([...descriptions,...relatedSetSuggestions(spec,parts)].map(p=>[p.id,p])).values()];
 }
 async function retrieveListing(url,fetcher=root.fetch){
  const asin=amazonAsin(url);
@@ -129,5 +147,5 @@ function applyToPart(part,spec,{existing=false}={}){
  if(existing)return {...part,...fields};
  return {...part,...fields,description:spec.description,partNumber:spec.partNumber,vendor:"Amazon",quantity:0,unitCost:0,vehicleCompatibility:""};
 }
-const api={amazonAsin,parse,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
+const api={amazonAsin,parse,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,isAutomotive,isSetListing,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof window!=="undefined"?window:globalThis);

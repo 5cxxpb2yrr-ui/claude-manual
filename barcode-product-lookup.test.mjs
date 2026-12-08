@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {gtin,productCandidates,serveBarcodeLookup} from "./barcode-product-lookup.mjs";
+const code="096619160617",origin="https://preview.example.test";
+const req=(barcode=code,auth=true)=>new Request(origin+"/api/product-lookup/barcode/"+barcode,{method:"POST",headers:auth?{origin,"x-motornote-product-lookup":"1"}:{}});
+test("GTIN validation preserves leading zero and rejects incorrect checksum",()=>{
+ assert.equal(gtin(code),"00096619160617");
+ assert.equal(gtin("0"+code),gtin(code));
+ assert.equal(gtin("096619160618"),null);
+ assert.equal(gtin("local-stock-label"),null);
+});
+test("Only exact product identities are returned; never treat barcode as model",()=>{
+ const items=productCandidates({items:[{upc:code,title:"Fixture oil",brand:"Fixture",model:code},{ean:"0"+code,title:"Alternate listing",model:"MODEL-1"},{upc:code,ean:"0036000291452",title:"Conflicting"},{upc:"036000291452",title:"Unrelated"},{title:"No identity"}]},code);
+ assert.deepEqual(items.map(x=>[x.title,x.model]),[["Fixture oil",""],["Alternate listing","MODEL-1"]]);
+});
+test("Authenticated lookup sends only public barcode and returns bounded candidate",async()=>{
+ let calls=0;const r=await serveBarcodeLookup(req(),{}, {authorize:async()=>true,fetcher:async(url,options)=>{calls++;assert.equal(url,"https://api.upcitemdb.com/prod/trial/lookup?upc="+code);assert.deepEqual(options.headers,{Accept:"application/json"});assert.equal(options.redirect,"error");return Response.json({code:"OK",items:[{upc:code,title:"Fixture oil",brand:"Fixture",offers:[{price:99}]}]});}});
+ assert.equal(r.status,200);assert.equal(calls,1);const data=await r.json();assert.equal(data.barcode,code);assert.equal(data.items[0].title,"Fixture oil");assert.equal(data.items[0].offers,undefined);
+});
+test("Invalid or unauthorized requests do not access provider",async()=>{
+ for(const [request,auth,status] of [[req("096619160618"),true,400],[req(code,false),true,403],[req(),false,403]]){const r=await serveBarcodeLookup(request,{}, {authorize:async()=>auth,fetcher:async()=>{assert.fail("Unexpected outbound fetch");}});assert.equal(r.status,status);}
+});
+test("Missing product and provider limits remain distinct",async()=>{
+ for(const [upstream,status] of [[404,200],[429,429],[503,502]]){const r=await serveBarcodeLookup(req(),{}, {authorize:async()=>true,fetcher:async()=>new Response(null,{status:upstream})});assert.equal(r.status,status);if(upstream===404)assert.deepEqual((await r.json()).items,[]);}
+});

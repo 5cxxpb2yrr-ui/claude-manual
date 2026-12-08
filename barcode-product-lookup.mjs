@@ -7,6 +7,17 @@ export function gtin(value){
 }
 const reply=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
 const clean=(v,n=250)=>typeof v==="string"?v.replace(/[\x00-\x1f\x7f]/g," ").trim().slice(0,n):"";
+// Images are optional provider evidence. Do not proxy arbitrary URLs through the Worker.
+export function safeProductImage(value){
+ if(typeof value!=="string"||value.length>2000)return "";
+ try{
+  const u=new URL(value),host=u.hostname.toLowerCase();
+  if(u.protocol!=="https:"||u.port||u.username||u.password||u.hash)return "";
+  if(!["m.media-amazon.com","images-na.ssl-images-amazon.com","images.costco-static.com","costco.scene7.com","i5.walmartimages.com","i.ebayimg.com","images.upcitemdb.com","images.barcodelookup.com"].includes(host))return "";
+  if(!/\.(?:jpe?g|png|webp|avif)$/i.test(u.pathname)&&host!=="costco.scene7.com")return "";
+  return u.href;
+ }catch{return "";}
+}
 export function productCandidates(data,code){
  const key=gtin(code);if(!key)return [];
  const found=new Map();
@@ -15,7 +26,9 @@ export function productCandidates(data,code){
   if(!ids.includes(key)||ids.some(i=>i!==key))continue;
   const title=clean(item.title),brand=clean(item.brand,100),model=clean(item.model,100),description=clean(item.description,1000),category=clean(item.category,150);
   if(!title)continue;
-  const row={title,brand,model:gtin(model)?"":model,description,category};
+  const imageUrl=(Array.isArray(item.images)?item.images:[]).slice(0,12).map(safeProductImage).find(Boolean)||"";
+  const size=clean(item.size,120),color=clean(item.color,80);
+  const row={title,brand,model:gtin(model)?"":model,description,category,imageUrl,size,color};
   found.set(JSON.stringify([title.toLowerCase(),brand.toLowerCase(),row.model.toLowerCase()]),row);
  }
  return [...found.values()].slice(0,8);

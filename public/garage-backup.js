@@ -37,7 +37,7 @@ function validateSourceDocuments(state){
   ids.add(d.id);hashes.add(d.textHash);
   if(d.source){const a=d.source;if(!/^[a-f0-9]{64}$/.test(a.sha256)||d.id!=="document-"+a.sha256||typeof a.base64!=="string"||a.base64.length>20971520||typeof a.name!=="string"||!["application/pdf","image/jpeg","image/png","image/webp","image/heic","image/heif","text/plain","text/csv","text/tab-separated-values"].includes(a.type))throw Error("Invalid original document reference.");let bytes;try{bytes=atob(a.base64);}catch{throw Error("Invalid original document encoding.");}if(bytes.length!==a.size||btoa(bytes)!==a.base64||!bytes.length||bytes.length>15728640)throw Error("Invalid original document bytes.");}
   else if(d.id!=="document-"+d.textHash)throw Error("Invalid pasted document identity.");
-  for(const l of d.links)if(!l||!["part","purchase","service"].includes(l.kind)||l.id==null||typeof l.label!=="string")throw Error("Invalid document record link.");
+  for(const l of d.links)if(!l||!["part","purchase","service","reminder"].includes(l.kind)||l.id==null||typeof l.label!=="string")throw Error("Invalid document record link.");
  }
 }
 

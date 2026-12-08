@@ -105,9 +105,14 @@ function lookupSuggestions(spec,parts=[]){
 }
 async function retrieveListing(url,fetcher=root.fetch){
  const asin=amazonAsin(url);
- const response=await fetcher("/api/product-lookup/amazon/"+asin,{method:"POST",credentials:"same-origin",headers:{"x-motornote-product-lookup":"1","Accept":"application/json"}});
+ let response;
+ try{response=await fetcher("/api/product-lookup/amazon/"+asin,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"manual",headers:{"x-motornote-product-lookup":"1","Accept":"application/json"}});}
+ catch{throw Error("Product lookup network request failed. Check connection and retry.");}
+ if(response.type==="opaqueredirect"||response.redirected)throw Error("Product lookup was redirected. Verify MotorNote preview authentication and retry.");
  const data=await response.json().catch(()=>null);
- if(!response.ok||!data||data.asin!==asin||data.sourceUrl!=="https://www.amazon.com/dp/"+asin||typeof data.specText!=="string")throw Error(data?.error||"Product lookup unavailable. Open the Amazon page and paste its Product details.");
+ if(!data)throw Error("Product lookup endpoint returned an unexpected response (HTTP "+response.status+"; "+(response.headers.get("content-type")||"unknown content type")+"). Verify preview routing and authentication.");
+ if(!response.ok)throw Error(data.error||"Product lookup failed (HTTP "+response.status+").");
+ if(data.asin!==asin||data.sourceUrl!=="https://www.amazon.com/dp/"+asin||typeof data.specText!=="string")throw Error("Product lookup response did not contain verified identity for "+asin+".");
  const spec=parse(data.specText,data.sourceUrl,data.title);
  if(!spec.partNumber||spec.asin!==asin)throw Error("No reliable listing part number; review manually.");
  return {...spec,listingRetrievedAt:data.retrievedAt,listingEvidence:"Amazon public product page",listingReference:false,linkOnly:false};

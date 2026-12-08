@@ -2,6 +2,16 @@
 const canonical=asin=>"https://www.amazon.com/dp/"+asin;
 const clean=s=>String(s||"").replace(/<[^>]*>/g," ").replace(/&(?:amp|quot|apos|nbsp|lt|gt|#39|#160);/gi,m=>({"&amp;":"&","&quot;":'"',"&apos;":"'","&#39;":"'","&nbsp;":" ","&#160;":" ","&lt;":"<","&gt;":">"}[m.toLowerCase()]||" ")).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,"").replace(/\s+/g," ").trim();
 const fields={"manufacturer":"Manufacturer","brand":"Brand","manufacturer part number":"Manufacturer Part Number","part number":"Manufacturer Part Number","mpn":"Manufacturer Part Number","item model number":"Item model number","model number":"Item model number","oem part number":"OEM Part Number","position":"Position","item weight":"Item Weight","product dimensions":"Product Dimensions","asin":"ASIN"};
+// Only the listing's primary product image, never recommendation or advert images.
+export function primaryProductImage(html){
+ const tag=[...html.matchAll(/<img\b[^>]{1,20000}>/gi)].find(m=>/\bid=["'](?:landingImage|imgBlkFront|main-image)["']/i.test(m[0]))?.[0];
+ if(!tag)return "";
+ for(const field of ["data-old-hires","data-src","src"]){
+  const raw=tag.match(new RegExp("(?:^|\\s)"+field+"=[\"']([^\"']+)[\"']","i"))?.[1];if(!raw)continue;
+  try{const u=new URL(raw.replace(/&amp;/g,"&"));if(u.protocol==="https:"&&!u.port&&!u.username&&!u.password&&!u.hash&&["m.media-amazon.com","images-na.ssl-images-amazon.com"].includes(u.hostname)&&/^\/images\/I\/[^/]+\.(?:jpe?g|png|webp|avif)$/i.test(u.pathname))return u.href;}catch{}
+ }
+ return "";
+}
 export function parseAmazonListingHtml(html,asin){
  if(!/^[A-Z0-9]{10}$/.test(asin)||typeof html!=="string"||html.length>6e6)throw Error("Invalid listing response.");
  if(/<title[^>]*>\s*(?:Amazon CAPTCHA|Robot Check|Amazon Sign-In)/i.test(html)||/id=["']captchacharacters["']/i.test(html))throw Error("Amazon returned an access challenge; open the listing and paste Product details instead.");
@@ -57,7 +67,7 @@ export function parseAmazonListingHtml(html,asin){
  if(!title||identities.length!==1||identities[0]!==asin)throw Error("Could not verify the requested ASIN on the returned product page.");
  if(!found.get("Manufacturer Part Number")&&!found.get("Item model number"))throw Error("Product page did not expose a labeled part or model number. Paste Product details for manual comparison.");
  found.set("ASIN",asin);
- return {asin,sourceUrl:canonical(asin),title,specText:[...found].map(([k,v])=>k+": "+v).join("\n"),retrievedAt:new Date().toISOString()};
+ return {asin,sourceUrl:canonical(asin),title,imageUrl:primaryProductImage(html),specText:[...found].map(([k,v])=>k+": "+v).join("\n"),retrievedAt:new Date().toISOString()};
 }
 const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
 export async function serveAmazonListing(request,env,{authorize,fetcher=fetch}={}){

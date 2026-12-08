@@ -1,7 +1,7 @@
 // Bounded, public product-page lookup. No cookies, account/order pages or challenge bypass. Bounded same-ASIN product redirects only.
 const canonical=asin=>"https://www.amazon.com/dp/"+asin;
 const clean=s=>String(s||"").replace(/<[^>]*>/g," ").replace(/&(?:amp|quot|apos|nbsp|lt|gt|#39|#160);/gi,m=>({"&amp;":"&","&quot;":'"',"&apos;":"'","&#39;":"'","&nbsp;":" ","&#160;":" ","&lt;":"<","&gt;":">"}[m.toLowerCase()]||" ")).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,"").replace(/\s+/g," ").trim();
-const fields={"manufacturer":"Manufacturer","brand":"Brand","manufacturer part number":"Manufacturer Part Number","item model number":"Item model number","model number":"Item model number","oem part number":"OEM Part Number","position":"Position","item weight":"Item Weight","product dimensions":"Product Dimensions","asin":"ASIN"};
+const fields={"manufacturer":"Manufacturer","brand":"Brand","manufacturer part number":"Manufacturer Part Number","part number":"Manufacturer Part Number","mpn":"Manufacturer Part Number","item model number":"Item model number","model number":"Item model number","oem part number":"OEM Part Number","position":"Position","item weight":"Item Weight","product dimensions":"Product Dimensions","asin":"ASIN"};
 export function parseAmazonListingHtml(html,asin){
  if(!/^[A-Z0-9]{10}$/.test(asin)||typeof html!=="string"||html.length>6e6)throw Error("Invalid listing response.");
  if(/<title[^>]*>\s*(?:Amazon CAPTCHA|Robot Check|Amazon Sign-In)/i.test(html)||/id=["']captchacharacters["']/i.test(html))throw Error("Amazon returned an access challenge; open the listing and paste Product details instead.");
@@ -17,6 +17,40 @@ export function parseAmazonListingHtml(html,asin){
  for(const row of bullet.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)){
   const label=row[1].match(/<span\b[^>]*class=["'][^"']*\ba-text-bold\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
   if(label)add(label[1],row[1].slice(label.index+label[0].length));
+ }
+ // Product-information containers can contain tables with no table ID.
+ // Limit extraction to explicitly identified detail sections, not recommendations.
+ const sectionId=/^(?:productDetails(?:_.*|-.*)?|technicalSpecifications(?:_.*|-.*)?|productOverview(?:_.*|-.*)?|detailBullets(?:_.*|-.*)?|prodDetails|productInformation(?:_.*|-.*)?)$/i;
+ for(const opening of html.matchAll(/<(div|section)\b[^>]*\bid=["']([^"']+)["'][^>]*>/gi)){
+  if(!sectionId.test(opening[2]))continue;
+  const rest=html.slice(opening.index+opening[0].length,opening.index+opening[0].length+180000);
+  const tag=opening[1].toLowerCase(),tags=new RegExp("<\\/?"+tag+"\\b[^>]*>","gi");let depth=1,end=-1;
+  for(const m of rest.matchAll(tags)){depth+=m[0].startsWith("</")?-1:1;if(!depth){end=m.index;break;}}
+  if(end<0)continue;
+  const section=rest.slice(0,end);
+  for(const row of section.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)){
+   const cells=[...row[1].matchAll(/<(?:th|td)\b[^>]*>([\s\S]*?)<\/(?:th|td)>/gi)];
+   if(cells.length===2)add(cells[0][1],cells[1][1]);
+  }
+  for(const pair of section.matchAll(/<dt\b[^>]*>([\s\S]*?)<\/dt>\s*<dd\b[^>]*>([\s\S]*?)<\/dd>/gi))add(pair[1],pair[2]);
+ }
+ // Only structured Product entities explicitly tied to the requested ASIN
+ // can supplement visible product details. Never use arbitrary SKU as MPN.
+ for(const script of html.matchAll(/<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)){
+  if(script[1].length>250000)continue;
+  let data;try{data=JSON.parse(script[1]);}catch{continue;}
+  const nodes=(Array.isArray(data)?data:[data]).flatMap(n=>[n,...(Array.isArray(n?.["@graph"])?n["@graph"]:[])]);
+  for(const node of nodes){
+   if(!node||!(Array.isArray(node["@type"])?node["@type"]:[node["@type"]]).includes("Product"))continue;
+   const ids=[node.sku,node.productID,node.asin].filter(v=>typeof v==="string").map(v=>v.replace(/^ASIN:\s*/i,"").trim().toUpperCase());
+   if(!ids.includes(asin)||ids.some(v=>/^[A-Z0-9]{10}$/.test(v)&&v!==asin))continue;
+   if(typeof node.mpn==="string"&&node.mpn.trim().toUpperCase()!==asin)add("Manufacturer Part Number",node.mpn);
+   if(typeof node.model==="string"&&node.model.trim().toUpperCase()!==asin)add("Item model number",node.model);
+   const brand=typeof node.brand==="string"?node.brand:node.brand?.name;
+   const maker=typeof node.manufacturer==="string"?node.manufacturer:node.manufacturer?.name;
+   if(typeof brand==="string")add("Brand",brand);
+   if(typeof maker==="string")add("Manufacturer",maker);
+  }
  }
  const hidden=[...html.matchAll(/<input\b[^>]*>/gi)].filter(m=>/\bid=["']ASIN["']/i.test(m[0])).map(m=>m[0].match(/\bvalue=["']([A-Z0-9]{10})["']/i)?.[1]?.toUpperCase()).filter(Boolean);
  const identities=[...new Set([found.get("ASIN")?.toUpperCase(),...hidden].filter(Boolean))];

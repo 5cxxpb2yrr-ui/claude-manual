@@ -1,4 +1,4 @@
-// Bounded, public product-page lookup. No cookies, account/order pages, redirects or challenge bypass.
+// Bounded, public product-page lookup. No cookies, account/order pages or challenge bypass. Bounded same-ASIN product redirects only.
 const canonical=asin=>"https://www.amazon.com/dp/"+asin;
 const clean=s=>String(s||"").replace(/<[^>]*>/g," ").replace(/&(?:amp|quot|apos|nbsp|lt|gt|#39|#160);/gi,m=>({"&amp;":"&","&quot;":'"',"&apos;":"'","&#39;":"'","&nbsp;":" ","&#160;":" ","&lt;":"<","&gt;":">"}[m.toLowerCase()]||" ")).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,"").replace(/\s+/g," ").trim();
 const fields={"manufacturer":"Manufacturer","brand":"Brand","manufacturer part number":"Manufacturer Part Number","item model number":"Item model number","model number":"Item model number","oem part number":"OEM Part Number","position":"Position","item weight":"Item Weight","product dimensions":"Product Dimensions","asin":"ASIN"};
@@ -34,7 +34,20 @@ export async function serveAmazonListing(request,env,{authorize,fetcher=fetch}={
  let upstream;
  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000);
  try{
-  upstream=await fetcher(canonical(asin),{method:"GET",redirect:"manual",headers:{Accept:"text/html","User-Agent":"MotorNote Product Lookup"},signal:controller.signal});
+  let target=canonical(asin);const seen=new Set([target]);
+  for(let hop=0;;hop++){
+   upstream=await fetcher(target,{method:"GET",redirect:"manual",headers:{Accept:"text/html","User-Agent":"MotorNote Product Lookup"},signal:controller.signal});
+   if(![301,302,303,307,308].includes(upstream.status))break;
+   const location=upstream.headers.get("location");
+   await upstream.body?.cancel();
+   if(hop>=3)throw Error("Amazon product redirect limit exceeded.");
+   let next;try{if(!location)throw Error();next=new URL(location,target);}catch{throw Error("Amazon returned an invalid product redirect.");}
+   const match=next.pathname.match(/^\/(?:[A-Za-z0-9_%.-]+\/)?(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})\/?$/i);
+   if(next.protocol!=="https:"||!["www.amazon.com","amazon.com","m.amazon.com"].includes(next.hostname)||next.port||next.username||next.password||!match||match[1].toUpperCase()!==asin)throw Error("Amazon redirected outside the verified product page. Lookup stopped.");
+   next.hash="";next.search="";
+   if(seen.has(next.href))throw Error("Amazon returned a repeating product redirect.");
+   target=next.href;seen.add(target);
+  }
   if(!upstream.ok||upstream.status!==200||!/text\/html/i.test(upstream.headers.get("content-type")||"")){await upstream.body?.cancel();throw Error("Amazon listing unavailable (HTTP "+upstream.status+"). Open the listing and paste Product details instead.");}
   if(Number(upstream.headers.get("content-length"))>6e6){await upstream.body?.cancel();throw Error("Listing exceeds lookup limit.");}
   const reader=upstream.body.getReader(),decoder=new TextDecoder();let bytes=0,html="";

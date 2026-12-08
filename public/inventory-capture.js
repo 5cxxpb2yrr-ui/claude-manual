@@ -478,6 +478,18 @@ function classifyDocument(value){
 }
 
 /* Parse-first intake: candidates only, never infer stock or completed work. */
+// Dates on an invoice are not reminder dates. Only explicit follow-up labels
+// are suggested; the user must select and confirm the reminder.
+function documentReminderCandidate(value){
+ const text=String(value??"");
+ const unique=re=>{const values=[...new Set(text.split(/\r?\n/).map(s=>s.match(re)?.[1]?.trim()).filter(Boolean))];return values.length===1?values[0]:"";};
+ const title=unique(/^(?:reminder|follow[- ]?up|recommended action|next service)\s*:\s*(.{1,160})$/i);
+ const date=unique(/^(?:reminder due|follow[- ]?up date|next service date|warranty expires|warranty expiration date|insurance renewal date)\s*:\s*(\d{4}-\d{2}-\d{2})$/i);
+ const valid=date&&Number.isFinite(Date.parse(date))&&new Date(date+"T00:00:00Z").toISOString().slice(0,10)===date;
+ const mileage=unique(/^(?:next service mileage|reminder mileage|follow[- ]?up mileage)\s*:\s*([\d,]+)(?:\s*(?:mi|miles))?$/i).replace(/,/g,"");
+ const note=unique(/^(?:reminder note|follow[- ]?up note)\s*:\s*(.{1,4000})$/i);
+ return {title,dueDate:valid?date:"",dueMileage:mileage&&Number.isSafeInteger(Number(mileage))?mileage:"",note};
+}
 function parseDocumentCandidates(value, specs=root.MotorNoteAmazonSpecs){
  const text=String(value??"").trim();
  if(!text||text.length>50000)throw Error("Enter 1–50,000 characters of document text.");
@@ -501,7 +513,7 @@ function parseDocumentCandidates(value, specs=root.MotorNoteAmazonSpecs){
  }else if(!receipt&&specs&&detectReceiptVendor(text)!=="Amazon"){try{product=specs.parse(text);}catch(e){warnings.push(e.message);}}
  const explicit=(re)=>{const values=[...new Set(text.split(/\r?\n/).map(s=>s.match(re)?.[1]?.trim()).filter(Boolean))];return values.length===1?values[0]:"";};
  const items=receipt?receipt.lines.map((l,i)=>({key:"line-"+i,description:l.description,partNumber:l.partNumber||"",quantity:l.quantity,unitCost:l.unitCost,partEligible:!!l.partNumber&&!/\b(?:labor|labour|diagnostic fee|shop supplies)\b/i.test(l.description)})):listingProducts.length?listingProducts.map(({spec,automotive,conflicting})=>({key:"asin-"+spec.asin,description:spec.description,partNumber:spec.partNumber,quantity:null,unitCost:null,partEligible:!conflicting,productSpec:spec,automotiveSuggestion:automotive,identityConflict:conflicting})):product?[{key:"product",description:product.description,partNumber:product.partNumber,quantity:null,unitCost:null,partEligible:true}]:[];
- return {receipt,product,listingProducts:listingProducts.length,items,warnings,kind:receipt?"purchase":product||listingProducts.length?"part":classifyDocument(text),service:{date:receipt?.orderedDate||explicit(/^(?:service date|invoice date|date)\s*:\s*(\d{4}-\d{2}-\d{2})$/i),vehicle:explicit(/^vehicle\s*:\s*(.{1,100})$/i),mileage:explicit(/^(?:odometer|mileage)\s*:\s*([\d,]+)(?:\s*(?:mi|miles))?$/i).replace(/,/g,""),title:explicit(/^(?:service performed|service description|repair performed)\s*:\s*(.{1,500})$/i)}};
+ return {receipt,product,listingProducts:listingProducts.length,items,warnings,reminder:documentReminderCandidate(text),kind:receipt?"purchase":product||listingProducts.length?"part":classifyDocument(text),service:{date:receipt?.orderedDate||explicit(/^(?:service date|invoice date|date)\s*:\s*(\d{4}-\d{2}-\d{2})$/i),vehicle:explicit(/^vehicle\s*:\s*(.{1,100})$/i),mileage:explicit(/^(?:odometer|mileage)\s*:\s*([\d,]+)(?:\s*(?:mi|miles))?$/i).replace(/,/g,""),title:explicit(/^(?:service performed|service description|repair performed)\s*:\s*(.{1,500})$/i)}};
 }
 async function documentIdentity(text,source){
  let canonical=String(text).trim().replace(/\s+/g," ");
@@ -516,5 +528,5 @@ function findDocumentDuplicate(docs,identity,receipt){
  return (docs||[]).find(d=>d.id===identity.id||d.textHash===identity.textHash||(receipt&&d.invoice&&norm(d.invoice.vendor)===norm(receipt.vendor)&&norm(d.invoice.orderNumber)===norm(receipt.orderNumber)));
 }
 
-const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

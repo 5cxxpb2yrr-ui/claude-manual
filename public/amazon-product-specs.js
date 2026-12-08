@@ -133,7 +133,7 @@ async function retrieveListing(url,fetcher=root.fetch){
  if(data.asin!==asin||data.sourceUrl!=="https://www.amazon.com/dp/"+asin||typeof data.specText!=="string")throw Error("Product lookup response did not contain verified identity for "+asin+".");
  const spec=parse(data.specText,data.sourceUrl,data.title);
  if(!spec.partNumber||spec.asin!==asin)throw Error("No reliable listing part number; review manually.");
- return {...spec,listingRetrievedAt:data.retrievedAt,listingEvidence:"Amazon public product page",listingReference:false,linkOnly:false};
+ return {...spec, imageUrl:typeof data.imageUrl==="string"?data.imageUrl:"",listingRetrievedAt:data.retrievedAt,listingEvidence:"Amazon public product page",listingReference:false,linkOnly:false};
 }
 function matches(spec,parts=[]){return parts.filter(p=>!!matchEvidence(spec,p));}
 function applyToPart(part,spec,{existing=false}={}){

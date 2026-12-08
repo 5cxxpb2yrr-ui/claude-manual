@@ -1903,6 +1903,37 @@ async function run(name,launcher){
  assert.deepEqual(extended,{id:result.doc.id,text:invoice,links:4,docs:1,orders:1,logs:1,part:0});
  console.log(name,"shared document search, two-way part navigation, additional record deduplication and persistence passed");
 
+
+ phase="document linked follow-up reminder";
+ const reminderText="Reminder: Fixture document follow-up\nFollow-up date: 2027-03-15\nReminder note: Verify warranty coverage";
+ const reminderState=()=>app(page,a=>JSON.stringify({vehicles:a.vehicles,documents:a.sourceDocuments,stock:a.inventory,orders:a.vendorOrders,logs:a.logs,ledger:a.inventoryLedger}));
+ const reminderBefore=await reminderState();
+ await app(page,(a,text)=>{a.modals.captureMenu=true;a.intakeText=text;a.intakeSource=null;a.reopenedDocumentId=null;a.parseUniversalDocument();},reminderText);
+ await review.getByText("Follow-up reminder",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await reminderState(),reminderBefore,"Parsing a follow-up must be read-only");
+ await review.getByRole("checkbox",{name:"Follow-up reminder",exact:true}).check();
+ assert.equal(await app(page,a=>a.documentReview.reminder.dueDate),"2027-03-15");
+ assert.equal(await app(page,a=>a.commitUniversalDocument()),false,"Require explicit confirmation");
+ assert.equal(await reminderState(),reminderBefore);
+ await review.getByRole("checkbox",{name:"Confirm reminder and schedule",exact:true}).check();
+ assert.equal(await app(page,async a=>{const save=a.saveToStorage;a.saveToStorage=async()=>false;try{return await a.commitUniversalDocument();}finally{a.saveToStorage=save;}}),false);
+ assert.equal(await reminderState(),reminderBefore,"Failed save must roll back reminder and source together");
+ await review.getByRole("button",{name:"Save selected records",exact:true}).click();await saved(page);
+ await page.reload();await saved(page);
+ const followup=await app(page,a=>{const doc=a.sourceDocuments.find(d=>d.text.includes("Fixture document follow-up"));const link=doc.links.find(l=>l.kind==="reminder");return {doc,link,record:a.reminderRecords.find(r=>r.id===link.id),target:a.documentRecordTarget(link),reverse:a.sourceLinksForRecord("reminder",link.id),financial:JSON.stringify({stock:a.inventory,orders:a.vendorOrders,logs:a.logs,ledger:a.inventoryLedger})};});
+ assert.equal(followup.doc.text,reminderText);assert.equal(followup.record.title,"Fixture document follow-up");assert.equal(followup.record.dueDate,"2027-03-15");assert.equal(followup.record.status,"open");assert.deepEqual(followup.target,{reminderId:followup.link.id});assert.equal(followup.reverse[0].key,"shared:"+followup.doc.id);
+ const beforeFinance=JSON.parse(reminderBefore);assert.equal(followup.financial,JSON.stringify({stock:beforeFinance.stock,orders:beforeFinance.orders,logs:beforeFinance.logs,ledger:beforeFinance.ledger}));
+ await app(page,(a,key)=>a.openDocumentLibrary(key),"shared:"+followup.doc.id);
+ await library.getByRole("button",{name:/reminder: Fixture document follow-up/}).click();
+ const reminderEditor=page.getByRole("dialog",{name:"Reminder editor",exact:true});
+ await reminderEditor.getByRole("button",{name:/Source document · Pasted document.txt/}).click();
+ await library.getByRole("button",{name:"Create additional linked records",exact:true}).click();
+ assert.equal(await review.getByRole("checkbox",{name:"Follow-up reminder",exact:true}).isDisabled(),true);
+ await app(page,a=>{a.documentReview.reminderSelected=true;a.documentReview.reminder.confirmed=true;});
+ assert.equal(await app(page,a=>a.commitUniversalDocument()),false,"Reject repeat reminder for the same source");
+ await app(page,a=>{a.documentReview=null;a.reopenedDocumentId=null;a.intakeText="";a.intakeSource=null;a.modals.captureMenu=false;});
+ console.log(name,"document reminder confirmation, atomic rollback, source navigation, reload and duplicate prevention passed");
+
  phase="copied Amazon linked products";
  const linkedProducts=["[Raybestos H17387 Rear Brake Hardware Kit](https://www.amazon.com/dp/B000IYKXDW?ref_=ppx_printOD_image_mob) ([image](https://m.media-amazon.com/images/I/fixture.jpg))","[Raybestos H17387 Professional Grade Drum Brake Hardware Kit](https://www.amazon.com/dp/B000IYKXDW?ref_=ppx_printOD_title_mob)","Sold by: Amazon.com","Supplied by: Other","[Household fixture](https://www.amazon.com/dp/B000OTHER0?ref_=ppx_printOD_title_mob)","Supplied by: Other"].join("\n\n");
  const beforeBatch=await app(page,a=>({orders:a.vendorOrders.length,logs:a.logs.length,ledger:JSON.stringify(a.inventoryLedger),stock:a.inventory.length,docs:a.sourceDocuments.length}));

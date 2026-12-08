@@ -72,6 +72,10 @@ const server=createServer(async(req,res)=>{
  if(req.url==="/api/product-lookup/amazon/B000BAT003"){
   res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({asin:"B000BAT003",sourceUrl:"https://www.amazon.com/dp/B000BAT003",title:"Raybestos H99999",specText:"ASIN: B000BAT003\nBrand: Raybestos\nManufacturer Part Number: H99999",retrievedAt:"2026-12-06T00:00:00.000Z"}));return;
  }
+ if(req.url==="/api/product-lookup/barcode/5901234123457"){
+  if(req.method!=="POST"){res.writeHead(405).end();return;}
+  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({barcode:"5901234123457",source:"Fixture provider",items:[{title:"Fixture barcode product",brand:"Fixture",model:"FIX-BAR-1",size:"5 qt"}]}));return;
+ }
  if(req.url==="/api/product-lookup/amazon/B000LEG001"){
   if(req.method!=="POST"){res.writeHead(405).end();return;}
   legacyListingRequests++;
@@ -2068,6 +2072,15 @@ async function run(name,launcher){
  await barcodePanel.getByRole("button",{name:"Start live barcode scanner"}).click();
  await page.waitForFunction(()=>document.querySelector('[aria-label="Inventory barcode number"]').value==="5901234123457");
  assert.equal(await app(page,a=>a.inventoryBarcodeLive),false);
+ await barcodePanel.getByText("Fixture barcode product",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.newPartForm.description),"","Automatic lookup does not apply product or save stock");
+ assert.equal(await app(page,a=>a.inventory.filter(p=>p.barcode==="5901234123457").length),0);
+ await barcodePanel.getByRole("button",{name:"Use these product details",exact:true}).click();
+ assert.equal(await app(page,a=>a.newPartForm.description),"Fixture barcode product");
+ assert.equal(await app(page,a=>a.newPartForm.partNumber),"FIX-BAR-1");
+ await app(page,async a=>{a.barcodeAutoLookup=false;await a.handleScannedInventoryBarcode("5901234123457");});
+ assert.equal(await app(page,a=>a.barcodeProduct),null,"Local-only scan must not fetch product");
+ await app(page,a=>{a.barcodeAutoLookup=true;});
  const barcodeInput=barcodePanel.getByRole("textbox",{name:"Inventory barcode number"});
  await barcodeInput.fill(decoded);
  await barcodePanel.getByRole("button",{name:"Find existing inventory"}).click();

@@ -765,7 +765,8 @@
 						<div class="glass-panel p-3 sm:p-4"><span class="text-[9px] sm:text-[10px] uppercase font-bold text-zinc-500">Due Soon</span><div class="text-lg sm:text-2xl font-black text-amber-400" x-text="maintenancePlannerSummary.soon"></div></div>
 						<div class="glass-panel p-3 sm:p-4"><span class="text-[9px] sm:text-[10px] uppercase font-bold text-zinc-500">Active Plans</span><div class="text-lg sm:text-2xl font-black text-purple-400" x-text="maintenancePlannerSummary.planned"></div></div>
 					</div>
-					<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+					<details class="glass-panel p-3 space-y-2" open><summary class="garage-tap font-bold text-amber-300">Service history reconciliation</summary><p class="text-xs text-zinc-400">All scheduled recommendations for this vehicle, including archived items. Existing records are linked as evidence; no new service, cost or stock movement is created. Exact legacy sample records are excluded.</p><template x-for="row in historyReconciliationRows" :key="row.id"><div class="rounded-xl border border-zinc-700 bg-zinc-950 p-3 space-y-2"><div class="flex justify-between gap-2"><strong class="text-sm text-white" x-text="row.serviceName"></strong><span class="text-xs text-amber-300" x-text="row.archive?'Archived':!row.hasHistory?'Unconfirmed':row.status==='Red'?'Due / overdue':row.status==='Green'?'On track':'Due soon'"></span></div><template x-if="row.lastLogId!=null"><div><p class="text-xs text-zinc-300" x-text="'Last documented completion: '+row.lastPerformedDate+' · '+row.lastPerformedMileage.toLocaleString()+' mi'"></p><button type="button" class="garage-tap text-sm text-amber-300 w-full text-left" @click="handleSmartSearchResult({target:{logId:row.lastLogId,vehicleId:activeVehicle.id}})">Open matched service record →</button><p class="text-xs text-zinc-400" x-text="'Next interval: '+row.nextDueMileage.toLocaleString()+' mi · '+row.nextDueDate"></p></div></template><p x-show="!row.hasHistory" class="text-xs text-zinc-400">No verified complete service. Confirm history before relying on a due estimate.</p><template x-for="p in row.partialHistory.slice(0,2)" :key="p.id"><button type="button" class="garage-tap w-full text-left text-xs text-amber-300" @click="handleSmartSearchResult({target:{logId:p.id,vehicleId:activeVehicle.id}})" x-text="'Partial evidence · '+p.date+' · '+p.serviceType"></button></template><template x-for="p in row.reviewHistory.slice(0,2)" :key="p.id"><button type="button" class="garage-tap w-full text-left text-xs text-amber-300" @click="handleSmartSearchResult({target:{logId:p.id,vehicleId:activeVehicle.id}})" x-text="'Needs verification · '+p.date+' · '+p.serviceType"></button></template><p x-show="row.plan" class="text-xs text-zinc-400">Existing maintenance plan retained. Review its scope before closing it.</p><button type="button" x-show="row.archive" class="garage-tap w-full rounded-lg border border-amber-500/40 text-amber-300 text-sm font-bold" :disabled="maintenanceMutationBusy" @click="unarchiveMaintenanceItem(row.archive.id)">Restore recommendation to schedule</button></div></template></details>
+ <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
 						<template x-for="item in maintenancePlannerItems" :key="item.id">
 							<div :data-garage-search-target="'schedule:'+item.id" :class="garageSearchFocus==='schedule:'+item.id?'ring-1 ring-amber-400':''" class="glass-panel p-5 space-y-4">
 								<div class="flex justify-between gap-3"><div><span class="text-[10px] uppercase font-bold px-2 py-0.5 rounded border" :class="getStatusBadgeClass(item.status)" x-text="item.status"></span><h3 class="text-base font-bold text-white mt-2" x-text="item.serviceName"></h3><p class="text-xs text-zinc-400" x-text="(item.remainingMiles < 0 ? Math.abs(item.remainingMiles).toLocaleString() + ' mi overdue' : item.remainingMiles.toLocaleString() + ' mi remaining') + ' • due ' + item.nextDueDate"></p></div><div class="text-right text-xs text-zinc-400" x-text="item.confidence + ' confidence'"></div></div>
@@ -6046,7 +6047,11 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 					},
 					get lowInventoryCount() {return this.inventoryDemandAlerts().length;},
 
-					get maintenancePlannerItems() {
+					get historyReconciliationRows(){
+ const v=this.activeVehicle;if(!v)return [];
+ return this.predictiveForVehicle(v,true).map(item=>({...item,archive:this.archivedMaintenance.find(a=>String(a.vehicleId)===String(v.id)&&String(a.scheduleId)===String(item.id))||null,plan:this.maintenancePlans.find(p=>String(p.vehicleId)===String(v.id)&&String(p.scheduleId)===String(item.id)&&!["Completed","Cancelled"].includes(p.status))||null}));
+ },
+ get maintenancePlannerItems() {
 						const v = this.activeVehicle;
 						if (!v) return [];
 						const predicted = this.predictiveForVehicle(v).map(item => {
@@ -6093,9 +6098,14 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 					},
 
 					async unarchiveMaintenanceItem(archiveId) {
-						this.archivedMaintenance = (this.archivedMaintenance || []).filter(item => String(item.id) !== String(archiveId));
-						await this.saveToStorage();
-					},
+ if(this.maintenanceMutationBusy||this.backupBusy||this.inventorySaving||this.vendorBusy||this.startupReadFailed)return false;
+ this.maintenanceMutationBusy=true;let prior=null;
+ try{await this.inventorySaveTail;prior=this.archivedMaintenance;const item=prior.find(a=>String(a.id)===String(archiveId));if(!item)return false;
+ if(!await this.createSafetySnapshot(this.getPersistableState(),"pre-history-reconciliation"))throw Error("Safety snapshot failed; no recommendation changed.");
+ this.archivedMaintenance=prior.filter(a=>String(a.id)!==String(archiveId));
+ if(!await this.saveToStorage("Restore maintenance recommendation"))throw Error(this.lastSaveError||"Save failed.");return true;
+ }catch(e){if(prior)this.archivedMaintenance=prior;alert(e.message);return false;}finally{this.maintenanceMutationBusy=false;}
+ },
 
 					applyGarageSetupAdjustments() {
 						const version = Number(this.maintenanceSetupVersion || 0);
@@ -6133,23 +6143,14 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 
 					predictiveForVehicle(vehicle, includeArchived = false) {
 						if (!vehicle) return [];
-						const logs = this.logs.filter(l => l.vehicleId === vehicle.id || l.vehicle === vehicle.name).filter(l => !l.importReviewRequired && l.mileage!=null && Number.isFinite(Number(l.mileage))).sort((a,b) => Number(a.mileage||0)-Number(b.mileage||0));
+						const logs = this.logs.filter(l => window.MotorNoteHistory.matchesVehicle(l,vehicle,this.vehicles)&&!window.MotorNoteHistory.knownSample(l)&&!l.importReviewRequired&&l.mileage!=null&&Number.isFinite(Number(l.mileage))&&Number(l.mileage)<=Number(vehicle.odometer)).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
 						const today = new Date(), odometer = Number(vehicle.odometer)||0;
 						let dailyMiles = 28;
 						if (logs.length >= 2) { const first=logs[0], last=logs[logs.length-1]; const days=Math.max(1,(new Date(last.date||today)-new Date(first.date||today))/86400000); const distance=Math.max(0,Number(last.mileage)-Number(first.mileage)); if(distance>0) dailyMiles=Math.max(5,Math.min(150,distance/days)); }
 						const computed = this.schedules.filter(sch => !sch.vehicleId || sch.vehicleId === vehicle.id).map(sch => {
-							const terms=(sch.terms||[sch.serviceName.split(' ')[0]]).map(x=>x.toLowerCase());
-							const matched=logs.filter(l=>{
- if(!l.importedHistory)return terms.some(t=>(l.serviceType||'').toLowerCase().includes(t));
- const actions=String(l.serviceType||'').toLowerCase().split(',').map(x=>x.trim());
- return actions.some(a=>{
- if(/oil/.test(sch.serviceName.toLowerCase())&&!/transmission|differential/.test(sch.serviceName.toLowerCase()))return /oil and filter changed|oil.*filter.*(?:change|replace)|synthetic oil change|engine oil.*(?:change|replace)/.test(a);
- if(/tire rotation/.test(sch.serviceName.toLowerCase()))return /tires? rotated|tire rotation/.test(a);
- return terms.some(t=>a.includes(t))&&/replac|chang|flush|rotat/.test(a);
- });
- });
-							const lastLog=matched[matched.length-1], hasHistory=!!lastLog;
-							// Without a matching service log, start a low-confidence projection from today's known odometer/date.
+							const evidence=window.MotorNoteHistory.reconcileMaintenance(sch,this.logs,vehicle,this.vehicles,this.toolToday());
+ const matched=evidence.completed,lastLog=evidence.last,hasHistory=!!lastLog;
+ // Without a matching service log, start a low-confidence projection from today's known odometer/date.
 							// Do not fabricate a prior service or mark the item overdue solely because history is missing.
 							const lastMiles=hasHistory?Number(lastLog.mileage):odometer;
 							const nextDueMileage=lastMiles+sch.intervalMiles, remainingMiles=nextDueMileage-odometer;
@@ -6162,7 +6163,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 							let status='Green'; if(dueByMileage||dueByDate)status='Red'; else if(dueSoonMileage||dueSoonDate)status='Orange'; else if(remainingMiles<=1500||remainingDaysByDate<=90)status='Yellow';
 							const useMileage=dueByMileage||(!dueByDate&&daysToMileage<=remainingDaysByDate);
 							const projectedDate=useMileage&&remainingMiles>0?new Date(today.getTime()+daysToMileage*86400000):nextDueByDate;
-							return {id:sch.id,serviceName:sch.serviceName,intervalMiles:sch.intervalMiles,intervalDays:sch.intervalDays,lastPerformedMileage:hasHistory?Number(lastLog.mileage):null,lastPerformedDate:hasHistory?lastLog.date:null,nextDueMileage,remainingMiles,remainingDays:Math.min(daysToMileage||Infinity,remainingDaysByDate),remainingDaysByDate,urgencyScore,status,nextDueDate:projectedDate.toLocaleDateString(),dueDateISO:projectedDate.toISOString().split('T')[0],dailyMiles:Math.round(dailyMiles*10)/10,confidence:hasHistory?(matched.length>=2?'High':'Medium'):'Low',basis:useMileage?'mileage':'time',hasHistory,matchedCount:matched.length};
+							return {id:sch.id,serviceName:sch.serviceName,intervalMiles:sch.intervalMiles,intervalDays:sch.intervalDays,lastPerformedMileage:hasHistory?Number(lastLog.mileage):null,lastPerformedDate:hasHistory?lastLog.date:null,nextDueMileage,remainingMiles,remainingDays:Math.min(daysToMileage||Infinity,remainingDaysByDate),remainingDaysByDate,urgencyScore,status,nextDueDate:projectedDate.toLocaleDateString(),dueDateISO:projectedDate.toISOString().split('T')[0],dailyMiles:Math.round(dailyMiles*10)/10,confidence:hasHistory?(matched.length>=2?'High':'Medium'):'Low',basis:useMileage?'mileage':'time',hasHistory,matchedCount:matched.length,lastLogId:lastLog?.id??null,partialHistory:evidence.partial.map(l=>({id:l.id,date:l.date,mileage:l.mileage,serviceType:l.serviceType})),reviewHistory:evidence.review.map(l=>({id:l.id,date:l.date,mileage:l.mileage,serviceType:l.serviceType}))};
 						});
 						return (includeArchived ? computed : computed.filter(item => !this.isMaintenanceArchived(vehicle.id, item.id))).sort((a,b)=>b.urgencyScore-a.urgencyScore);
 					},

@@ -21,5 +21,18 @@ test("Invalid or unauthorized requests do not access provider",async()=>{
  for(const [request,auth,status] of [[req("096619160618"),true,400],[req(code,false),true,403],[req(),false,403]]){const r=await serveBarcodeLookup(request,{}, {authorize:async()=>auth,fetcher:async()=>{assert.fail("Unexpected outbound fetch");}});assert.equal(r.status,status);}
 });
 test("Missing product and provider limits remain distinct",async()=>{
- for(const [upstream,status] of [[404,200],[429,429],[503,502]]){const r=await serveBarcodeLookup(req(),{}, {authorize:async()=>true,fetcher:async()=>new Response(null,{status:upstream})});assert.equal(r.status,status);if(upstream===404)assert.deepEqual((await r.json()).items,[]);}
+ for(const [upstream,status] of [[404,200],[429,429],[503,502]]){const r=await serveBarcodeLookup(req("036000291452"),{}, {authorize:async()=>true,fetcher:async()=>new Response(null,{status:upstream})});assert.equal(r.status,status);if(upstream===404)assert.deepEqual((await r.json()).items,[]);}
+});
+
+test("Secondary provider handles primary network failure with exact identity",async()=>{
+ const calls=[];const r=await serveBarcodeLookup(req(),{}, {authorize:async()=>true,fetcher:async(url)=>{calls.push(url);if(calls.length===1)throw Error("network");return Response.json({status:1,product:{code,product_name:"Fixture secondary oil",brands:"Fixture",quantity:"5 qt"}});}});
+ const data=await r.json();assert.equal(r.status,200);assert.equal(data.source,"Open Products Facts");assert.equal(data.items[0].title,"Fixture secondary oil");assert.deepEqual(data.attempts.map(a=>a.status),["connection-failed","matched"]);assert.equal(calls.length,2);
+});
+test("Known retailer reference is labeled when both live providers fail",async()=>{
+ const r=await serveBarcodeLookup(req(),{}, {authorize:async()=>true,fetcher:async()=>{throw Error("network");}});
+ const data=await r.json();assert.equal(r.status,200);assert.match(data.source,/Retailer reference/);assert.equal(data.barcode,code);assert.equal(data.items[0].size,"4.73 L (5 US qt)");assert.match(data.items[0].sourceUrl,/accesoriosmolina/);assert.equal(data.items[0].model,"");assert.equal(data.attempts.length,2);
+});
+test("Other barcodes are never assigned the known oil reference; diagnose provider failures",async()=>{
+ const r=await serveBarcodeLookup(req("036000291452"),{}, {authorize:async()=>true,fetcher:async()=>{throw Error("network");}});
+ assert.equal(r.status,502);const data=await r.json();assert.match(data.error,/connection-failed/);assert.equal(data.items,undefined);
 });

@@ -7,7 +7,7 @@ export function parseAmazonListingHtml(html,asin){
  if(/<title[^>]*>\s*(?:Amazon CAPTCHA|Robot Check|Amazon Sign-In)/i.test(html)||/id=["']captchacharacters["']/i.test(html))throw Error("Amazon returned an access challenge; open the listing and paste Product details instead.");
  const title=clean(html.match(/<[^>]+\bid=["']productTitle["'][^>]*>([\s\S]{1,3000}?)<\/(?:span|h1)>/i)?.[1]).slice(0,250);
  const found=new Map();
- const add=(k,v)=>{const key=fields[clean(k).replace(/:$/,"").toLowerCase()],value=clean(v);if(!key||!value||value.length>500)return;const old=found.get(key);if(old&&old!==value){if(key==="ASIN"||key==="Manufacturer Part Number"||key==="Item model number"||key==="Brand"||key==="Manufacturer")throw Error("Listing contains conflicting product identity fields.");return;}found.set(key,value);};
+ const add=(k,v)=>{const key=fields[clean(k).replace(/:$/,"").toLowerCase()],value=clean(v);if(!key||!value||value.length>500)return;if((key==="Manufacturer Part Number"||key==="Item model number")&&value.toUpperCase()===asin)return;const old=found.get(key);if(old&&old!==value){if(key==="ASIN"||key==="Manufacturer Part Number"||key==="Item model number"||key==="Brand"||key==="Manufacturer")throw Error("Listing contains conflicting product identity fields.");return;}found.set(key,value);};
  for(const table of html.matchAll(/<table\b[^>]*\bid=["'](?:productDetails[^"']*|technicalSpecifications[^"']*)["'][^>]*>([\s\S]*?)<\/table>/gi)){
   for(const row of table[1].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)){
    const cells=[...row[1].matchAll(/<(?:th|td)\b[^>]*>([\s\S]*?)<\/(?:th|td)>/gi)];if(cells.length===2)add(cells[0][1],cells[1][1]);

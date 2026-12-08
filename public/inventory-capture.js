@@ -6,6 +6,12 @@ function barcode(value){
  if(!s||s.length>128||/[\x00-\x1f\x7f]/.test(s))throw Error("Enter a valid barcode value.");
  return s;
 }
+function validGTIN(value){
+ const s=String(value??"").trim();
+ if(!/^(?:\d{8}|\d{12}|\d{13}|\d{14})$/.test(s))return false;
+ let sum=0;for(let i=s.length-2,j=0;i>=0;i--,j++)sum+=Number(s[i])*(j%2===0?3:1);
+ return (10-sum%10)%10===Number(s.at(-1));
+}
 function matches(value,inventory=[]){const code=barcode(value);return inventory.filter(p=>String(p.barcode||"").trim()===code||(Array.isArray(p.barcodes)&&p.barcodes.some(b=>String(b).trim()===code)));}
 function applyBarcode(value,line,inventory=[]){
  const code=barcode(value),found=matches(code,inventory);
@@ -528,5 +534,5 @@ function findDocumentDuplicate(docs,identity,receipt){
  return (docs||[]).find(d=>d.id===identity.id||d.textHash===identity.textHash||(receipt&&d.invoice&&norm(d.invoice.vendor)===norm(receipt.vendor)&&norm(d.invoice.orderNumber)===norm(receipt.orderNumber)));
 }
 
-const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,validGTIN,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

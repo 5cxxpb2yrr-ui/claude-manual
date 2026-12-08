@@ -42,7 +42,11 @@ export async function serveBarcodeLookup(request,env,{authorize,fetcher=fetch}={
   const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),6500);
   let stage="connection";
   try{
-   const upstream=await fetcher(target,{method:"GET",redirect:"error",headers,signal:controller.signal});
+   // The deployed compatibility date predates support for redirect:"error".
+   // Manual mode is supported by both the existing Worker and Node. Never
+   // follow an unexpected provider redirect or send a code to another host.
+   const upstream=await fetcher(target,{method:"GET",redirect:"manual",headers,signal:controller.signal});
+   if([301,302,303,307,308].includes(upstream.status)){await upstream.body?.cancel();attempts.push({source,status:"redirect-"+upstream.status});return [];}
    if(upstream.status===404){await upstream.body?.cancel();attempts.push({source,status:"not-found"});return [];}
    if(!upstream.ok){await upstream.body?.cancel();attempts.push({source,status:"http-"+upstream.status});return [];}
    stage="content-type";

@@ -14,7 +14,7 @@ test("Only exact product identities are returned; never treat barcode as model",
  assert.deepEqual(items.map(x=>[x.title,x.model]),[["Fixture oil",""],["Alternate listing","MODEL-1"]]);
 });
 test("Authenticated lookup sends only public barcode and returns bounded candidate",async()=>{
- let calls=0;const r=await serveBarcodeLookup(req(),{}, {authorize:async()=>true,fetcher:async(url,options)=>{calls++;assert.equal(url,"https://api.upcitemdb.com/prod/trial/lookup?upc="+code);assert.deepEqual(options.headers,{Accept:"application/json"});assert.equal(options.redirect,"error");return Response.json({code:"OK",items:[{upc:code,title:"Fixture oil",brand:"Fixture",offers:[{price:99}]}]});}});
+ let calls=0;const r=await serveBarcodeLookup(req(),{}, {authorize:async()=>true,fetcher:async(url,options)=>{calls++;assert.equal(url,"https://api.upcitemdb.com/prod/trial/lookup?upc="+code);assert.deepEqual(options.headers,{Accept:"application/json"});assert.equal(options.redirect,"manual");return Response.json({code:"OK",items:[{upc:code,title:"Fixture oil",brand:"Fixture",offers:[{price:99}]}]});}});
  assert.equal(r.status,200);assert.equal(calls,1);const data=await r.json();assert.equal(data.barcode,code);assert.equal(data.items[0].title,"Fixture oil");assert.equal(data.items[0].offers,undefined);
 });
 test("Invalid or unauthorized requests do not access provider",async()=>{
@@ -35,4 +35,17 @@ test("Known retailer reference is labeled when both live providers fail",async()
 test("Other barcodes are never assigned the known oil reference; diagnose provider failures",async()=>{
  const r=await serveBarcodeLookup(req("036000291452"),{}, {authorize:async()=>true,fetcher:async()=>{throw Error("network");}});
  assert.equal(r.status,502);const data=await r.json();assert.match(data.error,/connection-failed/);assert.equal(data.items,undefined);
+});
+
+test("Worker-compatible fetch rejects unexpected redirects without following Location",async()=>{
+ const calls=[];const r=await serveBarcodeLookup(req("079118900502"),{}, {authorize:async()=>true,fetcher:async(url,options)=>{
+ calls.push(url);assert.equal(options.redirect,"manual");return new Response(null,{status:301,headers:{location:"https://unexpected.example/private"}});
+ }});
+ const data=await r.json();assert.equal(r.status,502);assert.deepEqual(data.attempts.map(a=>a.status),["redirect-301","redirect-301"]);assert.equal(calls.length,2);assert.ok(calls.every(url=>!url.includes("unexpected.example")));
+});
+test("Uncached washer-fluid barcode can return provider data, without a hard-coded product reference",async()=>{
+ const barcode="079118900502";const r=await serveBarcodeLookup(req(barcode),{}, {authorize:async()=>true,fetcher:async(url,options)=>{
+ assert.equal(options.redirect,"manual");return Response.json({code:"OK",items:[{upc:barcode,title:"Fixture washer fluid",brand:"Fixture",size:"1 gallon"}]});
+ }});
+ const data=await r.json();assert.equal(r.status,200);assert.equal(data.source,"UPCitemdb");assert.equal(data.items[0].title,"Fixture washer fluid");
 });

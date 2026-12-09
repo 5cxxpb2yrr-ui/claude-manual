@@ -128,7 +128,8 @@ function legacyBarcodeCandidates(code,product,inventory=[]){
 }
 function reviewedBarcodeSpec(code,product,source){
  const clipped=(s,n)=>String(s??"").trim().slice(0,n);
- return {barcode:barcode(code),title:clipped(product.title,250),brand:clipped(product.brand,100),model:clipped(product.model,100),size:clipped(product.size,120),category:clipped(product.category,150),source:clipped(source,150),reviewedAt:new Date().toISOString()};
+ const httpsUrl=(value,photo=false)=>{if(typeof value!=="string"||value.length>2000)return "";try{const u=new URL(value),host=u.hostname.toLowerCase();if(u.protocol!=="https:"||u.port||u.username||u.password||u.hash)return "";if(photo&&(!["m.media-amazon.com","images-na.ssl-images-amazon.com","images.costco-static.com","costco.scene7.com","i5.walmartimages.com","i.ebayimg.com","images.upcitemdb.com","images.barcodelookup.com","images.openfoodfacts.org","accesoriosmolina.com.mx"].includes(host)||(!/\.(?:jpe?g|png|webp|avif)$/i.test(u.pathname)&&host!=="costco.scene7.com")))return "";return u.href;}catch{return "";}};
+ return {barcode:barcode(code),title:clipped(product.title,250),brand:clipped(product.brand,100),model:clipped(product.model,100),size:clipped(product.size,120),category:clipped(product.category,150),source:clipped(source,150),reviewedAt:new Date().toISOString(),description:clipped(product.description,4000),color:clipped(product.color,120),manufacturer:clipped(product.manufacturer,150),imageUrl:httpsUrl(product.imageUrl,true),sourceUrl:httpsUrl(product.sourceUrl)};
 }
 function linkLegacyBarcode(inventory,id,code,product,source,{classification=false}={}){
  if(!validGTIN(code))throw Error("Invalid public product barcode.");

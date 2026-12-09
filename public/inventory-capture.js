@@ -62,6 +62,41 @@ function nominalPackageVolume(part,available=part?.quantity,unit="qt"){
  if(available==null||String(available).trim()===""||!Number.isFinite(Number(available))||Number(available)<0)return null;
  try{const v=validatePackageMeasure(m.amount,m.unit);return {amount:Math.round(Number(available)*v.amount*volumeMl[v.unit]/volumeMl[unit]*1000)/1000,unit};}catch{return null;}
 }
+// A measured stocktake is evidence, not a consumption transaction. Tie it to
+// the stock balance, package identity and most recent canonical ledger entry.
+function volumeObservationBasis(part,ledger=[],reserved=part?.reservedQuantity??0){
+ const capacity=nominalPackageVolume(part,1,"ml"),count=Number(part?.quantity),held=Number(reserved);
+ if(!capacity||part.inventoryClass!=="consumable"||part.id==null||!Number.isSafeInteger(count)||count<0||!Number.isFinite(held)||held<0||held>count)return null;
+ const m=part.packageMeasure;
+ const entries=ledger.filter(e=>String(e.itemId)===String(part.id));
+ const last=entries[entries.length-1];
+ return {itemId:String(part.id),count,reserved:held,capacityMl:m.amount*volumeMl[m.unit],stockUnit:String(part.unit||"each").toLowerCase(),partNumber:String(part.partNumber||""),description:String(part.description||""),barcode:String(part.barcode||""),ledgerId:last?.id??null};
+}
+function measureRemainingVolume(part,ledger,reserved,input,now=new Date().toISOString()){
+ const basis=volumeObservationBasis(part,ledger,reserved);
+ if(!basis||!input||JSON.stringify(input.basis)!==JSON.stringify(basis))throw Error("Stock, reservation or package details changed. Reopen the volume count.");
+ if(input.confirmed!==true||!Object.hasOwn(volumeMl,input.unit))throw Error("Confirm the measured remaining volume and unit.");
+ const full=Number(input.fullCount),partial=Number(input.openVolume),open=basis.count-full;
+ if(input.fullCount==null||String(input.fullCount).trim()===""||input.openVolume==null||String(input.openVolume).trim()===""||!Number.isSafeInteger(full)||full<0||full>basis.count||!Number.isFinite(partial)||partial<0)throw Error("Enter a valid full-package count and measured open-package volume.");
+ const openMl=partial*volumeMl[input.unit];
+ if(openMl>open*basis.capacityMl+1e-6)throw Error("Measured open volume exceeds the capacity of the remaining packages.");
+ if(!Number.isFinite(Date.parse(now)))throw Error("Invalid observation timestamp.");
+ return {basis,fullCount:full,openVolume:partial,unit:input.unit,observedAt:now};
+}
+function measuredVolumeStatus(part,ledger=[],reserved=part?.reservedQuantity??0,unit="qt"){
+ const observation=part?.volumeObservation;if(!observation)return {status:"unmeasured"};
+ const basis=volumeObservationBasis(part,ledger,reserved);
+ if(!basis||JSON.stringify(basis)!==JSON.stringify(observation.basis)||!Object.hasOwn(volumeMl,unit))return {status:"stale",observedAt:observation.observedAt};
+ try{
+  measureRemainingVolume(part,ledger,reserved,{...observation,confirmed:true},observation.observedAt);
+  const total=observation.fullCount*basis.capacityMl+observation.openVolume*volumeMl[observation.unit];
+  // Without container-level reservation assignments, subtract full capacity
+  // for every held package. This is a lower bound, not an exact allocation.
+  const available=Math.max(0,total-basis.reserved*basis.capacityMl);
+  const convert=v=>Math.round(v/volumeMl[unit]*1000)/1000;
+  return {status:"measured",observedAt:observation.observedAt,total:convert(total),unreservedMinimum:convert(available),unit,fullCount:observation.fullCount,openCount:basis.count-observation.fullCount};
+ }catch{return {status:"stale",observedAt:observation.observedAt};}
+}
 function packageVolume(s){
  const m=String(s||"").toLowerCase().match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(us\s*)?(fl\.?\s*oz|fluid ounces?|quarts?|qts?|gallons?|gal|lit(?:er|re)s?|l|ml)\b/);
  if(!m)return null;const n=Number(m[1]),u=m[3];return n*(/^fl|^fluid/.test(u)?0.0295735296:/^q/.test(u)?0.946352946:/^gal/.test(u)?3.785411784:u==="ml"?0.001:1);
@@ -629,5 +664,5 @@ function findDocumentDuplicate(docs,identity,receipt){
  return (docs||[]).find(d=>d.id===identity.id||d.textHash===identity.textHash||(receipt&&d.invoice&&norm(d.invoice.vendor)===norm(receipt.vendor)&&norm(d.invoice.orderNumber)===norm(receipt.orderNumber)));
 }
 
-const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,validGTIN,matches,classifyProduct,parsePackageMeasure,validatePackageMeasure,nominalPackageVolume,legacyBarcodeCandidates,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,validGTIN,matches,classifyProduct,parsePackageMeasure,validatePackageMeasure,nominalPackageVolume,volumeObservationBasis,measureRemainingVolume,measuredVolumeStatus,legacyBarcodeCandidates,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

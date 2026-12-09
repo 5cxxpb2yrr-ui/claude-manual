@@ -132,7 +132,19 @@ export function parsePublicProductHtml(html,sourceUrl){
  const attributes=(Array.isArray(p.additionalProperty)?p.additionalProperty:[]).slice(0,40).map(x=>({name:scalar(x?.name,100),value:scalar(x?.value,500)})).filter(x=>x.name&&x.value);
  return {provider:"Public product page",schemaVersion:1,sourceUrl,title,description:title,productDescription:scalar(p.description,4000),partNumber,brand,manufacturer,barcode:codes[0]||"",sku:scalar(p.sku,120),imageUrl,attributes,listingRetrievedAt:new Date().toISOString(),linkOnly:false,listingReference:false};
 }
-export async function servePublicProduct(request,env,{authorize,fetcher=fetch}={}){
+// Best-effort cooldown within this Worker isolate; no automatic retries or rate-limit bypass.
+const retailerCooldowns=new Map();
+function retryDeadline(header,now){
+ const raw=String(header||"").trim();
+ const seconds=/^\d+$/.test(raw)?Number(raw):NaN;
+ const date=Number.isFinite(seconds)?now+seconds*1000:Date.parse(raw);
+ return Number.isFinite(date)&&date<=8640000000000000?Math.max(now+1000,date):now+60000;
+}
+function rateLimited(until,now){
+ const retryAfterSeconds=Math.max(1,Math.ceil((until-now)/1000));
+ return new Response(JSON.stringify({error:"Retailer temporarily rate-limited product lookup (HTTP 429). Keep this URL and retry after the cooldown or review copied product details.",code:"RETAILER_RATE_LIMIT",retryAfterSeconds,retryAt:new Date(until).toISOString()}),{status:429,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","retry-after":String(retryAfterSeconds)}});
+}
+export async function servePublicProduct(request,env,{authorize,fetcher=fetch,now=Date.now}={}){
  const url=new URL(request.url);
  if(request.method!=="POST"||url.pathname!=="/api/product-lookup/url"||url.search)return response({error:"Use a public product URL."},400);
  if(request.headers.get("origin")!==url.origin||request.headers.get("x-motornote-product-lookup")!=="1"||!authorize||!await authorize(request,env))return response({error:"Authenticated same-origin lookup required."},403);
@@ -144,6 +156,9 @@ export async function servePublicProduct(request,env,{authorize,fetcher=fetch}={
  const requestedUrl=publicProductUrl(JSON.parse(body).url),redirectChain=[requestedUrl];
  let target=requestedUrl,res;
  const retailerHost=value=>new URL(value).hostname.replace(/^www\./,"");
+ const host=retailerHost(requestedUrl),blockedUntil=retailerCooldowns.get(host)||0;
+ if(blockedUntil>now())return rateLimited(blockedUntil,now());
+ retailerCooldowns.delete(host);
  for(let hop=0;;hop++){
   res=await fetcher(target,{method:"GET",redirect:"manual",headers:{Accept:"text/html","User-Agent":"MotorNote Product Lookup"},signal:controller.signal});
   if(![301,302,303,307,308].includes(res.status))break;
@@ -154,6 +169,7 @@ export async function servePublicProduct(request,env,{authorize,fetcher=fetch}={
   if(redirectChain.includes(next))throw Error("Product page returned a repeating redirect.");
   redirectChain.push(next);target=next;
  }
+ if(res.status===429){const current=now(),until=retryDeadline(res.headers.get("retry-after"),current);await res.body?.cancel();retailerCooldowns.set(host,Math.max(retailerCooldowns.get(host)||0,until));return rateLimited(retailerCooldowns.get(host),current);}
  if(!res.ok||!res.body||!/text\/html/i.test(res.headers.get("content-type")||"")){await res.body?.cancel();throw Error("Product page unavailable (HTTP "+res.status+"). Open the page and paste its specifications.");}
  const reader=res.body.getReader(),decoder=new TextDecoder();let html="",bytes=0;
  try{for(;;){const {value,done}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>4e6)throw Error("Product page exceeds lookup limit.");html+=decoder.decode(value,{stream:true});}html+=decoder.decode();}finally{await reader.cancel().catch(()=>{});}

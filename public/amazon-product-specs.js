@@ -129,6 +129,16 @@ function lookupSuggestions(spec,parts=[]){
  const descriptions=parts.filter(p=>!p.componentConversion&&!matchEvidence(spec,p)&&!identity(p.partNumber)&&tokens(p.description).includes(number)&&(!brand||tokens(p.description).includes(brand))).map(p=>({id:p.id,description:p.description,reason:"Part number appears in existing description; confirm manually"}));
  return [...new Map([...descriptions,...relatedSetSuggestions(spec,parts)].map(p=>[p.id,p])).values()];
 }
+// Researched public catalog references: exact retailer product identifier, not live price/stock or an MPN.
+const catalogReferences={
+ "costco.com:100527865":{provider:"Public product page",schemaVersion:1,sourceUrl:"https://www.costco.com/p/-/100527865",title:"Kirkland Signature 5W-30 Full Synthetic Motor Oil, 5-quart, 2-pack",description:"Kirkland Signature 5W-30 Full Synthetic Motor Oil, 5-quart, 2-pack",brand:"Kirkland Signature",partNumber:"",barcode:"",sku:"997930",retailerProductId:"100527865",retailerIdentityOnly:true,catalogReviewedAt:"2026-12-09",listingEvidence:"Previously researched Costco catalog reference; not a live retrieval.",imageUrl:"https://gdx-assets.costco.com/adobe/assets/urn%3Aaaid%3Aaem%3Afb77adf6-9ee2-4ea1-8140-2ee291261604/as/997930-847__1.avif?fit=contain&height=1024&width=1024",attributes:[{name:"Oil type",value:"Full synthetic"},{name:"Viscosity",value:"5W-30"},{name:"Container type",value:"Jug"},{name:"Container size",value:"5 US qt"},{name:"Containers per retail package",value:"2"},{name:"Total nominal package volume",value:"10 US qt"}],linkOnly:false,listingReference:false}
+};
+function researchedCatalogReference(value){
+ try{const u=new URL(value);if(u.protocol!=="https:"||u.username||u.password||u.port||!["www.costco.com","costco.com"].includes(u.hostname))return null;
+ const id=u.pathname.match(/^\/(?:[^/]*\.)?product\.(\d+)\.html$/i)?.[1]||u.pathname.match(/^\/p\/-\/(?:[^/]+\/)?(\d+)\/?$/i)?.[1]||u.pathname.match(/^\/\.product\.(\d+)\.html$/i)?.[1];
+ const entry=catalogReferences["costco.com:"+id];return entry?JSON.parse(JSON.stringify(entry)):null;
+ }catch{return null;}
+}
 const publicLookupCooldowns=new Map();
 function publicRateLimitError(until){
  const error=Error("Retailer is temporarily limiting product lookups. Retry after "+new Date(until).toLocaleString()+", or enter copied product details without losing the URL.");
@@ -138,6 +148,7 @@ async function retrieveListing(url,fetcher=root.fetch){
  const u=new URL(url);
  if(!["amazon.com","www.amazon.com","m.amazon.com","smile.amazon.com"].includes(u.hostname)){
   if(u.protocol!=="https:"||u.username||u.password||u.port)throw Error("Enter a public HTTPS product URL.");
+  const reference=researchedCatalogReference(u.href);if(reference)return reference;
   const host=u.hostname.replace(/^www\./,""),stored=publicLookupCooldowns.get(host)||0;
   if(stored>Date.now())throw publicRateLimitError(stored);
   publicLookupCooldowns.delete(host);
@@ -170,10 +181,12 @@ async function retrieveListing(url,fetcher=root.fetch){
  return {...spec, imageUrl:typeof data.imageUrl==="string"?data.imageUrl:"",listingRetrievedAt:data.retrievedAt,listingEvidence:"Amazon public product page",listingReference:false,linkOnly:false};
 }
 function matches(spec,parts=[]){return parts.filter(p=>!!matchEvidence(spec,p));}
-function applyToPart(part,spec,{existing=false}={}){
+function applyToPart(part,spec,{existing=false,retailerConfirmed=false}={}){
  if(spec?.provider==="Public product page"){
-  if(spec.schemaVersion!==1||spec.linkOnly||(!spec.listingRetrievedAt&&!spec.manualReviewedAt)||!spec.description||(!spec.partNumber&&!spec.barcode))throw Error("Retrieve or manually review product identity first.");
-  if(existing&&(!matchEvidence(spec,part)||matchEvidence(spec,part).startsWith("Conflicting")))throw Error("Product identity differs from the saved inventory record.");
+  const retailerOnly=spec.retailerIdentityOnly===true&&!!spec.catalogReviewedAt&&!!spec.sku&&!!spec.retailerProductId;
+  if(spec.schemaVersion!==1||spec.linkOnly||(!spec.listingRetrievedAt&&!spec.manualReviewedAt&&!retailerOnly)||!spec.description||(!spec.partNumber&&!spec.barcode&&!retailerOnly))throw Error("Retrieve or manually review product identity first.");
+  if(retailerOnly&&(!existing||!retailerConfirmed||part.componentConversion||part.componentSource))throw Error("Select and confirm an existing inventory record for retailer-only evidence.");
+  if(existing&&!retailerOnly&&(!matchEvidence(spec,part)||matchEvidence(spec,part).startsWith("Conflicting")))throw Error("Product identity differs from the saved inventory record.");
   const reviewed={...spec,importedAt:new Date().toISOString()},saved=(part.publicProductSpecs||[]).filter(p=>p.sourceUrl!==spec.sourceUrl);
   const fields={publicProductSpecs:[...saved,reviewed]};
   if(existing)return {...part,...fields};
@@ -189,5 +202,5 @@ function applyToPart(part,spec,{existing=false}={}){
  if(existing)return {...part,...fields};
  return {...part,...fields,description:spec.description,partNumber:spec.partNumber,vendor:"Amazon",quantity:0,unitCost:0,vehicleCompatibility:""};
 }
-const api={amazonAsin,parse,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,isAutomotive,isSetListing,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
+const api={researchedCatalogReference,amazonAsin,parse,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,isAutomotive,isSetListing,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof window!=="undefined"?window:globalThis);

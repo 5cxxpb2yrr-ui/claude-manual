@@ -101,3 +101,53 @@ export async function serveAmazonListing(request,env,{authorize,fetcher=fetch}={
  }catch(e){return response({error:e.name==="AbortError"?"Amazon lookup timed out. Paste Product details instead.":e.message||"Amazon listing could not be read."},422);}
  finally{clearTimeout(timeout);}
 }
+
+/* Public product JSON-LD import. Explicit host allowlist; never proxy arbitrary URLs. */
+const productHosts=new Set(["www.costco.com","costco.com","www.walmart.com","walmart.com","www.rockauto.com","rockauto.com","www.autozone.com","autozone.com","shop.advanceautoparts.com","www.oreillyauto.com","oreillyauto.com","www.napaonline.com","napaonline.com","www.harborfreight.com","harborfreight.com","www.homedepot.com","homedepot.com","www.lowes.com","lowes.com","www.partsgeek.com","partsgeek.com","www.carparts.com","carparts.com","www.summitracing.com","summitracing.com","www.rockauto.com","www.raybestos.com","raybestos.com","www.powerstop.com","powerstop.com","www.wagnerbrake.com","wagnerbrake.com","www.densoautoparts.com","densoautoparts.com","www.ngk.com","ngk.com","www.acdelco.com","acdelco.com","www.subaru.com","parts.subaru.com","parts.toyota.com","autoparts.toyota.com","accesoriosmolina.com.mx"]);
+function publicProductUrl(value){
+ if(typeof value!=="string"||value.length>1800)throw Error("Enter a public product URL.");
+ const u=new URL(value);if(u.protocol!=="https:"||u.username||u.password||u.port||!productHosts.has(u.hostname)||u.pathname==="/"||/\/(?:account|login|signin|orders?|cart|checkout|api|admin|search|redirect)(?:\/|$)/i.test(u.pathname))throw Error("This product host or path is not supported yet. Paste the public product specifications instead.");
+ // Do not forward tracking, credentials or arbitrary query parameters. Keep known catalog keys only.
+ for(const k of [...u.searchParams.keys()])if(!["productId","partNumber","pn","pk","cc","id","sku","pid"].includes(k))u.searchParams.delete(k);
+ u.hash="";return u.href;
+}
+const scalar=(v,n=250)=>typeof v==="string"||typeof v==="number"?clean(v).slice(0,n):"";
+const named=v=>scalar(typeof v==="object"?v?.name:v,150);
+function gtinValid(v){return /^\d{8}$|^\d{12,14}$/.test(v)&&[...v].reverse().reduce((s,n,i)=>s+Number(n)*(i%2?3:1),0)%10===0;}
+export function parsePublicProductHtml(html,sourceUrl){
+ if(typeof html!=="string"||html.length>4e6)throw Error("Invalid product response.");
+ const nodes=[];
+ for(const m of html.matchAll(/<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)){
+  if(m[1].length>300000)continue;let obj;try{obj=JSON.parse(m[1]);}catch{continue;}
+  for(const n of Array.isArray(obj)?obj:[obj])nodes.push(n,...(Array.isArray(n?.["@graph"])?n["@graph"]:[]));
+ }
+ const products=nodes.filter(n=>n&&(Array.isArray(n["@type"])?n["@type"]:[n["@type"]]).some(t=>t==="Product"||t==="https://schema.org/Product"));
+ if(products.length!==1)throw Error("Page did not expose one unambiguous structured product. Paste its specifications instead.");
+ const p=products[0],title=scalar(p.name),partNumber=scalar(p.mpn,120),brand=named(p.brand),manufacturer=named(p.manufacturer);
+ const codes=[...new Set([p.gtin,p.gtin8,p.gtin12,p.gtin13,p.gtin14].map(x=>scalar(x,14)).filter(gtinValid))];
+ if(codes.length>1)throw Error("Product page contains conflicting barcodes.");
+ if(!title||(!partNumber&&!codes.length))throw Error("No explicit manufacturer part number or valid GTIN found. Paste product specifications for review.");
+ const photo=Array.isArray(p.image)?p.image[0]:p.image;
+ let imageUrl="";try{const u=new URL(typeof photo==="object"?photo?.url||photo?.contentUrl:photo,sourceUrl);if(u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&!u.hash&&u.href.length<=2000)imageUrl=u.href;}catch{}
+ const attributes=(Array.isArray(p.additionalProperty)?p.additionalProperty:[]).slice(0,40).map(x=>({name:scalar(x?.name,100),value:scalar(x?.value,500)})).filter(x=>x.name&&x.value);
+ return {provider:"Public product page",schemaVersion:1,sourceUrl,title,description:title,productDescription:scalar(p.description,4000),partNumber,brand,manufacturer,barcode:codes[0]||"",sku:scalar(p.sku,120),imageUrl,attributes,listingRetrievedAt:new Date().toISOString(),linkOnly:false,listingReference:false};
+}
+export async function servePublicProduct(request,env,{authorize,fetcher=fetch}={}){
+ const url=new URL(request.url);
+ if(request.method!=="POST"||url.pathname!=="/api/product-lookup/url"||url.search)return response({error:"Use a public product URL."},400);
+ if(request.headers.get("origin")!==url.origin||request.headers.get("x-motornote-product-lookup")!=="1"||!authorize||!await authorize(request,env))return response({error:"Authenticated same-origin lookup required."},403);
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+ try{
+ if(Number(request.headers.get("content-length")||0)>2500)throw Error("URL request too large.");
+ const reqReader=request.body?.getReader();if(!reqReader)throw Error("Missing URL request.");
+ let body="",length=0;const dec=new TextDecoder();try{for(;;){const {value,done}=await reqReader.read();if(done)break;length+=value.byteLength;if(length>2500)throw Error("URL request too large.");body+=dec.decode(value,{stream:true});}body+=dec.decode();}finally{await reqReader.cancel().catch(()=>{});}
+ let target=publicProductUrl(JSON.parse(body).url);
+ let res=await fetcher(target,{method:"GET",redirect:"manual",headers:{Accept:"text/html","User-Agent":"MotorNote Product Lookup"},signal:controller.signal});
+ // Never follow redirects automatically: a trusted host can redirect to an unsafe destination.
+ if(!res.ok||!res.body||!/text\/html/i.test(res.headers.get("content-type")||"")){await res.body?.cancel();throw Error("Product page unavailable (HTTP "+res.status+"). Open the page and paste its specifications.");}
+ const reader=res.body.getReader(),decoder=new TextDecoder();let html="",bytes=0;
+ try{for(;;){const {value,done}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>4e6)throw Error("Product page exceeds lookup limit.");html+=decoder.decode(value,{stream:true});}html+=decoder.decode();}finally{await reader.cancel().catch(()=>{});}
+ return response(parsePublicProductHtml(html,target));
+ }catch(e){return response({error:e.name==="AbortError"?"Product lookup timed out. Paste specifications instead.":e.message||"Product lookup failed."},422);}
+ finally{clearTimeout(timer);}
+}

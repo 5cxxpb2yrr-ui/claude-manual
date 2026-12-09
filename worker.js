@@ -1,5 +1,5 @@
 import { serveBarcodeLookup } from "./barcode-product-lookup.mjs";
-import { serveAmazonListing } from "./amazon-listing-lookup.mjs";
+import { serveAmazonListing, servePublicProduct } from "./amazon-listing-lookup.mjs";
 import { verifyCorpusAccess, serveFactoryCorpus } from "./factory-corpus-gateway.mjs";
 import { resolveManualRootPath, resolveScionPageKey } from "./manual-link-repairs.mjs";
 import { PDF_READER_FILES } from "./pdf-reader-data.mjs";
@@ -151,6 +151,7 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname.startsWith("/api/product-lookup/barcode/")) return serveBarcodeLookup(request,env,{authorize:verifyCorpusAccess});
+    if (url.pathname==="/api/product-lookup/url") return servePublicProduct(request,env,{authorize:verifyCorpusAccess});
     if (url.pathname.startsWith("/api/product-lookup/")) return serveAmazonListing(request,env,{authorize:verifyCorpusAccess});
     if (url.pathname.startsWith("/api/factory-corpus/")) return serveFactoryCorpus(request,env);
     if (url.pathname.startsWith("/garage-ui-v1/")) return serveGarageUi(request,env);

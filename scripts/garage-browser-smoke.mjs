@@ -2126,6 +2126,17 @@ async function run(name,launcher){
  assert.ok(enrichment.recordLinks.some(l=>l.target.documentKey),"Product document is accessible from inventory");
  assert.equal(enrichment.docs[0].source,null,"No fabricated photo for provider without image");
  console.log(name,"barcode enrichment document persistence passed");
+ phase="enrich already linked barcode without stock mutation";
+ const beforeRefresh=await app(page,(a,id)=>{const p=a.inventory.find(p=>p.id===id);a.openEditPartModal(p);return JSON.parse(JSON.stringify({record:p,ledger:a.inventoryLedger,count:a.inventory.length,docs:a.sourceDocuments.length}));},after.row.id);
+ await page.getByRole("button",{name:"Look up product details online",exact:true}).click();
+ await page.getByRole("button",{name:"Enrich existing inventory",exact:true}).click();
+ await page.getByText("Product information saved to existing inventory. Stock and cost unchanged.",{exact:true}).waitFor({state:"visible"});
+ await saved(page);
+ await page.reload();await saved(page);
+ const refreshed=await app(page,(a,id)=>JSON.parse(JSON.stringify({record:a.inventory.find(p=>p.id===id),ledger:a.inventoryLedger,count:a.inventory.length,docs:a.sourceDocuments.length})),after.row.id);
+ const {barcodeProductSpec:oldSpec,...oldRecord}=beforeRefresh.record,{barcodeProductSpec:newSpec,...newRecord}=refreshed.record;
+ assert.deepEqual(newRecord,oldRecord);assert.deepEqual(refreshed.ledger,beforeRefresh.ledger);assert.equal(refreshed.count,beforeRefresh.count);assert.equal(refreshed.docs,beforeRefresh.docs);assert.equal(newSpec.source,oldSpec.source);
+ console.log(name,"existing barcode enrichment preserved stock, identity and document count after reload");
  phase="shared product photo persistence";
  const photoTest=await app(page,async (a,id)=>{
  const record=a.inventory.find(p=>p.id===id),imageUrl="https://images.upcitemdb.com/fixture.png",otherUrl="https://images.upcitemdb.com/other.png",spec={provider:"Public product page",sourceUrl:"https://www.powerstop.com/product/fixture",partNumber:"PHOTO-FIXTURE",imageUrl,listingRetrievedAt:"2026-12-09T00:00:00Z"};

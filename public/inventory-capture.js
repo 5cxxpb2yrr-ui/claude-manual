@@ -12,7 +12,78 @@ function validGTIN(value){
  let sum=0;for(let i=s.length-2,j=0;i>=0;i--,j++)sum+=Number(s[i])*(j%2===0?3:1);
  return (10-sum%10)%10===Number(s.at(-1));
 }
-function matches(value,inventory=[]){const code=barcode(value);return inventory.filter(p=>String(p.barcode||"").trim()===code||(Array.isArray(p.barcodes)&&p.barcodes.some(b=>String(b).trim()===code)));}
+function barcodeKey(value){const s=String(value??"").trim();return validGTIN(s)?s.padStart(14,"0"):s;}
+function itemBarcodes(p){return [p.barcode,...(Array.isArray(p.barcodes)?p.barcodes:[])].map(barcodeKey).filter(Boolean);}
+function matches(value,inventory=[]){const code=barcodeKey(barcode(value));return inventory.filter(p=>itemBarcodes(p).includes(code));}
+// Conservative classification of product titles, not vehicle fitment or quantity.
+function classifyProduct(product={}){
+ const title=String(product.title||product.description||"").toLowerCase(),category=String(product.category||"").toLowerCase(),s=title+" "+category;
+ const rules=[
+ ["washer-fluid",/\b(?:windshield |windscreen )?washer fluid\b/],
+ ["engine-oil",/\b(?:motor oil|engine oil)\b/],
+ ["brake-fluid",/\bbrake fluid\b/],
+ ["coolant",/\b(?:antifreeze|engine coolant|radiator coolant)\b/],
+ ["transmission-fluid",/\b(?:automatic |manual )?transmission fluid\b|\bcvt fluid\b/],
+ ["gear-oil",/\b(?:gear oil|differential fluid)\b/],
+ ["power-steering-fluid",/\bpower steering fluid\b/],
+ ["shop-rags",/\b(?:shop towels?|shop rags?|mechanic.s wipes)\b/],
+ ["cleaner",/\b(?:brake cleaner|parts cleaner|degreaser)\b/],
+ ["grease",/\b(?:lubricating grease|bearing grease|silicone grease|lithium grease)\b/]
+ ];
+ // Tools, replacement parts, additives and kits do not establish bulk consumables.
+ const excluded=/\b(?:filter|pump|reservoir|cap|sensor|tester|funnel|dispenser|wrench|additive|treatment|kit|hose|nozzle|motor assembly)\b/;
+ const rule=!excluded.test(title)?rules.find(([,re])=>re.test(s)):null;
+ return {inventoryClass:rule?"consumable":"unclassified",consumableCategory:rule?.[0]||"",packageSizeLabel:String(product.size||product.packageSizeLabel||"").trim().slice(0,120)};
+}
+const productIdentityText=s=>String(s??"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+const identityNumber=s=>String(s??"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+function variantKey(s){return [...String(s||"").toUpperCase().matchAll(/\b(?:\d{1,2}W\s*[- ]?\s*\d{2}|DOT\s*[345](?:\.1)?|DEXRON\s*[IVX]+|ATF\s*[- ]?\s*WS)\b/g)].map(m=>m[0].replace(/[^A-Z0-9]/g,"")).sort().join("|");}
+function packageVolume(s){
+ const m=String(s||"").toLowerCase().match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(us\s*)?(fl\.?\s*oz|fluid ounces?|quarts?|qts?|gallons?|gal|lit(?:er|re)s?|l|ml)\b/);
+ if(!m)return null;const n=Number(m[1]),u=m[3];return n*(/^fl|^fluid/.test(u)?0.0295735296:/^q/.test(u)?0.946352946:/^gal/.test(u)?3.785411784:u==="ml"?0.001:1);
+}
+function legacyBarcodeCandidates(code,product,inventory=[]){
+ const key=barcodeKey(barcode(code)),mpn=identityNumber(product.model||product.partNumber||product.manufacturerPartNumber),brand=identityNumber(product.brand||product.manufacturer);
+ const title=productIdentityText(product.title||product.description),classify=classifyProduct(product),pv=variantKey(product.title||product.description),volume=packageVolume(product.size||product.packageSizeLabel)||packageVolume(product.title||product.description);
+ const tokens=new Set(title.split(" ").filter(t=>t.length>2&&!["the","and","for","with"].includes(t)));
+ const out=[];
+ for(const p of inventory){
+  if(!p||p.id==null||p.componentConversion||p.componentSource||p.manualArchive)continue;
+  const barcodes=itemBarcodes(p),pn=identityNumber(p.partNumber),pb=identityNumber(p.brand||p.productSpec?.brand||p.barcodeProductSpec?.brand||p.manufacturer||p.productSpec?.manufacturer),desc=productIdentityText(p.description);
+  const numberMatch=!!mpn&&mpn===pn,brandMatch=!!brand&&brand===pb,descriptionMatch=!!title&&title===desc;
+  const words=new Set(desc.split(" ").filter(t=>t.length>2&&!["the","and","for","with"].includes(t)));
+  const overlap=[...tokens].filter(t=>words.has(t)).length,similarity=overlap/Math.max(tokens.size,words.size,1);
+  if(!numberMatch&&!descriptionMatch&&!(overlap>=3&&similarity>=0.55))continue;
+  const conflicts=[];
+  if(barcodes.length&&!barcodes.includes(key))conflicts.push("Different recorded barcode");
+  if(mpn&&pn&&mpn!==pn)conflicts.push("Different manufacturer number");
+  if(brand&&pb&&brand!==pb)conflicts.push("Different brand");
+  const iv=variantKey(p.description),ivol=packageVolume(p.packageSizeLabel||p.barcodeProductSpec?.size)||packageVolume(p.description);
+  if(pv&&iv&&pv!==iv)conflicts.push("Different product specification");
+  if(volume&&ivol&&Math.abs(volume-ivol)/Math.max(volume,ivol)>0.03)conflicts.push("Different package size");
+  if(classify.inventoryClass==="consumable"&&p.inventoryClass&&p.inventoryClass!=="unclassified"&&p.inventoryClass!=="consumable")conflicts.push("Different inventory classification");
+  const evidence=numberMatch?(brandMatch?"Manufacturer number + brand":"Manufacturer number; brand unconfirmed"):descriptionMatch?"Exact description; verify packaging":"Similar description; verify identity";
+  out.push({id:String(p.id),description:p.description||"Inventory item",partNumber:p.partNumber||"",quantity:Number(p.quantity)||0,unit:p.unit||"each",vehicleCompatibility:p.vehicleCompatibility||"Not verified",evidence,conflicts,eligible:!conflicts.length,rank:numberMatch?(brandMatch?4:3):descriptionMatch?2:1});
+ }
+ return out.sort((a,b)=>Number(b.eligible)-Number(a.eligible)||b.rank-a.rank||a.description.localeCompare(b.description)).slice(0,12);
+}
+function reviewedBarcodeSpec(code,product,source){
+ const clipped=(s,n)=>String(s??"").trim().slice(0,n);
+ return {barcode:barcode(code),title:clipped(product.title,250),brand:clipped(product.brand,100),model:clipped(product.model,100),size:clipped(product.size,120),category:clipped(product.category,150),source:clipped(source,150),reviewedAt:new Date().toISOString()};
+}
+function linkLegacyBarcode(inventory,id,code,product,source,{classification=false}={}){
+ if(!validGTIN(code))throw Error("Invalid public product barcode.");
+ const all=matches(code,inventory);
+ if(all.some(p=>String(p.id)!==String(id)))throw Error("Barcode already belongs to another record.");
+ const candidate=legacyBarcodeCandidates(code,product,inventory).find(c=>c.id===String(id));
+ if(!candidate||!candidate.eligible)throw Error("Product identity conflicts or inventory match changed. Review again.");
+ const current=inventory.find(p=>String(p.id)===String(id));
+ if(!current)throw Error("Inventory record no longer exists.");
+ const classificationFields=classifyProduct(product);
+ const classified=classification&&classificationFields.inventoryClass==="consumable"?{inventoryClass:current.inventoryClass&&current.inventoryClass!=="unclassified"?current.inventoryClass:classificationFields.inventoryClass,consumableCategory:current.consumableCategory||classificationFields.consumableCategory,packageSizeLabel:current.packageSizeLabel||classificationFields.packageSizeLabel}:{};
+ return inventory.map(p=>p===current?{...p,...classified,barcode:p.barcode||barcode(code),barcodeProductSpec:reviewedBarcodeSpec(code,product,source)}:p);
+}
+
 function applyBarcode(value,line,inventory=[]){
  const code=barcode(value),found=matches(code,inventory);
  if(found.length>1)throw Error("Barcode matches multiple stock records. Resolve the duplicate before linking.");
@@ -534,5 +605,5 @@ function findDocumentDuplicate(docs,identity,receipt){
  return (docs||[]).find(d=>d.id===identity.id||d.textHash===identity.textHash||(receipt&&d.invoice&&norm(d.invoice.vendor)===norm(receipt.vendor)&&norm(d.invoice.orderNumber)===norm(receipt.orderNumber)));
 }
 
-const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,validGTIN,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,validGTIN,matches,classifyProduct,legacyBarcodeCandidates,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

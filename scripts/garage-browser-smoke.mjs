@@ -2119,6 +2119,13 @@ async function run(name,launcher){
  assert.equal(after.row.inventoryClass,"consumable");assert.equal(after.row.consumableCategory,"engine-oil");assert.equal(after.row.packageSizeLabel,"5 qt");
  await page.reload();await saved(page);
  assert.equal(await app(page,(a,id)=>a.inventory.find(p=>p.id===id)?.barcodeProductSpec?.source,after.row.id),"Fixture provider");
+ const enrichment=await app(page,id=>{const p=a.inventory.find(p=>p.id===id),docs=a.sourceDocuments.filter(d=>d.kind==="product-lookup"&&d.links.some(l=>l.kind==="part"&&l.id===id));return {spec:p.barcodeProductSpec,docs:docs.map(d=>({text:d.text,links:d.links,source:d.source})),recordLinks:a.inventoryRecordLinks(id)};},after.row.id);
+ assert.equal(enrichment.docs.length,1,"Reviewed product metadata is linked after reload");
+ assert.equal(JSON.parse(enrichment.docs[0].text).model,"LEGACY-OIL-530");
+ assert.equal(JSON.parse(enrichment.docs[0].text).source,"Fixture provider");
+ assert.ok(enrichment.recordLinks.some(l=>l.target.documentKey),"Product document is accessible from inventory");
+ assert.equal(enrichment.docs[0].source,null,"No fabricated photo for provider without image");
+ console.log(name,"barcode enrichment document persistence passed");
 
 
 

@@ -141,13 +141,23 @@ export async function servePublicProduct(request,env,{authorize,fetcher=fetch}={
  if(Number(request.headers.get("content-length")||0)>2500)throw Error("URL request too large.");
  const reqReader=request.body?.getReader();if(!reqReader)throw Error("Missing URL request.");
  let body="",length=0;const dec=new TextDecoder();try{for(;;){const {value,done}=await reqReader.read();if(done)break;length+=value.byteLength;if(length>2500)throw Error("URL request too large.");body+=dec.decode(value,{stream:true});}body+=dec.decode();}finally{await reqReader.cancel().catch(()=>{});}
- let target=publicProductUrl(JSON.parse(body).url);
- let res=await fetcher(target,{method:"GET",redirect:"manual",headers:{Accept:"text/html","User-Agent":"MotorNote Product Lookup"},signal:controller.signal});
- // Never follow redirects automatically: a trusted host can redirect to an unsafe destination.
+ const requestedUrl=publicProductUrl(JSON.parse(body).url),redirectChain=[requestedUrl];
+ let target=requestedUrl,res;
+ const retailerHost=value=>new URL(value).hostname.replace(/^www\./,"");
+ for(let hop=0;;hop++){
+  res=await fetcher(target,{method:"GET",redirect:"manual",headers:{Accept:"text/html","User-Agent":"MotorNote Product Lookup"},signal:controller.signal});
+  if(![301,302,303,307,308].includes(res.status))break;
+  const location=res.headers.get("location");await res.body?.cancel();
+  if(!location||hop>=4)throw Error("Product redirect limit exceeded or destination missing.");
+  const next=publicProductUrl(new URL(location,target).href);
+  if(retailerHost(next)!==retailerHost(requestedUrl))throw Error("Product redirected to another retailer or unsupported host. Open the destination and import its direct product link.");
+  if(redirectChain.includes(next))throw Error("Product page returned a repeating redirect.");
+  redirectChain.push(next);target=next;
+ }
  if(!res.ok||!res.body||!/text\/html/i.test(res.headers.get("content-type")||"")){await res.body?.cancel();throw Error("Product page unavailable (HTTP "+res.status+"). Open the page and paste its specifications.");}
  const reader=res.body.getReader(),decoder=new TextDecoder();let html="",bytes=0;
  try{for(;;){const {value,done}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>4e6)throw Error("Product page exceeds lookup limit.");html+=decoder.decode(value,{stream:true});}html+=decoder.decode();}finally{await reader.cancel().catch(()=>{});}
- return response(parsePublicProductHtml(html,target));
+ return response({...parsePublicProductHtml(html,target),requestedUrl,redirectChain});
  }catch(e){return response({error:e.name==="AbortError"?"Product lookup timed out. Paste specifications instead.":e.message||"Product lookup failed."},422);}
  finally{clearTimeout(timer);}
 }

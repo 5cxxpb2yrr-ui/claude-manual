@@ -137,7 +137,10 @@ async function retrieveListing(url,fetcher=root.fetch){
   const data=await response.json().catch(()=>null);
   if(!response.ok||!data)throw Error(data?.error||"Product lookup unavailable. Paste specifications instead.");
   const source=new URL(data.sourceUrl);
-  if(data.provider!=="Public product page"||data.schemaVersion!==1||source.origin!==u.origin||source.pathname!==u.pathname||!data.description||(!data.partNumber&&!data.barcode))throw Error("Product lookup returned incomplete or unverified identity.");
+  const normalize=value=>{const x=new URL(value);for(const k of [...x.searchParams.keys()])if(!["productId","partNumber","pn","pk","cc","id","sku","pid"].includes(k))x.searchParams.delete(k);x.hash="";return x.href;};
+  const requested=normalize(u.href),chain=data.redirectChain||[source.href],sameRetailer=x=>{const v=new URL(x);return v.protocol==="https:"&&!v.username&&!v.password&&!v.port&&v.hostname.replace(/^www\./,"")===u.hostname.replace(/^www\./,"");};
+  const verified=Array.isArray(chain)&&chain.length>=1&&chain.length<=5&&chain[0]===requested&&chain[chain.length-1]===source.href&&new Set(chain).size===chain.length&&chain.every(sameRetailer)&&(!data.requestedUrl||data.requestedUrl===requested);
+  if(data.provider!=="Public product page"||data.schemaVersion!==1||!verified||!data.description||(!data.partNumber&&!data.barcode))throw Error("Product lookup returned incomplete or unverified identity.");
   return data;
  }
  const asin=amazonAsin(url);

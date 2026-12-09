@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {parseAmazonListingHtml,serveAmazonListing} from "../amazon-listing-lookup.mjs";
+import {parseAmazonListingHtml,serveAmazonListing,parsePublicProductHtml,servePublicProduct} from "../amazon-listing-lookup.mjs";
 import "../public/amazon-product-specs.js";
 const asin="B000IYKXDW",url="https://www.amazon.com/dp/"+asin;
 const html='<span id="productTitle">Raybestos H17387 Drum Brake Hardware Kit</span><input id="ASIN" value="'+asin+'"><table id="productDetails_techSpec_section_1"><tr><th>Brand</th><td>Raybestos</td></tr><tr><th>Manufacturer Part Number</th><td>H17387</td></tr><tr><th>Position</th><td>Rear</td></tr></table>';
@@ -29,4 +29,27 @@ test("resolved product page matches legacy manufacturer number without ASIN and 
  assert.throws(()=>s.applyToPart({...legacy,brand:"Unrelated brand"},spec,{existing:true}),/conflict/i);
  assert.equal(s.lookupSuggestions(spec,[{id:9,description:"Raybestos H17387 hardware",partNumber:""}]).length,1);
  await assert.rejects(()=>s.retrieveListing(url,async()=>new Response(JSON.stringify({error:"Amazon blocked lookup"}),{status:422})),/blocked/);
+});
+
+test("non-Amazon product URL parses explicit structured identity and preserves metadata",async()=>{
+ const url="https://www.powerstop.com/product/fixture",p={"@type":"Product",name:"Fixture brake kit",brand:{name:"PowerStop"},mpn:"KOE109",sku:"RETAIL-SKU",image:"https://www.powerstop.com/fixture.jpg",description:"Fixture product details",additionalProperty:[{name:"Position",value:"Front"}]};
+ const markup=p=>'<script type="application/ld+json">'+JSON.stringify(p)+'</script>';
+ const result=parsePublicProductHtml(markup(p),url);
+ assert.equal(result.partNumber,"KOE109");assert.equal(result.sku,"RETAIL-SKU");assert.equal(result.attributes[0].value,"Front");assert.equal(result.imageUrl,p.image);
+ assert.throws(()=>parsePublicProductHtml(markup({...p,mpn:undefined}),url),/manufacturer part number/);
+ assert.throws(()=>parsePublicProductHtml(markup([p,p]),url),/unambiguous/);
+ const origin="https://motornote.example",req=url=>new Request(origin+"/api/product-lookup/url",{method:"POST",headers:{origin,"x-motornote-product-lookup":"1","content-type":"application/json"},body:JSON.stringify({url})});
+ let calls=0;const fetcher=async(target,options)=>{calls++;assert.equal(target,url);assert.equal(options.redirect,"manual");return new Response(markup(p),{headers:{"content-type":"text/html"}});};
+ assert.equal((await servePublicProduct(req(url),{},{authorize:async()=>false,fetcher})).status,403);
+ assert.equal((await servePublicProduct(req("https://127.0.0.1/product"),{},{authorize:async()=>true,fetcher})).status,422);
+ assert.equal(calls,0);
+ assert.equal((await servePublicProduct(req(url),{},{authorize:async()=>true,fetcher})).status,200);
+ assert.equal(calls,1);
+ assert.equal((await servePublicProduct(req(url),{},{authorize:async()=>true,fetcher:async()=>new Response(null,{status:302,headers:{location:"https://127.0.0.1"}})})).status,422);
+ const api=globalThis.MotorNoteAmazonSpecs;
+ const spec=await api.retrieveListing(url,async(endpoint,options)=>{assert.equal(endpoint,"/api/product-lookup/url");assert.equal(JSON.parse(options.body).url,url);return new Response(JSON.stringify(result));});
+ const legacy={id:"old",partNumber:"KOE109",quantity:2,unitCost:14,productSpec:{asin:"B00AN5RX70",brand:"PowerStop"}};
+ assert.equal(api.matches(spec,[legacy]).length,1);
+ const updated=api.applyToPart(legacy,spec,{existing:true});assert.equal(updated.id,legacy.id);assert.equal(updated.quantity,2);assert.equal(updated.unitCost,14);assert.deepEqual(updated.productSpec,legacy.productSpec);assert.equal(updated.publicProductSpecs[0].sourceUrl,url);
+ assert.throws(()=>api.applyToPart({...legacy,productSpec:{brand:"Other"}},spec,{existing:true}),/identity/);
 });

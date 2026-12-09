@@ -129,12 +129,25 @@ function lookupSuggestions(spec,parts=[]){
  const descriptions=parts.filter(p=>!p.componentConversion&&!matchEvidence(spec,p)&&!identity(p.partNumber)&&tokens(p.description).includes(number)&&(!brand||tokens(p.description).includes(brand))).map(p=>({id:p.id,description:p.description,reason:"Part number appears in existing description; confirm manually"}));
  return [...new Map([...descriptions,...relatedSetSuggestions(spec,parts)].map(p=>[p.id,p])).values()];
 }
+const publicLookupCooldowns=new Map();
+function publicRateLimitError(until){
+ const error=Error("Retailer is temporarily limiting product lookups. Retry after "+new Date(until).toLocaleString()+", or enter copied product details without losing the URL.");
+ error.code="RETAILER_RATE_LIMIT";error.retryAt=new Date(until).toISOString();return error;
+}
 async function retrieveListing(url,fetcher=root.fetch){
  const u=new URL(url);
  if(!["amazon.com","www.amazon.com","m.amazon.com","smile.amazon.com"].includes(u.hostname)){
   if(u.protocol!=="https:"||u.username||u.password||u.port)throw Error("Enter a public HTTPS product URL.");
+  const host=u.hostname.replace(/^www\./,""),stored=publicLookupCooldowns.get(host)||0;
+  if(stored>Date.now())throw publicRateLimitError(stored);
+  publicLookupCooldowns.delete(host);
   const response=await fetcher("/api/product-lookup/url",{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"x-motornote-product-lookup":"1","Accept":"application/json","Content-Type":"application/json"},body:JSON.stringify({url:u.href})});
   const data=await response.json().catch(()=>null);
+  if(response.status===429){
+   const now=Date.now(),reported=Date.parse(data?.retryAt||""),header=response.headers.get("retry-after")||"",seconds=/^\d+$/.test(header)?Number(header):NaN,fromHeader=Number.isFinite(seconds)?now+seconds*1000:Date.parse(header);
+   const until=Math.max(now+1000,...[reported,fromHeader].filter(t=>Number.isFinite(t)&&t<=8640000000000000),...(!Number.isFinite(reported)&&!Number.isFinite(fromHeader)?[now+60000]:[]));
+   publicLookupCooldowns.set(host,until);throw publicRateLimitError(until);
+  }
   if(!response.ok||!data)throw Error(data?.error||"Product lookup unavailable. Paste specifications instead.");
   const source=new URL(data.sourceUrl);
   const normalize=value=>{const x=new URL(value);for(const k of [...x.searchParams.keys()])if(!["productId","partNumber","pn","pk","cc","id","sku","pid"].includes(k))x.searchParams.delete(k);x.hash="";return x.href;};

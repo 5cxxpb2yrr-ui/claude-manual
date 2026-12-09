@@ -172,7 +172,7 @@ async function retrieveListing(url,fetcher=root.fetch){
 function matches(spec,parts=[]){return parts.filter(p=>!!matchEvidence(spec,p));}
 function applyToPart(part,spec,{existing=false}={}){
  if(spec?.provider==="Public product page"){
-  if(spec.schemaVersion!==1||spec.linkOnly||!spec.listingRetrievedAt||!spec.description||(!spec.partNumber&&!spec.barcode))throw Error("Retrieve and review a verified public product first.");
+  if(spec.schemaVersion!==1||spec.linkOnly||(!spec.listingRetrievedAt&&!spec.manualReviewedAt)||!spec.description||(!spec.partNumber&&!spec.barcode))throw Error("Retrieve or manually review product identity first.");
   if(existing&&(!matchEvidence(spec,part)||matchEvidence(spec,part).startsWith("Conflicting")))throw Error("Product identity differs from the saved inventory record.");
   const reviewed={...spec,importedAt:new Date().toISOString()},saved=(part.publicProductSpecs||[]).filter(p=>p.sourceUrl!==spec.sourceUrl);
   const fields={publicProductSpecs:[...saved,reviewed]};

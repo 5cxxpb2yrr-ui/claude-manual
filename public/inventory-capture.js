@@ -38,6 +38,30 @@ function classifyProduct(product={}){
 const productIdentityText=s=>String(s??"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
 const identityNumber=s=>String(s??"").toUpperCase().replace(/[^A-Z0-9]/g,"");
 function variantKey(s){return [...String(s||"").toUpperCase().matchAll(/\b(?:\d{1,2}W\s*[- ]?\s*\d{2}|DOT\s*[345](?:\.1)?|DEXRON\s*[IVX]+|ATF\s*[- ]?\s*WS)\b/g)].map(m=>m[0].replace(/[^A-Z0-9]/g,"")).sort().join("|");}
+// Package measurements are reference metadata. No stock or ledger unit conversion.
+const volumeMl={ml:1,l:1000,"fl oz":29.5735295625,qt:946.352946,gal:3785.411784};
+function parsePackageMeasure(value){
+ const s=String(value??"").trim().toLowerCase();
+ if(!s||s.length>160||/\b(?:imperial|uk|case|pack|bundle|set|each|per|multipack)\b|[×*]|\d\s*x\s*\d/i.test(s))return null;
+ const matches=[...s.matchAll(/(?:^|[^\w.])(\d+(?:\.\d+)?)\s*(?:us\s*)?(fl\.?\s*oz\.?|fluid ounces?|quarts?|qts?\.?|gallons?|gal\.?|lit(?:er|re)s?|l|ml)\b/g)];
+ if(!matches.length)return null;
+ const measures=matches.map(m=>{const raw=m[2],unit=/^fl|^fluid/.test(raw)?"fl oz":/^q/.test(raw)?"qt":/^gal/.test(raw)?"gal":raw==="ml"?"ml":"l";return {amount:Number(m[1]),unit};});
+ if(measures.some(m=>!Number.isFinite(m.amount)||m.amount<=0||m.amount*volumeMl[m.unit]>1e7))return null;
+ const first=measures[0],ml=first.amount*volumeMl[first.unit];
+ if(measures.some(m=>Math.abs(m.amount*volumeMl[m.unit]-ml)/ml>0.03))return null;
+ return measures.find(m=>["qt","gal","fl oz"].includes(m.unit))||first;
+}
+function validatePackageMeasure(amount,unit){
+ const n=Number(amount);if(amount==null||String(amount).trim()===""||!Object.hasOwn(volumeMl,unit)||!Number.isFinite(n)||n<=0||n*volumeMl[unit]>1e7)throw Error("Enter a positive package volume and supported unit.");
+ return {amount:n,unit,basis:"one-stock-unit",confirmed:true};
+}
+function nominalPackageVolume(part,available=part?.quantity,unit="qt"){
+ const m=part?.packageMeasure;
+ if(!m||m.confirmed!==true||m.basis!=="one-stock-unit"||!Object.hasOwn(volumeMl,unit)||part.componentConversion||part.manualArchive)return null;
+ if(!["each","container","jug","bottle","can","pack","case"].includes(String(part.unit||"each").toLowerCase()))return null;
+ if(available==null||String(available).trim()===""||!Number.isFinite(Number(available))||Number(available)<0)return null;
+ try{const v=validatePackageMeasure(m.amount,m.unit);return {amount:Math.round(Number(available)*v.amount*volumeMl[v.unit]/volumeMl[unit]*1000)/1000,unit};}catch{return null;}
+}
 function packageVolume(s){
  const m=String(s||"").toLowerCase().match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(us\s*)?(fl\.?\s*oz|fluid ounces?|quarts?|qts?|gallons?|gal|lit(?:er|re)s?|l|ml)\b/);
  if(!m)return null;const n=Number(m[1]),u=m[3];return n*(/^fl|^fluid/.test(u)?0.0295735296:/^q/.test(u)?0.946352946:/^gal/.test(u)?3.785411784:u==="ml"?0.001:1);
@@ -605,5 +629,5 @@ function findDocumentDuplicate(docs,identity,receipt){
  return (docs||[]).find(d=>d.id===identity.id||d.textHash===identity.textHash||(receipt&&d.invoice&&norm(d.invoice.vendor)===norm(receipt.vendor)&&norm(d.invoice.orderNumber)===norm(receipt.orderNumber)));
 }
 
-const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,validGTIN,matches,classifyProduct,legacyBarcodeCandidates,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,validGTIN,matches,classifyProduct,parsePackageMeasure,validatePackageMeasure,nominalPackageVolume,legacyBarcodeCandidates,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

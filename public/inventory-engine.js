@@ -23,7 +23,7 @@ function reconcile(ledger,inventory,options={}){
   const count=options.reference?.action==="physical-count"&&String(options.reference.itemId)===key&&present;
   const merge=options.reference?.action==="stock-merge"&&(String(options.reference.itemId)===key||String(options.reference.sourceId)===key);
   const split=options.reference?.action==="component-split"&&(String(options.reference.itemId)===key||(options.reference.childIds||[]).some(id=>String(id)===key));
-  const storage=present&&["storage-transfer","reorder-settings"].includes(options.reference?.action)&&String(options.reference.itemId)===key;
+  const storage=present&&["storage-transfer","reorder-settings","consumable-assignment"].includes(options.reference?.action)&&String(options.reference.itemId)===key;
   if(prior&&same(before,after)&&prior.present===present&&!count&&!merge&&!storage&&!split)return;
   let type;
   if(!prior)type=old.length?"stock-added":"opening-balance";
@@ -251,6 +251,16 @@ function storageSummary(inventory=[],context={}){
  }
  return {groups:[...groups.values()].sort((a,b)=>a.code.localeCompare(b.code)),reorder,issues};
 }
+// Assignment is descriptive custody/intended use, not reservation or verified fitment.
+function assignConsumable(inventory,request,context={}){
+ const matches=inventory.filter(p=>idIs(p.id,request.id)),p=matches[0];
+ if(matches.length!==1||p.inventoryClass!=="consumable"||p.componentConversion||p.componentSource)throw Error("Select a valid consumable stock record.");
+ const before=String(p.assignedVehicleId||""),after=String(request.vehicleId||""),from=locationCode(p.storageLocation),to=locationCode(request.location);
+ if(before!==String(request.expectedVehicleId||"")||from!==locationCode(request.expectedLocation)||!validNumber(p.quantity)||!validNumber(request.expectedQuantity)||Number(p.quantity)!==Number(request.expectedQuantity))throw Error("Stock or assignment changed; reopen the record.");
+ if(after&&!(context.vehicles||[]).some(v=>idIs(v.id,after)))throw Error("Select an existing vehicle.");
+ if(before===after&&from===to)throw Error("No assignment or location changed.");
+ return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,assignedVehicleId:after,storageLocation:to}:x),reference:{action:"consumable-assignment",itemId:p.id,vehicleIdBefore:before,vehicleId:after,from,to,reason:"Consumable assignment updated"}};
+}
 // Explicit consumption is distinct from stock corrections and reservations.
 function recordConsumption(inventory,request,context={}){
  const matches=inventory.filter(p=>idIs(p.id,request.id)),p=matches[0];
@@ -260,7 +270,10 @@ function recordConsumption(inventory,request,context={}){
  if(!validNumber(p.quantity)||!validNumber(request.expectedQuantity)||Number(p.quantity)!==Number(request.expectedQuantity)||key(p.unit||"each")!==key(request.unit))throw Error("Stock or unit changed; reopen the record.");
  const floor=reservationFloor(p,context);
  if(quantity>Number(p.quantity)-floor)throw Error("Usage exceeds unreserved stock.");
- return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,quantity:Number(x.quantity)-quantity}:x),reference:{action:"consumable-use",itemId:p.id,quantity,unit:p.unit||"each",reason}};
+ const vehicleId=String(request.vehicleId||""),vehicle=vehicleId?(context.vehicles||[]).find(v=>idIs(v.id,vehicleId)):null;
+ if(vehicleId&&(!vehicle||p.inventoryClass!=="consumable"||p.componentConversion||p.componentSource||request.vehicleConfirmed!==true))throw Error("Confirm the actual vehicle and consumable suitability before recording use.");
+ if(vehicleId&&p.assignedVehicleId&&String(p.assignedVehicleId)!==vehicleId)throw Error("This consumable is assigned to another vehicle. Change its assignment first.");
+ return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,quantity:Number(x.quantity)-quantity}:x),reference:{action:"consumable-use",itemId:p.id,quantity,unit:p.unit||"each",reason,...(vehicle?{vehicleId,vehicleName:vehicle.name||""}:{})}};
 }
 // Forecast is advisory only. Count verified, unit-matched physical consumption;
 // never infer use from purchases, corrections, merges, reservation or removal.
@@ -310,5 +323,5 @@ function updateStorage(inventory,request){
  return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,storageLocation:after,reorderMinimum:minimum,reorderTarget:target}:x),reference:{action:before===after?"reorder-settings":"storage-transfer",itemId:p.id,quantity:Number(p.quantity),from:before,to:after,minimumBefore:p.reorderMinimum??null,targetBefore:p.reorderTarget??null,minimumAfter:minimum,targetAfter:target,reason}};
 }
 
-const api={canArchivePart,projectUsedArchive,groupComponentStock,componentSplitDraft,equalComponentAllocation,splitComponents,balance,project,reconcile,audit,inspectInventory,physicalCount,mergeStock,reservationFloor,locationCode,storageSummary,updateStorage,recordConsumption,consumptionForecast};root.MotorNoteInventoryEngine=api;if(typeof module!=="undefined")module.exports=api;
+const api={canArchivePart,projectUsedArchive,groupComponentStock,componentSplitDraft,equalComponentAllocation,splitComponents,balance,project,reconcile,audit,inspectInventory,physicalCount,mergeStock,reservationFloor,locationCode,storageSummary,updateStorage,assignConsumable,recordConsumption,consumptionForecast};root.MotorNoteInventoryEngine=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

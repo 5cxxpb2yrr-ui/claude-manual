@@ -2651,7 +2651,7 @@
 							</div>
 						</div>
 						<p x-show="guidedInventoryCapture" class="text-sm text-amber-300">Confirm the actual quantity, cost and fitment. Saving links this stock to the original requirement; it does not reserve or consume it.</p><label class="block text-zinc-400">Vehicle compatibility<select x-model="newPartForm.vehicleCompatibility" class="mt-1 w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2 text-white"><option value="">Not verified</option><option value="Universal">Universal</option><template x-for="name in inventoryCompatibilityOptions()" :key="name"><option :value="name" x-text="name"></option></template></select></label>
-						<template x-if="editingInventoryId!==null && inventory.find(p=>String(p.id)===String(editingInventoryId))?.inventoryClass==='consumable'"><div class="rounded-lg border border-zinc-700 p-3 text-xs text-zinc-300"><strong class="text-amber-300">Consumable</strong><p x-text="(inventory.find(p=>String(p.id)===String(editingInventoryId))?.consumableCategory||'').replace(/-/g,' ')"></p><p x-text="inventory.find(p=>String(p.id)===String(editingInventoryId))?.packageSizeLabel||''"></p><p>Configure reorder levels in Inventory → Storage.</p></div></template><p x-show="editingInventoryId!==null" class="text-xs text-zinc-400" x-text="'Reserved: '+inventoryReservedCount(editingInventoryId)+' · Available after edit: '+Math.max(0,Number(newPartForm.quantity||0)-inventoryReservedCount(editingInventoryId))"></p>
+						<template x-if="editingInventoryId!==null && inventory.find(p=>String(p.id)===String(editingInventoryId))?.inventoryClass==='consumable'"><div class="rounded-lg border border-zinc-700 p-3 text-xs text-zinc-300"><strong class="text-amber-300">Consumable</strong><p x-text="(inventory.find(p=>String(p.id)===String(editingInventoryId))?.consumableCategory||'').replace(/-/g,' ')"></p><p x-text="inventory.find(p=>String(p.id)===String(editingInventoryId))?.packageSizeLabel||''"></p><p>Configure reorder levels in Inventory → Storage.</p><button type="button" x-show="!packageMeasureDraft" @click="packageMeasureDraft=packageMeasureReview(inventory.find(p=>String(p.id)===String(editingInventoryId)),true)" class="garage-tap w-full rounded-lg border border-amber-500/40 text-amber-300 font-bold">Review package volume</button></div></template><template x-if="packageMeasureDraft && !guidedInventoryCapture"><section data-package-measure-review class="rounded-xl border border-zinc-700 p-3 space-y-2"><h4 class="font-bold text-sm text-amber-300">Package volume</h4><p class="text-xs text-zinc-400">Confirm the total volume represented by one existing stock unit (one bottle, jug, pack or case). Do not change the recorded stock unit.</p><div class="grid grid-cols-2 gap-2"><label>Volume<input type="number" min="0.001" step="any" x-model="packageMeasureDraft.amount" class="garage-tap w-full rounded-lg bg-zinc-950 border border-zinc-700 p-2"></label><label>Unit<select x-model="packageMeasureDraft.unit" class="garage-tap w-full rounded-lg bg-zinc-950 border border-zinc-700 p-2"><option value="qt">US quarts</option><option value="gal">US gallons</option><option value="fl oz">US fluid ounces</option><option value="l">Liters</option><option value="ml">Milliliters</option></select></label></div><label class="garage-tap flex items-center gap-2 text-sm"><input type="checkbox" x-model="packageMeasureDraft.confirmed">I verified volume per stock unit</label><p class="text-sm text-emerald-300" x-show="packageMeasureEstimate()" x-text="packageMeasureEstimate()"></p><p class="text-xs text-zinc-400">Nominal full-package volume only; partially used containers are not measured. Stock count, purchase cost and reorder settings retain their original units.</p></section></template><p x-show="editingInventoryId!==null" class="text-xs text-zinc-400" x-text="'Reserved: '+inventoryReservedCount(editingInventoryId)+' · Available after edit: '+Math.max(0,Number(newPartForm.quantity||0)-inventoryReservedCount(editingInventoryId))"></p>
 						<section x-show="editingInventoryId!==null&&inventoryRecordLinks(editingInventoryId).length" class="rounded-lg border border-zinc-800 p-3 space-y-1" aria-label="Related records"><h3 class="text-xs font-bold text-zinc-400">Related records</h3><template x-for="link in inventoryRecordLinks(editingInventoryId)" :key="link.key"><button type="button" @click="openInventoryRecordLink(link)" :disabled="inventorySaving||vendorBusy" class="block w-full text-left py-2 text-xs text-amber-300" x-text="link.label+' →'"></button></template></section>
 						<p x-show="inventoryError" x-text="inventoryError" class="text-xs text-rose-300"></p><button type="button" x-show="inventory.some(p=>String(p.id)===String(editingInventoryId)&&!p.componentConversion&&!p.componentSource&&Number(p.quantity)>0)" @click="startComponentSplit(editingInventoryId)" :disabled="inventorySaving||vendorBusy" class="w-full rounded-lg border border-amber-500/40 text-amber-300 font-bold py-2 text-xs">Split into components</button><template x-if="editingInventoryId!==null&&!guidedInventoryCapture"><div class="space-y-2"><template x-if="inventory.find(p=>String(p.id)===String(editingInventoryId))?.manualArchive===true"><button type="button" @click="setInventoryPartArchived(editingInventoryId,false)" :disabled="inventorySaving||vendorBusy||projectStockBusy||backupBusy" class="garage-tap w-full rounded-lg border border-amber-500/50 text-amber-300 font-bold">Restore to active inventory</button></template><template x-if="inventory.find(p=>String(p.id)===String(editingInventoryId))?.manualArchive!==true&&canArchiveInventoryPart(inventory.find(p=>String(p.id)===String(editingInventoryId)))&&!inventoryUsedProjects(inventory.find(p=>String(p.id)===String(editingInventoryId))).length"><div class="space-y-1"><p class="text-xs text-zinc-400">Hide this zero-stock reference from active inventory without deleting its details or history.</p><button type="button" @click="setInventoryPartArchived(editingInventoryId,true)" :disabled="inventorySaving||vendorBusy||projectStockBusy||backupBusy" class="garage-tap w-full rounded-lg border border-amber-500/50 text-amber-300 font-bold">Archive reference part</button></div></template></div></template><button type="button" x-show="editingInventoryId!==null" @click="deleteInventoryItem(editingInventoryId)" :disabled="inventorySaving" class="text-xs text-rose-400 font-bold py-1">Delete item</button>
 						<button type="button" :disabled="inventorySaving" @click="saveNewPart()"
@@ -3512,7 +3512,7 @@
 					editRepairForm: { id: null, vehicle: '', mileage: 0, date: '', serviceType: '', cost: 0, notes: '', attachments: [] },
 					newRepairForm: { vehicle: '', mileage: 0, date: new Date().toISOString().split('T')[0], serviceTitle: '', category: 'Scheduled Maintenance', cost: 0, notes: '', procedureReference: null },
 					newProjectForm: { title: '', budget: 0, priority: 'Medium', dueDate: '', description: '', category: 'General' },
-					barcodeAutoLookup:true,barcodeProductSelection:null,barcodeLegacyBusy:false,barcodeProduct:null,barcodeProductBusy:false,barcodeProductStatus:"",barcodeProductRun:0,inventoryBarcodeLive:false,inventoryBarcodeStatus:"",inventoryBarcodeSession:null,inventoryBarcodeGeneration:0,inventoryBarcodeNotice:"",editingInventoryId:null,projectStockBusy:false,inventorySaving:false,inventoryError:"",newPartForm: { partNumber: '', vendor: '', description: '', quantity: 1, unitCost: 10.00 },
+					packageMeasureDraft:null,barcodeAutoLookup:true,barcodeProductSelection:null,barcodeLegacyBusy:false,barcodeProduct:null,barcodeProductBusy:false,barcodeProductStatus:"",barcodeProductRun:0,inventoryBarcodeLive:false,inventoryBarcodeStatus:"",inventoryBarcodeSession:null,inventoryBarcodeGeneration:0,inventoryBarcodeNotice:"",editingInventoryId:null,projectStockBusy:false,inventorySaving:false,inventoryError:"",newPartForm: { partNumber: '', vendor: '', description: '', quantity: 1, unitCost: 10.00 },
 					maintenancePlanForm: { scheduleId: '', vehicleId: '', title: '', priority: 'Medium', targetMileage: 0, targetDate: '', estimatedMin: 0, estimatedMax: 0, notes: '', parts: [] },
 					selectedMaintenancePlan: null,
 					completeMaintenanceForm: { mileage: 0, date: '', partsCost: 0, labor: 0, other: 0, notes: '' },
@@ -7433,7 +7433,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  if(!this.barcodeAutoLookup||this.editingInventoryId!==null||this.guidedInventoryCapture||!window.MotorNoteCapture.validGTIN(code)||window.MotorNoteCapture.matches(code,this.inventory).length)return;
  await this.lookupBarcodeProduct();
  },
- resetBarcodeProduct(){this.barcodeProductSelection=null;this.barcodeProductRun++;this.barcodeProductBusy=false;this.barcodeProduct=null;this.barcodeProductStatus="";},
+ resetBarcodeProduct(){if(this.editingInventoryId===null)this.packageMeasureDraft=null;this.barcodeProductSelection=null;this.barcodeProductRun++;this.barcodeProductBusy=false;this.barcodeProduct=null;this.barcodeProductStatus="";},
  async lookupBarcodeProduct(){
  if(this.barcodeProductBusy||this.captureBusy||this.inventorySaving||this.vendorBusy||!this.modals.newPart)return;
  this.resetBarcodeProduct();const code=String(this.newPartForm.barcode||"").trim(),form=this.newPartForm,run=this.barcodeProductRun;
@@ -7445,6 +7445,17 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  try{const r=await fetch("/api/product-lookup/barcode/"+code,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"x-motornote-product-lookup":"1",Accept:"application/json"}});const data=await r.json();if(!valid())return;if(!r.ok)throw Error(data.error||"Product lookup unavailable.");if(data.barcode!==code||!Array.isArray(data.items))throw Error("Unverified product response.");
  this.barcodeProduct=data;this.barcodeProductStatus=data.items.length?"Review product matches before applying.":"No exact match from either product database. Search the barcode or enter details from the package.";
  }catch(e){if(valid())this.barcodeProductStatus=e.message||"Lookup unavailable; enter details manually.";}finally{if(this.barcodeProductRun===run)this.barcodeProductBusy=false;}
+ },
+ packageMeasureReview(item,force=false){
+ if(!item||item.inventoryClass!=="consumable"||!["each","container","jug","bottle","can","pack","case"].includes(String(item.unit||"each").toLowerCase()))return null;
+ const m=item.packageMeasure,guess=window.MotorNoteCapture.parsePackageMeasure(item.packageSizeLabel);
+ if(m?.confirmed)return {amount:m.amount,unit:m.unit,confirmed:true};
+ return guess||force?{amount:guess?.amount??"",unit:guess?.unit||"qt",confirmed:false}:null;
+ },
+ packageMeasureEstimate(){
+ const d=this.packageMeasureDraft;if(!d?.confirmed)return "";
+ try{const existing=this.inventory.find(p=>String(p.id)===String(this.editingInventoryId)),measure=window.MotorNoteCapture.validatePackageMeasure(d.amount,d.unit),available=Math.max(0,Number(this.newPartForm.quantity)-this.inventoryReservedCount(this.editingInventoryId)),v=window.MotorNoteCapture.nominalPackageVolume({...existing,packageMeasure:measure},available,"qt");
+ return v?"Nominal unreserved volume: "+v.amount.toLocaleString()+" US qt":"";}catch{return "";}
  },
  barcodeLegacyCandidates(item){
  if(!this.barcodeProduct||this.barcodeProduct.barcode!==String(this.newPartForm.barcode||"").trim())return [];
@@ -7478,6 +7489,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  if(this.editingInventoryId===null&&this.barcodeLegacyCandidates(item).some(c=>c.eligible)&&!confirm("Possible matching inventory exists. Confirm this is a different physical product before creating a new item."))return;
  const classification=window.MotorNoteCapture.classifyProduct(item);
  this.barcodeProductSelection={barcode:d.barcode,spec:window.MotorNoteCapture.reviewedBarcodeSpec(d.barcode,item,d.source),classification,acceptClassification:classification.inventoryClass==="consumable"};
+ if(classification.inventoryClass==="consumable")this.packageMeasureDraft=this.packageMeasureReview({inventoryClass:"consumable",packageSizeLabel:classification.packageSizeLabel});
  if(!String(f.description||"").trim())f.description=item.title;
  if(!String(f.partNumber||"").trim()&&item.model)f.partNumber=item.model;
  this.barcodeProductStatus="Product suggestion applied to empty fields only. Verify part number, quantity, actual cost and fitment before saving.";
@@ -7496,16 +7508,16 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  }catch(e){this.inventoryError=e.message;}
  },
  openNewPartModal() {
-                        this.stopInventoryBarcode();this.resetAmazonSpec();this.resetBarcodeProduct();
+                        this.stopInventoryBarcode();this.resetAmazonSpec();this.resetBarcodeProduct();this.packageMeasureDraft=null;
                         this.guidedInventoryCapture=null;
 						this.editingInventoryId=null;this.inventoryError="";
 						this.inventoryBarcodeNotice="";this.newPartForm={barcode:"",partNumber:"",vendor:"",description:"",quantity:1,unitCost:0,vehicleCompatibility:this.activeVehicle?.name||""};this.modals.newPart=true;
 					},
 					openEditPartModal(item) {
 						if(this.inventorySaving)return;
-                        this.stopInventoryBarcode();this.resetAmazonSpec();this.resetBarcodeProduct();
+                        this.stopInventoryBarcode();this.resetAmazonSpec();this.resetBarcodeProduct();this.packageMeasureDraft=null;
                         this.guidedInventoryCapture=null;
-						this.editingInventoryId=item.id;this.inventoryError="";
+						this.editingInventoryId=item.id;this.inventoryError="";this.packageMeasureDraft=this.packageMeasureReview(item);
 						this.inventoryBarcodeNotice="";this.newPartForm={barcode:item.barcode||"",partNumber:item.partNumber||"",vendor:item.vendor||"",description:item.description||"",quantity:Number(item.quantity||0),unitCost:Number(item.unitCost||0),vehicleCompatibility:item.vehicleCompatibility||""};this.modals.newPart=true;
 					},
 					async saveNewPart() {
@@ -7529,6 +7541,10 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  record.inventoryClass="consumable";record.consumableCategory=existing?.consumableCategory||selection.classification.consumableCategory;record.packageSizeLabel=existing?.packageSizeLabel||selection.classification.packageSizeLabel;
  }
  }
+ if(this.packageMeasureDraft?.confirmed){
+ if(record.inventoryClass!=="consumable"||!["each","container","jug","bottle","can","pack","case"].includes(String(record.unit||"each").toLowerCase())){this.inventoryError="Confirm consumable classification and a package-based stock unit before saving package volume.";return false;}
+ try{record.packageMeasure=window.MotorNoteCapture.validatePackageMeasure(this.packageMeasureDraft.amount,this.packageMeasureDraft.unit);}catch(e){this.inventoryError=e.message;return false;}
+ }else if(this.packageMeasureDraft&&existing?.packageMeasure?.confirmed){delete record.packageMeasure;}
  const prior=this.inventory;this.inventorySaving=true;
 						this.inventory=existing?prior.map(p=>String(p.id)===String(id)?record:p):[...prior,record];
 						try{if(!await this.saveToStorage(existing?"Manual stock correction":"Stock added",{itemId:record.id}))throw Error("Inventory changes could not be saved. "+(this.lastSaveError||"Please retry."));this.modals.newPart=false;this.editingInventoryId=null;return true;}

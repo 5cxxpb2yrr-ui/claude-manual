@@ -72,6 +72,10 @@ const server=createServer(async(req,res)=>{
  if(req.url==="/api/product-lookup/amazon/B000BAT003"){
   res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({asin:"B000BAT003",sourceUrl:"https://www.amazon.com/dp/B000BAT003",title:"Raybestos H99999",specText:"ASIN: B000BAT003\nBrand: Raybestos\nManufacturer Part Number: H99999",retrievedAt:"2026-12-06T00:00:00.000Z"}));return;
  }
+ if(req.url==="/api/product-lookup/barcode/036000291452"){
+  if(req.method!=="POST"){res.writeHead(405).end();return;}
+  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({barcode:"036000291452",source:"Fixture provider",items:[{title:"Fixture Brand Full Synthetic Motor Oil 5W-30",brand:"Fixture Brand",model:"LEGACY-OIL-530",size:"5 qt",category:"Motor oil"}]}));return;
+ }
  if(req.url==="/api/product-lookup/barcode/5901234123457"){
   if(req.method!=="POST"){res.writeHead(405).end();return;}
   res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({barcode:"5901234123457",source:"Fixture provider",items:[{title:"Fixture barcode product",brand:"Fixture",model:"FIX-BAR-1",size:"5 qt"}]}));return;
@@ -2096,6 +2100,26 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>a.saveNewPart()),false);
  await app(page,a=>{a.modals.newPart=false;});
  console.log(name,"local barcode decoder, direct inventory save, reload, existing match and duplicate rejection passed");
+ phase="legacy barcode reconciliation and consumable classification";
+ const legacy=await app(page,async a=>{
+ a.openNewPartModal();Object.assign(a.newPartForm,{description:"Fixture Brand Full Synthetic Motor Oil 5W-30",partNumber:"LEGACY-OIL-530",quantity:2,unitCost:19.25,vehicleCompatibility:"Universal"});
+ if(!await a.saveNewPart())throw Error(a.inventoryError);
+ const row=a.inventory.find(p=>p.partNumber==="LEGACY-OIL-530");
+ return JSON.parse(JSON.stringify({row,count:a.inventory.length,logs:a.logs,ledger:a.inventoryLedger,projects:a.projects}));
+ });
+ await app(page,async a=>{a.openBarcodeInventory();await a.handleScannedInventoryBarcode("036000291452");});
+ const matches=page.locator("[data-barcode-legacy-results]:visible");
+ await matches.getByRole("button",{name:"Link barcode to existing item",exact:true}).waitFor({state:"visible"});
+ await matches.getByRole("button",{name:"Link barcode to existing item",exact:true}).click();
+ await page.getByText("Barcode linked to existing item. Stock, cost and fitment unchanged.",{exact:true}).waitFor({state:"visible"});
+ await saved(page);
+ const after=await app(page,a=>JSON.parse(JSON.stringify({row:a.inventory.find(p=>p.partNumber==="LEGACY-OIL-530"),count:a.inventory.length,logs:a.logs,ledger:a.inventoryLedger,projects:a.projects})));
+ for(const key of ["id","quantity","unitCost","vehicleCompatibility","partNumber","description","reservedQuantity"])assert.deepEqual(after.row[key],legacy.row[key],key);
+ assert.equal(after.count,legacy.count);assert.deepEqual(after.logs,legacy.logs);assert.deepEqual(after.projects,legacy.projects);assert.deepEqual(after.ledger,legacy.ledger);
+ assert.equal(after.row.inventoryClass,"consumable");assert.equal(after.row.consumableCategory,"engine-oil");assert.equal(after.row.packageSizeLabel,"5 qt");
+ await page.reload();await saved(page);
+ assert.equal(await app(page,(a,id)=>a.inventory.find(p=>p.id===id)?.barcodeProductSpec?.source,after.row.id),"Fixture provider");
+
 
 
 

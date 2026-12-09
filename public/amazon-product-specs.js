@@ -89,6 +89,14 @@ function mergeListingReference(part,spec){
 }
 function matchEvidence(spec,part){
  if(!part||part.componentConversion)return "";
+ if(spec.provider==="Public product page"){
+  const number=identity(spec.partNumber),storedNumber=identity(part.partNumber),code=String(spec.barcode||""),storedCode=String(part.barcode||part.barcodeProductSpec?.barcode||part.publicProductSpecs?.find(x=>x.barcode)?.barcode||"");
+  const exactCode=code&&storedCode===code,exactNumber=number&&storedNumber===number;
+  if(!exactCode&&!exactNumber)return "";
+  const brand=identity(spec.brand||spec.manufacturer),storedBrand=identity(part.productSpec?.brand||part.brand||part.manufacturer||part.barcodeProductSpec?.brand||part.publicProductSpecs?.find(x=>x.brand)?.brand);
+  if((code&&storedCode&&code!==storedCode)||(number&&storedNumber&&number!==storedNumber)||(brand&&storedBrand&&brand!==storedBrand))return "Conflicting identity — review existing record";
+  return exactCode?"Exact barcode":brand&&storedBrand?"Manufacturer number + brand":"Exact manufacturer number — existing record has no verified brand";
+ }
  const asin=spec.asin&&part.productSpec?.asin===spec.asin;
  const number=identity(spec.partNumber),partNumber=identity(part.partNumber);
  const exactNumber=!!number&&number===partNumber;
@@ -122,6 +130,16 @@ function lookupSuggestions(spec,parts=[]){
  return [...new Map([...descriptions,...relatedSetSuggestions(spec,parts)].map(p=>[p.id,p])).values()];
 }
 async function retrieveListing(url,fetcher=root.fetch){
+ const u=new URL(url);
+ if(!["amazon.com","www.amazon.com","m.amazon.com","smile.amazon.com"].includes(u.hostname)){
+  if(u.protocol!=="https:"||u.username||u.password||u.port)throw Error("Enter a public HTTPS product URL.");
+  const response=await fetcher("/api/product-lookup/url",{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"x-motornote-product-lookup":"1","Accept":"application/json","Content-Type":"application/json"},body:JSON.stringify({url:u.href})});
+  const data=await response.json().catch(()=>null);
+  if(!response.ok||!data)throw Error(data?.error||"Product lookup unavailable. Paste specifications instead.");
+  const source=new URL(data.sourceUrl);
+  if(data.provider!=="Public product page"||data.schemaVersion!==1||source.origin!==u.origin||source.pathname!==u.pathname||!data.description||(!data.partNumber&&!data.barcode))throw Error("Product lookup returned incomplete or unverified identity.");
+  return data;
+ }
  const asin=amazonAsin(url);
  let response;
  try{response=await fetcher("/api/product-lookup/amazon/"+asin,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"manual",headers:{"x-motornote-product-lookup":"1","Accept":"application/json"}});}
@@ -137,6 +155,14 @@ async function retrieveListing(url,fetcher=root.fetch){
 }
 function matches(spec,parts=[]){return parts.filter(p=>!!matchEvidence(spec,p));}
 function applyToPart(part,spec,{existing=false}={}){
+ if(spec?.provider==="Public product page"){
+  if(spec.schemaVersion!==1||spec.linkOnly||!spec.listingRetrievedAt||!spec.description||(!spec.partNumber&&!spec.barcode))throw Error("Retrieve and review a verified public product first.");
+  if(existing&&(!matchEvidence(spec,part)||matchEvidence(spec,part).startsWith("Conflicting")))throw Error("Product identity differs from the saved inventory record.");
+  const reviewed={...spec,importedAt:new Date().toISOString()},saved=(part.publicProductSpecs||[]).filter(p=>p.sourceUrl!==spec.sourceUrl);
+  const fields={publicProductSpecs:[...saved,reviewed]};
+  if(existing)return {...part,...fields};
+  return {...part,...fields,description:spec.description,partNumber:spec.partNumber||"",barcode:spec.barcode||"",vendor:new URL(spec.sourceUrl).hostname,quantity:0,unitCost:0,vehicleCompatibility:""};
+ }
  if(!spec||spec.provider!=="Amazon"||spec.schemaVersion!==1)throw Error("Review a parsed Amazon specification first.");
  if(existing&&part.partNumber&&spec.partNumber&&identity(part.partNumber)!==identity(spec.partNumber))throw Error("Manufacturer part number differs from this record. Verify the correct part.");
  if(existing&&part.productSpec?.asin&&spec.asin&&part.productSpec.asin!==spec.asin)throw Error("ASIN differs from the saved listing. Review identity before replacing.");

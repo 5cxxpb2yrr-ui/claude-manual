@@ -69,3 +69,26 @@ test("public product lookup follows bounded same-retailer redirects and verifies
  let hops=0;const exhausted=await servePublicProduct(req(),{},{authorize:async()=>true,fetcher:async()=>new Response(null,{status:301,headers:{location:"/product/redirect-"+(++hops)}})});assert.equal(exhausted.status,422);assert.equal(hops,5);
  await assert.rejects(()=>api.retrieveListing(original,async()=>new Response(JSON.stringify({...data,redirectChain:[original,"https://www.walmart.com/ip/fixture",canonical]}))),/unverified/);
 });
+
+test("retailer HTTP 429 preserves Retry-After and avoids repeat upstream calls",async()=>{
+ const origin="https://motornote.example",url="https://www.wagnerbrake.com/product/rate-limit-fixture";
+ const req=()=>new Request(origin+"/api/product-lookup/url",{method:"POST",headers:{origin,"x-motornote-product-lookup":"1","content-type":"application/json"},body:JSON.stringify({url})});
+ let clock=Date.parse("2026-12-09T12:00:00Z"),calls=0;
+ const fetcher=async()=>{calls++;return new Response(null,{status:429,headers:{"retry-after":"90"}});};
+ const options={authorize:async()=>true,fetcher,now:()=>clock};
+ const first=await servePublicProduct(req(),{},options);assert.equal(first.status,429);assert.equal(first.headers.get("retry-after"),"90");
+ const data=await first.json();assert.equal(data.code,"RETAILER_RATE_LIMIT");assert.equal(Date.parse(data.retryAt),clock+90000);
+ clock+=10000;
+ const again=await servePublicProduct(req(),{},options);assert.equal(again.status,429);assert.equal(again.headers.get("retry-after"),"80");assert.equal(calls,1);
+ clock+=80000;
+ assert.equal((await servePublicProduct(req(),{},options)).status,429);assert.equal(calls,2);
+});
+test("browser respects retailer cooldown and reviewed manual metadata remains distinct from fetched data",async()=>{
+ const api=globalThis.MotorNoteAmazonSpecs,url="https://www.densoautoparts.com/product/rate-limit-fixture";let calls=0;
+ const fetcher=async()=>{calls++;return new Response(JSON.stringify({code:"RETAILER_RATE_LIMIT",retryAt:new Date(Date.now()+60000).toISOString()}),{status:429,headers:{"retry-after":"60"}});};
+ await assert.rejects(()=>api.retrieveListing(url,fetcher),e=>e.code==="RETAILER_RATE_LIMIT"&&!!e.retryAt);
+ await assert.rejects(()=>api.retrieveListing(url,fetcher),e=>e.code==="RETAILER_RATE_LIMIT");assert.equal(calls,1);
+ const spec={provider:"Public product page",schemaVersion:1,sourceUrl:url,description:"Fixture",brand:"Denso",partNumber:"MANUAL-FIXTURE",manualReviewedAt:new Date().toISOString(),linkOnly:false};
+ const saved=api.applyToPart({id:"fixture"},spec);assert.equal(saved.quantity,0);assert.equal(saved.publicProductSpecs[0].sourceUrl,url);assert.equal(saved.publicProductSpecs[0].listingRetrievedAt,undefined);assert.ok(saved.publicProductSpecs[0].manualReviewedAt);
+ assert.throws(()=>api.applyToPart({id:"fixture"},{...spec,manualReviewedAt:undefined}),/review/);
+});

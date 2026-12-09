@@ -92,3 +92,18 @@ test("browser respects retailer cooldown and reviewed manual metadata remains di
  const saved=api.applyToPart({id:"fixture"},spec);assert.equal(saved.quantity,0);assert.equal(saved.publicProductSpecs[0].sourceUrl,url);assert.equal(saved.publicProductSpecs[0].listingRetrievedAt,undefined);assert.ok(saved.publicProductSpecs[0].manualReviewedAt);
  assert.throws(()=>api.applyToPart({id:"fixture"},{...spec,manualReviewedAt:undefined}),/review/);
 });
+
+test("Costco researched catalog reference retains retailer identifiers and requires explicit existing record confirmation",async()=>{
+ const api=globalThis.MotorNoteAmazonSpecs;
+ let calls=0;const fetcher=async()=>{calls++;throw Error("No network lookup should occur for a researched reference");};
+ const spec=await api.retrieveListing("https://www.costco.com/.product.100527865.html",fetcher);
+ assert.equal(calls,0);assert.equal(spec.sku,"997930");assert.equal(spec.retailerProductId,"100527865");assert.equal(spec.partNumber,"");assert.equal(spec.barcode,"");assert.equal(spec.listingRetrievedAt,undefined);assert.ok(spec.catalogReviewedAt);
+ assert.deepEqual(api.researchedCatalogReference("https://www.costco.com/p/-/100527865"),spec);
+ assert.equal(api.researchedCatalogReference("https://www.costco.com/p/-/100527866"),null);
+ assert.equal(api.researchedCatalogReference("https://www.costco.com.evil.example/.product.100527865.html"),null);
+ const existing={id:"oil-fixture",description:"Legacy oil",quantity:10,unitCost:3,unit:"each",vehicleCompatibility:"Universal"};
+ assert.throws(()=>api.applyToPart(existing,spec),/confirm/);
+ assert.throws(()=>api.applyToPart(existing,spec,{existing:true}),/confirm/);
+ const result=api.applyToPart(existing,spec,{existing:true,retailerConfirmed:true});
+ const {publicProductSpecs,...rest}=result;assert.deepEqual(rest,existing);assert.equal(publicProductSpecs[0].sku,"997930");
+});

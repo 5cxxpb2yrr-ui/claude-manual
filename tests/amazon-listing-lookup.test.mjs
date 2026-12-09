@@ -53,3 +53,19 @@ test("non-Amazon product URL parses explicit structured identity and preserves m
  const updated=api.applyToPart(legacy,spec,{existing:true});assert.equal(updated.id,legacy.id);assert.equal(updated.quantity,2);assert.equal(updated.unitCost,14);assert.deepEqual(updated.productSpec,legacy.productSpec);assert.equal(updated.publicProductSpecs[0].sourceUrl,url);
  assert.throws(()=>api.applyToPart({...legacy,productSpec:{brand:"Other"}},spec,{existing:true}),/identity/);
 });
+
+test("public product lookup follows bounded same-retailer redirects and verifies canonical URL provenance",async()=>{
+ const origin="https://motornote.example",original="https://powerstop.com/product/fixture",canonical="https://www.powerstop.com/products/fixture/";
+ const req=()=>new Request(origin+"/api/product-lookup/url",{method:"POST",headers:{origin,"x-motornote-product-lookup":"1","content-type":"application/json"},body:JSON.stringify({url:original+"?utm_source=test"})});
+ const markup='<script type="application/ld+json">'+JSON.stringify({"@type":"Product",name:"Fixture brake kit",brand:"PowerStop",mpn:"KOE109"})+'</script>';
+ const calls=[],fetcher=async(target,options)=>{calls.push(target);assert.equal(options.redirect,"manual");assert.equal(options.headers.Cookie,undefined);if(target===original)return new Response(null,{status:301,headers:{location:canonical}});assert.equal(target,canonical);return new Response(markup,{headers:{"content-type":"text/html"}});};
+ const response=await servePublicProduct(req(),{},{authorize:async()=>true,fetcher});assert.equal(response.status,200);
+ const data=await response.json();assert.deepEqual(calls,[original,canonical]);assert.equal(data.requestedUrl,original);assert.equal(data.sourceUrl,canonical);assert.deepEqual(data.redirectChain,calls);
+ const api=globalThis.MotorNoteAmazonSpecs;
+ const spec=await api.retrieveListing(original+"?utm_source=test",async()=>new Response(JSON.stringify(data)));assert.equal(spec.partNumber,"KOE109");assert.equal(spec.sourceUrl,canonical);
+ for(const location of ["https://127.0.0.1/product","https://www.walmart.com/ip/fixture","http://powerstop.com/product/fixture","/account/login",original]){
+  let hits=0;const blocked=await servePublicProduct(req(),{},{authorize:async()=>true,fetcher:async()=>{hits++;return new Response(null,{status:301,headers:{location}});}});assert.equal(blocked.status,422);assert.equal(hits,1);
+ }
+ let hops=0;const exhausted=await servePublicProduct(req(),{},{authorize:async()=>true,fetcher:async()=>new Response(null,{status:301,headers:{location:"/product/redirect-"+(++hops)}})});assert.equal(exhausted.status,422);assert.equal(hops,5);
+ await assert.rejects(()=>api.retrieveListing(original,async()=>new Response(JSON.stringify({...data,redirectChain:[original,"https://www.walmart.com/ip/fixture",canonical]}))),/unverified/);
+});

@@ -635,7 +635,11 @@ function parseDocumentCandidates(value, specs=root.MotorNoteAmazonSpecs){
  const listingLinks=text.split(/\r?\n/).map(s=>s.trim().replace(/^Amazon (?:product )?link\s*:\s*/i,"")).filter(s=>/^https:\/\/(?:www\.|m\.|smile\.)?amazon\.com\/\S*\/?(?:dp|gp\/product|gp\/aw\/d)\/[A-Z0-9]{10}(?:[/?#]|$)/i.test(s)&&!/\s/.test(s));
  if(!onlyUrl){try{receipt=parseReceiptText(text);if(receipt.notice)warnings.push(receipt.notice);}catch(e){warnings.push(e.message);}}
  if(!receipt&&!onlyUrl&&specs?.parseListingLinks){listingProducts=specs.parseListingLinks(text);}
- if(listingProducts.length){
+ let genericUrl="";if(onlyUrl){try{const u=new URL(text);if(!["amazon.com","www.amazon.com","m.amazon.com","smile.amazon.com"].includes(u.hostname)){if(u.protocol!=="https:"||u.username||u.password||u.port||u.href.length>1800)throw Error("Enter a public HTTPS product URL.");genericUrl=u.href;}}catch(e){throw Error(e.message||"Invalid product URL.");}}
+ if(genericUrl){
+ product={provider:"Public product page",schemaVersion:1,sourceUrl:genericUrl,description:"Product details pending",partNumber:"",linkOnly:true};
+ warnings.length=0;warnings.push("Public product link — retrieve product identity before importing.");
+ }else if(listingProducts.length){
  warnings.length=0;warnings.push("Copied Amazon product links: "+listingProducts.length+" unique products. Titles and part numbers are listing evidence only. No purchase quantity, price, stock or fitment is established.");
  if(listingProducts.length===1){product=listingProducts[0].spec;}
  }else if(!receipt&&(onlyUrl||listingLinks.length)&&detectReceiptVendor(text)!=="Amazon"){

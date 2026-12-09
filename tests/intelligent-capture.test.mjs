@@ -482,3 +482,14 @@ test("inventory live scanner is wired to the deployed local decoder, with explic
  assert.ok(html.includes('if(!modals.newPart&&inventoryBarcodeLive)stopInventoryBarcode()'));
  assert.equal(typeof globalThis.MotorNoteCapture.startLiveBarcode,"function");
 });
+
+test("Universal Import recognizes supported non-Amazon URLs without inventing identity",()=>{
+ const c=globalThis.MotorNoteCapture;
+ const url="https://www.powerstop.com/product/fixture";
+ const p=c.parseDocumentCandidates(url);
+ assert.equal(p.kind,"part");assert.equal(p.product.provider,"Public product page");
+ assert.equal(p.product.sourceUrl,url);assert.equal(p.product.linkOnly,true);
+ assert.equal(p.product.partNumber,"");assert.equal(p.items[0].quantity,null);
+ assert.equal(p.items[0].unitCost,null);
+ for(const invalid of ["https://www.powerstop.com.example.org/product/fixture","https://www.powerstop.com/account/orders","http://www.powerstop.com/product/fixture","https://127.0.0.1/product","https://user:secret@www.powerstop.com/product/fixture"])assert.throws(()=>c.parseDocumentCandidates(invalid));
+});

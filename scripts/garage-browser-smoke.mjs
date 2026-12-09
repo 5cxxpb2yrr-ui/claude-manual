@@ -2126,6 +2126,23 @@ async function run(name,launcher){
  assert.ok(enrichment.recordLinks.some(l=>l.target.documentKey),"Product document is accessible from inventory");
  assert.equal(enrichment.docs[0].source,null,"No fabricated photo for provider without image");
  console.log(name,"barcode enrichment document persistence passed");
+ phase="shared product photo persistence";
+ const photoTest=await app(page,async (a,id)=>{
+ const record=a.inventory.find(p=>p.id===id),imageUrl="https://images.upcitemdb.com/fixture.png",otherUrl="https://images.upcitemdb.com/other.png",spec={provider:"Public product page",sourceUrl:"https://www.powerstop.com/product/fixture",partNumber:"PHOTO-FIXTURE",imageUrl,listingRetrievedAt:"2026-12-09T00:00:00Z"};
+ const originalFetch=window.fetch;let downloads=0;
+ try{
+ window.fetch=async (...args)=>{if(args[0]!==imageUrl)return originalFetch(...args);downloads++;return new Response(Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf2sAAAAASUVORK5CYII="),c=>c.charCodeAt(0)),{headers:{"content-type":"image/png"}});};
+ const first=await a.productLookupDocuments(record,spec,a.sourceDocuments);
+ const second=await a.productLookupDocuments(record,{...spec,listingRetrievedAt:"2026-12-10T00:00:00Z"},first);
+ a.sourceDocuments=second;
+ if(!await a.saveToStorage("Product photo fixture",{itemId:id}))throw Error(a.lastSaveError);
+ return {downloads,first:first.length,second:second.length,photo:a.sourceDocumentPhoto(id,imageUrl),other:a.sourceDocumentPhoto(id,otherUrl)};
+ }finally{window.fetch=originalFetch;}
+ },after.row.id);
+ assert.equal(photoTest.downloads,1);assert.equal(photoTest.first,photoTest.second);assert.match(photoTest.photo,/^data:image\/png;base64,/);assert.equal(photoTest.other,"");
+ await page.reload();await saved(page);
+ assert.match(await app(page,(a,id)=>a.sourceDocumentPhoto(id,"https://images.upcitemdb.com/fixture.png"),after.row.id),/^data:image\/png;base64,/);
+ console.log(name,"shared product photo persisted and matched exact source after reload");
 
 
 

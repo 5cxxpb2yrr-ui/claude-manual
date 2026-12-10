@@ -36,9 +36,14 @@ export async function serveGarageBackup(request,env,{identify=owner}={}){
  try{
  // Device registration is separate from immutable recovery snapshots.
  const devicePrefix="devices/v1/"+user+"/";
+ const activityPrefix="device-activity/v1/"+user+"/";
  if(path==="devices"&&request.method==="GET"){
   const list=await bucket.list({prefix:devicePrefix,limit:100,cursor:url.searchParams.get("cursor")||undefined,include:["customMetadata"]});
-  return reply(200,{items:list.objects.filter(o=>devicePattern.test(o.key.slice(devicePrefix.length))&&validName(o.customMetadata?.deviceName)).map(o=>({id:o.key.slice(devicePrefix.length),name:o.customMetadata.deviceName,registeredAt:o.uploaded.toISOString()})),cursor:list.truncated?list.cursor:null});
+  const items=await Promise.all(list.objects.filter(o=>devicePattern.test(o.key.slice(devicePrefix.length))&&validName(o.customMetadata?.deviceName)).map(async o=>{
+   const id=o.key.slice(devicePrefix.length),activity=await bucket.get(activityPrefix+id);
+   return {id,name:o.customMetadata.deviceName,registeredAt:o.uploaded.toISOString(),...(activity?{lastContactAt:activity.uploaded.toISOString()}:{})};
+  }));
+  return reply(200,{items,cursor:list.truncated?list.cursor:null});
  }
  if(path==="devices"&&request.method==="POST"){
   if(request.headers.get("origin")!==url.origin||request.headers.get("sec-fetch-site")==="cross-site")return reply(403,{error:"Same-origin device registration required."});
@@ -50,6 +55,17 @@ export async function serveGarageBackup(request,env,{identify=owner}={}){
   const stored=await bucket.get(key);
   if(!stored||!validName(stored.customMetadata?.deviceName))return reply(502,{error:"Device registration verification failed."});
   return reply(created?201:200,{id,name:stored.customMetadata.deviceName,registeredAt:stored.uploaded.toISOString()});
+ }
+ if(path==="devices/contact"&&request.method==="POST"){
+  if(request.headers.get("origin")!==url.origin||request.headers.get("sec-fetch-site")==="cross-site")return reply(403,{error:"Same-origin device contact required."});
+  const id=request.headers.get("x-backup-device-id");
+  if(!devicePattern.test(id||""))return reply(400,{error:"Invalid device identity."});
+  if(!await bucket.get(devicePrefix+id))return reply(404,{error:"Device not registered."});
+  const data=new TextEncoder().encode(id),key=activityPrefix+id;
+  await bucket.put(key,data,{sha256:await sha(data),httpMetadata:{contentType:"text/plain"}});
+  const stored=await bucket.get(key);
+  if(!stored)return reply(502,{error:"Device contact verification failed."});
+  return reply(200,{id,lastContactAt:stored.uploaded.toISOString()});
  }
  if(path==="status"&&request.method==="GET")return reply(200,{configured:true,maxBytes:LIMIT,environment:"preview"});
  if(path==="snapshots"&&request.method==="GET"){

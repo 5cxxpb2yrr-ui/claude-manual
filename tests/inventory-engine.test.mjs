@@ -91,3 +91,36 @@ test("measured fluid use records partial jugs and emptied units separately and s
  assert.equal(ledger.at(-1).delta.onHand,-1);assert.equal(c.measuredVolumeStatus(second.inventory[0],ledger,0).total,5);
  assert.deepEqual(engine.audit(ledger,second.inventory),[]);
 });
+
+test("distributed consumable transfers conserve stock and source-specific use deducts only that pool",()=>{
+ const p={id:"distributed-oil",description:"Oil",inventoryClass:"consumable",unit:"jug",quantity:4,unitCost:15,reservedQuantity:1,storageLocation:"GARAGE/OIL"};
+ const context={vehicles:[{id:"xb",name:"Scion xB"},{id:"subaru",name:"Subaru Crosstrek"}]};
+ let ledger=engine.reconcile([],[p]);
+ const pools=engine.allocationPools(p,context),draft={id:p.id,unit:"jug",expectedPools:pools,fromKey:pools[0].key,vehicleId:"xb",location:"TRUNK",quantity:2};
+ assert.throws(()=>engine.transferConsumable([p],{...draft,quantity:4},context),/available quantity/);
+ const transfer=engine.transferConsumable([p],draft,context);
+ assert.equal(transfer.inventory[0].quantity,4);assert.equal(transfer.inventory[0].unitCost,15);
+ ledger=engine.reconcile(ledger,transfer.inventory,{reason:"Consumable quantity transferred",reference:transfer.reference,context});
+ assert.equal(ledger.at(-1).type,"consumable-allocation");assert.deepEqual(ledger.at(-1).delta,{onHand:0,reserved:0});
+ const part=transfer.inventory[0],allocated=engine.allocationPools(part,context);
+ assert.deepEqual(allocated.map(x=>x.quantity),[2,2]);assert.deepEqual(allocated.map(x=>x.available),[1,2]);
+ assert.throws(()=>engine.transferConsumable([part],draft,context),/changed/);
+ const use={id:p.id,unit:"jug",expectedQuantity:4,expectedPools:allocated,allocationKey:allocated[1].key,quantity:1,reason:"Fixture oil use",vehicleId:"xb",vehicleConfirmed:true};
+ assert.throws(()=>engine.recordConsumption([part],{...use,allocationKey:""},context),/source location/);
+ assert.throws(()=>engine.recordConsumption([part],{...use,vehicleId:"subaru"},context),/assigned vehicle/);
+ const result=engine.recordConsumption([part],use,context);
+ assert.equal(result.inventory[0].quantity,3);assert.equal(result.inventory[0].reservedQuantity,1);
+ assert.deepEqual(engine.allocationPools(result.inventory[0],context).map(x=>x.quantity),[2,1]);
+ assert.equal(result.reference.sourceLocation,"TRUNK");assert.equal(result.reference.vehicleId,"xb");
+ ledger=engine.reconcile(ledger,result.inventory,{reason:"Consumable stock used",reference:result.reference,context});
+ assert.deepEqual(ledger.at(-1).delta,{onHand:-1,reserved:0});
+ assert.deepEqual(engine.audit(ledger,result.inventory),[]);
+ assert.throws(()=>engine.reconcile(ledger,[{...result.inventory[0],quantity:1}],{context}),/insufficient primary/);
+ assert.throws(()=>engine.reconcile(ledger,[],{context}),/before deleting/);
+ assert.throws(()=>engine.reconcile(ledger,[{...result.inventory[0],stockAllocations:[]}],{context}),/allocation or usage/);
+ const remaining=engine.allocationPools(result.inventory[0],context);
+ const returned=engine.transferConsumable(result.inventory,{id:p.id,unit:"jug",expectedPools:remaining,fromKey:remaining[1].key,vehicleId:"",location:"GARAGE/OIL",quantity:1},context);
+ assert.equal(returned.inventory[0].quantity,3);assert.deepEqual(returned.inventory[0].stockAllocations,[]);
+ ledger=engine.reconcile(ledger,returned.inventory,{reference:returned.reference,context});
+ assert.deepEqual(engine.audit(ledger,returned.inventory),[]);
+});

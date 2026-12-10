@@ -23,7 +23,7 @@ function reconcile(ledger,inventory,options={}){
   const count=options.reference?.action==="physical-count"&&String(options.reference.itemId)===key&&present;
   const merge=options.reference?.action==="stock-merge"&&(String(options.reference.itemId)===key||String(options.reference.sourceId)===key);
   const split=options.reference?.action==="component-split"&&(String(options.reference.itemId)===key||(options.reference.childIds||[]).some(id=>String(id)===key));
-  const storage=present&&["storage-transfer","reorder-settings","consumable-assignment"].includes(options.reference?.action)&&String(options.reference.itemId)===key;
+  const storage=present&&["storage-transfer","reorder-settings","consumable-assignment","measured-fluid-use"].includes(options.reference?.action)&&String(options.reference.itemId)===key;
   if(prior&&same(before,after)&&prior.present===present&&!count&&!merge&&!storage&&!split)return;
   let type;
   if(!prior)type=old.length?"stock-added":"opening-balance";
@@ -275,6 +275,26 @@ function recordConsumption(inventory,request,context={}){
  if(vehicleId&&p.assignedVehicleId&&String(p.assignedVehicleId)!==vehicleId)throw Error("This consumable is assigned to another vehicle. Change its assignment first.");
  return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,quantity:Number(x.quantity)-quantity}:x),reference:{action:"consumable-use",itemId:p.id,quantity,unit:p.unit||"each",reason,...(vehicle?{vehicleId,vehicleName:vehicle.name||""}:{})}};
 }
+// A volume-only movement still gets a ledger row; volume is not a package unit.
+function recordMeasuredFluidUse(inventory,ledger,request,context={},capture=root.MotorNoteCapture){
+ const matches=inventory.filter(p=>idIs(p.id,request.id)),p=matches[0];
+ if(matches.length!==1||!capture||p.componentSource||p.componentConversion||p.manualArchive)throw Error("Select a valid measured consumable.");
+ if(!validNumber(request.expectedQuantity)||Number(p.quantity)!==Number(request.expectedQuantity)||key(p.unit||"each")!==key(request.unit))throw Error("Stock or unit changed; reopen the record.");
+ const reason=String(request.reason||"").trim(),vehicleId=String(request.vehicleId||""),vehicle=(context.vehicles||[]).find(v=>idIs(v.id,vehicleId));
+ if(!reason||reason.length>300||!vehicle||request.vehicleConfirmed!==true)throw Error("Confirm actual vehicle, suitability and usage reason.");
+ if(p.assignedVehicleId&&String(p.assignedVehicleId)!==vehicleId)throw Error("This consumable is assigned to another vehicle. Change its assignment first.");
+ const held=reservationFloor(p,context),used=capture.measuredFluidUse(p,ledger,held,request.fluid);
+ const reference={action:"measured-fluid-use",itemId:p.id,vehicleId,vehicleName:vehicle.name||"",reason,quantity:used.emptiedCount,unit:p.unit||"each",volumeUsed:used.usedVolume,volumeUnit:used.unit,remainingVolume:used.remainingVolume};
+ let next=inventory.map(x=>idIs(x.id,p.id)?{...x,quantity:used.quantity}:x);
+ // Reconcile predicts the same deterministic movement ID used by the queued save.
+ const nextLedger=reconcile(ledger,next,{reason:"Measured fluid used",reference});
+ const target=next.find(x=>idIs(x.id,p.id));
+ const basis=capture.volumeObservationBasis(target,nextLedger,0);
+ if(!basis)throw Error("Unable to establish remaining volume basis.");
+ const observation=capture.measureRemainingVolume(target,nextLedger,0,{basis,fullCount:used.fullCount,openVolume:used.openVolume,unit:used.unit,confirmed:true},used.observedAt);
+ next=next.map(x=>idIs(x.id,p.id)?{...x,volumeObservation:observation}:x);
+ return {inventory:next,reference};
+}
 // Forecast is advisory only. Count verified, unit-matched physical consumption;
 // never infer use from purchases, corrections, merges, reservation or removal.
 function consumptionForecast(inventory=[],ledger=[],context={},now=new Date().toISOString()){
@@ -323,5 +343,5 @@ function updateStorage(inventory,request){
  return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,storageLocation:after,reorderMinimum:minimum,reorderTarget:target}:x),reference:{action:before===after?"reorder-settings":"storage-transfer",itemId:p.id,quantity:Number(p.quantity),from:before,to:after,minimumBefore:p.reorderMinimum??null,targetBefore:p.reorderTarget??null,minimumAfter:minimum,targetAfter:target,reason}};
 }
 
-const api={canArchivePart,projectUsedArchive,groupComponentStock,componentSplitDraft,equalComponentAllocation,splitComponents,balance,project,reconcile,audit,inspectInventory,physicalCount,mergeStock,reservationFloor,locationCode,storageSummary,updateStorage,assignConsumable,recordConsumption,consumptionForecast};root.MotorNoteInventoryEngine=api;if(typeof module!=="undefined")module.exports=api;
+const api={canArchivePart,projectUsedArchive,groupComponentStock,componentSplitDraft,equalComponentAllocation,splitComponents,balance,project,reconcile,audit,inspectInventory,physicalCount,mergeStock,reservationFloor,locationCode,storageSummary,updateStorage,assignConsumable,recordConsumption,recordMeasuredFluidUse,consumptionForecast};root.MotorNoteInventoryEngine=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

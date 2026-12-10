@@ -1,0 +1,55 @@
+// Staging transport only. Never apply records, acknowledge local queues, or assign a global revision here.
+const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const HASH=/^[a-f0-9]{64}$/;
+const MAX=1024*1024;
+const collections=new Set(["vehicles","logs","projects","inventory","inventoryLedger","vendorOrders","toolInventory","maintenancePlans","archivedMaintenance","sourceDocuments"]);
+const json=(status,data)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json","cache-control":"private, no-store","x-content-type-options":"nosniff"}});
+const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("");
+const object=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+function validate(b){
+ if(!object(b)||b.version!==1||!UUID.test(b.id||"")||!Number.isSafeInteger(b.sequence)||b.sequence<1||b.reviewRequired!==false||b.reason==="Backup recovery"||typeof b.reason!=="string"||b.reason.length>256||typeof b.createdAt!=="string"||!Number.isFinite(Date.parse(b.createdAt))||!Array.isArray(b.operations)||!b.operations.length||b.operations.length>1000)return false;
+ return b.operations.every(o=>{
+  if(!object(o))return false;
+  if(o.kind==="setting")return ["schemaVersion","maintenanceSetupVersion"].includes(o.field)&&has(o,"before")&&has(o,"after");
+  if(!collections.has(o.collection))return false;
+  if(o.kind==="order"||o.kind==="replace-collection")return Array.isArray(o.before)&&Array.isArray(o.after);
+  if(typeof o.recordId!=="string"||!o.recordId.trim()||o.recordId.length>256)return false;
+  const row=k=>object(o[k])&&String(o[k].id)===o.recordId;
+  return o.kind==="create"?row("after")&&!has(o,"before"):o.kind==="delete"?row("before")&&!has(o,"after"):o.kind==="update"?row("before")&&row("after"):false;
+ });
+}
+async function bounded(req){
+ const declared=req.headers.get("content-length");
+ if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>MAX))throw Error("size");
+ const reader=req.body?.getReader();if(!reader)throw Error("body");
+ const chunks=[];let length=0;try{while(true){const {done,value}=await reader.read();if(done)break;length+=value.byteLength;if(length>MAX){await reader.cancel();throw Error("size");}chunks.push(value);}}finally{reader.releaseLock();}
+ const bytes=new Uint8Array(length);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.byteLength;}return bytes;
+}
+export async function serveSyncRegistry(request,env,user,path){
+ if(env.GARAGE_SYNC_STAGING!=="enabled")return json(503,{error:"Synchronization transport is disabled."});
+ const bucket=env.GARAGE_BACKUPS,url=new URL(request.url);
+ if(!bucket||!HASH.test(user||"")||url.hostname!=="motornote-preview.phillipstg.workers.dev")return json(403,{error:"Protected preview required."});
+ const device=request.headers.get("x-backup-device-id");
+ if(!UUID.test(device||""))return json(400,{error:"Invalid device identity."});
+ if(!await bucket.get("devices/v1/"+user+"/"+device))return json(403,{error:"Device not registered."});
+ const prefix="sync-staging/v1/"+user+"/"+device+"/";
+ if(path==="sync/batches"&&request.method==="POST"){
+  if(request.headers.get("origin")!==url.origin||request.headers.get("sec-fetch-site")==="cross-site")return json(403,{error:"Same-origin upload required."});
+  if(!/^application\/json(?:;|$)/i.test(request.headers.get("content-type")||""))return json(415,{error:"JSON batch required."});
+  let bytes;try{bytes=await bounded(request);}catch(e){return json(e.message==="size"?413:400,{error:"Invalid batch size."});}
+  const checksum=await digest(bytes);if(request.headers.get("x-sync-sha256")!==checksum)return json(400,{error:"Batch checksum mismatch."});
+  let b;try{b=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));}catch{return json(400,{error:"Invalid batch JSON."});}
+  if(!validate(b))return json(400,{error:"Invalid or review-required batch."});
+  const key=prefix+b.id;
+  const created=await bucket.put(key,bytes,{onlyIf:{etagDoesNotMatch:"*"},sha256:checksum,httpMetadata:{contentType:"application/json"},customMetadata:{sequence:String(b.sequence),checksum}});
+  const stored=await bucket.get(key);if(!stored||stored.size>MAX)return json(502,{error:"Staged batch verification failed."});
+  const actual=await digest(await stored.arrayBuffer());if(actual!==checksum)return json(409,{error:"Operation ID already used for different content."});
+  return json(created?201:200,{id:b.id,checksum,sequence:b.sequence,staged:true,applied:false});
+ }
+ if(path==="sync/batches"&&request.method==="GET"){
+  const list=await bucket.list({prefix,limit:100,cursor:url.searchParams.get("cursor")||undefined,include:["customMetadata"]});
+  return json(200,{items:list.objects.map(o=>({id:o.key.slice(prefix.length),sequence:Number(o.customMetadata?.sequence),checksum:o.customMetadata?.checksum,receivedAt:o.uploaded.toISOString()})),cursor:list.truncated?list.cursor:null,applied:false});
+ }
+ return json(405,{error:"Unsupported staging operation."});
+}

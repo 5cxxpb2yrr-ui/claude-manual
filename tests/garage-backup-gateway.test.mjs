@@ -7,7 +7,7 @@ const hash=async data=>Buffer.from(await crypto.subtle.digest("SHA-256",data)).t
 const fixture=()=>({schemaVersion:9,vehicles:[{id:"v"}],logs:[],projects:[],inventory:[],inventoryLedger:[],vendorOrders:[],toolInventory:[],maintenancePlans:[],archivedMaintenance:[],maintenanceSetupVersion:2});
 function setup(){
  const map=new Map();let writes=0;
- const bucket={async put(key,data,options){assert.equal(options.onlyIf.etagDoesNotMatch,"*");assert.equal(options.sha256,await hash(data));if(map.has(key))return null;writes++;map.set(key,{key,data:data.slice(),uploaded:new Date("2026-12-10T12:00:00Z"),customMetadata:options.customMetadata});return {};},async get(key){const v=map.get(key);return v?{...v,size:v.data.byteLength,arrayBuffer:async()=>v.data.slice().buffer}:null;},async list({prefix}){return {objects:[...map.values()].filter(x=>x.key.startsWith(prefix)).map(x=>({...x,size:x.data.byteLength})),truncated:false};}};
+ const bucket={async put(key,data,options){if(!key.startsWith("device-activity/"))assert.equal(options.onlyIf.etagDoesNotMatch,"*");assert.equal(options.sha256,await hash(data));if(options.onlyIf&&map.has(key))return null;writes++;map.set(key,{key,data:data.slice(),uploaded:new Date("2026-12-10T12:00:00Z"),customMetadata:options.customMetadata});return {};},async get(key){const v=map.get(key);return v?{...v,size:v.data.byteLength,arrayBuffer:async()=>v.data.slice().buffer}:null;},async list({prefix}){return {objects:[...map.values()].filter(x=>x.key.startsWith(prefix)).map(x=>({...x,size:x.data.byteLength})),truncated:false};}};
  const env={GARAGE_BACKUPS:bucket};
  const call=(request,id=owner)=>serveGarageBackup(request,env,{identify:async()=>id});
  return {call,map,writes:()=>writes};
@@ -70,4 +70,19 @@ test("device registration is owner scoped, idempotent and separate from recovery
  assert.equal((await call(await upload())).status,201);
  assert.equal((await (await call(new Request(base+"devices"))).json()).items.length,1);
  assert.equal((await (await call(new Request(base+"snapshots"))).json()).items.length,1);
+});
+
+test("device contact is explicit, owner scoped and never a backup or sync",async()=>{
+ const {call}=setup(),id="12345678-1234-4234-8234-123456789abc",origin=new URL(base).origin;
+ const req=(path,site=origin)=>new Request(base+path,{method:"POST",headers:{origin:site,"x-backup-device-id":id,"x-backup-device-name":"Phone"}});
+ assert.equal((await call(req("devices/contact"))).status,404);
+ assert.equal((await call(req("devices"))).status,201);
+ assert.equal((await call(req("devices/contact"),other)).status,404);
+ assert.equal((await call(req("devices/contact","https://other.example"))).status,403);
+ assert.equal((await call(req("devices/contact"),null)).status,403);
+ const contact=await call(req("devices/contact"));assert.equal(contact.status,200);
+ const {lastContactAt}=await contact.json();assert.ok(lastContactAt);
+ const rows=await (await call(new Request(base+"devices"))).json();assert.equal(rows.items[0].lastContactAt,lastContactAt);
+ assert.equal(rows.items[0].lastSyncAt,undefined);
+ assert.deepEqual((await (await call(new Request(base+"snapshots"))).json()).items,[]);
 });

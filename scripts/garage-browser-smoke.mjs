@@ -1773,6 +1773,7 @@ async function run(name,launcher){
  await tab(page,"inventory");
  const beforeSplit=await app(page,a=>({orders:JSON.stringify(a.vendorOrders),kitId:a.inventory.find(p=>p.partNumber==="KIT-FIXTURE").id}));
  await app(page,(a,id)=>a.openEditPartModal(a.inventory.find(p=>p.id===id)),beforeSplit.kitId);
+ await page.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Records",exact:true}).click();
  await page.getByRole("button",{name:"Split into components",exact:true}).click();
  const splitPanel=page.getByRole("region",{name:"Split set into components"});
  await splitPanel.waitFor({state:"visible"});
@@ -1825,6 +1826,7 @@ async function run(name,launcher){
  console.log(name,"universal import review, zero-stock reference, duplicate matching and reload/search passed");
 
  await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventoryArchiveFilter="active";a.inventorySearch="";a.openEditPartModal(a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE"));});
+ await page.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Records",exact:true}).click();
  await page.getByRole("button",{name:"Archive reference part",exact:true}).click();await saved(page);
  assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").manualArchive),true);
  assert.equal(await app(page,a=>a.inventoryVisibleStock.some(r=>r.item.partNumber==="SPEC-FIXTURE")),false);
@@ -1832,6 +1834,7 @@ async function run(name,launcher){
  await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventoryArchiveFilter="archive";a.inventorySearch="";});
  assert.equal(await app(page,a=>a.inventoryVisibleStock.some(r=>r.item.partNumber==="SPEC-FIXTURE"&&r.archived)),true);
  await app(page,a=>a.openEditPartModal(a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE")));
+ await page.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Records",exact:true}).click();
  await page.getByRole("button",{name:"Restore to active inventory",exact:true}).click();await saved(page);
  assert.deepEqual(await partInfo(),imported,"Manual archive and restore must preserve identity, stock and specifications");
  assert.equal(await app(page,a=>!!a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").manualArchive),false);
@@ -2128,6 +2131,7 @@ async function run(name,launcher){
  console.log(name,"barcode enrichment document persistence passed");
  phase="enrich already linked barcode without stock mutation";
  const beforeRefresh=await app(page,(a,id)=>{const p=a.inventory.find(p=>p.id===id);a.openEditPartModal(p);return JSON.parse(JSON.stringify({record:p,ledger:a.inventoryLedger,count:a.inventory.length,docs:a.sourceDocuments.length}));},after.row.id);
+ await page.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Product",exact:true}).click();
  await page.getByRole("button",{name:"Look up product details online",exact:true}).click();
  await page.getByRole("button",{name:"Enrich existing inventory",exact:true}).click();
  await page.getByText("Product information saved to existing inventory. Stock and cost unchanged.",{exact:true}).waitFor({state:"visible"});
@@ -2216,6 +2220,22 @@ async function run(name,launcher){
  const distAfter=await app(page,(a,id)=>{const p=a.inventory.find(x=>x.id===id);return {quantity:p.quantity,pools:a.consumablePools(p),entry:a.inventoryLedger.filter(e=>e.itemId===String(id)).at(-1)};},distributedId);
  assert.equal(distAfter.quantity,3);assert.deepEqual(distAfter.pools.map(p=>p.quantity),[2,1]);assert.equal(distAfter.entry.reference.sourceLocation,"TRUNK");
  console.log(name,"distributed stock transfer and source-specific use persisted after reload");
+ phase="compact inventory item editor";
+ await app(page,(a,id)=>a.openEditPartModal(a.inventory.find(p=>p.id===id)),distributedId);
+ const editor=page.getByRole("dialog",{name:"Inventory item",exact:true}),tabs=editor.getByRole("group",{name:"Inventory item sections"}),stock=editor.locator('[data-inventory-section="stock"]'),product=editor.locator('[data-inventory-section="product"]'),fluid=editor.locator('[data-inventory-section="fluid"]'),records=editor.locator('[data-inventory-section="records"]');
+ await editor.locator("[data-inventory-summary]").waitFor({state:"visible"});
+ assert.equal(await stock.isVisible(),true);assert.equal(await product.isVisible(),false);assert.equal(await fluid.isVisible(),false);assert.equal(await records.isVisible(),false);
+ const bounds=await editor.evaluate(el=>{const r=el.getBoundingClientRect(),f=el.querySelector("footer").getBoundingClientRect();return {top:r.top,bottom:r.bottom,footerBottom:f.bottom,height:innerHeight};});
+ assert.ok(bounds.top>=0&&bounds.bottom<=bounds.height+1&&bounds.footerBottom<=bounds.height+1,"Editor and save footer fit viewport");
+ await tabs.getByRole("button",{name:"Product",exact:true}).click();assert.equal(await product.isVisible(),true);assert.equal(await stock.isVisible(),false);
+ await tabs.getByRole("button",{name:"Fluid",exact:true}).click();assert.equal(await fluid.isVisible(),true);assert.equal(await product.isVisible(),false);
+ await tabs.getByRole("button",{name:"Records",exact:true}).click();assert.equal(await records.isVisible(),true);
+ assert.equal(await editor.getByRole("button",{name:"Save inventory part",exact:true}).isVisible(),true);
+ await editor.getByRole("button",{name:"Close",exact:true}).click();
+ await app(page,(a,id)=>a.openEditPartModal(a.inventory.find(p=>p.id===id)),distributedId);
+ assert.equal(await stock.isVisible(),true);assert.equal(await records.isVisible(),false);
+ await editor.getByRole("button",{name:"Close",exact:true}).click();
+ console.log(name,"compact inventory editor default section, tab isolation and persistent save geometry passed");
 
 
 

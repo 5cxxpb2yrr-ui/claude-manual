@@ -1,3 +1,4 @@
+import {serveSyncRegistry} from "./garage-sync-registry.mjs";
 import {serveDriveOAuth} from "./garage-drive-oauth.mjs";
 import {verifyCorpusAccess} from "./factory-corpus-gateway.mjs";
 const LIMIT=16*1024*1024;
@@ -35,6 +36,7 @@ export async function serveGarageBackup(request,env,{identify=owner}={}){
  const bucket=env.GARAGE_BACKUPS,prefix="v1/"+user+"/";
  try{
  // Device registration is separate from immutable recovery snapshots.
+ if(path.startsWith("sync/"))return await serveSyncRegistry(request,env,user,path);
  const devicePrefix="devices/v1/"+user+"/";
  const activityPrefix="device-activity/v1/"+user+"/";
  if(path==="devices"&&request.method==="GET"){

@@ -24,12 +24,19 @@ async function unseal(value,env,aad){
  return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(parts[0]),additionalData:enc.encode(aad)},await key(env),unb64(parts[1]))));
 }
 const credentialKey=user=>"drive-credentials/v1/"+user;
+const TOKEN_REASONS=new Set(["invalid_client","invalid_grant","redirect_uri_mismatch","unauthorized_client","invalid_scope","invalid_request","unsupported_grant_type","token-network","token-timeout","token-runtime","token-redirect","token-response-invalid","token-access-missing","token-http-400","token-http-401","token-http-403","token-http-429","token-http-5xx","token-http-other"]);
+const tokenError=code=>Object.assign(Error("Google token exchange failed."),{safeCode:code});
 async function exchange(params,env,fetcher){
- const response=await fetcher("https://oauth2.googleapis.com/token",{method:"POST",redirect:"error",headers:{"content-type":"application/x-www-form-urlencoded"},body:new URLSearchParams({...params,client_id:CLIENT_ID,client_secret:env.GOOGLE_DRIVE_CLIENT_SECRET}),signal:AbortSignal.timeout(15000)});
- if(!response.ok){let code="token-exchange";try{const body=await response.json();if(["invalid_client","invalid_grant","redirect_uri_mismatch","unauthorized_client","invalid_scope"].includes(body.error))code=body.error;}catch{}throw Object.assign(Error("Google authorization rejected."),{safeCode:code});}
- const data=await response.json();if(typeof data.access_token!=="string"||!data.access_token)throw Error("Google access token unavailable.");return data;
+ const body=new URLSearchParams({...params,client_id:CLIENT_ID,client_secret:env.GOOGLE_DRIVE_CLIENT_SECRET}).toString();
+ let response;
+ try{response=await fetcher("https://oauth2.googleapis.com/token",{method:"POST",redirect:"manual",headers:{"content-type":"application/x-www-form-urlencoded","accept":"application/json"},body,signal:AbortSignal.timeout(20000)});}
+ catch(e){const code=e?.name==="TimeoutError"||e?.name==="AbortError"?"token-timeout":/illegal invocation/i.test(String(e?.message||""))?"token-runtime":"token-network";throw tokenError(code);}
+ if(response.status>=300&&response.status<400)throw tokenError("token-redirect");
+ if(!response.ok){let code=[400,401,403,429].includes(response.status)?"token-http-"+response.status:response.status>=500?"token-http-5xx":"token-http-other";try{const data=await response.json();if(TOKEN_REASONS.has(data.error))code=data.error;}catch{}throw tokenError(code);}
+ let data;try{data=await response.json();}catch{throw tokenError("token-response-invalid");}
+ if(typeof data?.access_token!=="string"||!data.access_token)throw tokenError("token-access-missing");return data;
 }
-export async function serveDriveOAuth(request,env,user,path,{fetcher=fetch,now=Date.now()}={}){
+export async function serveDriveOAuth(request,env,user,path,{fetcher=(url,options)=>fetch(url,options),now=Date.now()}={}){
  const url=new URL(request.url);
  if(url.origin!==ORIGIN||!env.GARAGE_BACKUPS||!(/^[a-f0-9]{64}$/.test(user)))return reply(403,{error:"Drive connection unavailable."});
  if(path==="drive/status"&&request.method==="GET"){
@@ -61,7 +68,7 @@ export async function serveDriveOAuth(request,env,user,path,{fetcher=fetch,now=D
    await env.GARAGE_BACKUPS.put(credentialKey(user),encrypted);
    const stored=await env.GARAGE_BACKUPS.get(credentialKey(user));if(!stored||(await unseal(await stored.text(),env,"credential:"+user)).refreshToken!==token.refresh_token)throw Error("Credential readback failed.");
    return redirect(ORIGIN+"/garage?drive=connected",clear);
-  }catch(e){const safe=["invalid_client","invalid_grant","redirect_uri_mismatch","unauthorized_client","invalid_scope"].includes(e?.safeCode)?e.safeCode:reason;return redirect(ORIGIN+"/garage?drive=connection-failed&driveReason="+safe,clear);}
+  }catch(e){const safe=TOKEN_REASONS.has(e?.safeCode)?e.safeCode:reason;return redirect(ORIGIN+"/garage?drive=connection-failed&driveReason="+safe,clear);}
  }
  return reply(405,{error:"Unsupported Drive operation."});
 }

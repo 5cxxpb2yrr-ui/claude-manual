@@ -68,3 +68,26 @@ test("consumable assignment and actual vehicle usage preserve fitment, stock uni
  const moved=engine.assignConsumable(result.inventory,{...draft,expectedQuantity:6.5,expectedVehicleId:"xb",expectedLocation:"GARAGE/B",vehicleId:"",location:"GARAGE/C"},context);
  assert.equal(moved.inventory[0].assignedVehicleId,"");assert.equal(moved.inventory[0].quantity,6.5);
 });
+
+test("measured fluid use records partial jugs and emptied units separately and survives ledger reconciliation",()=>{
+ const captureModule={exports:{}};
+ new Function("module",readFileSync(new URL("../public/inventory-capture.js",import.meta.url),"utf8"))(captureModule);
+ const c=captureModule.exports,p={id:"measured-oil",description:"5 qt jug",inventoryClass:"consumable",unit:"jug",quantity:2,unitCost:15,reservedQuantity:0,assignedVehicleId:"xb",packageMeasure:c.validatePackageMeasure(5,"qt")};
+ let ledger=engine.reconcile([],[p]),basis=c.volumeObservationBasis(p,ledger,0);
+ p.volumeObservation=c.measureRemainingVolume(p,ledger,0,{basis,fullCount:2,openVolume:0,unit:"qt",confirmed:true});
+ const context={vehicles:[{id:"xb",name:"Scion xB"}]},request={id:p.id,expectedQuantity:2,unit:"jug",vehicleId:"xb",vehicleConfirmed:true,reason:"Oil top-up",fluid:{basis,observation:p.volumeObservation,quantity:3.5,unit:"qt",emptiedCount:0,fullCount:1,confirmed:true}};
+ const first=engine.recordMeasuredFluidUse([p],ledger,request,context,c);
+ assert.equal(first.inventory[0].quantity,2);assert.equal(first.inventory[0].unitCost,15);assert.equal(first.reference.volumeUsed,3.5);
+ ledger=engine.reconcile(ledger,first.inventory,{reason:"Measured fluid used",reference:first.reference});
+ assert.equal(ledger.at(-1).type,"measured-fluid-use");assert.deepEqual(ledger.at(-1).delta,{onHand:0,reserved:0});
+ let part=first.inventory[0];assert.equal(c.measuredVolumeStatus(part,ledger,0).total,6.5);assert.deepEqual(engine.audit(ledger,[part]),[]);
+ assert.throws(()=>engine.recordMeasuredFluidUse([part],ledger,request,context,c),/changed/);
+ const next={...request,fluid:{...request.fluid,basis:part.volumeObservation.basis,observation:part.volumeObservation,quantity:1.5,emptiedCount:1,fullCount:1}};
+ assert.throws(()=>engine.recordMeasuredFluidUse([part],ledger,{...next,fluid:{...next.fluid,quantity:0.5}},context,c),/does not agree/);
+ assert.throws(()=>engine.recordMeasuredFluidUse([{...part,reservedQuantity:1}],ledger,next,context,c),/changed|reservations/);
+ const second=engine.recordMeasuredFluidUse([part],ledger,next,context,c);
+ assert.equal(second.inventory[0].quantity,1);assert.equal(second.inventory[0].unitCost,15);
+ ledger=engine.reconcile(ledger,second.inventory,{reason:"Measured fluid used",reference:second.reference});
+ assert.equal(ledger.at(-1).delta.onHand,-1);assert.equal(c.measuredVolumeStatus(second.inventory[0],ledger,0).total,5);
+ assert.deepEqual(engine.audit(ledger,second.inventory),[]);
+});

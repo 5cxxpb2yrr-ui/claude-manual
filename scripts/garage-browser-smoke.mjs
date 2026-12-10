@@ -2176,6 +2176,23 @@ async function run(name,launcher){
  const used=await app(page,(a,id)=>JSON.parse(JSON.stringify({part:a.inventory.find(x=>x.id===id),count:a.inventory.length,entry:a.inventoryLedger.filter(x=>x.itemId===String(id)).at(-1)})),after.row.id);
  assert.equal(used.part.quantity,assigned.quantity-1);assert.equal(used.part.unitCost,assigned.unitCost);assert.equal(used.part.storageLocation,"GARAGE/OIL");assert.equal(used.count,assignmentBefore.count);assert.equal(used.entry.reference.vehicleId,String(assignmentBefore.vehicle.id));assert.equal(used.entry.reference.action,"consumable-use");
  console.log(name,"consumable vehicle assignment, storage and vehicle use survived reload");
+ phase="measured partial container usage";
+ await app(page,async(a,id)=>{const p=a.inventory.find(x=>x.id===id),c=window.MotorNoteCapture;p.packageMeasure=c.validatePackageMeasure(5,"qt");const basis=c.volumeObservationBasis(p,a.inventoryLedger,0);p.volumeObservation=c.measureRemainingVolume(p,a.inventoryLedger,0,{basis,fullCount:p.quantity,openVolume:0,unit:"qt",confirmed:true});if(!await a.saveToStorage("Measured package fixture"))throw Error(a.lastSaveError);a.currentTab="inventory";a.inventoryView="consumable-stock";},after.row.id);
+ await saved(page);
+ const measuredCard=page.locator("[data-consumable-stock] article").filter({hasText:assignmentBefore.part.description});
+ await measuredCard.getByRole("button",{name:"Use on vehicle",exact:true}).click();
+ const measuredUsage=page.getByRole("dialog",{name:"Record stock used"});
+ await measuredUsage.getByLabel("Usage method",{exact:true}).selectOption("fluid");
+ await measuredUsage.getByLabel("Actual fluid used",{exact:true}).fill("0.5");
+ await measuredUsage.getByLabel("Full stock units remaining",{exact:true}).fill("0");
+ await measuredUsage.getByText("Confirm actual volume and remaining packages",{exact:true}).click();
+ await measuredUsage.getByText("I confirm this product is suitable for this vehicle and the quantity was actually used.",{exact:true}).click();
+ await measuredUsage.getByLabel("Reason",{exact:true}).fill("Fixture measured fluid use");
+ await measuredUsage.getByRole("button",{name:"Confirm stock used",exact:true}).click();
+ await measuredUsage.waitFor({state:"hidden"});await saved(page);await page.reload();await saved(page);
+ const fluidResult=await app(page,(a,id)=>{const p=a.inventory.find(x=>x.id===id);return {quantity:p.quantity,volume:window.MotorNoteCapture.measuredVolumeStatus(p,a.inventoryLedger,0),entry:a.inventoryLedger.filter(x=>x.itemId===String(id)).at(-1)};},after.row.id);
+ assert.equal(fluidResult.quantity,1);assert.equal(fluidResult.volume.total,4.5);assert.equal(fluidResult.entry.reference.volumeUsed,0.5);assert.equal(fluidResult.entry.delta.onHand,0);
+ console.log(name,"partial-container fluid consumption persisted without fractional package stock");
 
 
 

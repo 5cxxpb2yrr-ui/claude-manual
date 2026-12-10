@@ -27,3 +27,22 @@ test("reordering and manual restore are explicit; restore is never silently tran
  const restore=B.buildChangeBatch(before,before,{...options,reason:"Backup recovery"});
  assert.equal(restore.reviewRequired,true);assert.deepEqual(restore.operations,[]);
 });
+
+test("journal summary counts batches and operations, limits recent history and omits record payloads",()=>{
+ const make=(sequence,reviewRequired=false)=>({key:"sync-journal-v1:id-"+sequence,value:{version:1,id:"id-"+sequence,sequence,createdAt:"2026-12-10T21:55:00Z",reviewRequired,operations:[{kind:"update",after:{secret:"private"}}]}});
+ const rows=[make(2),make(1,true),make(3)];
+ const summary=B.summarizeJournal(rows,2);
+ assert.equal(summary.batches,3);assert.equal(summary.operations,3);assert.equal(summary.reviewRequired,1);assert.equal(summary.latestSequence,3);
+ assert.deepEqual(summary.recent.map(r=>r.sequence),[3,2]);
+ assert.equal(summary.recent[0].counts.update,1);
+ assert.ok(!JSON.stringify(summary).includes("private"));
+ assert.throws(()=>B.summarizeJournal([rows[0],rows[0]]),/Invalid local change journal/);
+ assert.deepEqual(B.summarizeJournal([]),{batches:0,operations:0,reviewRequired:0,latestSequence:0,recent:[]});
+});
+test("synchronization modal explicitly distinguishes local journal from remote transfers",()=>{
+ const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+ assert.ok(html.includes('aria-label="Synchronization journal"'));
+ assert.ok(html.includes("Remote synchronization is not enabled."));
+ assert.ok(html.includes("Last successful synchronization: Not available"));
+ assert.ok(html.includes("MotorNoteBackup.readJournalSummary(this.garageDB)"));
+});

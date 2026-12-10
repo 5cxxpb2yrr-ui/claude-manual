@@ -3011,6 +3011,15 @@
 							accept=".json"
 						/>
 					</label>
+                    <section aria-label="iCloud Drive backup" class="rounded-xl border border-zinc-700 p-3 space-y-2">
+                      <h4 class="text-sm font-bold text-white">iCloud Drive</h4>
+                      <p class="text-xs text-zinc-400">Set Safari Downloads to iCloud Drive / MotorNote / Backups. Export a verified, timestamped copy to your selected download location.</p>
+                      <button type="button" @click="exportJSON(true)" :disabled="backupBusy||startupReadFailed" class="garage-tap w-full rounded-lg bg-amber-500 text-zinc-950 font-bold">Save backup to iCloud Drive</button>
+                      <a href="https://www.icloud.com/iclouddrive/" target="_blank" rel="noopener noreferrer" class="garage-tap block text-center text-sm text-amber-300">Open iCloud Drive</a>
+                      <p class="text-xs text-zinc-400">Safari controls the destination. MotorNote cannot confirm iCloud upload; verify the saved file in Files.</p>
+                    </section>
+                    <p x-show="backupExportStatus" x-text="backupExportStatus" role="status" class="text-sm text-zinc-300"></p>
+                    <p x-show="backupExportError" x-text="backupExportError" role="alert" class="text-sm text-rose-300"></p>
                     <section data-backup-inspection class="border-t border-zinc-700 pt-3 space-y-2">
                       <h4 class="text-sm font-bold text-white">Verify portable backup</h4>
                       <p class="text-xs text-zinc-400">Choose an exported JSON file. Inspection reads the file only and never restores or changes Garage data.</p>
@@ -3231,7 +3240,7 @@
 					garageDB: null,
 					consumableAssignmentDraft:null,consumableTransferDraft:null,consumableAssignmentError:"",usageDraft:null,usageError:'',usageBusy:false,consumableDraft:null,consumableError:'',consumableBusy:false,consumableQuantity:'',
                     serviceImportRows: [], serviceImportError: '', serviceImportBusy: false, serviceImportSummary: '',
-                    saveState: 'saved', lastSaveError:'', backupBusy:false, startupReadFailed:false, backupInspectBusy:false,backupInspectReport:null,backupInspectError:'',
+                    saveState: 'saved', lastSaveError:'', backupBusy:false, startupReadFailed:false, backupInspectBusy:false,backupInspectReport:null,backupInspectError:'',backupExportStatus:'',backupExportError:'',
 					lastSavedAt: null,
 					databaseHealth: { status: 'checking', issues: [], warnings: [], counts: {}, indexedDB: false, schemaVersion: 0, lastCheckedAt: null },
 
@@ -8004,10 +8013,16 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  }catch(e){this.backupInspectError="Inspection rejected: "+(e.message||"Invalid backup.");return false;}
  finally{this.backupInspectBusy=false;}
  },
- async exportJSON(){
- if(this.backupBusy||this.startupReadFailed)return false;this.backupBusy=true;
- try{await this.inventorySaveTail;const state=await this.portableGarageState(),blob=new Blob([JSON.stringify(state,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="motornote-backup-"+this.toolToday()+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);return true;}
- catch(e){alert("Export failed: "+e.message);return false;}finally{this.backupBusy=false;}
+ async exportJSON(icloud=false){
+ if(this.backupBusy||this.startupReadFailed)return false;this.backupBusy=true;this.backupExportStatus="";this.backupExportError="";
+ try{
+ await this.inventorySaveTail;const state=await this.portableGarageState();
+ await window.MotorNoteBackup.inspect(state,this.appSchemaVersion,window.MotorNoteInventoryEngine.audit);
+ const stamp=new Date().toISOString().replace(/[:.]/g,"-"),blob=new Blob([JSON.stringify(state,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");
+ a.href=url;a.download="motornote-backup-"+stamp+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+ this.backupExportStatus=icloud?"Backup verified; download requested. Check Files in your selected iCloud Drive folder.":"Backup verified; download requested.";
+ return true;
+ }catch(e){this.backupExportError="Export failed: "+e.message;if(!this.modals.importExport)alert(this.backupExportError);return false;}finally{this.backupBusy=false;}
  },
  async recoverGarageState(input,reason="pre-import"){
  if(this.backupBusy||this.startupReadFailed||this.inventorySaving||this.vendorBusy||this.guidedSaving||this.guidedServiceBusy||this.maintenanceMutationBusy)return false;

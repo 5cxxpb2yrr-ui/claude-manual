@@ -7,7 +7,7 @@ const hash=async data=>Buffer.from(await crypto.subtle.digest("SHA-256",data)).t
 const fixture=()=>({schemaVersion:9,vehicles:[{id:"v"}],logs:[],projects:[],inventory:[],inventoryLedger:[],vendorOrders:[],toolInventory:[],maintenancePlans:[],archivedMaintenance:[],maintenanceSetupVersion:2});
 function setup(){
  const map=new Map();let writes=0;
- const bucket={async put(key,data,options){assert.equal(options.onlyIf.etagDoesNotMatch,"*");assert.equal(options.sha256,await hash(data));if(map.has(key))return null;writes++;map.set(key,{key,data:data.slice(),uploaded:new Date("2026-12-10T12:00:00Z")});return {};},async get(key){const v=map.get(key);return v?{...v,size:v.data.byteLength,arrayBuffer:async()=>v.data.slice().buffer}:null;},async list({prefix}){return {objects:[...map.values()].filter(x=>x.key.startsWith(prefix)).map(x=>({...x,size:x.data.byteLength})),truncated:false};}};
+ const bucket={async put(key,data,options){assert.equal(options.onlyIf.etagDoesNotMatch,"*");assert.equal(options.sha256,await hash(data));if(map.has(key))return null;writes++;map.set(key,{key,data:data.slice(),uploaded:new Date("2026-12-10T12:00:00Z"),customMetadata:options.customMetadata});return {};},async get(key){const v=map.get(key);return v?{...v,size:v.data.byteLength,arrayBuffer:async()=>v.data.slice().buffer}:null;},async list({prefix}){return {objects:[...map.values()].filter(x=>x.key.startsWith(prefix)).map(x=>({...x,size:x.data.byteLength})),truncated:false};}};
  const env={GARAGE_BACKUPS:bucket};
  const call=(request,id=owner)=>serveGarageBackup(request,env,{identify:async()=>id});
  return {call,map,writes:()=>writes};
@@ -40,4 +40,15 @@ test("storage corruption is rejected during retrieval",async()=>{
  const {call,map}=setup(),saved=await call(await upload()),{id}=await saved.json();
  const record=[...map.values()][0];record.data[0]^=1;
  assert.equal((await call(new Request(base+"snapshots/"+id))).status,502);
+});
+
+test("device origin labels remain optional, owner isolated and immutable on retry",async()=>{
+ const {call,writes}=setup(),id="12345678-1234-4234-8234-123456789abc";
+ const headers={"x-backup-device-id":id,"x-backup-device-name":encodeURIComponent("Travis’s tablet")};
+ const first=await call(await upload(fixture(),headers));assert.equal(first.status,201);assert.equal((await first.json()).deviceName,"Travis’s tablet");
+ const retry=await call(await upload(fixture(),{...headers,"x-backup-device-name":"Renamed"}));assert.equal(retry.status,200);assert.equal((await retry.json()).deviceName,"Travis’s tablet");assert.equal(writes(),1);
+ const rows=await (await call(new Request(base+"snapshots"))).json();assert.equal(rows.items[0].deviceId,id);assert.equal(rows.items[0].deviceName,"Travis’s tablet");
+ for(const h of [{"x-backup-device-id":"bad","x-backup-device-name":"Tablet"},{"x-backup-device-id":id},{"x-backup-device-id":id,"x-backup-device-name":"%ZZ"},{"x-backup-device-id":id,"x-backup-device-name":"%0A"}])assert.equal((await call(await upload(fixture(),h))).status,400);
+ assert.equal(writes(),1);
+ const legacy=await call(await upload({...fixture(),savedAt:"legacy"}));assert.equal(legacy.status,201);assert.equal((await legacy.json()).deviceId,undefined);
 });

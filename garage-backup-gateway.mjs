@@ -1,3 +1,4 @@
+import {serveDriveOAuth} from "./garage-drive-oauth.mjs";
 import {verifyCorpusAccess} from "./factory-corpus-gateway.mjs";
 const LIMIT=16*1024*1024;
 const headers={"content-type":"application/json; charset=utf-8","cache-control":"private, no-store","x-content-type-options":"nosniff","cross-origin-resource-policy":"same-origin"};
@@ -27,6 +28,7 @@ export async function serveGarageBackup(request,env,{identify=owner}={}){
  // Only the stable preview origin is enabled in this increment.
  if(url.hostname!=="motornote-preview.phillipstg.workers.dev"||!env.GARAGE_BACKUPS)return reply(503,{error:"Cloud backup not configured on this origin."});
  const user=await identify(request,env);if(!user||!idPattern.test(user))return reply(403,{error:"Sign in with your personal Access account."});
+ if(path.startsWith("drive/"))return serveDriveOAuth(request,env,user,path);
  const bucket=env.GARAGE_BACKUPS,prefix="v1/"+user+"/";
  try{
  if(path==="status"&&request.method==="GET")return reply(200,{configured:true,maxBytes:LIMIT,environment:"preview"});

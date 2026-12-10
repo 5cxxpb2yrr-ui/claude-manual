@@ -1899,7 +1899,9 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>a.selectedLibraryDocument.links.length),3);
  assert.ok(await app(page,a=>a.searchGarageRecords("V26-INVOICE-001").some(x=>x.target.documentKey==="shared:"+a.selectedLibraryDocument.id)));
  await library.getByRole("button",{name:/part: Fixture V26 brake shoe/}).click();
- const partLinks=page.locator('section[aria-label="Related records"]:visible');
+ const linkedPartEditor=page.getByRole("dialog",{name:"Inventory item",exact:true});
+ await linkedPartEditor.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Records",exact:true}).click();
+ const partLinks=linkedPartEditor.locator('section[aria-label="Related records"]:visible');
  await partLinks.waitFor({state:"visible"});
  await partLinks.getByRole("button",{name:/Source document · Pasted document.txt/}).click();
  await library.getByRole("button",{name:"Create additional linked records",exact:true}).click();

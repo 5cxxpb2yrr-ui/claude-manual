@@ -42,3 +42,29 @@ test("corrupted chain and duplicate stock IDs are rejected",()=>{
  assert.throws(()=>engine.reconcile(ledger,[item,{...item,id:"1"}]),/Duplicate/);
  assert.ok(engine.audit([{...ledger[0],before:{onHand:9,reserved:0}}],[item]).length);
 });
+
+test("consumable assignment and actual vehicle usage preserve fitment, stock units and ledger balance",()=>{
+ const oil={id:"oil",description:"Fixture motor oil",inventoryClass:"consumable",quantity:10,unit:"qt",unitCost:3,reservedQuantity:2,vehicleCompatibility:"Universal",storageLocation:"SHELF/A"};
+ const context={vehicles:[{id:"xb",name:"Scion xB"},{id:"subaru",name:"Subaru Crosstrek"}]};
+ const draft={id:"oil",expectedQuantity:10,expectedVehicleId:"",expectedLocation:"SHELF/A",vehicleId:"xb",location:"GARAGE/B"};
+ const assigned=engine.assignConsumable([oil],draft,context);
+ assert.deepEqual(assigned.inventory[0],{...oil,assignedVehicleId:"xb",storageLocation:"GARAGE/B"});
+ let ledger=engine.reconcile([],[oil]);
+ ledger=engine.reconcile(ledger,assigned.inventory,{reason:"Consumable assignment updated",reference:assigned.reference});
+ assert.equal(ledger.at(-1).type,"consumable-assignment");assert.deepEqual(ledger.at(-1).delta,{onHand:0,reserved:0});
+ assert.throws(()=>engine.assignConsumable(assigned.inventory,draft,context),/changed/);
+ assert.throws(()=>engine.assignConsumable([oil],{...draft,vehicleId:"missing"},context),/existing vehicle/);
+ const use={id:"oil",expectedQuantity:10,unit:"qt",quantity:3.5,reason:"Oil added",vehicleId:"xb",vehicleConfirmed:true};
+ const result=engine.recordConsumption(assigned.inventory,use,context);
+ assert.equal(result.inventory[0].quantity,6.5);assert.equal(result.inventory[0].unitCost,3);assert.equal(result.inventory[0].reservedQuantity,2);
+ assert.equal(result.reference.vehicleId,"xb");assert.equal(result.reference.vehicleName,"Scion xB");assert.equal(result.reference.quantity,3.5);
+ ledger=engine.reconcile(ledger,result.inventory,{reason:"Consumable stock used",reference:result.reference});
+ assert.deepEqual(ledger.at(-1).delta,{onHand:-3.5,reserved:0});assert.deepEqual(engine.audit(ledger,result.inventory),[]);
+ assert.throws(()=>engine.recordConsumption(assigned.inventory,{...use,quantity:9},context),/unreserved/);
+ assert.throws(()=>engine.recordConsumption(assigned.inventory,{...use,vehicleConfirmed:false},context),/Confirm/);
+ assert.throws(()=>engine.recordConsumption(assigned.inventory,{...use,vehicleId:"subaru"},context),/another vehicle/);
+ assert.throws(()=>engine.recordConsumption(assigned.inventory,{...use,unit:"each"},context),/unit changed/);
+ assert.throws(()=>engine.recordConsumption(result.inventory,use,context),/changed/);
+ const moved=engine.assignConsumable(result.inventory,{...draft,expectedQuantity:6.5,expectedVehicleId:"xb",expectedLocation:"GARAGE/B",vehicleId:"",location:"GARAGE/C"},context);
+ assert.equal(moved.inventory[0].assignedVehicleId,"");assert.equal(moved.inventory[0].quantity,6.5);
+});

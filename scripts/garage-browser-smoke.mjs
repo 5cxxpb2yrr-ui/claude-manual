@@ -2154,6 +2154,28 @@ async function run(name,launcher){
  await page.reload();await saved(page);
  assert.match(await app(page,(a,id)=>a.sourceDocumentPhoto(id,"https://images.upcitemdb.com/fixture.png"),after.row.id),/^data:image\/png;base64,/);
  console.log(name,"shared product photo persisted and matched exact source after reload");
+ phase="consumable inventory assignment and vehicle usage";
+ const assignmentBefore=await app(page,(a,id)=>{a.currentTab="inventory";a.inventoryView="consumable-stock";const p=a.inventory.find(x=>x.id===id);return JSON.parse(JSON.stringify({part:p,vehicle:a.vehicles[0],count:a.inventory.length}));},after.row.id);
+ const consumableCard=page.locator("[data-consumable-stock] article").filter({hasText:assignmentBefore.part.description});
+ await consumableCard.getByRole("button",{name:"Assign / move",exact:true}).click();
+ await consumableCard.getByLabel("Assigned vehicle",{exact:true}).selectOption(String(assignmentBefore.vehicle.id));
+ await consumableCard.getByLabel("Storage location",{exact:true}).fill("GARAGE/OIL");
+ await consumableCard.getByRole("button",{name:"Save assignment",exact:true}).click();
+ await page.getByText("Assignment saved. Stock unchanged.",{exact:true}).waitFor({state:"visible"});
+ await saved(page);
+ const assigned=await app(page,(a,id)=>JSON.parse(JSON.stringify(a.inventory.find(x=>x.id===id))),after.row.id);
+ assert.equal(assigned.quantity,assignmentBefore.part.quantity);assert.equal(assigned.unitCost,assignmentBefore.part.unitCost);assert.equal(assigned.vehicleCompatibility,assignmentBefore.part.vehicleCompatibility);assert.equal(assigned.assignedVehicleId,String(assignmentBefore.vehicle.id));assert.equal(assigned.storageLocation,"GARAGE/OIL");
+ await consumableCard.getByRole("button",{name:"Use on vehicle",exact:true}).click();
+ const usage=page.getByRole("dialog",{name:"Record stock used"});
+ await usage.getByRole("checkbox").check();
+ await usage.getByLabel("Actual quantity used",{exact:false}).fill("1");
+ await usage.getByLabel("Reason",{exact:true}).fill("Fixture vehicle use");
+ await usage.getByRole("button",{name:"Confirm stock used",exact:true}).click();
+ await usage.waitFor({state:"hidden"});await saved(page);
+ await page.reload();await saved(page);
+ const used=await app(page,(a,id)=>JSON.parse(JSON.stringify({part:a.inventory.find(x=>x.id===id),count:a.inventory.length,entry:a.inventoryLedger.filter(x=>x.itemId===String(id)).at(-1)})),after.row.id);
+ assert.equal(used.part.quantity,assigned.quantity-1);assert.equal(used.part.unitCost,assigned.unitCost);assert.equal(used.part.storageLocation,"GARAGE/OIL");assert.equal(used.count,assignmentBefore.count);assert.equal(used.entry.reference.vehicleId,String(assignmentBefore.vehicle.id));assert.equal(used.entry.reference.action,"consumable-use");
+ console.log(name,"consumable vehicle assignment, storage and vehicle use survived reload");
 
 
 

@@ -55,6 +55,7 @@ for(const [v,manualRoot] of [["scion-xb","scion-service-manual/2006 Scion xB Sta
 factoryFiles.set("manifest.json",JSON.stringify(factoryManifest));
 let factoryDenied=false;
 let legacyListingRequests=0;
+const cloudRestoreFixtures=new Map();
 const server=createServer(async(req,res)=>{
  // Avoid reusing connections across simulated connectivity transitions.
  // A graceful TCP FIN before any HTTP response is still a transport
@@ -66,6 +67,13 @@ const server=createServer(async(req,res)=>{
  }
  res.shouldKeepAlive=false;
  res.setHeader("Connection","close");
+ const restoreMatch=/^\/api\/garage-backup\/snapshots\/([a-f0-9]{64})$/.exec(req.url);
+ if(restoreMatch){
+  const bytes=cloudRestoreFixtures.get(restoreMatch[1]);
+  if(req.method!=="GET"){res.writeHead(405).end();return;}
+  if(!bytes){res.writeHead(404).end();return;}
+  res.writeHead(200,{"Content-Type":"application/json","Content-Length":bytes.length,"Cache-Control":"private, no-store","X-Backup-Sha256":restoreMatch[1]}).end(bytes);return;
+ }
  if(req.url==="/api/product-lookup/amazon/B000BAT002"){
   res.writeHead(503,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({error:"Fixture lookup unavailable"}));return;
  }
@@ -1318,8 +1326,7 @@ async function run(name,launcher){
  assert.equal(await backupDialog.getByRole("alert").isVisible(),false);
  phase="cloud restore modal";
  const cloudRestoreReviewBytes=Buffer.from(JSON.stringify(backup)),cloudRestoreReviewId=await app(page,async(a,raw)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw))),v=>v.toString(16).padStart(2,"0")).join(""),cloudRestoreReviewBytes.toString());
- const cloudRestoreReviewRoute="**/api/garage-backup/snapshots/"+cloudRestoreReviewId;
- await page.route(cloudRestoreReviewRoute,route=>route.fulfill({status:200,headers:{"content-type":"application/json","x-backup-sha256":cloudRestoreReviewId},body:cloudRestoreReviewBytes}));
+ cloudRestoreFixtures.set(cloudRestoreReviewId,cloudRestoreReviewBytes);
  await app(page,(a,row)=>{a.r2BackupRows=[row];},{id:cloudRestoreReviewId,bytes:cloudRestoreReviewBytes.length,uploadedAt:"2026-12-10T18:30:33Z"});
  const cloudRestoreReviewButton=backupDialog.getByRole("button",{name:"Review restore",exact:true});
  await cloudRestoreReviewButton.click();
@@ -1338,7 +1345,7 @@ async function run(name,launcher){
  assert.equal(await backupDialog.isVisible(),true);
  assert.equal(await app(page,a=>a.cloudRestoreRaw), "");
  assert.equal(await app(page,async a=>JSON.stringify(await a.loadGarageState())),committedBeforeInspection);
- await page.unroute(cloudRestoreReviewRoute);
+ cloudRestoreFixtures.delete(cloudRestoreReviewId);
  console.log(name,"cloud restore native modal, pinned action, explicit consent and cancellation passed");
  await backupDialog.getByRole("button",{name:"Close",exact:true}).click();
  await backupDialog.waitFor({state:"hidden"});

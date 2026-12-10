@@ -26,7 +26,7 @@ async function unseal(value,env,aad){
 const credentialKey=user=>"drive-credentials/v1/"+user;
 async function exchange(params,env,fetcher){
  const response=await fetcher("https://oauth2.googleapis.com/token",{method:"POST",redirect:"error",headers:{"content-type":"application/x-www-form-urlencoded"},body:new URLSearchParams({...params,client_id:CLIENT_ID,client_secret:env.GOOGLE_DRIVE_CLIENT_SECRET}),signal:AbortSignal.timeout(15000)});
- if(!response.ok)throw Error("Google authorization rejected.");
+ if(!response.ok){let code="token-exchange";try{const body=await response.json();if(["invalid_client","invalid_grant","redirect_uri_mismatch","unauthorized_client","invalid_scope"].includes(body.error))code=body.error;}catch{}throw Object.assign(Error("Google authorization rejected."),{safeCode:code});}
  const data=await response.json();if(typeof data.access_token!=="string"||!data.access_token)throw Error("Google access token unavailable.");return data;
 }
 export async function serveDriveOAuth(request,env,user,path,{fetcher=fetch,now=Date.now()}={}){
@@ -46,16 +46,22 @@ export async function serveDriveOAuth(request,env,user,path,{fetcher=fetch,now=D
   return redirect(target.href,COOKIE+"="+sealed+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600");
  }
  if(path==="drive/callback"&&request.method==="GET"){
+  let reason="callback";
   try{
+   if(url.searchParams.has("error")){reason="consent-denied";throw Error("Authorization declined.");}
    const cookie=(request.headers.get("cookie")||"").split(/;\s*/).find(s=>s.startsWith(COOKIE+"="))?.slice(COOKIE.length+1);
-   const data=await unseal(cookie,env,"state:"+user);
-   if(data.expires<now||data.state!==url.searchParams.get("state")||!url.searchParams.get("code")||url.searchParams.has("error"))throw Error("Invalid authorization response.");
-   const token=await exchange({grant_type:"authorization_code",code:url.searchParams.get("code"),redirect_uri:CALLBACK,code_verifier:data.verifier},env,fetcher);
-   if(typeof token.refresh_token!=="string"||!token.refresh_token||!String(token.scope||"").split(/\s+/).includes(SCOPE))throw Error("Required offline permission not granted.");
-   const encrypted=await seal({refreshToken:token.refresh_token},env,"credential:"+user);
+   reason="state-cookie-missing";if(!cookie)throw Error("Missing state cookie.");
+   reason="state-cookie-invalid";const data=await unseal(cookie,env,"state:"+user);
+   reason="state-expired";if(data.expires<now)throw Error("Authorization expired.");
+   reason="state-mismatch";if(data.state!==url.searchParams.get("state")||!url.searchParams.get("code"))throw Error("Invalid authorization response.");
+   reason="token-exchange";const token=await exchange({grant_type:"authorization_code",code:url.searchParams.get("code"),redirect_uri:CALLBACK,code_verifier:data.verifier},env,fetcher);
+   reason="refresh-token-missing";if(typeof token.refresh_token!=="string"||!token.refresh_token)throw Error("Offline permission not granted.");
+   reason="scope-missing";if(!String(token.scope||"").split(/\s+/).includes(SCOPE))throw Error("Drive permission not granted.");
+   reason="credential-storage";const encrypted=await seal({refreshToken:token.refresh_token},env,"credential:"+user);
    await env.GARAGE_BACKUPS.put(credentialKey(user),encrypted);
+   const stored=await env.GARAGE_BACKUPS.get(credentialKey(user));if(!stored||(await unseal(await stored.text(),env,"credential:"+user)).refreshToken!==token.refresh_token)throw Error("Credential readback failed.");
    return redirect(ORIGIN+"/garage?drive=connected",clear);
-  }catch{return redirect(ORIGIN+"/garage?drive=connection-failed",clear);}
+  }catch(e){const safe=["invalid_client","invalid_grant","redirect_uri_mismatch","unauthorized_client","invalid_scope"].includes(e?.safeCode)?e.safeCode:reason;return redirect(ORIGIN+"/garage?drive=connection-failed&driveReason="+safe,clear);}
  }
  return reply(405,{error:"Unsupported Drive operation."});
 }

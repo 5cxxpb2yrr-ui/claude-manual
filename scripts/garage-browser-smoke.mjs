@@ -2193,6 +2193,29 @@ async function run(name,launcher){
  const fluidResult=await app(page,(a,id)=>{const p=a.inventory.find(x=>x.id===id);return {quantity:p.quantity,volume:window.MotorNoteCapture.measuredVolumeStatus(p,a.inventoryLedger,0),entry:a.inventoryLedger.filter(x=>x.itemId===String(id)).at(-1)};},after.row.id);
  assert.equal(fluidResult.quantity,1);assert.equal(fluidResult.volume.total,4.5);assert.equal(fluidResult.entry.reference.volumeUsed,0.5);assert.equal(fluidResult.entry.delta.onHand,0);
  console.log(name,"partial-container fluid consumption persisted without fractional package stock");
+ phase="distributed consumable inventory";
+ const distributedId=await app(page,async a=>{a.openNewPartModal();Object.assign(a.newPartForm,{description:"Fixture distributed shop oil",quantity:4,unitCost:12,manualInventoryClass:"consumable",manualConsumableCategory:"engine-oil",vehicleCompatibility:"Universal"});if(!await a.saveNewPart())throw Error(a.inventoryError);const p=a.inventory.find(x=>x.description==="Fixture distributed shop oil");a.currentTab="inventory";a.inventoryView="consumable-stock";return p.id;});
+ await saved(page);
+ const dist=page.locator("[data-consumable-stock] article").filter({hasText:"Fixture distributed shop oil"});
+ await dist.getByRole("button",{name:"Transfer quantity",exact:true}).click();
+ await dist.getByLabel("Destination vehicle",{exact:true}).selectOption(String(assignmentBefore.vehicle.id));
+ await dist.getByLabel("Destination location",{exact:true}).fill("TRUNK");
+ await dist.getByLabel("Quantity to transfer",{exact:true}).fill("2");
+ await dist.getByRole("button",{name:"Confirm transfer",exact:true}).click();
+ await page.getByText("Transfer saved. Total stock unchanged.",{exact:true}).waitFor({state:"visible"});await saved(page);
+ const distributed=await app(page,(a,id)=>{const p=a.inventory.find(x=>x.id===id);return {part:JSON.parse(JSON.stringify(p)),pools:a.consumablePools(p)};},distributedId);
+ assert.equal(distributed.part.quantity,4);assert.equal(distributed.part.unitCost,12);assert.deepEqual(distributed.pools.map(p=>p.quantity),[2,2]);
+ await dist.getByRole("button",{name:"Use on vehicle",exact:true}).click();
+ const distUse=page.getByRole("dialog",{name:"Record stock used"});
+ await distUse.getByLabel("Source stock location",{exact:true}).selectOption(distributed.pools[1].key);
+ await distUse.getByText("I confirm this product is suitable for this vehicle and the quantity was actually used.",{exact:true}).click();
+ await distUse.getByLabel("Actual quantity used",{exact:false}).fill("1");
+ await distUse.getByLabel("Reason",{exact:true}).fill("Fixture distributed usage");
+ await distUse.getByRole("button",{name:"Confirm stock used",exact:true}).click();
+ await distUse.waitFor({state:"hidden"});await saved(page);await page.reload();await saved(page);
+ const distAfter=await app(page,(a,id)=>{const p=a.inventory.find(x=>x.id===id);return {quantity:p.quantity,pools:a.consumablePools(p),entry:a.inventoryLedger.filter(e=>e.itemId===String(id)).at(-1)};},distributedId);
+ assert.equal(distAfter.quantity,3);assert.deepEqual(distAfter.pools.map(p=>p.quantity),[2,1]);assert.equal(distAfter.entry.reference.sourceLocation,"TRUNK");
+ console.log(name,"distributed stock transfer and source-specific use persisted after reload");
 
 
 

@@ -52,3 +52,22 @@ test("device origin labels remain optional, owner isolated and immutable on retr
  assert.equal(writes(),1);
  const legacy=await call(await upload({...fixture(),savedAt:"legacy"}));assert.equal(legacy.status,201);assert.equal((await legacy.json()).deviceId,undefined);
 });
+
+test("device registration is owner scoped, idempotent and separate from recovery snapshots",async()=>{
+ const {call,writes}=setup(),id="12345678-1234-4234-8234-123456789abc";
+ const register=(name="Workshop phone",origin=new URL(base).origin,deviceId=id)=>new Request(base+"devices",{method:"POST",headers:{origin,"x-backup-device-id":deviceId,"x-backup-device-name":encodeURIComponent(name)}});
+ assert.equal((await call(register(),null)).status,403);
+ assert.equal((await call(register("Phone","https://other.example"))).status,403);
+ assert.equal((await call(register("Phone",new URL(base).origin,"bad"))).status,400);
+ assert.equal((await call(register(""))).status,400);
+ const first=await call(register());assert.equal(first.status,201);assert.equal((await first.json()).name,"Workshop phone");
+ const retry=await call(register("Renamed"));assert.equal(retry.status,200);assert.equal((await retry.json()).name,"Workshop phone");
+ assert.equal(writes(),1);
+ const devices=await (await call(new Request(base+"devices"))).json();
+ assert.deepEqual(devices.items,[{id,name:"Workshop phone",registeredAt:"2026-12-10T12:00:00.000Z"}]);
+ assert.deepEqual((await (await call(new Request(base+"devices"),other)).json()).items,[]);
+ assert.deepEqual((await (await call(new Request(base+"snapshots"))).json()).items,[]);
+ assert.equal((await call(await upload())).status,201);
+ assert.equal((await (await call(new Request(base+"devices"))).json()).items.length,1);
+ assert.equal((await (await call(new Request(base+"snapshots"))).json()).items.length,1);
+});

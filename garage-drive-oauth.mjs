@@ -1,3 +1,4 @@
+import {mirrorDriveSnapshot} from "./garage-drive-backup.mjs";
 // Preview-only Google OAuth connection. Refresh credentials stay encrypted at rest.
 const CLIENT_ID="73978672613-r5snrpnbtkk21uneq7eudtr6f634sde5.apps.googleusercontent.com";
 const ORIGIN="https://motornote-preview.phillipstg.workers.dev";
@@ -36,12 +37,70 @@ async function exchange(params,env,fetcher){
  let data;try{data=await response.json();}catch{throw tokenError("token-response-invalid");}
  if(typeof data?.access_token!=="string"||!data.access_token)throw tokenError("token-access-missing");return data;
 }
+const DRIVE_API="https://www.googleapis.com/drive/v3";
+const ORIGINAL_FOLDER="1qVOk-66-bz1Qmf9v1ZnQNHRRhGdqaviD";
+const FOLDER_FIELDS="id,name,mimeType,trashed,shared,capabilities(canAddChildren)";
+const folderIdPattern=/^[a-zA-Z0-9_-]{1,200}$/;
+const validFolder=f=>folderIdPattern.test(f?.id||"")&&f.mimeType==="application/vnd.google-apps.folder"&&f.trashed===false&&f.shared===false&&f.capabilities?.canAddChildren===true;
+async function readCredential(env,user){
+ const obj=await env.GARAGE_BACKUPS.get(credentialKey(user));if(!obj)throw Error("Connect Google Drive first.");
+ const data=await unseal(await obj.text(),env,"credential:"+user);if(typeof data.refreshToken!=="string"||!data.refreshToken)throw Error("Reconnect Google Drive.");return data;
+}
+async function saveCredential(env,user,data){
+ await env.GARAGE_BACKUPS.put(credentialKey(user),await seal(data,env,"credential:"+user));
+}
+async function driveRequest(token,path,options,fetcher){
+ let response;try{response=await fetcher(DRIVE_API+path,{...options,redirect:"manual",headers:{Authorization:"Bearer "+token,...options?.headers},signal:AbortSignal.timeout(20000)});}catch{throw Error("Google Drive connection unavailable.");}
+ if(response.status===403||response.status===404)throw Error("Google Drive has not granted access to this folder.");
+ if(response.status===401)throw Error("Google Drive authorization expired. Reconnect your account.");
+ if(!response.ok)throw Error("Google Drive request failed ("+response.status+").");return response.json();
+}
+async function chooseFolder(token,action,user,fetcher){
+ const read=id=>driveRequest(token,"/files/"+id+"?fields="+encodeURIComponent(FOLDER_FIELDS),{},fetcher);
+ if(action==="existing"){
+  const folder=await read(ORIGINAL_FOLDER);if(!validFolder(folder)||folder.id!==ORIGINAL_FOLDER)throw Error("Existing folder is not private and writable.");return folder;
+ }
+ if(action!=="create")throw Error("Select a backup folder action.");
+ const q="trashed = false and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='motorNoteOwner' and value='"+user+"' } and appProperties has { key='motorNoteEnvironment' and value='preview' }";
+ const params=new URLSearchParams({q,fields:"nextPageToken,files("+FOLDER_FIELDS+")",pageSize:"100"});
+ const result=await driveRequest(token,"/files?"+params,{},fetcher);
+ if(!Array.isArray(result.files)||result.nextPageToken)throw Error("Drive folder lookup incomplete.");
+ if(result.files.length){const folder=result.files.find(validFolder);if(!folder)throw Error("Existing app backup folder is not private and writable.");return folder;}
+ const created=await driveRequest(token,"/files?fields="+encodeURIComponent(FOLDER_FIELDS),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:"MotorNote Backups (App)",mimeType:"application/vnd.google-apps.folder",appProperties:{motorNoteOwner:user,motorNoteEnvironment:"preview"}})},fetcher);
+ if(!folderIdPattern.test(created?.id||""))throw Error("Google did not return a folder identifier.");const folder=await read(created.id);if(!validFolder(folder)||folder.id!==created.id)throw Error("New folder failed privacy verification.");return folder;
+}
 export async function serveDriveOAuth(request,env,user,path,{fetcher=(url,options)=>fetch(url,options),now=Date.now()}={}){
  const url=new URL(request.url);
  if(url.origin!==ORIGIN||!env.GARAGE_BACKUPS||!(/^[a-f0-9]{64}$/.test(user)))return reply(403,{error:"Drive connection unavailable."});
  if(path==="drive/status"&&request.method==="GET"){
   if(!configured(env))return reply(200,{configured:false,connected:false});
-  try{const object=await env.GARAGE_BACKUPS.get(credentialKey(user));if(!object)return reply(200,{configured:true,connected:false});const data=await unseal(await object.text(),env,"credential:"+user);return reply(200,{configured:true,connected:typeof data.refreshToken==="string"&&!!data.refreshToken});}catch{return reply(503,{error:"Drive connection could not be read."});}
+  try{const object=await env.GARAGE_BACKUPS.get(credentialKey(user));if(!object)return reply(200,{configured:true,connected:false});const data=await unseal(await object.text(),env,"credential:"+user);return reply(200,{configured:true,connected:typeof data.refreshToken==="string"&&!!data.refreshToken,...(folderIdPattern.test(data.folderId||"")?{folderId:data.folderId,folderName:data.folderName}: {})});}catch{return reply(503,{error:"Drive connection could not be read."});}
+ }
+ if(path==="drive/folder"&&request.method==="POST"||path==="drive/mirror"&&request.method==="POST"){
+  if(!configured(env))return reply(503,{error:"Google OAuth secrets are not configured."});
+  if(request.headers.get("origin")!==ORIGIN||request.headers.get("sec-fetch-site")==="cross-site")return reply(403,{error:"Same-origin request required."});
+  if(!/^application\/json(?:;|$)/i.test(request.headers.get("content-type")||""))return reply(415,{error:"JSON required."});
+  try{
+   const input=await request.text();if(input.length>1024)return reply(400,{error:"Invalid backup request."});const data=JSON.parse(input);
+   const credential=await readCredential(env,user);
+   const refreshed=await exchange({grant_type:"refresh_token",refresh_token:credential.refreshToken},env,fetcher);
+   if(path==="drive/folder"){
+    const folder=await chooseFolder(refreshed.access_token,data.action,user,fetcher);
+    await saveCredential(env,user,{...credential,refreshToken:refreshed.refresh_token||credential.refreshToken,folderId:folder.id,folderName:folder.name||"MotorNote Backups"});
+    return reply(200,{folderId:folder.id,folderName:folder.name||"MotorNote Backups",verified:true});
+   }
+   if(!folderIdPattern.test(credential.folderId||""))return reply(409,{error:"Authorize a backup folder first."});
+   if(!/^[a-f0-9]{64}$/.test(data.id||""))return reply(400,{error:"Invalid R2 snapshot identifier."});
+   const stored=await env.GARAGE_BACKUPS.get("v1/"+user+"/"+data.id);
+   if(!stored)return reply(404,{error:"R2 backup not found."});
+   if(stored.size>16*1024*1024)return reply(413,{error:"Snapshot exceeds Drive mirror limit."});
+   if(refreshed.refresh_token)await saveCredential(env,user,{...credential,refreshToken:refreshed.refresh_token});
+   const result=await mirrorDriveSnapshot({token:refreshed.access_token,folderId:credential.folderId,bytes:new Uint8Array(await stored.arrayBuffer()),checksum:data.id},fetcher);
+   return reply(200,result);
+  }catch(e){
+   const error=TOKEN_REASONS.has(e?.safeCode)?"Google authorization refresh failed ("+e.safeCode+"). Reconnect if authorization expired.":typeof e?.message==="string"&&/^(Google Drive |Google did not |Google authorization |Connect Google |Reconnect Google |Select a |Existing |New folder |Drive |Stored Google |Invalid Drive |Unexpected Drive )/.test(e.message)?e.message:"Google Drive operation failed.";
+   return reply(502,{error});
+  }
  }
  if(!configured(env))return reply(503,{error:"Google OAuth secrets are not configured."});
  if(path==="drive/connect"&&request.method==="POST"){

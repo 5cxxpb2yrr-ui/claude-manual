@@ -155,48 +155,6 @@ jobs:
           done
 
 
-  # Event-driven handoff on the V23 branch. No polling, no checkout, no agent
-  # credentials, no production access. This job cannot change repository code.
-  development-handoff:
-    name: Record V23 development handoff
-    needs: [validate, deploy-preview]
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/feat/v23-complete-repair-intelligence' && !cancelled()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    permissions:
-      contents: read
-      issues: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      VALIDATION: ${{ needs.validate.result }}
-      PREVIEW: ${{ needs.deploy-preview.result }}
-    steps:
-      - name: Record current-head completion
-        shell: bash
-        run: |
-          set -euo pipefail
-          HEAD_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feat/v23-complete-repair-intelligence" --jq '.object.sha')
-          if [[ "$HEAD_SHA" != "$GITHUB_SHA" ]]; then
-            echo "Superseded run; no development handoff."
-            exit 0
-          fi
-          if [[ "$VALIDATION" == success && "$PREVIEW" == success ]]; then
-            DECISION="READY — advance one approved roadmap increment"
-          elif [[ "$VALIDATION" == failure || "$PREVIEW" == failure ]]; then
-            DECISION="BLOCKED — diagnose, correct and revalidate"
-          else
-            DECISION="HOLD — incomplete validation; no advancement"
-          fi
-          MARKER="<!-- motornote-handoff:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT -->"
-          # A retried step must not create duplicate handoff comments.
-          if gh api --paginate "repos/$GITHUB_REPOSITORY/issues/60/comments?per_page=100" --jq '.[].body' | grep -F "$MARKER" >/dev/null; then
-            echo "Handoff already recorded."
-            exit 0
-          fi
-          BODY=$(printf '%s\n\n**%s**\n\nCommit: `%s`\nValidation: %s\nProtected preview: %s\nRun: %s/%s/actions/runs/%s\n\nCoding agent not connected. No automatic merge or production deployment.\n' "$MARKER" "$DECISION" "$GITHUB_SHA" "$VALIDATION" "$PREVIEW" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/60/comments" -f body="$BODY" --silent
-          printf '### Development handoff\n%s\n' "$DECISION" >> "$GITHUB_STEP_SUMMARY"
-
   deploy-preview:
     name: Deploy isolated preview Worker
     needs: validate

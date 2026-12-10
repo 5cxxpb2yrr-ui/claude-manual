@@ -34,6 +34,23 @@ export async function serveGarageBackup(request,env,{identify=owner}={}){
  if(path.startsWith("drive/"))return serveDriveOAuth(request,env,user,path);
  const bucket=env.GARAGE_BACKUPS,prefix="v1/"+user+"/";
  try{
+ // Device registration is separate from immutable recovery snapshots.
+ const devicePrefix="devices/v1/"+user+"/";
+ if(path==="devices"&&request.method==="GET"){
+  const list=await bucket.list({prefix:devicePrefix,limit:100,cursor:url.searchParams.get("cursor")||undefined,include:["customMetadata"]});
+  return reply(200,{items:list.objects.filter(o=>devicePattern.test(o.key.slice(devicePrefix.length))&&validName(o.customMetadata?.deviceName)).map(o=>({id:o.key.slice(devicePrefix.length),name:o.customMetadata.deviceName,registeredAt:o.uploaded.toISOString()})),cursor:list.truncated?list.cursor:null});
+ }
+ if(path==="devices"&&request.method==="POST"){
+  if(request.headers.get("origin")!==url.origin||request.headers.get("sec-fetch-site")==="cross-site")return reply(403,{error:"Same-origin device registration required."});
+  const id=request.headers.get("x-backup-device-id");let name;
+  try{name=decodeURIComponent(request.headers.get("x-backup-device-name")||"");}catch{return reply(400,{error:"Invalid device name."});}
+  if(!devicePattern.test(id||"")||!validName(name))return reply(400,{error:"Invalid device identity."});
+  const key=devicePrefix+id,data=new TextEncoder().encode(JSON.stringify({id,name:name.trim()})),digest=await sha(data);
+  const created=await bucket.put(key,data,{onlyIf:{etagDoesNotMatch:"*"},sha256:digest,httpMetadata:{contentType:"application/json"},customMetadata:{deviceName:name.trim()}});
+  const stored=await bucket.get(key);
+  if(!stored||!validName(stored.customMetadata?.deviceName))return reply(502,{error:"Device registration verification failed."});
+  return reply(created?201:200,{id,name:stored.customMetadata.deviceName,registeredAt:stored.uploaded.toISOString()});
+ }
  if(path==="status"&&request.method==="GET")return reply(200,{configured:true,maxBytes:LIMIT,environment:"preview"});
  if(path==="snapshots"&&request.method==="GET"){
   const cursor=url.searchParams.get("cursor")||undefined;

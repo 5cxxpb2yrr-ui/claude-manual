@@ -75,3 +75,16 @@ test("reminder extensions survive portable export, restore and independent inspe
  await assert.rejects(B.inspect(bad,9,()=>[]),/scope/);
  await assert.rejects(B.portable(bad,async()=>{throw Error("must not read attachments");}),/scope/);
 });
+
+test("metadata-addressed product photo records survive export, inspection and recovery without changing identity or bytes",async()=>{
+ const f=fixture(),textHash="a".repeat(64),sha256="b".repeat(64);
+ const doc={id:"document-"+textHash,textHash,kind:"product-lookup",name:"product.png",text:'{"title":"Fixture product"}',source:{name:"product.png",type:"image/png",size:1,sha256,base64:"YQ=="},links:[{kind:"part",id:"stock",label:"Fixture product"}]};
+ f.inventory=[{id:"stock",quantity:1,reservedQuantity:0,unitCost:5}];f.sourceDocuments=[doc];
+ const before=JSON.stringify(f),backup=await B.portable(f,async()=>"data:application/pdf;base64,YQ==");
+ assert.deepEqual(backup.sourceDocuments,[doc]);assert.equal(JSON.stringify(f),before);
+ assert.equal((await B.inspect(backup,9,()=>[])).portable,true);
+ assert.deepEqual(B.candidate(fixture(),backup,()=>[]).sourceDocuments,[doc]);
+ for(const bad of [{...doc,kind:"invoice"},{...doc,id:"document-"+"c".repeat(64)},{...doc,source:{...doc.source,type:"application/pdf"}},{...doc,source:{...doc.source,sha256:"invalid"}},{...doc,source:{...doc.source,size:2}}]){
+  await assert.rejects(B.portable({...f,sourceDocuments:[bad]},async()=>"data:application/pdf;base64,YQ=="),/Invalid original document/);
+ }
+});

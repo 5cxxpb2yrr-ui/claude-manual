@@ -2239,13 +2239,13 @@ async function run(name,launcher){
  assert.equal(await stock.isVisible(),true);assert.equal(await product.isVisible(),false);assert.equal(await fluid.isVisible(),false);assert.equal(await records.isVisible(),false);
  const bounds=await editor.evaluate(el=>{const r=el.getBoundingClientRect(),f=el.querySelector("footer").getBoundingClientRect();return {top:r.top,bottom:r.bottom,footerBottom:f.bottom,height:innerHeight};});
  assert.ok(bounds.top>=0&&bounds.bottom<=bounds.height+1&&bounds.footerBottom<=bounds.height+1,"Editor and save footer fit viewport");
- await tabs.getByRole("button",{name:"Product",exact:true}).click();assert.equal(await product.isVisible(),true);assert.equal(await stock.isVisible(),false);
- await tabs.getByRole("button",{name:"Fluid",exact:true}).click();assert.equal(await fluid.isVisible(),true);assert.equal(await product.isVisible(),false);
- await tabs.getByRole("button",{name:"Records",exact:true}).click();assert.equal(await records.isVisible(),true);
+ await tabs.getByRole("button",{name:"Product",exact:true}).click();await product.waitFor({state:"visible"});await stock.waitFor({state:"hidden"});
+ await tabs.getByRole("button",{name:"Fluid",exact:true}).click();await fluid.waitFor({state:"visible"});await product.waitFor({state:"hidden"});
+ await tabs.getByRole("button",{name:"Records",exact:true}).click();await records.waitFor({state:"visible"});await fluid.waitFor({state:"hidden"});
  assert.equal(await editor.getByRole("button",{name:"Save inventory part",exact:true}).isVisible(),true);
  await editor.getByRole("button",{name:"Close",exact:true}).click();
  await app(page,(a,id)=>a.openEditPartModal(a.inventory.find(p=>p.id===id)),distributedId);
- assert.equal(await stock.isVisible(),true);assert.equal(await records.isVisible(),false);
+ await stock.waitFor({state:"visible"});await records.waitFor({state:"hidden"});
  await editor.getByRole("button",{name:"Close",exact:true}).click();
  console.log(name,"compact inventory editor default section, tab isolation and persistent save geometry passed");
 

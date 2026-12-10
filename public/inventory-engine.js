@@ -57,7 +57,7 @@ function audit(ledger,inventory){
   const latest=project(ledger),stock=new Map((inventory||[]).map(p=>[String(p.id),p]));
   const issues=[];
   if(stock.size!==(inventory||[]).length)issues.push("Duplicate inventory IDs.");
-  for(const [id,p] of stock){const e=latest.get(id);if(!e||e.present===false||!same(e.after,balance(p)))issues.push("Balance mismatch: "+id);}
+  for(const [id,p] of stock){const e=latest.get(id);if(!e||e.present===false||!same(e.after,balance(p)))issues.push("Balance mismatch: "+id);if(JSON.stringify(e?.stockAllocations||[])!==JSON.stringify(p.stockAllocations||[]))issues.push("Allocation mismatch: "+id);if(p.stockAllocations?.length)allocationPools(p); }
   for(const [id,e] of latest)if(e.present!==false&&!stock.has(id))issues.push("Missing inventory item: "+id);
   return issues;
  }catch(e){return [e.message];}
@@ -261,6 +261,7 @@ function storageSummary(inventory=[],context={}){
 // Distributed quantities are a partition of one canonical stock record, never extra stock.
 const allocationKey=(vehicleId,location)=>JSON.stringify([String(vehicleId||""),locationCode(location)]);
 const roundAllocation=n=>Math.round(n*1e6)/1e6;
+const packageStock=p=>["each","container","jug","bottle","can","pack","case"].includes(key(p.unit||"each"));
 function allocationPools(p,context={}){
  if(!p||p.inventoryClass!=="consumable"||p.componentConversion||p.componentSource||!validNumber(p.quantity))throw Error("Select valid consumable stock.");
  const primaryKey=allocationKey(p.assignedVehicleId,p.storageLocation),rows=p.stockAllocations??[];
@@ -268,11 +269,11 @@ function allocationPools(p,context={}){
  const seen=new Set([primaryKey]),pools=[];let sum=0;
  for(const row of rows){
   const id=allocationKey(row.vehicleId,row.location),q=Number(row.quantity);
-  if(seen.has(id)||!validNumber(row.quantity)||q<=0||roundAllocation(q)!==q)throw Error("Invalid or duplicate stock allocation.");
+  if(seen.has(id)||!validNumber(row.quantity)||q<=0||roundAllocation(q)!==q||(packageStock(p)&&!Number.isSafeInteger(q)))throw Error("Invalid or duplicate stock allocation.");
   seen.add(id);sum+=q;pools.push({key:id,vehicleId:String(row.vehicleId||""),location:locationCode(row.location),quantity:q,available:q});
  }
  const remaining=roundAllocation(Number(p.quantity)-sum),held=reservationFloor(p,context);
- if(remaining<0||held>remaining+1e-8)throw Error("Distributed stock exceeds on-hand stock or leaves insufficient primary stock for reservations.");
+ if(remaining<0||held>remaining+1e-8||(rows.length&&packageStock(p)&&!Number.isSafeInteger(remaining)))throw Error("Distributed stock exceeds on-hand stock or leaves insufficient primary stock for reservations.");
  return [{key:primaryKey,primary:true,vehicleId:String(p.assignedVehicleId||""),location:locationCode(p.storageLocation),quantity:remaining,available:Math.max(0,roundAllocation(remaining-held))},...pools];
 }
 function transferConsumable(inventory,request,context={}){
@@ -281,7 +282,7 @@ function transferConsumable(inventory,request,context={}){
  const pools=allocationPools(p,context),from=pools.find(x=>x.key===request.fromKey),vehicleId=String(request.vehicleId||""),location=locationCode(request.location),toKey=allocationKey(vehicleId,location),qty=Number(request.quantity);
  if(JSON.stringify(pools)!==JSON.stringify(request.expectedPools)||key(p.unit||"each")!==key(request.unit))throw Error("Stock allocation changed. Reopen transfer.");
  if(vehicleId&&!(context.vehicles||[]).some(v=>idIs(v.id,vehicleId)))throw Error("Select an existing vehicle.");
- if(!from||from.key===toKey||!validNumber(request.quantity)||qty<=0||roundAllocation(qty)!==qty||qty>from.available)throw Error("Choose a different destination and a valid available quantity.");
+ if(!from||from.key===toKey||!validNumber(request.quantity)||qty<=0||roundAllocation(qty)!==qty||qty>from.available||(packageStock(p)&&!Number.isSafeInteger(qty)))throw Error("Choose a different destination and a valid available quantity (whole units for packages).");
  // A measured open container cannot be treated as a full package at another location.
  if(p.volumeObservation&&p.volumeObservation.fullCount!==Number(p.quantity))throw Error("Resolve opened-container measurements before distributing package stock.");
  const primary=pools[0],rows=pools.slice(1).map(({vehicleId,location,quantity})=>({vehicleId,location,quantity}));
@@ -315,7 +316,7 @@ function recordConsumption(inventory,request,context={}){
  let allocations=p.stockAllocations,source=null;
  if(allocations?.length){
   const pools=allocationPools(p,context);if(JSON.stringify(pools)!==JSON.stringify(request.expectedPools))throw Error("Distributed stock changed. Reopen usage.");
-  source=pools.find(x=>x.key===request.allocationKey);if(!source||quantity>source.available)throw Error("Select the actual source location with enough available stock.");
+  source=pools.find(x=>x.key===request.allocationKey);if(!source||quantity>source.available||roundAllocation(quantity)!==quantity||(packageStock(p)&&!Number.isSafeInteger(quantity)))throw Error("Select the actual source location with enough available stock; package usage requires whole units.");
   if(source.vehicleId&&source.vehicleId!==vehicleId)throw Error("Select the assigned vehicle or transfer stock first.");
   if(!source.primary)allocations=allocations.map(x=>allocationKey(x.vehicleId,x.location)===source.key?{...x,quantity:roundAllocation(Number(x.quantity)-quantity)}:x).filter(x=>x.quantity>0);
  }else if(vehicleId&&p.assignedVehicleId&&String(p.assignedVehicleId)!==vehicleId)throw Error("This consumable is assigned to another vehicle. Change its assignment first.");

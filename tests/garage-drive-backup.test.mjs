@@ -8,12 +8,12 @@ const saved={id:"fixture-file",parents:[options.folderId],size:String(bytes.byte
 function setup({existing=[],shared=false,location="https://www.googleapis.com/upload/drive/v3/files?upload_id=fixture",stored=saved,denied=false}={}){
  const requests=[];
  const fetcher=async(url,init)=>{
-  assert.equal(init.headers.Authorization,"Bearer fixture-token");assert.equal(init.redirect,"error");
+  assert.equal(init.headers.Authorization,"Bearer fixture-token");assert.equal(init.redirect,"manual");
   const u=new URL(url);requests.push({url:u,method:init.method||"GET"});
   if(u.pathname==="/drive/v3/files/fixture-folder")return Response.json({id:options.folderId,mimeType:"application/vnd.google-apps.folder",shared,trashed:false,capabilities:{canAddChildren:true}},{status:denied?403:200});
   if(u.pathname==="/drive/v3/files")return Response.json({files:existing});
   if(u.pathname==="/upload/drive/v3/files"&&init.method==="POST"){const metadata=JSON.parse(init.body);assert.deepEqual(metadata.parents,[options.folderId]);assert.equal(metadata.appProperties.motorNoteSha256,checksum);return new Response(null,{headers:{location}});}
-  if(u.pathname==="/upload/drive/v3/files"&&init.method==="PUT"){assert.deepEqual(init.body,bytes);return Response.json({id:saved.id});}
+  if(u.pathname==="/upload/drive/v3/files"&&init.method==="PUT"){assert.deepEqual(init.body,bytes);assert.equal(init.headers["content-range"],"bytes 0-"+(bytes.length-1)+"/"+bytes.length);return Response.json({id:saved.id});}
   if(u.pathname==="/drive/v3/files/fixture-file")return Response.json(stored);
   throw Error("unexpected endpoint");
  };
@@ -34,4 +34,20 @@ test("Drive mirror rejects public folders, denied access, unsafe sessions and co
   assert.ok(requests.every(x=>x.url.hostname==="www.googleapis.com"));
  }
  const {fetcher,requests}=setup();await assert.rejects(mirrorDriveSnapshot({...options,checksum:"0".repeat(64)},fetcher),/checksum mismatch/);assert.equal(requests.length,0);
+});
+
+test("Worker-compatible Drive transport never follows redirects and reports incomplete upload separately",async()=>{
+ const {fetcher,requests}=setup();
+ for(const [stage,status,pattern] of [["folder",302,/folder verification returned an unexpected redirect/],["lookup",503,/snapshot lookup failed \(HTTP 503\)/],["upload",308,/upload incomplete/]]){
+  requests.length=0;
+  const blocked=async(url,init)=>{
+   assert.equal(init.redirect,"manual");
+   const u=new URL(url);
+   if(stage==="folder"&&u.pathname.endsWith("/fixture-folder")||stage==="lookup"&&u.pathname==="/drive/v3/files"||stage==="upload"&&init.method==="PUT")return new Response(null,{status,headers:{location:"https://foreign.invalid"}});
+   return fetcher(url,init);
+  };
+  await assert.rejects(mirrorDriveSnapshot(options,blocked),pattern);
+  assert.ok(requests.every(x=>x.url.hostname==="www.googleapis.com"));
+ }
+ await assert.rejects(mirrorDriveSnapshot(options,async()=>{throw new DOMException("private diagnostic","TimeoutError");}),/folder verification timed out/);
 });

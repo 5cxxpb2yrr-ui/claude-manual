@@ -88,3 +88,17 @@ test("metadata-addressed product photo records survive export, inspection and re
   await assert.rejects(B.portable({...f,sourceDocuments:[bad]},async()=>"data:application/pdf;base64,YQ=="),/Invalid original document/);
  }
 });
+
+test("cloud restore checks exact bytes, compares records and blocks an empty backup on populated device",async()=>{
+ const local=fixture(),backup=await B.portable(local,async()=> "data:application/pdf;base64,YQ=="),bytes=new TextEncoder().encode(JSON.stringify(backup)),id=Buffer.from(await crypto.subtle.digest("SHA-256",bytes)).toString("hex");
+ const empty={...local,logs:[],projects:[],archivedMaintenance:[]};
+ const review=await B.reviewCloudRestore(bytes,id,empty,9,()=>[]);
+ assert.equal(review.blocked,false);assert.deepEqual(review.comparison.find(x=>x.key==="logs"),{key:"logs",current:0,incoming:1});
+ assert.equal(review.localFingerprint,await B.restoreFingerprint({...empty,savedAt:"other"}));
+ assert.notEqual(review.localFingerprint,await B.restoreFingerprint(local));
+ assert.equal(review.attachmentBytes,2);
+ await assert.rejects(B.reviewCloudRestore(bytes,"0".repeat(64),local,9,()=>[]),/checksum/);
+ const emptyBytes=new TextEncoder().encode(JSON.stringify(empty)),emptyId=Buffer.from(await crypto.subtle.digest("SHA-256",emptyBytes)).toString("hex");
+ const blocked=await B.reviewCloudRestore(emptyBytes,emptyId,local,9,()=>[]);assert.equal(blocked.blocked,true);assert.ok(blocked.losses.includes("logs"));assert.ok(blocked.losses.includes("attachments"));
+ assert.equal((await B.reviewCloudRestore(emptyBytes,emptyId,empty,9,()=>[])).blocked,false);
+});

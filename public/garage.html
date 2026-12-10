@@ -6676,7 +6676,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
                             const ref=reference==null?null:JSON.parse(JSON.stringify(reference));
                             state.inventoryLedger=window.MotorNoteInventoryEngine.reconcile(journal,state.inventory,{reason,reference:ref,timestamp:state.savedAt,context:state});
 							if(!this.garageDB)localStorage.setItem('motornote_pro_app_state',JSON.stringify(state));
-							else await new Promise((resolve,reject)=>{const tx=this.garageDB.transaction('state','readwrite');tx.objectStore('state').put({key:'current',value:state});tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error||new Error('IndexedDB write failed'));tx.onabort=()=>reject(tx.error||new Error('IndexedDB write aborted'));});
+							else await window.MotorNoteBackup.persistJournaledState(this.garageDB,state,reason,crypto.randomUUID());
 							this.inventoryLedger=state.inventoryLedger;
 							this.publishRepairProjectIndex();
 							this.lastSavedAt=state.savedAt;this.saveState='saved';return true;

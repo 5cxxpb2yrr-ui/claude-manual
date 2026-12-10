@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {serveGarageBackup} from "../garage-backup-gateway.mjs";
+const base="https://motornote-preview.phillipstg.workers.dev/api/garage-backup/";
+const owner="a".repeat(64),other="b".repeat(64);
+const hash=async data=>Buffer.from(await crypto.subtle.digest("SHA-256",data)).toString("hex");
+const fixture=()=>({schemaVersion:9,vehicles:[{id:"v"}],logs:[],projects:[],inventory:[],inventoryLedger:[],vendorOrders:[],toolInventory:[],maintenancePlans:[],archivedMaintenance:[],maintenanceSetupVersion:2});
+function setup(){
+ const map=new Map();let writes=0;
+ const bucket={async put(key,data,options){assert.equal(options.onlyIf.etagDoesNotMatch,"*");assert.equal(options.sha256,await hash(data));if(map.has(key))return null;writes++;map.set(key,{key,data:data.slice(),uploaded:new Date("2026-12-10T12:00:00Z")});return {};},async get(key){const v=map.get(key);return v?{...v,size:v.data.byteLength,arrayBuffer:async()=>v.data.slice().buffer}:null;},async list({prefix}){return {objects:[...map.values()].filter(x=>x.key.startsWith(prefix)).map(x=>({...x,size:x.data.byteLength})),truncated:false};}};
+ const env={GARAGE_BACKUPS:bucket};
+ const call=(request,id=owner)=>serveGarageBackup(request,env,{identify:async()=>id});
+ return {call,map,writes:()=>writes};
+}
+async function upload(state=fixture(),opts={}){
+ const data=new TextEncoder().encode(JSON.stringify(state));
+ return new Request(base+"snapshots",{method:"POST",headers:{origin:new URL(base).origin,"content-type":"application/json","x-backup-sha256":await hash(data),...opts},body:data});
+}
+test("verified R2 backup round trips exact bytes, retries without overwrite and isolates owners",async()=>{
+ const {call,writes}=setup();
+ const req=await upload(),bytes=await req.clone().arrayBuffer(),id=await hash(bytes);
+ const saved=await call(req);assert.equal(saved.status,201);assert.equal((await saved.json()).id,id);
+ assert.equal((await call(await upload())).status,200);assert.equal(writes(),1);
+ const list=await (await call(new Request(base+"snapshots"))).json();assert.equal(list.items[0].id,id);
+ const recovered=await call(new Request(base+"snapshots/"+id));assert.equal(recovered.status,200);assert.equal(await hash(await recovered.arrayBuffer()),id);
+ assert.deepEqual((await (await call(new Request(base+"snapshots"),other)).json()).items,[]);
+ assert.equal((await call(new Request(base+"snapshots/"+id),other)).status,404);
+});
+test("unauthenticated, cross-origin, malformed, oversized and wrong-checksum requests cannot write",async()=>{
+ const {call,writes}=setup();
+ assert.equal((await call(await upload(),null)).status,403);
+ assert.equal((await call(await upload(fixture(),{origin:"https://other.example"}))).status,403);
+ assert.equal((await call(await upload({},{}))).status,400);
+ assert.equal((await call(await upload(fixture(),{"x-backup-sha256":other}))).status,400);
+ assert.equal((await call(await upload(fixture(),{"content-length":String(17*1024*1024)}))).status,413);
+ assert.equal((await call(new Request("https://claude-manual.phillipstg.workers.dev/api/garage-backup/status"))).status,503);
+ assert.equal(writes(),0);
+});
+test("storage corruption is rejected during retrieval",async()=>{
+ const {call,map}=setup(),saved=await call(await upload()),{id}=await saved.json();
+ const record=[...map.values()][0];record.data[0]^=1;
+ assert.equal((await call(new Request(base+"snapshots/"+id))).status,502);
+});

@@ -44,3 +44,37 @@ test("OAuth token exchange distinguishes network, runtime and provider failures 
  ];
  for(const [expected,fetcher] of cases){const result=await serveDriveOAuth(callback(),env,user,"drive/callback",{now,fetcher});const location=new URL(result.headers.get("location"));assert.equal(location.searchParams.get("driveReason"),expected);assert.ok(!location.href.includes("private"));assert.equal(map.size,0);}
 });
+
+test("authorized folder and Drive mirror use refreshed access and the exact owner-scoped R2 snapshot",async()=>{
+ const {env,map}=fixture(),now=1000000,folderId="1qVOk-66-bz1Qmf9v1ZnQNHRRhGdqaviD";
+ const begin=await serveDriveOAuth(connect(),env,user,"drive/connect",{now});
+ const state=new URL(begin.headers.get("location")).searchParams.get("state"),cookie=begin.headers.get("set-cookie").split(";")[0];
+ const cb=new Request(root+"drive/callback?code=fixture-code&state="+encodeURIComponent(state),{headers:{cookie}});
+ await serveDriveOAuth(cb,env,user,"drive/callback",{now,fetcher:async()=>Response.json({access_token:"first",refresh_token:"refresh",scope})});
+ const bytes=new TextEncoder().encode('{"vehicles":[{"id":"test"}]}'),id=Buffer.from(await crypto.subtle.digest("SHA-256",bytes)).toString("hex");
+ const originalGet=env.GARAGE_BACKUPS.get;
+ env.GARAGE_BACKUPS.get=async k=>k==="v1/"+user+"/"+id?{size:bytes.length,arrayBuffer:async()=>bytes.slice().buffer}:originalGet(k);
+ const post=(path,body)=>new Request(root+path,{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify(body)});
+ const folder={id:folderId,name:"MotorNote Backups",mimeType:"application/vnd.google-apps.folder",shared:false,trashed:false,capabilities:{canAddChildren:true}};
+ const stored={id:"mirror-file",parents:[folderId],size:String(bytes.length),sha256Checksum:id,trashed:false,appProperties:{motorNoteSha256:id,motorNoteEnvironment:"preview"}};
+ let writes=0,refreshes=0;
+ const fetcher=async(url,opts)=>{
+  const u=new URL(url);
+  if(u.hostname==="oauth2.googleapis.com"){const form=new URLSearchParams(opts.body);assert.equal(form.get("grant_type"),"refresh_token");assert.equal(form.get("refresh_token"),"refresh");refreshes++;return Response.json({access_token:"refreshed"});}
+  assert.equal(opts.headers.Authorization,"Bearer refreshed");
+  if(u.pathname==="/drive/v3/files/"+folderId)return Response.json(folder);
+  if(u.pathname==="/drive/v3/files")return Response.json({files:[]});
+  if(u.pathname==="/upload/drive/v3/files"&&opts.method==="POST")return new Response(null,{headers:{location:"https://www.googleapis.com/upload/drive/v3/files?upload_id=test"}});
+  if(u.pathname==="/upload/drive/v3/files"&&opts.method==="PUT"){writes++;assert.deepEqual(opts.body,bytes);return Response.json({id:stored.id});}
+  if(u.pathname==="/drive/v3/files/"+stored.id)return Response.json(stored);
+  throw Error("unexpected endpoint");
+ };
+ const choose=await serveDriveOAuth(post("drive/folder",{action:"existing"}),env,user,"drive/folder",{fetcher});
+ assert.equal(choose.status,200);assert.equal((await choose.json()).folderId,folderId);
+ const statusResult=await serveDriveOAuth(status(),env,user,"drive/status");assert.equal((await statusResult.json()).folderId,folderId);
+ const copy=await serveDriveOAuth(post("drive/mirror",{id}),env,user,"drive/mirror",{fetcher});
+ assert.equal(copy.status,200);assert.equal((await copy.json()).checksum,id);assert.equal(writes,1);assert.equal(refreshes,2);
+ const missing=await serveDriveOAuth(post("drive/mirror",{id:"b".repeat(64)}),env,user,"drive/mirror",{fetcher});assert.equal(missing.status,404);assert.equal(writes,1);
+ const denied=await serveDriveOAuth(post("drive/mirror",{id}),env,other,"drive/mirror",{fetcher});assert.equal(denied.status,502);assert.equal(writes,1);
+ assert.ok(![...map.values()].some(v=>typeof v==="string"&&v.includes("refresh")));
+});

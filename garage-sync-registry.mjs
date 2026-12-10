@@ -1,3 +1,5 @@
+import {readRevision,persistRevision} from "./garage-sync-persistence.mjs";
+import {validateSyncState} from "./garage-sync-validator.mjs";
 // Staging transport only. Never apply records, acknowledge local queues, or assign a global revision here.
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const HASH=/^[a-f0-9]{64}$/;
@@ -34,6 +36,32 @@ export async function serveSyncRegistry(request,env,user,path){
  if(!UUID.test(device||""))return json(400,{error:"Invalid device identity."});
  if(!await bucket.get("devices/v1/"+user+"/"+device))return json(403,{error:"Device not registered."});
  const prefix="sync-staging/v1/"+user+"/"+device+"/";
+ if(path==="sync/revisions"||path==="sync/commit"){
+  if(env.GARAGE_SYNC_REVISIONS!=="enabled")return json(503,{error:"Persistent revisions are disabled."});
+  try{
+   if(path==="sync/revisions"&&request.method==="GET"){
+    const saved=await readRevision(bucket,user);
+    return json(200,{initialized:!!saved,revision:saved?.current.revision??null});
+   }
+   if(path==="sync/commit"&&request.method==="POST"){
+    if(request.headers.get("origin")!==url.origin||request.headers.get("sec-fetch-site")==="cross-site")return json(403,{error:"Same-origin commit required."});
+    if(!/^application\\/json(?:;|$)/i.test(request.headers.get("content-type")||""))return json(415,{error:"JSON request required."});
+    let input;try{const bytes=await bounded(request);if(bytes.length>4096)return json(413,{error:"Commit request too large."});input=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));}catch{return json(400,{error:"Invalid commit request."});}
+    if(!object(input)||!UUID.test(input.id||"")||!Number.isSafeInteger(input.baseRevision)||input.baseRevision<0||!HASH.test(input.checksum||""))return json(400,{error:"Invalid commit reference."});
+    const staged=await bucket.get(prefix+input.id);
+    if(!staged||staged.size>MAX)return json(404,{error:"Staged operation not found."});
+    const bytes=await staged.arrayBuffer();
+    if(await digest(bytes)!==input.checksum)return json(409,{error:"Staged checksum mismatch."});
+    const batch=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+    if(!validate(batch)||batch.id!==input.id)return json(400,{error:"Invalid staged operation."});
+    const result=await persistRevision(bucket,user,batch,{deviceId:device,baseRevision:input.baseRevision,validateState:validateSyncState});
+    const applied=["committed","duplicate"].includes(result.status);
+    const code=applied?200:result.status==="retry-required"?503:409;
+    return json(code,{...result,id:input.id,checksum:input.checksum,applied});
+   }
+   return json(405,{error:"Unsupported revision operation."});
+  }catch{return json(503,{error:"Revision storage unavailable; retain local operations."});}
+ }
  if(path==="sync/batches"&&request.method==="POST"){
   if(request.headers.get("origin")!==url.origin||request.headers.get("sec-fetch-site")==="cross-site")return json(403,{error:"Same-origin upload required."});
   if(!/^application\/json(?:;|$)/i.test(request.headers.get("content-type")||""))return json(415,{error:"JSON batch required."});

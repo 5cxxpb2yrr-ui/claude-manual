@@ -1,0 +1,44 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {serveGarageBackup} from "../garage-backup-gateway.mjs";
+import {initializeRevision} from "../garage-sync-persistence.mjs";
+import {validateSyncState} from "../garage-sync-validator.mjs";
+import {createHash} from "node:crypto";
+const user="a".repeat(64),other="b".repeat(64),device="12345678-1234-4234-8234-123456789abc",id="87654321-4321-4321-8321-abcdef123456";
+const origin="https://motornote-preview.phillipstg.workers.dev",base=origin+"/api/garage-backup/sync/";
+const state={vehicles:[{id:"v",name:"Car"}],inventory:[],inventoryLedger:[]};
+const operation={version:1,id,sequence:1,reason:"Edit",createdAt:"2026-12-10T21:55:00Z",reviewRequired:false,operations:[{collection:"vehicles",kind:"update",recordId:"v",before:{id:"v",name:"Car"},after:{id:"v",name:"Scion"}}]};
+const body=JSON.stringify(operation),checksum=createHash("sha256").update(body).digest("hex");
+function harness(){
+ const data=new Map([["devices/v1/"+user+"/"+device,{}]]);let n=0;
+ const bucket={async get(k){return data.get(k)||null;},async put(k,bytes,{onlyIf}){
+ const old=data.get(k);if(onlyIf.etagDoesNotMatch==="*"&&old)return null;if(onlyIf.etagMatches&&old?.etag!==onlyIf.etagMatches)return null;
+ const b=bytes.slice(),etag=String(++n);data.set(k,{etag,size:b.length,text:async()=>new TextDecoder().decode(b),arrayBuffer:async()=>b.buffer.slice(0)});return {etag};
+ }};
+ const env={GARAGE_BACKUPS:bucket,GARAGE_SYNC_STAGING:"enabled",GARAGE_SYNC_REVISIONS:"enabled"};
+ const call=(path,input,principal=user,extra={})=>serveGarageBackup(new Request(base+path,{method:input===undefined?"GET":"POST",...(input===undefined?{}:{body:typeof input==="string"?input:JSON.stringify(input)}),headers:{"x-backup-device-id":device,origin,"content-type":"application/json","x-sync-sha256":checksum,...extra}}),env,{identify:async()=>principal});
+ return {call,bucket,env};
+}
+const commit={id,checksum,baseRevision:0};
+test("revision endpoints remain opt-in, isolated, and same-origin",async()=>{
+ const h=harness();delete h.env.GARAGE_SYNC_REVISIONS;assert.equal((await h.call("revisions")).status,503);h.env.GARAGE_SYNC_REVISIONS="enabled";
+ assert.equal((await h.call("revisions",undefined,other)).status,403);
+ assert.equal((await h.call("commit",commit,user,{origin:"https://other.test"})).status,403);
+ assert.equal((await h.call("commit",commit)).status,404);
+});
+test("staged data is acknowledged only after explicit baseline and durable commit",async()=>{
+ const h=harness();assert.equal((await h.call("batches",body)).status,201);
+ assert.equal((await h.call("commit",commit)).status,409);
+ assert.equal((await (await h.call("revisions")).json()).initialized,false);
+ await initializeRevision(h.bucket,user,state,validateSyncState);
+ assert.equal((await h.call("commit",{...commit,checksum:"0".repeat(64)})).status,409);
+ const first=await (await h.call("commit",commit)).json();assert.equal(first.applied,true);assert.equal(first.status,"committed");
+ const retry=await (await h.call("commit",commit)).json();assert.equal(retry.status,"duplicate");assert.equal(retry.applied,true);
+ assert.equal((await (await h.call("revisions")).json()).revision,1);
+});
+test("server validation rejects unjournaled or negative inventory and duplicate records",()=>{
+ assert.deepEqual(validateSyncState(state),[]);
+ assert.ok(validateSyncState({...state,inventory:[{id:"p",quantity:1}]}).length);
+ assert.ok(validateSyncState({...state,inventory:[{id:"p",quantity:-1}]}).length);
+ assert.ok(validateSyncState({...state,vehicles:[{id:"v"},{id:"v"}]}).length);
+});

@@ -97,6 +97,21 @@ function measuredVolumeStatus(part,ledger=[],reserved=part?.reservedQuantity??0,
   return {status:"measured",observedAt:observation.observedAt,total:convert(total),unreservedMinimum:convert(available),unit,fullCount:observation.fullCount,openCount:basis.count-observation.fullCount};
  }catch{return {status:"stale",observedAt:observation.observedAt};}
 }
+// Measured use keeps whole-package stock counts separate from actual remaining fluid.
+function measuredFluidUse(part,ledger,reserved,input,now=new Date().toISOString()){
+ const basis=volumeObservationBasis(part,ledger,reserved),obs=part?.volumeObservation;
+ if(!basis||!obs||JSON.stringify(basis)!==JSON.stringify(obs.basis)||JSON.stringify(basis)!==JSON.stringify(input?.basis)||JSON.stringify(obs)!==JSON.stringify(input?.observation))throw Error("Measured stock changed. Record a fresh fluid stocktake.");
+ if(basis.reserved!==0)throw Error("Resolve all reservations before measured fluid use.");
+ measureRemainingVolume(part,ledger,reserved,{...obs,confirmed:true},obs.observedAt);
+ if(input.confirmed!==true||!Object.hasOwn(volumeMl,input.unit)||!Number.isFinite(Date.parse(now)))throw Error("Confirm actual usage and volume unit.");
+ const nonblank=v=>v!=null&&String(v).trim()!=="";
+ const used=Number(input.quantity),empty=Number(input.emptiedCount),full=Number(input.fullCount),count=basis.count-empty;
+ if(![input.quantity,input.emptiedCount,input.fullCount].every(nonblank)||!Number.isFinite(used)||used<=0||!Number.isSafeInteger(empty)||empty<0||empty>basis.count||!Number.isSafeInteger(full)||full<0||full>count||full>obs.fullCount)throw Error("Enter actual volume, emptied stock units and remaining full stock units.");
+ const total=obs.fullCount*basis.capacityMl+obs.openVolume*volumeMl[obs.unit],usedMl=used*volumeMl[input.unit],remaining=total-usedMl,openCount=count-full,openMl=remaining-full*basis.capacityMl,tolerance=1e-6;
+ if(remaining< -tolerance||openMl< -tolerance||openMl>openCount*basis.capacityMl+tolerance||(!openCount&&Math.abs(openMl)>tolerance)||(openCount>0&&openMl<=tolerance))throw Error("Remaining volume does not agree with the reported full and emptied stock units.");
+ // Do not infer volume from empty containers. The physical count changes only when explicitly removed.
+ return {quantity:count,fullCount:full,openVolume:Math.max(0,openMl)/volumeMl[input.unit],unit:input.unit,observedAt:now,usedVolume:used,emptiedCount:empty,remainingVolume:Math.max(0,remaining)/volumeMl[input.unit]};
+}
 function packageVolume(s){
  const m=String(s||"").toLowerCase().match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(us\s*)?(fl\.?\s*oz|fluid ounces?|quarts?|qts?|gallons?|gal|lit(?:er|re)s?|l|ml)\b/);
  if(!m)return null;const n=Number(m[1]),u=m[3];return n*(/^fl|^fluid/.test(u)?0.0295735296:/^q/.test(u)?0.946352946:/^gal/.test(u)?3.785411784:u==="ml"?0.001:1);
@@ -669,5 +684,5 @@ function findDocumentDuplicate(docs,identity,receipt){
  return (docs||[]).find(d=>d.id===identity.id||d.textHash===identity.textHash||(receipt&&d.invoice&&norm(d.invoice.vendor)===norm(receipt.vendor)&&norm(d.invoice.orderNumber)===norm(receipt.orderNumber)));
 }
 
-const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,validGTIN,matches,classifyProduct,parsePackageMeasure,validatePackageMeasure,nominalPackageVolume,volumeObservationBasis,measureRemainingVolume,measuredVolumeStatus,legacyBarcodeCandidates,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,validGTIN,matches,classifyProduct,parsePackageMeasure,validatePackageMeasure,nominalPackageVolume,volumeObservationBasis,measureRemainingVolume,measuredVolumeStatus,measuredFluidUse,legacyBarcodeCandidates,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

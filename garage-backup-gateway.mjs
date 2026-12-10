@@ -22,6 +22,9 @@ async function readBounded(request){
  finally{reader.releaseLock();}
  const data=new Uint8Array(size);let offset=0;for(const chunk of chunks){data.set(chunk,offset);offset+=chunk.byteLength;}return data;
 }
+const devicePattern=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const validName=n=>typeof n==="string"&&n.trim().length>0&&n.length<=48&&!/[\u0000-\u001f\u007f]/.test(n);
+const deviceInfo=o=>devicePattern.test(o.customMetadata?.deviceId||"")&&validName(o.customMetadata?.deviceName)?{deviceId:o.customMetadata.deviceId,deviceName:o.customMetadata.deviceName}:{};
 const collections=["vehicles","logs","projects","inventory","inventoryLedger","vendorOrders","toolInventory","maintenancePlans","archivedMaintenance"];
 export async function serveGarageBackup(request,env,{identify=owner}={}){
  const url=new URL(request.url),path=url.pathname.slice("/api/garage-backup/".length);
@@ -34,8 +37,8 @@ export async function serveGarageBackup(request,env,{identify=owner}={}){
  if(path==="status"&&request.method==="GET")return reply(200,{configured:true,maxBytes:LIMIT,environment:"preview"});
  if(path==="snapshots"&&request.method==="GET"){
   const cursor=url.searchParams.get("cursor")||undefined;
-  const list=await bucket.list({prefix,limit:100,cursor});
-  return reply(200,{items:list.objects.map(o=>({id:o.key.slice(prefix.length),bytes:o.size,uploadedAt:o.uploaded.toISOString()})).sort((a,b)=>b.uploadedAt.localeCompare(a.uploadedAt)),cursor:list.truncated?list.cursor:null});
+  const list=await bucket.list({prefix,limit:100,cursor,include:["customMetadata"]});
+  return reply(200,{items:list.objects.map(o=>({id:o.key.slice(prefix.length),bytes:o.size,uploadedAt:o.uploaded.toISOString(),...deviceInfo(o)})).sort((a,b)=>b.uploadedAt.localeCompare(a.uploadedAt)),cursor:list.truncated?list.cursor:null});
  }
  if(path==="snapshots"&&request.method==="POST"){
   if(request.headers.get("origin")!==url.origin||request.headers.get("sec-fetch-site")==="cross-site")return reply(403,{error:"Same-origin backup request required."});
@@ -45,12 +48,15 @@ export async function serveGarageBackup(request,env,{identify=owner}={}){
   if(!Number.isInteger(state?.schemaVersion)||state.schemaVersion<1||state.schemaVersion>9||!collections.every(k=>Array.isArray(state[k]))||!state.vehicles.length)return reply(400,{error:"Complete portable backup required."});
   const id=await sha(data);
   if(request.headers.get("x-backup-sha256")!==id)return reply(400,{error:"Backup checksum mismatch."});
+  const deviceId=request.headers.get("x-backup-device-id"),encodedName=request.headers.get("x-backup-device-name");
+  let deviceName;try{deviceName=encodedName===null?null:decodeURIComponent(encodedName);}catch{return reply(400,{error:"Invalid backup device name."});}
+  if((deviceId!==null||encodedName!==null)&&(!devicePattern.test(deviceId||"")||!validName(deviceName)))return reply(400,{error:"Invalid backup device identity."});
   const key=prefix+id;
-  const saved=await bucket.put(key,data,{onlyIf:{etagDoesNotMatch:"*"},sha256:id,httpMetadata:{contentType:"application/json"}});
+  const saved=await bucket.put(key,data,{onlyIf:{etagDoesNotMatch:"*"},sha256:id,httpMetadata:{contentType:"application/json"},...(deviceId?{customMetadata:{deviceId,deviceName:deviceName.trim()}}:{})});
   // Verify the stored bytes even on an idempotent retry; never overwrite an existing object.
   const stored=await bucket.get(key);
   if(!stored||stored.size!==data.byteLength||await sha(await stored.arrayBuffer())!==id)return reply(502,{error:"Stored backup verification failed."});
-  return reply(saved?201:200,{id,bytes:stored.size,uploadedAt:stored.uploaded.toISOString(),verified:true});
+  return reply(saved?201:200,{id,bytes:stored.size,uploadedAt:stored.uploaded.toISOString(),...deviceInfo(stored),verified:true});
  }
  if(request.method==="GET"&&path.startsWith("snapshots/")){
   const id=path.slice("snapshots/".length);if(!idPattern.test(id))return reply(404,{error:"Backup not found."});

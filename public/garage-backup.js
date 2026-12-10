@@ -104,5 +104,22 @@ async function inspect(input,maxSchemaVersion,audit){
  }
  return {schemaVersion:input.schemaVersion,counts:Object.fromEntries(keys.map(k=>[k,checked[k].length])),attachments:files.length,attachmentBytes,reminderCount:validateReminders(checked),portable:true};
 }
-const api={portable,candidate,attachments,validData,inspect};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
+// Compare the exact selected snapshot with current local records before a manual restore.
+const sha256=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+async function restoreFingerprint(state){
+ const snapshot={...state};delete snapshot.savedAt;
+ return sha256(new TextEncoder().encode(JSON.stringify(snapshot)));
+}
+async function reviewCloudRestore(bytes,id,local,maxSchemaVersion,audit){
+ if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.byteLength>16*1024*1024||!/^[a-f0-9]{64}$/.test(id)||await sha256(bytes)!==id)throw Error("Cloud backup checksum or size verification failed.");
+ const raw=new TextDecoder("utf-8",{fatal:true}).decode(bytes),input=JSON.parse(raw),report=await inspect(input,maxSchemaVersion,audit);
+ const localCounts={...Object.fromEntries(keys.map(k=>[k,(local[k]||[]).length])),sourceDocuments:(local.sourceDocuments||[]).length,attachments:attachments(local).length,reminders:validateReminders(local)};
+ const incomingCounts={...report.counts,sourceDocuments:(input.sourceDocuments||[]).length,attachments:report.attachments,reminders:report.reminderCount};
+ const comparison=Object.keys(localCounts).map(key=>({key,current:localCounts[key],incoming:incomingCounts[key]}));
+ const losses=comparison.filter(row=>row.incoming<row.current).map(row=>row.key);
+ const substantive=comparison.filter(row=>!["vehicles"].includes(row.key));
+ const emptyBackup=substantive.every(row=>row.incoming===0),localPopulated=substantive.some(row=>row.current>0);
+ return {raw,id,comparison,losses,blocked:emptyBackup&&localPopulated,localFingerprint:await restoreFingerprint(local),schemaVersion:report.schemaVersion,attachmentBytes:report.attachmentBytes};
+}
+const api={portable,candidate,attachments,validData,inspect,restoreFingerprint,reviewCloudRestore};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

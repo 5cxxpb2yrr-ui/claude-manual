@@ -163,5 +163,28 @@ function persistJournaledState(db,state,reason,id){
   }catch(e){failure=e;tx.abort();}};
  });
 }
-const api={portable,candidate,attachments,validData,inspect,restoreFingerprint,reviewCloudRestore,buildChangeBatch,persistJournaledState};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
+// Read-only summary: do not expose record payloads or remove unacknowledged batches.
+function summarizeJournal(rows,limit=20){
+ const recent=[],seen=new Set();let batches=0,operations=0,reviewRequired=0,latestSequence=0;
+ for(const row of rows){
+  const b=row?.value;
+  if(!b||b.version!==1||typeof b.id!=="string"||row.key!=="sync-journal-v1:"+b.id||!Number.isSafeInteger(b.sequence)||b.sequence<1||seen.has(b.sequence)||!Array.isArray(b.operations))throw Error("Invalid local change journal.");
+  seen.add(b.sequence);batches++;operations+=b.operations.length;if(b.reviewRequired)reviewRequired++;
+  latestSequence=Math.max(latestSequence,b.sequence);
+  const counts={};for(const op of b.operations){const kind=op?.kind;if(!["create","update","delete","order","setting","replace-collection"].includes(kind))throw Error("Invalid journal operation.");counts[kind]=(counts[kind]||0)+1;}
+  recent.push({id:b.id,sequence:b.sequence,createdAt:b.createdAt,reviewRequired:!!b.reviewRequired,count:b.operations.length,counts});
+  recent.sort((a,b)=>b.sequence-a.sequence);if(recent.length>limit)recent.pop();
+ }
+ return {batches,operations,reviewRequired,latestSequence,recent};
+}
+function readJournalSummary(db){
+ return new Promise((resolve,reject)=>{
+  if(!db){reject(Error("IndexedDB unavailable; change journal not active."));return;}
+  const tx=db.transaction("meta","readonly"),store=tx.objectStore("meta");
+  const rows=[];let failure,result;const range=IDBKeyRange.bound("sync-journal-v1:","sync-journal-v1:\uffff"),cursor=store.openCursor(range);
+  tx.oncomplete=()=>failure?reject(failure):resolve(result);tx.onabort=()=>reject(failure||tx.error||Error("Journal read aborted."));tx.onerror=()=>reject(tx.error||Error("Journal read failed."));
+  cursor.onsuccess=()=>{try{const item=cursor.result;if(item){const b=item.value?.value;rows.push({key:item.key,value:{...b,operations:b?.operations?.map(op=>({kind:op?.kind}))}});item.continue();}else result=summarizeJournal(rows);}catch(e){failure=e;tx.abort();}};
+ });
+}
+const api={portable,candidate,attachments,validData,inspect,restoreFingerprint,reviewCloudRestore,buildChangeBatch,persistJournaledState,summarizeJournal,readJournalSummary};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

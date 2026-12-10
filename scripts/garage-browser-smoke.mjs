@@ -2224,6 +2224,16 @@ async function run(name,launcher){
  await app(page,(a,id)=>a.openEditPartModal(a.inventory.find(p=>p.id===id)),distributedId);
  const editor=page.getByRole("dialog",{name:"Inventory item",exact:true}),tabs=editor.getByRole("group",{name:"Inventory item sections"}),stock=editor.locator('[data-inventory-section="stock"]'),product=editor.locator('[data-inventory-section="product"]'),fluid=editor.locator('[data-inventory-section="fluid"]'),records=editor.locator('[data-inventory-section="records"]');
  await editor.locator("[data-inventory-summary]").waitFor({state:"visible"});
+ await editor.getByRole("button",{name:"Edit storage & reorder settings",exact:true}).click();
+ await editor.getByText("Automatically suggest replenishment",{exact:true}).click();
+ await editor.getByLabel("Low stock threshold",{exact:true}).fill("1");
+ await editor.getByLabel("Target stock level",{exact:true}).fill("4");
+ await editor.getByRole("button",{name:"Save settings",exact:true}).click();
+ await editor.getByText("Storage change saved.",{exact:true}).waitFor({state:"visible"});
+ await saved(page);
+ const settings=await app(page,(a,id)=>{const p=a.inventory.find(x=>x.id===id);return {quantity:p.quantity,minimum:p.reorderMinimum,target:p.reorderTarget,allocations:p.stockAllocations};},distributedId);
+ assert.equal(settings.quantity,3);assert.equal(settings.minimum,1);assert.equal(settings.target,4);assert.equal(settings.allocations[0].quantity,1);
+
  assert.equal(await stock.isVisible(),true);assert.equal(await product.isVisible(),false);assert.equal(await fluid.isVisible(),false);assert.equal(await records.isVisible(),false);
  const bounds=await editor.evaluate(el=>{const r=el.getBoundingClientRect(),f=el.querySelector("footer").getBoundingClientRect();return {top:r.top,bottom:r.bottom,footerBottom:f.bottom,height:innerHeight};});
  assert.ok(bounds.top>=0&&bounds.bottom<=bounds.height+1&&bounds.footerBottom<=bounds.height+1,"Editor and save footer fit viewport");

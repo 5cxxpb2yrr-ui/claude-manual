@@ -121,5 +121,47 @@ async function reviewCloudRestore(bytes,id,local,maxSchemaVersion,audit){
  const emptyBackup=substantive.every(row=>row.incoming===0),localPopulated=substantive.some(row=>row.current>0);
  return {raw,id,comparison,losses,blocked:emptyBackup&&localPopulated,localFingerprint:await restoreFingerprint(local),schemaVersion:report.schemaVersion,attachmentBytes:report.attachmentBytes};
 }
-const api={portable,candidate,attachments,validData,inspect,restoreFingerprint,reviewCloudRestore};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
+// Local-only change journal: no transport or automatic merge is authorized.
+const journalKeys=[...keys,"sourceDocuments"];
+const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function indexRows(rows){
+ const indexed=new Map();
+ for(const row of rows){if(!row||!["string","number"].includes(typeof row.id)||!String(row.id).trim()||indexed.has(String(row.id)))return null;indexed.set(String(row.id),row);}
+ return indexed;
+}
+function buildChangeBatch(previous,next,{id,sequence,reason}){
+ if(!previous)return null; // First persisted state is a baseline, not a series of creates.
+ const operations=[];
+ for(const collection of journalKeys){
+  const before=previous[collection]||[],after=next[collection]||[];
+  if(equal(before,after))continue;
+  const old=indexRows(before),updated=indexRows(after);
+  if(!old||!updated){operations.push({collection,kind:"replace-collection",before,after});continue;}
+  for(const [recordId,row] of old){if(!updated.has(recordId))operations.push({collection,kind:"delete",recordId,before:row});}
+  for(const [recordId,row] of updated){if(!old.has(recordId))operations.push({collection,kind:"create",recordId,after:row});else if(!equal(old.get(recordId),row))operations.push({collection,kind:"update",recordId,before:old.get(recordId),after:row});}
+  const oldOrder=[...old.keys()],newOrder=[...updated.keys()];
+  if(!equal(oldOrder,newOrder))operations.push({collection,kind:"order",before:oldOrder,after:newOrder});
+ }
+ for(const field of ["schemaVersion","maintenanceSetupVersion"]){if(!equal(previous[field],next[field]))operations.push({kind:"setting",field,before:previous[field]??null,after:next[field]??null});}
+ if(!operations.length&&reason!=="Backup recovery")return null;
+ if(typeof id!=="string"||!id||!Number.isSafeInteger(sequence)||sequence<1)throw Error("Invalid local change identity.");
+ return copy({version:1,id,sequence,createdAt:next.savedAt,reason,reviewRequired:reason==="Backup recovery",operations});
+}
+// Both state and journal entries share one IndexedDB transaction. Existing schema is unchanged.
+function persistJournaledState(db,state,reason,id){
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(["state","meta"],"readwrite"),store=tx.objectStore("state"),meta=tx.objectStore("meta");
+  let failure,batch=null;
+  tx.oncomplete=()=>resolve(batch);tx.onabort=()=>reject(failure||tx.error||Error("State and journal write aborted."));tx.onerror=()=>reject(failure||tx.error||Error("State and journal write failed."));
+  const previous=store.get("current"),counter=meta.get("sync-journal-sequence-v1");
+  counter.onsuccess=()=>{try{
+   const last=counter.result?.value??0;
+   if(!Number.isSafeInteger(last)||last<0||last>=Number.MAX_SAFE_INTEGER)throw Error("Invalid local journal sequence.");
+   batch=buildChangeBatch(previous.result?.value,state,{id,sequence:last+1,reason});
+   if(batch){meta.add({key:"sync-journal-v1:"+id,value:batch});meta.put({key:"sync-journal-sequence-v1",value:batch.sequence});}
+   store.put({key:"current",value:state});
+  }catch(e){failure=e;tx.abort();}};
+ });
+}
+const api={portable,candidate,attachments,validData,inspect,restoreFingerprint,reviewCloudRestore,buildChangeBatch,persistJournaledState};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

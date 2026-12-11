@@ -1,3 +1,4 @@
+import "./public/garage-reminders.js";
 import {normalizeAttachmentState,attachmentsOf} from "./public/garage-sync-attachment-state.mjs";
 import "./public/garage-backup.js";
 import {validateSyncState} from "./garage-sync-validator.mjs";
@@ -14,12 +15,12 @@ export async function reviewBaseline(bucket,user,id,{attachmentsEnabled=false}={
   const state=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
   if(state.schemaVersion!==9)return {status:"schema-review"};
   const backup=globalThis.MotorNoteBackup,engine=globalThis.MotorNoteInventoryEngine;
-  const report=await backup.inspect(state,9,engine.audit);
-  if(validateSyncState(state).length)return {status:"state-integrity"};
+  let report;try{report=await backup.inspect(state,9,engine.audit);}catch{return {status:"backup-inspection-failed",error:"Backup inspection failed on the server. Original backup retained."};}
+  if(validateSyncState(state).length)return {status:"state-integrity",error:"Synchronization integrity validation failed. Existing records retained."};
   const vehicles=new Set(state.vehicles.map(v=>String(v.id)));
-  if([...state.logs,...state.projects,...state.maintenancePlans].some(r=>!vehicles.has(String(r.vehicleId))))return {status:"state-integrity"};
+  for(const collection of ["logs","projects","maintenancePlans"]){const count=state[collection].filter(r=>!vehicles.has(String(r.vehicleId))).length;if(count)return {status:"state-integrity",error:"Vehicle link review required: "+collection+" ("+count+" records). No records changed."};}
   if(attachmentsOf(state).length&&!attachmentsEnabled)return {status:"attachment-sync-disabled"};
-  const normalized=await normalizeAttachmentState(state);
+  let normalized;try{normalized=await normalizeAttachmentState(state);}catch{return {status:"attachment-review-required",error:"Attachment verification failed. Original files retained."};}
   if(new TextEncoder().encode(JSON.stringify(normalized.state)).length>MAX-2048)return {status:"size-limit"};
   return {status:"review-ready",state:normalized.state,files:normalized.files,report:{...report,sourceDocuments:(state.sourceDocuments||[]).length},snapshotId:id};
  }catch{return {status:"invalid-backup"};}

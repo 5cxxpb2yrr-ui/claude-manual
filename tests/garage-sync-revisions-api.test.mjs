@@ -84,3 +84,12 @@ test("incremental pull is ordered, bounded, device-isolated and pins its target 
  const tail=await (await h.call("delta?after=2")).json();assert.equal(tail.entries[0].revision,3);
  const empty=await (await h.call("delta?after=3")).json();assert.deepEqual(empty.entries,[]);assert.equal(empty.next,3);
 });
+
+ test("baseline review accepts real vehicle reminder storage on the Worker",async()=>{
+ const h=harness(),vehicles=[{id:"v",name:"Car",motorNoteRemindersV1:[]}];
+ const full={schemaVersion:9,maintenanceSetupVersion:2,vehicles,logs:[],projects:[],inventory:[],inventoryLedger:[],vendorOrders:[],toolInventory:[],maintenancePlans:[],archivedMaintenance:[]};
+ const bytes=new TextEncoder().encode(JSON.stringify(full)),snapshotId=createHash("sha256").update(bytes).digest("hex");
+ await h.bucket.put("v1/"+user+"/"+snapshotId,bytes,{onlyIf:{etagDoesNotMatch:"*"}});
+ const review=await h.call("baseline/review?snapshotId="+snapshotId);assert.equal(review.status,200);assert.equal((await review.json()).report.reminderCount,0);
+ const confirm=await h.call("baseline/confirm",{snapshotId,confirmation:"INITIALIZE FROM THIS BACKUP"});assert.equal(confirm.status,201);
+ });

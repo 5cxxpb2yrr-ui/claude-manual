@@ -40,7 +40,12 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   const response=await fetcher(root+"snapshots/"+id,{...opts,headers});
   if(!response.ok||response.headers.get("x-backup-sha256")!==id)throw Error("Baseline backup download could not be verified.");
   const bytes=new Uint8Array(await response.arrayBuffer()),raw=await verifyBaselineBytes(bytes,id,state=>validator===safeState?validateSyncState(state):validator(state)),prepared=await lifecycle.prepareBaseline(raw,local.localState),state=prepared.remote;
-  if(validator(state).length||!local.localState||comparable(prepared.local)!==comparable(state))throw Error("Local records differ from this backup. No records were replaced.");
+  if(validator(state).length)throw Error("Local synchronization integrity validation failed. No records were replaced.");
+  if(!local.localState||comparable(prepared.local)!==comparable(state)){
+   const keys=[...new Set([...Object.keys(prepared.local||{}),...Object.keys(state)])].filter(k=>k!=="savedAt"&&JSON.stringify(canonical(prepared.local?.[k]))!==JSON.stringify(canonical(state[k])));
+   const known=["schemaVersion","maintenanceSetupVersion","vehicles","logs","projects","inventory","inventoryLedger","vendorOrders","toolInventory","maintenancePlans","archivedMaintenance","sourceDocuments"];
+   throw Error("Local records differ from this backup. Review "+(keys.filter(k=>known.includes(k)).join(", ")||"additional metadata")+". No records were replaced.");
+  }
   return {snapshotId:id,serverInitialized:remote.initialized,counts:Object.fromEntries(["vehicles","logs","projects","inventory","vendorOrders","sourceDocuments"].map(k=>[k,(state[k]||[]).length])),historicalBatches:local.pending.length};
  }
  async function confirmBaseline(id,confirmed){

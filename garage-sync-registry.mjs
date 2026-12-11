@@ -1,3 +1,4 @@
+import {attachmentDescriptors} from "./public/garage-sync-attachment-state.mjs";
 import {serveSyncAttachment} from "./garage-sync-attachments.mjs";
 import {readDelta} from "./garage-sync-delta.mjs";
 import {reviewBaseline,confirmBaseline} from "./garage-sync-baseline.mjs";
@@ -56,8 +57,8 @@ export async function serveSyncRegistry(request,env,user,path){
     if(!HASH.test(id||""))return json(400,{error:"Select a verified backup."});
     const existing=await readRevision(bucket,user);
     if(existing)return json(409,{status:"baseline-exists",revision:existing.current.revision});
-    const reviewed=await reviewBaseline(bucket,user,id);
-    const {state,...report}=reviewed;
+    const reviewed=await reviewBaseline(bucket,user,id,{attachmentsEnabled:env.GARAGE_SYNC_ATTACHMENTS==="enabled"});
+    const {state,files,...report}=reviewed;
     return json(reviewed.status==="review-ready"?200:reviewed.status==="not-found"?404:409,report);
    }
    if(path==="sync/baseline/confirm"&&request.method==="POST"){
@@ -65,7 +66,7 @@ export async function serveSyncRegistry(request,env,user,path){
     if((request.headers.get("content-type")||"").split(";")[0].trim().toLowerCase()!=="application/json")return json(415,{error:"JSON request required."});
     let input;try{const bytes=await bounded(request);if(bytes.length>4096)return json(413,{error:"Confirmation too large."});input=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));}catch{return json(400,{error:"Invalid confirmation."});}
     if(!object(input)||!HASH.test(input.snapshotId||"")||input.confirmation!=="INITIALIZE FROM THIS BACKUP")return json(400,{error:"Explicit backup confirmation required."});
-    const result=await confirmBaseline(bucket,user,input.snapshotId,device);
+    const result=await confirmBaseline(bucket,user,input.snapshotId,device,{attachmentsEnabled:env.GARAGE_SYNC_ATTACHMENTS==="enabled"});
     return json(result.status==="initialized"?201:result.status==="already-initialized"?200:result.status==="not-found"?404:result.status==="retry-required"?503:409,result);
    }
    if(path==="sync/revisions"&&request.method==="GET"){
@@ -83,6 +84,12 @@ export async function serveSyncRegistry(request,env,user,path){
     if(await digest(bytes)!==input.checksum)return json(409,{error:"Staged checksum mismatch."});
     const batch=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
     if(!validate(batch)||batch.id!==input.id)return json(400,{error:"Invalid staged operation."});
+    for(const op of batch.operations){
+     if(!["logs","projects"].includes(op.collection)||!["create","update"].includes(op.kind))continue;
+     let files;try{files=attachmentDescriptors({logs:[op.after]});}catch{return json(409,{status:"attachment-review-required"});}
+     if(files.length&&env.GARAGE_SYNC_ATTACHMENTS!=="enabled")return json(503,{error:"Attachment synchronization is disabled."});
+     for(const f of files){const stored=await bucket.get("sync-attachments/v1/"+user+"/"+f.sha256);if(!stored||stored.size!==f.size||await digest(await stored.arrayBuffer())!==f.sha256)return json(409,{status:"attachment-not-verified"});}
+    }
     const result=await persistRevision(bucket,user,batch,{deviceId:device,baseRevision:input.baseRevision,validateState:validateSyncState});
     const applied=["committed","duplicate"].includes(result.status);
     const code=applied?200:result.status==="retry-required"?503:409;

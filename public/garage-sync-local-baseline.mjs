@@ -15,9 +15,11 @@ export async function verifyBaselineBytes(bytes,snapshotId,validateState){
  if(!Array.isArray(issues)||issues.length)throw Error("Baseline integrity check failed");
  return state;
 }
-export async function adoptConfirmedBaseline(db,{bytes,snapshotId,receipt,confirmation,validateState}={}){
+export async function adoptConfirmedBaseline(db,{bytes,snapshotId,receipt,confirmation,validateState,prepare}={}){
  if(!db||confirmation!=="ADOPT MATCHING BASELINE"||!HASH.test(snapshotId||"")||receipt?.snapshotId!==snapshotId||!["initialized","already-initialized"].includes(receipt.status)||!Number.isSafeInteger(receipt.revision)||receipt.revision<0)throw Error("Explicit verified baseline confirmation required");
- const state=await verifyBaselineBytes(bytes,snapshotId,validateState);
+ const raw=await verifyBaselineBytes(bytes,snapshotId,prepare?()=>[]:validateState);
+ const prepared=prepare?await prepare(raw):null,state=prepared?.state??raw;
+ if(validateState(state).length)throw Error("Normalized baseline integrity check failed");
  return new Promise((resolve,reject)=>{
   const tx=db.transaction(["state","meta"],"readwrite"),s=tx.objectStore("state"),m=tx.objectStore("meta");
   let failure,result;
@@ -29,7 +31,7 @@ export async function adoptConfirmedBaseline(db,{bytes,snapshotId,receipt,confir
    if(checkpoint.result){fail("checkpoint-already-exists");return;}
    if(coverage.result||slots.some(x=>x.envelope||x.covered)){fail("prior-sync-history");return;}
    const local=current.result?.value;
-   if(!local||comparable(local)!==comparable(state)){fail("local-baseline-mismatch");return;}
+   if(!local||prepared&&(local.savedAt!==prepared.original?.savedAt||comparable(local)!==comparable(prepared.original))||comparable(prepared?.local??local)!==comparable(state)){fail("local-baseline-mismatch");return;}
    const last=sequence.result?.value??0,ids=new Set(),sequences=new Set();
    if(!Number.isSafeInteger(last)||last<0){fail("invalid-journal-sequence");return;}
    for(const slot of slots){
@@ -39,6 +41,7 @@ export async function adoptConfirmedBaseline(db,{bytes,snapshotId,receipt,confir
    }
    // Even if the server advanced, start at revision zero of the exact verified
    // source snapshot, and let subsequent incremental pulls advance normally.
+   if(prepared&&comparable(local)!==comparable(state))s.put({key:"current",value:{...state,savedAt:new Date(Math.max(Date.now(),(Date.parse(local.savedAt)||0)+1)).toISOString()}});
    m.add({key:CHECKPOINT_KEY,value:{sourceSnapshotId:snapshotId,current:{revision:0,state,tombstones:[],applied:[]}}});
    m.add({key:BASELINE_COVERAGE_KEY,value:{version:1,sourceSnapshotId:snapshotId,throughSequence:last,coveredIds:[...ids],adoptedAt:new Date().toISOString()}});
    result={status:"adopted",revision:0,serverRevision:receipt.revision,coveredBatches:ids.size};

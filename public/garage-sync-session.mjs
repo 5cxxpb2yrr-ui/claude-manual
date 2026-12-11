@@ -1,3 +1,5 @@
+import {attachmentIssues} from "./garage-sync-attachment-state.mjs";
+import {createAttachmentLifecycle} from "./garage-sync-attachment-lifecycle.mjs";
 // Explicit synchronization session. No background writes or automatic conflict choices.
 import {readReviewSnapshot} from "./garage-sync-review.mjs";
 import {applyClientDelta} from "./garage-sync-storage.mjs";
@@ -12,10 +14,10 @@ const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
 const comparable=x=>{const c={...x};delete c.savedAt;return JSON.stringify(canonical(c));};
 export const sameSyncState=(a,b)=>!!a&&!!b&&comparable(a)===comparable(b);
-const noAttachments=s=>[...(s?.logs||[]),...(s?.projects||[])].every(r=>!r.attachments?.length);
-const safeState=state=>[...validateSyncState(state),...(!noAttachments(state)?["Attachment synchronization requires a separate verified workflow."]:[])];
+const safeState=state=>[...validateSyncState(state),...attachmentIssues(state)];
 export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState}={}){
  if(!db||!uuid.test(deviceId||""))throw Error("Register this device before synchronization.");
+ const lifecycle=createAttachmentLifecycle({db,deviceId,fetcher});
  const root="/api/garage-backup/",opts={credentials:"same-origin",redirect:"error",cache:"no-store"};
  const headers={"x-backup-device-id":deviceId};
  async function call(path,body,extra={}){
@@ -37,8 +39,8 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   if(!remote.initialized)await call("sync/baseline/review?snapshotId="+id);
   const response=await fetcher(root+"snapshots/"+id,{...opts,headers});
   if(!response.ok||response.headers.get("x-backup-sha256")!==id)throw Error("Baseline backup download could not be verified.");
-  const bytes=new Uint8Array(await response.arrayBuffer()),state=await verifyBaselineBytes(bytes,id,validator);
-  if(!local.localState||comparable(local.localState)!==comparable(state))throw Error("Local records differ from this backup. No records were replaced.");
+  const bytes=new Uint8Array(await response.arrayBuffer()),raw=await verifyBaselineBytes(bytes,id,state=>validator===safeState?validateSyncState(state):validator(state)),prepared=await lifecycle.prepareBaseline(raw,local.localState),state=prepared.remote;
+  if(validator(state).length||!local.localState||comparable(prepared.local)!==comparable(state))throw Error("Local records differ from this backup. No records were replaced.");
   return {snapshotId:id,serverInitialized:remote.initialized,counts:Object.fromEntries(["vehicles","logs","projects","inventory","vendorOrders","sourceDocuments"].map(k=>[k,(state[k]||[]).length])),historicalBatches:local.pending.length};
  }
  async function confirmBaseline(id,confirmed){
@@ -46,10 +48,10 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   await reviewBaseline(id);
   const response=await fetcher(root+"snapshots/"+id,{...opts,headers});
   if(!response.ok||response.headers.get("x-backup-sha256")!==id)throw Error("Baseline backup unavailable.");
-  const bytes=new Uint8Array(await response.arrayBuffer()),state=await verifyBaselineBytes(bytes,id,validator),local=await readReviewSnapshot(db);
-  if(local.checkpoint||comparable(local.localState)!==comparable(state))throw Error("Local state changed; review again.");
+  const bytes=new Uint8Array(await response.arrayBuffer()),raw=await verifyBaselineBytes(bytes,id,state=>validator===safeState?validateSyncState(state):validator(state)),local=await readReviewSnapshot(db),prepared=await lifecycle.prepareBaseline(raw,local.localState,{persist:true});
+  if(local.checkpoint||validator(prepared.remote).length||comparable(prepared.local)!==comparable(prepared.remote))throw Error("Local state changed; review again.");
   const receipt=await call("sync/baseline/confirm",{snapshotId:id,confirmation:"INITIALIZE FROM THIS BACKUP"});
-  return adoptConfirmedBaseline(db,{bytes,snapshotId:id,receipt,confirmation:"ADOPT MATCHING BASELINE",validateState:validator});
+  return adoptConfirmedBaseline(db,{bytes,snapshotId:id,receipt,confirmation:"ADOPT MATCHING BASELINE",validateState:validator,prepare:async raw=>{const normalized=await lifecycle.prepareBaseline(raw,local.localState);return {state:normalized.remote,local:normalized.local,original:local.localState};}});
  }
  async function pull(maxPages=100){
   let through,applied=0;
@@ -60,6 +62,7 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
    const page=await delta(snapshot.checkpoint.current.revision,through);
    const plan=planClientPull({...snapshot,page,deviceId,validateState:validator});
    if(plan.status!=="candidate")return {...plan,applied};
+   await lifecycle.prepareIncoming(plan.localState);
    if(page.entries.length){
     const result=await applyClientDelta(db,{page,deviceId,validateState:validator});
     if(result.status!=="applied")return {...result,applied};
@@ -85,6 +88,7 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
    if(plan.status!=="candidate")return {...plan,sent,pulled};
    const body=JSON.stringify(batch),bytes=new TextEncoder().encode(body);
    if(bytes.length>MAX)return {status:"review-required",sent,pulled,conflict:{code:"batch-size-limit"}};
+   await lifecycle.uploadBatch(batch);
    const checksum=await digest(bytes),staged=await call("sync/batches",body,{"x-sync-sha256":checksum});
    if(staged.staged!==true||staged.applied!==false||staged.id!==batch.id||staged.checksum!==checksum)throw Error("Staged operation receipt mismatch.");
    const committed=await call("sync/commit",{id:batch.id,checksum,baseRevision:incoming.revision});
@@ -111,7 +115,11 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   const snapshot=await readReviewSnapshot(db);
   if(!snapshot.checkpoint)throw Error("Synchronization baseline required.");
   const page=await delta(snapshot.checkpoint.current.revision);
-  return applyExplicitResolution(db,{page,deviceId,validateState:validator,decision:{...offer,choice,confirmed:true,newId:crypto.randomUUID()}});
+  const decision={...offer,choice,confirmed:true,newId:crypto.randomUUID()};
+  const seq=Math.max(0,...snapshot.pending.map(b=>b.sequence))+1;
+  const plan=planExplicitResolution({...snapshot,page,deviceId,validateState:validator},{...decision,sequence:seq,createdAt:new Date().toISOString()});
+  if(plan.status==="resolution-candidate")await lifecycle.prepareIncoming(plan.localState);
+  return applyExplicitResolution(db,{page,deviceId,validateState:validator,decision});
  }
  return {status,reviewBaseline,confirmBaseline,synchronize,resolutionOffer,resolve};
 }

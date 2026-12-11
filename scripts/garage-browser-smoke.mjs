@@ -1,3 +1,4 @@
+import {verifyAtomicResolution} from "./garage-sync-resolution-smoke.mjs";
 import {verifyAtomicSync} from "./garage-sync-storage-smoke.mjs";
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
@@ -400,6 +401,7 @@ async function run(name,launcher){
  await context.addInitScript(({state,cart,origin})=>{if(location.origin!==origin)return;if(!sessionStorage.getItem("fixture-seeded")){localStorage.setItem("motornote_pro_app_state",JSON.stringify(state));localStorage.setItem("lifeos.repair.project-draft.v1",JSON.stringify({id:"fixture-draft",cart}));sessionStorage.setItem("fixture-seeded","1");}},{state:fixture,cart,origin});
  await page.goto(origin+"/garage?newProject=1&repairDraft=fixture-draft");await saved(page);await tab(page,"projects");
  phase="atomic synchronization storage";await verifyAtomicSync(page);console.log(name,"atomic synchronization commit, rollback and reopen passed");
+ phase="atomic conflict resolution";await verifyAtomicResolution(page);console.log(name,"atomic conflict resolution and retained recovery history passed");
  phase="manual cart handoff";
  assert.deepEqual(await page.locator('nav[aria-label="MotorNote navigation"] span').allTextContents(),["Home","Projects","Capture","Inventory","Manuals"]);
  await page.locator('[x-model="newProjectForm.title"]').fill("Fixture cart import");

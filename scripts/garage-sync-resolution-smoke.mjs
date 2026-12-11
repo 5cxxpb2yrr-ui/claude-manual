@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+export async function verifyAtomicResolution(page){
+ const results=await page.evaluate(async()=>{
+  const {applyExplicitResolution,readResolutionHistory,RESOLUTION_PREFIX}=await import("/garage-sync-resolution-storage.mjs");
+  const {CHECKPOINT_KEY}=await import("/garage-sync-storage.mjs");
+  const request=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+  const done=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>reject(t.error||Error("aborted"));});
+  const sourceSnapshotId="a".repeat(64),baseline={vehicles:[{id:"v",name:"Car",mileage:10}],inventory:[],inventoryLedger:[]};
+  const op=(id,name,mileage)=>({version:1,id,sequence:1,reason:"Edit",reviewRequired:false,operations:[{kind:"update",collection:"vehicles",recordId:"v",before:baseline.vehicles[0],after:{id:"v",name,mileage}}]});
+  const own=op("own","Local",10),remote=op("remote","Server",20);
+  const checkpoint={sourceSnapshotId,current:{revision:0,state:baseline,tombstones:[],applied:[]}};
+  const local={...baseline,vehicles:[own.operations[0].after]};
+  const delta={status:"delta",sourceSnapshotId,after:0,through:1,serverRevision:1,next:1,hasMore:false,entries:[{id:"remote",revision:1,baseRevision:0,deviceId:"tablet",batch:remote}]};
+  const out=[];
+  for(const choice of ["keep-local","keep-server"]){
+   const name="motornote-resolution-fixture-"+crypto.randomUUID(),open=indexedDB.open(name,1);
+   open.onupgradeneeded=()=>{open.result.createObjectStore("state",{keyPath:"key"});open.result.createObjectStore("meta",{keyPath:"key"});};
+   let db=await request(open);
+   const newId=crypto.randomUUID(),decision={choice,confirmed:true,batchId:"own",recordId:"v",expectedRevision:1,expectedLocalName:"Local",expectedServerName:"Server",newId};
+   const snapshot=async()=>{const t=db.transaction(["state","meta"],"readonly"),s=t.objectStore("state"),m=t.objectStore("meta"),end=done(t);const rows=await Promise.all([request(s.get("current")),request(m.get(CHECKPOINT_KEY)),request(m.get("sync-journal-v1:own")),request(m.get("sync-journal-v1:"+newId)),request(m.get(RESOLUTION_PREFIX+"own")),request(m.get("sync-journal-sequence-v1"))]);await end;return rows;};
+   const apply=d=>applyExplicitResolution(db,{page:delta,deviceId:"phone",decision:d,validateState:()=>[]});
+   try{
+    const t=db.transaction(["state","meta"],"readwrite"),s=t.objectStore("state"),m=t.objectStore("meta"),end=done(t);
+    s.put({key:"current",value:local});m.put({key:CHECKPOINT_KEY,value:checkpoint});m.put({key:"sync-journal-v1:own",value:own});m.put({key:"sync-journal-sequence-v1",value:4});await end;
+    const before=JSON.stringify(await snapshot()),stale=await apply({...decision,expectedServerName:"Outdated"});
+    const staleUnchanged=before===JSON.stringify(await snapshot());
+    const put=IDBObjectStore.prototype.put;let aborted=false;
+    IDBObjectStore.prototype.put=function(row,...rest){if(row?.key===CHECKPOINT_KEY)throw Error("Injected resolution checkpoint failure");return put.call(this,row,...rest);};
+    try{await apply(decision);}catch{aborted=true;}finally{IDBObjectStore.prototype.put=put;}
+    const rollbackUnchanged=before===JSON.stringify(await snapshot());
+    const result=await apply(decision);db.close();db=await request(indexedDB.open(name,1));
+    const after=await snapshot(),history=await readResolutionHistory(db),retry=await apply(decision);
+    out.push({choice,stale:stale.status,staleUnchanged,aborted,rollbackUnchanged,result,name:after[0].value.vehicles[0].name,mileage:after[0].value.vehicles[0].mileage,revision:after[1].value.current.revision,oldGone:after[2]===undefined,replacement:after[3]?.value??null,archived:after[4].value.batch,sequence:after[5].value,history,retry:retry.status,original:own});
+   }finally{db.close();await request(indexedDB.deleteDatabase(name));}
+  }
+  return out;
+ });
+ for(const r of results){
+  assert.equal(r.stale,"review-required");assert.ok(r.staleUnchanged&&r.aborted&&r.rollbackUnchanged);assert.equal(r.result.status,"resolved");
+  assert.equal(r.name,r.choice==="keep-local"?"Local":"Server");assert.equal(r.mileage,20);assert.equal(r.revision,1);assert.ok(r.oldGone);assert.deepEqual(r.archived,r.original);
+  assert.equal(r.sequence,r.choice==="keep-local"?5:4);assert.equal(r.history.count,1);assert.equal(r.history.recent[0].decision,r.choice);assert.equal(r.retry,"review-required");
+  if(r.choice==="keep-local"){assert.equal(r.replacement.sequence,5);assert.equal(r.replacement.operations[0].before.name,"Server");assert.equal(r.replacement.id,r.result.replacementId);}else assert.equal(r.replacement,null);
+ }
+}

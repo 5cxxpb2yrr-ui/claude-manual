@@ -1,0 +1,114 @@
+// Explicit synchronization session. No background writes or automatic conflict choices.
+import {readReviewSnapshot} from "./garage-sync-review.mjs";
+import {applyClientDelta} from "./garage-sync-storage.mjs";
+import {planClientPull} from "./garage-sync-client.mjs";
+import {verifyBaselineBytes,adoptConfirmedBaseline} from "./garage-sync-local-baseline.mjs";
+import {planExplicitResolution} from "./garage-sync-resolution.mjs";
+import {applyExplicitResolution} from "./garage-sync-resolution-storage.mjs";
+import {validateSyncState} from "./garage-sync-validator.mjs";
+const MAX=1024*1024,HASH=/^[a-f0-9]{64}$/;
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),n=>n.toString(16).padStart(2,"0")).join("");
+const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+const comparable=x=>{const c={...x};delete c.savedAt;return JSON.stringify(canonical(c));};
+const noAttachments=s=>[...(s?.logs||[]),...(s?.projects||[])].every(r=>!r.attachments?.length);
+const safeState=state=>[...validateSyncState(state),...(!noAttachments(state)?["Attachment synchronization requires a separate verified workflow."]:[])];
+export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState}={}){
+ if(!db||!uuid.test(deviceId||""))throw Error("Register this device before synchronization.");
+ const root="/api/garage-backup/",opts={credentials:"same-origin",redirect:"error",cache:"no-store"};
+ const headers={"x-backup-device-id":deviceId};
+ async function call(path,body,extra={}){
+  const response=await fetcher(root+path,{...opts,headers:{...headers,...(body!==undefined?{"content-type":"application/json"}:{}),...extra},...(body!==undefined?{method:"POST",body:typeof body==="string"?body:JSON.stringify(body)}:{})});
+  const value=await response.json();
+  if(!response.ok)throw Error(value.error||value.status||"Synchronization request failed ("+response.status+")");
+  return value;
+ }
+ const status=()=>call("sync/revisions");
+ async function delta(after,through){
+  return call("sync/delta?after="+after+(through===undefined?"":"&through="+through));
+ }
+ async function reviewBaseline(id){
+  if(!HASH.test(id||""))throw Error("Select a verified backup.");
+  const local=await readReviewSnapshot(db);
+  if(local.checkpoint)throw Error("This device already has a synchronization checkpoint.");
+  const remote=await status();
+  if(remote.initialized&&remote.sourceSnapshotId!==id)throw Error("Select the existing server baseline, not a different backup.");
+  if(!remote.initialized)await call("sync/baseline/review?snapshotId="+id);
+  const response=await fetcher(root+"snapshots/"+id,{...opts,headers});
+  if(!response.ok||response.headers.get("x-backup-sha256")!==id)throw Error("Baseline backup download could not be verified.");
+  const bytes=new Uint8Array(await response.arrayBuffer()),state=await verifyBaselineBytes(bytes,id,validator);
+  if(!local.localState||comparable(local.localState)!==comparable(state))throw Error("Local records differ from this backup. No records were replaced.");
+  return {snapshotId:id,serverInitialized:remote.initialized,counts:Object.fromEntries(["vehicles","logs","projects","inventory","vendorOrders","sourceDocuments"].map(k=>[k,(state[k]||[]).length])),historicalBatches:local.pending.length};
+ }
+ async function confirmBaseline(id,confirmed){
+  if(confirmed!==true)throw Error("Explicit baseline approval required.");
+  await reviewBaseline(id);
+  const response=await fetcher(root+"snapshots/"+id,{...opts,headers});
+  if(!response.ok||response.headers.get("x-backup-sha256")!==id)throw Error("Baseline backup unavailable.");
+  const bytes=new Uint8Array(await response.arrayBuffer()),state=await verifyBaselineBytes(bytes,id,validator),local=await readReviewSnapshot(db);
+  if(local.checkpoint||comparable(local.localState)!==comparable(state))throw Error("Local state changed; review again.");
+  const receipt=await call("sync/baseline/confirm",{snapshotId:id,confirmation:"INITIALIZE FROM THIS BACKUP"});
+  return adoptConfirmedBaseline(db,{bytes,snapshotId:id,receipt,confirmation:"ADOPT MATCHING BASELINE",validateState:validator});
+ }
+ async function pull(){
+  let through,applied=0;
+  for(let i=0;i<100;i++){
+   const snapshot=await readReviewSnapshot(db);
+   if(!snapshot.checkpoint)return {status:"baseline-required",applied};
+   const page=await delta(snapshot.checkpoint.current.revision,through);
+   const plan=planClientPull({...snapshot,page,deviceId,validateState:validator});
+   if(plan.status!=="candidate")return {...plan,applied};
+   if(page.entries.length){
+    const result=await applyClientDelta(db,{page,deviceId,validateState:validator});
+    if(result.status!=="applied")return {...result,applied};
+    applied+=page.entries.length;
+   }
+   if(!page.hasMore)return {status:"pulled",applied,revision:page.next};
+   through=page.through;
+  }
+  throw Error("Synchronization page limit reached. Continue with Sync now.");
+ }
+ async function synchronize(){
+  let sent=0,pulled=0;
+  for(let i=0;i<50;i++){
+   const incoming=await pull();pulled+=incoming.applied||0;
+   if(incoming.status!=="pulled")return {...incoming,sent,pulled};
+   const snapshot=await readReviewSnapshot(db);
+   if(!snapshot.checkpoint||snapshot.checkpoint.current.revision!==incoming.revision)return {status:"review-required",sent,pulled,conflict:{code:"local-checkpoint-changed"}};
+   const batch=[...snapshot.pending].sort((a,b)=>a.sequence-b.sequence)[0];
+   if(!batch)return {status:"synchronized",revision:incoming.revision,sent,pulled};
+   const empty={status:"delta",sourceSnapshotId:snapshot.checkpoint.sourceSnapshotId,after:incoming.revision,through:incoming.revision,serverRevision:incoming.revision,next:incoming.revision,hasMore:false,entries:[]};
+   const plan=planClientPull({...snapshot,page:empty,deviceId,validateState:validator});
+   if(plan.status!=="candidate")return {...plan,sent,pulled};
+   const body=JSON.stringify(batch),bytes=new TextEncoder().encode(body);
+   if(bytes.length>MAX)return {status:"review-required",sent,pulled,conflict:{code:"batch-size-limit"}};
+   const checksum=await digest(bytes),staged=await call("sync/batches",body,{"x-sync-sha256":checksum});
+   if(staged.staged!==true||staged.applied!==false||staged.id!==batch.id||staged.checksum!==checksum)throw Error("Staged operation receipt mismatch.");
+   const committed=await call("sync/commit",{id:batch.id,checksum,baseRevision:incoming.revision});
+   if(committed.applied!==true||committed.id!==batch.id||committed.checksum!==checksum||!["committed","duplicate"].includes(committed.status))throw Error("Commit receipt mismatch. Retain local journal.");
+   // Only a verified delta receipt may acknowledge the journal. A lost
+   // response is recovered on the next pull rather than blindly resending.
+   sent++;
+  }
+  const incoming=await pull();return {...incoming,sent,pulled:pulled+(incoming.applied||0),status:incoming.status==="pulled"?"more-work":incoming.status};
+ }
+ async function resolutionOffer(){
+  const snapshot=await readReviewSnapshot(db);if(!snapshot.checkpoint||snapshot.pending.length!==1)return null;
+  const page=await delta(snapshot.checkpoint.current.revision),batch=snapshot.pending[0],op=batch.operations?.[0];
+  if(!op||op.collection!=="vehicles"||op.kind!=="update")return null;
+  const remote=planClientPull({checkpoint:snapshot.checkpoint,localState:snapshot.checkpoint.current.state,pending:[],page,deviceId,validateState:validator});
+  if(remote.status!=="candidate")return null;
+  const server=remote.checkpoint.current.state.vehicles.find(r=>String(r.id)===op.recordId);
+  const offer={batchId:batch.id,recordId:op.recordId,expectedRevision:page.next,expectedLocalName:op.after?.name,expectedServerName:server?.name};
+  const plan=planExplicitResolution({...snapshot,page,deviceId,validateState:validator},{...offer,choice:"keep-server",confirmed:true});
+  return plan.status==="resolution-candidate"?offer:null;
+ }
+ async function resolve(offer,choice,confirmed){
+  if(confirmed!==true||!offer)throw Error("Explicit conflict approval required.");
+  const snapshot=await readReviewSnapshot(db);
+  if(!snapshot.checkpoint)throw Error("Synchronization baseline required.");
+  const page=await delta(snapshot.checkpoint.current.revision);
+  return applyExplicitResolution(db,{page,deviceId,validateState:validator,decision:{...offer,choice,confirmed:true,newId:crypto.randomUUID()}});
+ }
+ return {status,reviewBaseline,confirmBaseline,synchronize,resolutionOffer,resolve};
+}

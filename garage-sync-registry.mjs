@@ -65,7 +65,7 @@ export async function serveSyncRegistry(request,env,user,path){
    }
    if(path==="sync/revisions"&&request.method==="GET"){
     const saved=await readRevision(bucket,user);
-    return json(200,{initialized:!!saved,revision:saved?.current.revision??null});
+    return json(200,{initialized:!!saved,revision:saved?.current.revision??null,sourceSnapshotId:saved?.source?.snapshotId??null});
    }
    if(path==="sync/commit"&&request.method==="POST"){
     if(request.headers.get("origin")!==url.origin||request.headers.get("sec-fetch-site")==="cross-site")return json(403,{error:"Same-origin commit required."});

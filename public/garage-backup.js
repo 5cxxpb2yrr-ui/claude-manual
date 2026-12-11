@@ -148,13 +148,14 @@ function buildChangeBatch(previous,next,{id,sequence,reason}){
  return copy({version:1,id,sequence,createdAt:next.savedAt,reason,reviewRequired:reason==="Backup recovery",operations});
 }
 // Both state and journal entries share one IndexedDB transaction. Existing schema is unchanged.
-function persistJournaledState(db,state,reason,id){
+function persistJournaledState(db,state,reason,id,expectedSavedAt){
  return new Promise((resolve,reject)=>{
   const tx=db.transaction(["state","meta"],"readwrite"),store=tx.objectStore("state"),meta=tx.objectStore("meta");
   let failure,batch=null;
   tx.oncomplete=()=>resolve(batch);tx.onabort=()=>reject(failure||tx.error||Error("State and journal write aborted."));tx.onerror=()=>reject(failure||tx.error||Error("State and journal write failed."));
-  const previous=store.get("current"),counter=meta.get("sync-journal-sequence-v1");
+  const previous=store.get("current"),checkpoint=meta.get("sync-checkpoint-v1"),counter=meta.get("sync-journal-sequence-v1");
   counter.onsuccess=()=>{try{
+   if(checkpoint.result&&previous.result?.value?.savedAt!==expectedSavedAt)throw Error("Saved records changed on another tab or device. Reload before saving.");
    const last=counter.result?.value??0;
    if(!Number.isSafeInteger(last)||last<0||last>=Number.MAX_SAFE_INTEGER)throw Error("Invalid local journal sequence.");
    batch=buildChangeBatch(previous.result?.value,state,{id,sequence:last+1,reason});

@@ -36,7 +36,8 @@ export function applyExplicitResolution(db,{page,deviceId,decision,validateState
     steps.push(()=>m.put(row));
    }
    if(candidate.pending.length)steps.push(()=>m.put({key:SEQUENCE,value:last+1}));
-   steps.push(()=>s.put({key:"current",value:candidate.localState}));
+   const prior=Date.parse(current.result?.value?.savedAt||"")||0;
+   steps.push(()=>s.put({key:"current",value:{...candidate.localState,savedAt:new Date(Math.max(Date.now(),prior+1)).toISOString()}}));
    steps.push(()=>m.put({key:CHECKPOINT_KEY,value:candidate.checkpoint}));
    let writeIndex=0;
    const writeNext=()=>{try{

@@ -15,7 +15,8 @@ export function applyClientDelta(db,{page,deviceId,validateState}={}){
    // The read/write transaction serializes this read against normal journaled saves.
    result=planClientPull({checkpoint:checkpoint.result?.value,localState:current.result?.value,pending,page,deviceId,validateState});
    if(result.status!=="candidate")return;
-   state.put({key:"current",value:result.localState});
+   const prior=Date.parse(current.result?.value?.savedAt||"")||0;
+   state.put({key:"current",value:{...result.localState,savedAt:new Date(Math.max(Date.now(),prior+1)).toISOString()}});
    meta.put({key:CHECKPOINT_KEY,value:result.checkpoint});
    for(const id of result.acknowledged){
     const slot=slots.find(s=>s.batch?.id===id);

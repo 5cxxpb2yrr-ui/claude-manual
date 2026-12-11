@@ -1,0 +1,50 @@
+// Pure client reconciliation. No IndexedDB writes, network requests, or journal deletion.
+import {planReconciliation} from "./garage-sync-reconcile.mjs";
+const copy=x=>JSON.parse(JSON.stringify(x));
+const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+const comparable=state=>{const s=copy(state);delete s.savedAt;return s;};
+const valid=n=>Number.isSafeInteger(n)&&n>=0;
+const hash=/^[a-f0-9]{64}$/;
+export function planClientPull({checkpoint,localState,pending,page,deviceId,validateState}={}){
+ const fail=(code,detail={})=>({status:"review-required",conflict:{code,...detail}});
+ if(!checkpoint||!hash.test(checkpoint.sourceSnapshotId||"")||!checkpoint.current||!valid(checkpoint.current.revision)||!localState||!Array.isArray(pending)||typeof deviceId!=="string"||!deviceId||typeof validateState!=="function")return fail("invalid-client-baseline");
+ if(!page||page.status!=="delta"||page.sourceSnapshotId!==checkpoint.sourceSnapshotId||page.after!==checkpoint.current.revision||!valid(page.through)||!valid(page.serverRevision)||page.serverRevision<page.through||!valid(page.next)||page.next<page.after||page.next>page.through||page.hasMore!==(page.next<page.through)||!Array.isArray(page.entries)||page.entries.length>25||page.entries.length!==page.next-page.after||(page.hasMore&&!page.entries.length))return fail("invalid-delta");
+ try{
+  const queue=[...pending].sort((a,b)=>a.sequence-b.sequence),ids=new Set(),sequences=new Set();
+  for(const batch of queue){
+   if(!batch||!valid(batch.sequence)||batch.sequence<1||typeof batch.id!=="string"||!batch.id||ids.has(batch.id)||sequences.has(batch.sequence))return fail("invalid-journal");
+   ids.add(batch.id);sequences.add(batch.sequence);
+   if(batch.reviewRequired!==false||batch.reason==="Backup recovery")return fail("local-restore-review",{id:batch.id});
+  }
+  // Reconstruct the local state from its last confirmed checkpoint. Unjournaled
+  // differences (including nonportable attachments) must never be overwritten.
+  const replay=(start,batches)=>{
+   let current=copy(start);
+   for(const batch of batches){
+    const result=planReconciliation(current,batch,{baseRevision:current.revision,deviceId,validateState});
+    if(result.status!=="candidate")return {conflict:result.conflict||{code:"unexpected-local-receipt"},id:batch.id};
+    current=result.next;
+   }
+   return {current};
+  };
+  const original=replay(checkpoint.current,queue);
+  if(!original.current)return fail("local-journal-conflict",{id:original.id,reason:original.conflict.code});
+  if(!equal(comparable(original.current.state),comparable(localState)))return fail("local-state-diverged");
+  let remote=copy(checkpoint.current);const acknowledged=[];
+  for(const entry of page.entries){
+   if(!entry||entry.revision!==remote.revision+1||entry.id!==entry.batch?.id||!valid(entry.baseRevision)||entry.baseRevision>remote.revision||typeof entry.deviceId!=="string"||!entry.deviceId)return fail("invalid-delta-entry");
+   if(entry.deviceId===deviceId){
+    const own=queue.find(b=>b.id===entry.id);
+    if(!own||!equal(own,entry.batch))return fail("unmatched-own-receipt",{id:entry.id});
+    acknowledged.push(entry.id);
+   }
+   const result=planReconciliation(remote,entry.batch,{baseRevision:entry.baseRevision,deviceId:entry.deviceId,validateState});
+   if(result.status!=="candidate"||result.revision!==entry.revision)return fail("remote-replay-conflict",{revision:entry.revision,reason:result.conflict?.code});
+   remote=result.next;
+  }
+  const remaining=queue.filter(b=>!acknowledged.includes(b.id)),merged=replay(remote,remaining);
+  if(!merged.current)return fail("pending-local-conflict",{id:merged.id,reason:merged.conflict.code});
+  return {status:"candidate",checkpoint:{sourceSnapshotId:checkpoint.sourceSnapshotId,current:remote},localState:{...merged.current.state,...(localState.savedAt!==undefined?{savedAt:localState.savedAt}:{})},acknowledged,pending:copy(remaining),hasMore:page.hasMore,through:page.through};
+ }catch{return fail("client-reconciliation-failed");}
+}

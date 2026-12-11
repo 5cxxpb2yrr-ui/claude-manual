@@ -24,7 +24,7 @@ export async function reviewBaseline(bucket,user,id){
 }
 export async function confirmBaseline(bucket,user,id,deviceId){
  const existing=await readRevision(bucket,user);
- if(existing)return {status:existing.source?.snapshotId===id?"already-initialized":"baseline-exists",revision:existing.current.revision};
+ if(existing)return {status:existing.source?.snapshotId===id?"already-initialized":"baseline-exists",revision:existing.current.revision,...(existing.source?.snapshotId===id?{snapshotId:id}:{})};
  const reviewed=await reviewBaseline(bucket,user,id);
  if(reviewed.status!=="review-ready")return {status:reviewed.status};
  const result=await initializeRevision(bucket,user,reviewed.state,validateSyncState,{snapshotId:id,deviceId});

@@ -1,0 +1,47 @@
+// Local baseline adoption does not replace state or delete journal records.
+import {CHECKPOINT_KEY} from "./garage-sync-storage.mjs";
+import {scanJournal,BASELINE_COVERAGE_KEY} from "./garage-sync-journal.mjs";
+const HASH=/^[a-f0-9]{64}$/;
+const MAX=8*1024*1024;
+const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+const comparable=x=>{const c={...x};delete c.savedAt;return JSON.stringify(canonical(c));};
+export async function verifyBaselineBytes(bytes,snapshotId,validateState){
+ if(!HASH.test(snapshotId||"")||typeof validateState!=="function"||!(bytes instanceof Uint8Array)||bytes.length>MAX||!bytes.length)throw Error("Invalid baseline download");
+ const actual=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+ if(actual!==snapshotId)throw Error("Baseline checksum mismatch");
+ const state=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+ if(state?.schemaVersion!==9||!Array.isArray(state.vehicles)||!Array.isArray(state.inventory)||!Array.isArray(state.inventoryLedger))throw Error("Unsupported baseline schema");
+ const issues=validateState(state);
+ if(!Array.isArray(issues)||issues.length)throw Error("Baseline integrity check failed");
+ return state;
+}
+export async function adoptConfirmedBaseline(db,{bytes,snapshotId,receipt,confirmation,validateState}={}){
+ if(!db||confirmation!=="ADOPT MATCHING BASELINE"||!HASH.test(snapshotId||"")||receipt?.snapshotId!==snapshotId||!["initialized","already-initialized"].includes(receipt.status)||!Number.isSafeInteger(receipt.revision)||receipt.revision<0)throw Error("Explicit verified baseline confirmation required");
+ const state=await verifyBaselineBytes(bytes,snapshotId,validateState);
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(["state","meta"],"readwrite"),s=tx.objectStore("state"),m=tx.objectStore("meta");
+  let failure,result;
+  tx.oncomplete=()=>resolve(result);
+  tx.onabort=()=>reject(failure||tx.error||Error("Baseline transaction aborted"));
+  const current=s.get("current"),checkpoint=m.get(CHECKPOINT_KEY),coverage=m.get(BASELINE_COVERAGE_KEY),sequence=m.get("sync-journal-sequence-v1");
+  const fail=code=>{result={status:"review-required",code};};
+  scanJournal(m,slots=>{
+   if(checkpoint.result){fail("checkpoint-already-exists");return;}
+   if(coverage.result||slots.some(x=>x.envelope||x.covered)){fail("prior-sync-history");return;}
+   const local=current.result?.value;
+   if(!local||comparable(local)!==comparable(state)){fail("local-baseline-mismatch");return;}
+   const last=sequence.result?.value??0,ids=new Set(),sequences=new Set();
+   if(!Number.isSafeInteger(last)||last<0){fail("invalid-journal-sequence");return;}
+   for(const slot of slots){
+    const b=slot.batch;
+    if(!b||b.sequence>last||ids.has(b.id)||sequences.has(b.sequence)){fail("invalid-journal-sequence");return;}
+    ids.add(b.id);sequences.add(b.sequence);
+   }
+   // Even if the server advanced, start at revision zero of the exact verified
+   // source snapshot, and let subsequent incremental pulls advance normally.
+   m.add({key:CHECKPOINT_KEY,value:{sourceSnapshotId:snapshotId,current:{revision:0,state,tombstones:[],applied:[]}}});
+   m.add({key:BASELINE_COVERAGE_KEY,value:{version:1,sourceSnapshotId:snapshotId,throughSequence:last,coveredIds:[...ids],adoptedAt:new Date().toISOString()}});
+   result={status:"adopted",revision:0,serverRevision:receipt.revision,coveredBatches:ids.size};
+  },e=>{failure=e;tx.abort();});
+ });
+}

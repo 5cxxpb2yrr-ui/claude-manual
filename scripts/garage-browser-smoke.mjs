@@ -1,3 +1,4 @@
+import {verifyBaselineAdoption} from "./garage-sync-baseline-smoke.mjs";
 import {verifyAtomicResolution} from "./garage-sync-resolution-smoke.mjs";
 import {verifyAtomicSync} from "./garage-sync-storage-smoke.mjs";
 import assert from "node:assert/strict";
@@ -402,6 +403,7 @@ async function run(name,launcher){
  await page.goto(origin+"/garage?newProject=1&repairDraft=fixture-draft");await saved(page);await tab(page,"projects");
  phase="atomic synchronization storage";await verifyAtomicSync(page);console.log(name,"atomic synchronization commit, rollback and reopen passed");
  phase="atomic conflict resolution";await verifyAtomicResolution(page);console.log(name,"atomic conflict resolution and retained recovery history passed");
+ phase="local synchronization baseline";await verifyBaselineAdoption(page);console.log(name,"matching baseline adoption, historical journal retention and future operation isolation passed");
  phase="manual cart handoff";
  assert.deepEqual(await page.locator('nav[aria-label="MotorNote navigation"] span').allTextContents(),["Home","Projects","Capture","Inventory","Manuals"]);
  await page.locator('[x-model="newProjectForm.title"]').fill("Fixture cart import");

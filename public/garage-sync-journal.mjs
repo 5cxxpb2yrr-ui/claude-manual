@@ -1,6 +1,7 @@
 // Stable physical journal slots. Original operation evidence survives resolution and acknowledgement.
 export const JOURNAL_PREFIX="sync-journal-v1:";
 export const HISTORY_PREFIX="sync-resolution-history-v1:";
+export const BASELINE_COVERAGE_KEY="sync-baseline-coverage-v1";
 const validBatch=b=>b?.version===1&&typeof b.id==="string"&&!!b.id&&Number.isSafeInteger(b.sequence)&&b.sequence>0&&Array.isArray(b.operations);
 export function decodeJournalSlot(key,row){
  const fail=()=>{throw Error("Invalid journal identity or resolution chain");};
@@ -30,7 +31,7 @@ export function acknowledgedSlot(slot){
  decodeJournalSlot(row.key,row);return row;
 }
 // All consumers use the same exact-key validation; never silently skip missing records.
-export function scanJournal(store,onDone,onError){
+function scanRawJournal(store,onDone,onError){
  const req=store.getAllKeys();
  req.onsuccess=()=>{try{
   const keys=req.result.filter(k=>typeof k==="string"&&k.startsWith(JOURNAL_PREFIX)),slots=[],ids=new Set();
@@ -47,5 +48,30 @@ export function scanJournal(store,onDone,onError){
    }catch(e){onError(e);}};
   }catch(e){onError(e);}};
   next();
+ }catch(e){onError(e);}};
+}
+
+// A confirmed baseline includes the exact local state at adoption. Earlier
+// journal records stay physically intact but are no longer transferable.
+export function scanJournal(store,onDone,onError){
+ const marker=store.get(BASELINE_COVERAGE_KEY);
+ marker.onsuccess=()=>{try{
+  const value=marker.result?.value;
+  if(marker.result&&(!value||value.version!==1||!/^[a-f0-9]{64}$/.test(value.sourceSnapshotId||"")||!Number.isSafeInteger(value.throughSequence)||value.throughSequence<0||!Array.isArray(value.coveredIds)||new Set(value.coveredIds).size!==value.coveredIds.length))throw Error("Invalid baseline journal coverage");
+  scanRawJournal(store,slots=>{
+   if(!value){onDone(slots);return;}
+   const covered=new Set(value.coveredIds);
+   const found=new Set();
+   const active=slots.map(slot=>{
+    if(!slot.envelope&&slot.batch&&slot.batch.sequence<=value.throughSequence){
+     if(!covered.has(slot.batch.id))throw Error("Unverified pre-baseline operation");
+     found.add(slot.batch.id);
+     return {...slot,covered:true,batch:null};
+    }
+    return slot;
+   });
+   if(found.size!==covered.size)throw Error("Baseline journal coverage missing");
+   onDone(active);
+  },onError);
  }catch(e){onError(e);}};
 }

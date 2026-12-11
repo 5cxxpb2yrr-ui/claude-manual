@@ -1,7 +1,8 @@
+import {SYNC_REVISION_MAX_BYTES,sizeLabel} from "./public/garage-sync-limits.mjs";
 // Preview-only persistence primitive; deliberately not wired to HTTP or client acknowledgement.
 import {planReconciliation} from "./garage-sync-reconcile.mjs";
 const keyFor=user=>{if(!/^[a-f0-9]{64}$/.test(user))throw Error("Invalid sync principal");return "sync-revisions/v1/"+user+"/head.json";};
-const MAX=8*1024*1024;
+const MAX=SYNC_REVISION_MAX_BYTES;
 const encode=value=>{const bytes=new TextEncoder().encode(JSON.stringify(value));if(bytes.byteLength>MAX)throw Error("Revision storage limit");return bytes;};
 async function read(bucket,key){
  const object=await bucket.get(key);if(!object)return null;
@@ -29,7 +30,7 @@ export async function persistRevision(bucket,user,batch,options){
   const result=planReconciliation(stored.value.current,batch,options);
   if(result.status!=="candidate")return result;
   const value={...stored.value,current:result.next,history:[...stored.value.history,{revision:result.revision,deviceId:options.deviceId,batchId:batch.id,baseRevision:options.baseRevision}]};
-  const bytes=encode(value);
+  let bytes;try{bytes=encode(value);}catch(e){if(e.message!=="Revision storage limit")throw e;return {status:"review-required",conflict:{code:"revision-capacity",limitBytes:MAX},error:"Revision history has reached its "+sizeLabel(MAX)+" storage budget. Pending operations retained."};}
   const written=await bucket.put(key,bytes,{onlyIf:{etagMatches:stored.etag},httpMetadata:{contentType:"application/json"}});
   if(written)return {status:"committed",revision:result.revision};
  }

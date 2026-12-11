@@ -93,3 +93,16 @@ test("incremental pull is ordered, bounded, device-isolated and pins its target 
  const review=await h.call("baseline/review?snapshotId="+snapshotId);assert.equal(review.status,200);assert.equal((await review.json()).report.reminderCount,0);
  const confirm=await h.call("baseline/confirm",{snapshotId,confirmation:"INITIALIZE FROM THIS BACKUP"});assert.equal(confirm.status,201);
  });
+
+test("document-heavy portable backup above legacy 8 MiB limit initializes and synchronizes without dropping source bytes",async()=>{
+ const h=harness(),raw=Buffer.alloc(7*1024*1024,65),sha256=createHash("sha256").update(raw).digest("hex"),text="Document-heavy fixture",textHash=createHash("sha256").update(text).digest("hex");
+ const full={schemaVersion:9,maintenanceSetupVersion:2,vehicles:[{id:"v",name:"Car"}],logs:[],projects:[],inventory:[],inventoryLedger:[],vendorOrders:[],toolInventory:[],maintenancePlans:[],archivedMaintenance:[],sourceDocuments:[{id:"document-"+sha256,textHash,text,kind:"invoice",links:[{kind:"part",id:"fixture",label:"Part"}],source:{sha256,name:"fixture.pdf",type:"application/pdf",size:raw.length,base64:raw.toString("base64")}}]};
+ const bytes=new TextEncoder().encode(JSON.stringify(full)),snapshotId=createHash("sha256").update(bytes).digest("hex");assert.ok(bytes.length>8*1024*1024&&bytes.length<16*1024*1024);
+ await h.bucket.put("v1/"+user+"/"+snapshotId,bytes,{onlyIf:{etagDoesNotMatch:"*"}});
+ const review=await h.call("baseline/review?snapshotId="+snapshotId);assert.equal(review.status,200);const report=await review.json();assert.equal(report.report.backupBytes,bytes.length);assert.ok(report.report.normalizedBytes>8*1024*1024);
+ const confirm=await h.call("baseline/confirm",{snapshotId,confirmation:"INITIALIZE FROM THIS BACKUP"});assert.equal(confirm.status,201);
+ assert.equal((await h.call("batches",body)).status,201);assert.equal((await h.call("commit",commit)).status,200);
+ const revision=await h.bucket.get("sync-revisions/v1/"+user+"/head.json");const saved=JSON.parse(await revision.text());assert.equal(saved.current.revision,1);assert.equal(saved.current.state.sourceDocuments[0].source.base64,full.sourceDocuments[0].source.base64);
+ const delta=await (await h.call("delta?after=0")).json();assert.equal(delta.next,1);assert.deepEqual(delta.entries[0].batch,operation);
+ const stored=await h.bucket.get("v1/"+user+"/"+snapshotId);assert.equal(createHash("sha256").update(Buffer.from(await stored.arrayBuffer())).digest("hex"),snapshotId);
+});

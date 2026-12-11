@@ -1,12 +1,14 @@
+import {SYNC_BASELINE_MAX_BYTES,sizeLabel} from "./garage-sync-limits.mjs";
 // Local baseline adoption does not replace state or delete journal records.
 import {CHECKPOINT_KEY} from "./garage-sync-storage.mjs";
 import {scanJournal,BASELINE_COVERAGE_KEY} from "./garage-sync-journal.mjs";
 const HASH=/^[a-f0-9]{64}$/;
-const MAX=16*1024*1024;
+const MAX=SYNC_BASELINE_MAX_BYTES;
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
 const comparable=x=>{const c={...x};delete c.savedAt;return JSON.stringify(canonical(c));};
 export async function verifyBaselineBytes(bytes,snapshotId,validateState){
- if(!HASH.test(snapshotId||"")||typeof validateState!=="function"||!(bytes instanceof Uint8Array)||bytes.length>MAX||!bytes.length)throw Error("Invalid baseline download");
+ if(!HASH.test(snapshotId||"")||typeof validateState!=="function"||!(bytes instanceof Uint8Array)||!bytes.length)throw Error("Invalid baseline download");
+ if(bytes.length>MAX)throw Error("Baseline download is "+sizeLabel(bytes.length)+"; limit "+sizeLabel(MAX)+". Local records retained.");
  const actual=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
  if(actual!==snapshotId)throw Error("Baseline checksum mismatch");
  const state=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));

@@ -36,6 +36,8 @@ function inlineBlob(att){
 // Do not discard any metadata except transport representation. The original
 // backup stays immutable; local records are only replaced during confirmed adoption.
 export async function normalizeAttachmentState(state,readLocal=async()=>null){
+ // No transport fields to normalize: avoid cloning document-heavy states unnecessarily.
+ if(!attachmentsOf(state).length)return {state,files:[]};
  const next=JSON.parse(JSON.stringify(state)),files=new Map();
  for(const att of attachmentsOf(next)){
   if(!att||typeof att.id!=="string"||!att.id||att.id.length>256||att.storageKey!=null&&att.storageKey!==att.id)throw Error("Legacy attachment identity requires review");

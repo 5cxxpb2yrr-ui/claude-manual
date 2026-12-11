@@ -36,7 +36,7 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   if(local.checkpoint)throw Error("This device already has a synchronization checkpoint.");
   const remote=await status();
   if(remote.initialized&&remote.sourceSnapshotId!==id)throw Error("Select the existing server baseline, not a different backup.");
-  if(!remote.initialized)await call("sync/baseline/review?snapshotId="+id);
+  const serverReview=!remote.initialized?await call("sync/baseline/review?snapshotId="+id):null;
   const response=await fetcher(root+"snapshots/"+id,{...opts,headers});
   if(!response.ok||response.headers.get("x-backup-sha256")!==id)throw Error("Baseline backup download could not be verified.");
   const bytes=new Uint8Array(await response.arrayBuffer()),raw=await verifyBaselineBytes(bytes,id,state=>validator===safeState?validateSyncState(state):validator(state)),prepared=await lifecycle.prepareBaseline(raw,local.localState),state=prepared.remote;
@@ -46,7 +46,7 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
    const known=["schemaVersion","maintenanceSetupVersion","vehicles","logs","projects","inventory","inventoryLedger","vendorOrders","toolInventory","maintenancePlans","archivedMaintenance","sourceDocuments"];
    throw Error("Local records differ from this backup. Review "+(keys.filter(k=>known.includes(k)).join(", ")||"additional metadata")+". No records were replaced.");
   }
-  return {snapshotId:id,serverInitialized:remote.initialized,counts:Object.fromEntries(["vehicles","logs","projects","inventory","vendorOrders","sourceDocuments"].map(k=>[k,(state[k]||[]).length])),historicalBatches:local.pending.length};
+  return {snapshotId:id,serverInitialized:remote.initialized,counts:Object.fromEntries(["vehicles","logs","projects","inventory","vendorOrders","sourceDocuments"].map(k=>[k,(state[k]||[]).length])),historicalBatches:local.pending.length,backupBytes:bytes.byteLength,normalizedBytes:serverReview?.report?.normalizedBytes??null,revisionCapacityBytes:serverReview?.report?.revisionCapacityBytes??null};
  }
  async function confirmBaseline(id,confirmed){
   if(confirmed!==true)throw Error("Explicit baseline approval required.");

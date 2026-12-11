@@ -5,11 +5,12 @@ export async function verifySyncSession(page){
   const {planReconciliation}=await import("/garage-sync-reconcile.mjs");
   const {readReviewSnapshot}=await import("/garage-sync-review.mjs");
   const {readResolutionHistory}=await import("/garage-sync-resolution-storage.mjs");
+  const {describeAttachmentBytes}=await import("/garage-sync-attachments.mjs");
   const request=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
   const done=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>reject(t.error||Error("aborted"));});
-  const validator=()=>[],baseline={schemaVersion:9,vehicles:[{id:"v",name:"Car"},{id:"w",name:"Other"}],inventory:[],inventoryLedger:[],savedAt:"2026-12-10T10:00:00Z"};
+  const validator=()=>[],baseline={schemaVersion:9,vehicles:[{id:"v",name:"Car"},{id:"w",name:"Other"}],inventory:[],inventoryLedger:[],logs:[],savedAt:"2026-12-10T10:00:00Z"};
   const bytes=new TextEncoder().encode(JSON.stringify(baseline)),hash=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),n=>n.toString(16).padStart(2,"0")).join(""),sourceSnapshotId=await hash(bytes);
-  const phone=crypto.randomUUID(),tablet=crypto.randomUUID(),staged=new Map();let server=null,lose=false,commits=0;
+  const phone=crypto.randomUUID(),tablet=crypto.randomUUID(),staged=new Map();let server=null,lose=false,commits=0;const files=new Map();let corruptDownload=false,uploads=0;
   const json=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{"content-type":"application/json"}});
   const fetcher=async(path,opts)=>{
    const u=new URL(path,location.origin),p=u.pathname.split("/api/garage-backup/")[1],device=opts.headers["x-backup-device-id"];
@@ -23,6 +24,16 @@ export async function verifySyncSession(page){
    if(p==="sync/delta"){
     const after=Number(u.searchParams.get("after")),through=u.searchParams.has("through")?Number(u.searchParams.get("through")):server.revision;
     return json({status:"delta",sourceSnapshotId,after,through,serverRevision:server.revision,next:through,hasMore:false,entries:server.applied.slice(after,through).map(({deviceId,id,baseRevision,revision,batch})=>({deviceId,id,baseRevision,revision,batch}))});
+   }
+   if(p.startsWith("sync/attachments/")){
+    const sha=p.split("/").at(-1);
+    if(opts.method==="POST"){
+     const data=await opts.body.arrayBuffer();if(await hash(data)!==sha)return json({error:"checksum"},400);
+     if(!files.has(sha)){files.set(sha,data);uploads++;}
+     return json({sha256:sha,bytes:data.byteLength,verified:true});
+    }
+    const data=files.get(sha);if(!data)return json({error:"missing"},404);
+    return new Response(corruptDownload?new Uint8Array(data.byteLength):data,{headers:{"content-type":"application/octet-stream","x-sync-sha256":sha}});
    }
    if(p==="sync/batches"){
     const batch=JSON.parse(opts.body),checksum=await hash(new TextEncoder().encode(opts.body));
@@ -44,7 +55,7 @@ export async function verifySyncSession(page){
   const databases=[];
   async function open(){
    const name="motornote-session-"+crypto.randomUUID(),req=indexedDB.open(name,1);
-   req.onupgradeneeded=()=>{req.result.createObjectStore("state",{keyPath:"key"});req.result.createObjectStore("meta",{keyPath:"key"});};
+   req.onupgradeneeded=()=>{req.result.createObjectStore("state",{keyPath:"key"});req.result.createObjectStore("meta",{keyPath:"key"});req.result.createObjectStore("attachments",{keyPath:"id"});};
    const db=await request(req);databases.push({db,name});const t=db.transaction("state","readwrite"),end=done(t);t.objectStore("state").put({key:"current",value:baseline});await end;return db;
   }
   const edit=async(db,id,name)=>{
@@ -64,12 +75,26 @@ export async function verifySyncSession(page){
    await edit(a,"v","Local");await edit(b,"v","Remote");await B.synchronize();
    const conflict=await A.synchronize(),offer=await A.resolutionOffer(),resolved=await A.resolve(offer,"keep-local",true);
    const finalA=await A.synchronize(),finalB=await B.synchronize(),lastA=await readReviewSnapshot(a),lastB=await readReviewSnapshot(b),history=await readResolutionHistory(a);
-   return {review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits};
+   const original=new Blob([new Uint8Array([1,2,3,4,5])],{type:"application/pdf"}),d=await describeAttachmentBytes(original),att={id:"pdf",storageKey:"pdf",name:"Receipt.pdf",type:original.type,size:d.size,syncSha256:d.sha256};
+   const originalBytes=await original.arrayBuffer(),attachTx=a.transaction("attachments","readwrite"),attachEnd=done(attachTx);attachTx.objectStore("attachments").add({id:att.id,bytes:originalBytes,type:att.type});
+   await attachEnd;
+   const source=await readReviewSnapshot(a);
+   await window.MotorNoteBackup.persistJournaledState(a,{...source.localState,savedAt:new Date(Math.max(Date.now(),Date.parse(source.localState.savedAt)+1)).toISOString(),logs:[{id:"receipt-log",vehicleId:"v",attachments:[att]}]},"Attach receipt",crypto.randomUUID(),source.localState.savedAt);
+   await A.synchronize();
+   const pre=await readReviewSnapshot(b);corruptDownload=true;let corruptBlocked=false;
+   try{await B.synchronize();}catch(e){corruptBlocked=e.message.includes("checksum");}
+   const blocked=await readReviewSnapshot(b);
+   corruptDownload=false;await B.synchronize();
+   const post=await readReviewSnapshot(b),readTx=b.transaction("attachments","readonly"),readEnd=done(readTx),received=await request(readTx.objectStore("attachments").get("pdf"));await readEnd;
+   await B.synchronize();
+   const attachmentResult={corruptBlocked,unchanged:pre.checkpoint.current.revision===blocked.checkpoint.current.revision&&!blocked.localState.logs?.length,received:Array.from(new Uint8Array(received.bytes)),reference:post.localState.logs[0].attachments[0].syncSha256,expected:d.sha256,uploads};
+   return {attachmentResult,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits};
   }finally{for(const {db,name} of databases){db.close();await request(indexedDB.deleteDatabase(name));}}
  });
  assert.equal(result.review.counts.vehicles,2);assert.equal(result.adoptA.status,"adopted");assert.equal(result.adoptB.status,"adopted");
  assert.ok(result.lost&&result.staleBlocked);assert.equal(result.retained,1);assert.equal(result.retried.sent,0);
  assert.equal(result.merged.status,"synchronized");assert.deepEqual(result.names,["Phone","Tablet"]);
  assert.equal(result.conflict,"review-required");assert.equal(result.offer.expectedServerName,"Remote");assert.equal(result.resolved.status,"resolved");
- assert.deepEqual(result.lastNamesA,["Local","Tablet"]);assert.deepEqual(result.lastNamesB,result.lastNamesA);assert.equal(result.pendingA+result.pendingB,0);assert.equal(result.history,1);assert.equal(result.commits,4);
+ assert.deepEqual(result.lastNamesA,["Local","Tablet"]);assert.deepEqual(result.lastNamesB,result.lastNamesA);assert.equal(result.pendingA+result.pendingB,0);assert.equal(result.history,1);assert.equal(result.commits,5);
+ assert.ok(result.attachmentResult.corruptBlocked&&result.attachmentResult.unchanged);assert.deepEqual(result.attachmentResult.received,[1,2,3,4,5]);assert.equal(result.attachmentResult.reference,result.attachmentResult.expected);assert.equal(result.attachmentResult.uploads,1);
 }

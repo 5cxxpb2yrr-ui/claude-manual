@@ -1,4 +1,4 @@
-import {attachmentDescriptors} from "./public/garage-sync-attachment-state.mjs";
+import {attachmentDescriptors,attachmentIssues} from "./public/garage-sync-attachment-state.mjs";
 import {serveSyncAttachment} from "./garage-sync-attachments.mjs";
 import {readDelta} from "./garage-sync-delta.mjs";
 import {reviewBaseline,confirmBaseline} from "./garage-sync-baseline.mjs";
@@ -90,7 +90,7 @@ export async function serveSyncRegistry(request,env,user,path){
      if(files.length&&env.GARAGE_SYNC_ATTACHMENTS!=="enabled")return json(503,{error:"Attachment synchronization is disabled."});
      for(const f of files){const stored=await bucket.get("sync-attachments/v1/"+user+"/"+f.sha256);if(!stored||stored.size!==f.size||await digest(await stored.arrayBuffer())!==f.sha256)return json(409,{status:"attachment-not-verified"});}
     }
-    const result=await persistRevision(bucket,user,batch,{deviceId:device,baseRevision:input.baseRevision,validateState:validateSyncState});
+    const result=await persistRevision(bucket,user,batch,{deviceId:device,baseRevision:input.baseRevision,validateState:state=>[...validateSyncState(state),...attachmentIssues(state)]});
     const applied=["committed","duplicate"].includes(result.status);
     const code=applied?200:result.status==="retry-required"?503:409;
     return json(code,{...result,id:input.id,checksum:input.checksum,applied});

@@ -900,6 +900,15 @@ async function run(name,launcher){
  await detail.getByRole("button",{name:"Close project",exact:true}).click();
  await app(page,a=>{a.currentTab="database";});
  await tab(page,"database");
+ const syncCard=page.locator("[data-database-sync]");
+ await syncCard.getByRole("button",{name:"Open synchronization",exact:true}).waitFor({state:"visible"});
+ assert.ok((await syncCard.getByRole("button",{name:"Open synchronization",exact:true}).boundingBox()).height>=44);
+ await syncCard.getByRole("button",{name:"Open synchronization",exact:true}).click();
+ const syncDialog=page.getByRole("dialog",{name:"Synchronization journal",exact:true});
+ await syncDialog.getByRole("button",{name:"Prepare synchronization",exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.modals.importExport),false);
+ await syncDialog.getByRole("button",{name:"Exit",exact:true}).click();
+ await syncDialog.waitFor({state:"hidden"});
  const storage=page.locator("[data-factory-storage]");
  await storage.getByText("Offline factory storage",{exact:true}).click();
  await storage.getByText(/1 \/ 128 references/).waitFor({state:"visible"});

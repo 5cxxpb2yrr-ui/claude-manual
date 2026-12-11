@@ -42,7 +42,15 @@ test("journal summary counts batches and operations, limits recent history and o
 test("synchronization modal explicitly distinguishes local journal from remote transfers",()=>{
  const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
  assert.ok(html.includes('aria-label="Synchronization journal"'));
- assert.ok(html.includes("Remote synchronization is not enabled."));
+ assert.ok(html.includes("Remote synchronization is not enabled until checked. Changes stay on this device."));
+ assert.ok(html.includes("Protected preview synchronization · explicit actions only"));
+ assert.ok(html.includes('aria-label="Synchronization controls"'));
+ assert.ok(html.includes("runSyncAction('status')"));
+ assert.ok(html.includes("runSyncAction('sync')"));
+ assert.ok(html.includes("runSyncAction('confirm')"));
+ assert.ok(html.includes("runSyncAction('resolve')"));
+ assert.ok(html.includes("syncBaselineConfirmed"));
+ assert.ok(html.includes("syncReloadRequired"));
  assert.ok(html.includes("Last successful synchronization: Not available"));
  assert.ok(html.includes("MotorNoteBackup.readJournalSummary(this.garageDB)"));
 });

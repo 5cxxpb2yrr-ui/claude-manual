@@ -10,11 +10,11 @@ async function read(bucket,key){
  if(value.version!==1||!value.current||!Array.isArray(value.history)||!Number.isSafeInteger(value.current.revision)||value.current.revision!==value.history.length||!Array.isArray(value.current.applied)||!Array.isArray(value.current.tombstones))throw Error("Invalid stored revision");
  return {etag:object.etag,value};
 }
-export async function initializeRevision(bucket,user,state,validateState){
+export async function initializeRevision(bucket,user,state,validateState,source=null){
  const key=keyFor(user);
  if(typeof validateState!=="function"||!state||typeof state!=="object"||Array.isArray(state))throw Error("Invalid baseline");
  const issues=validateState(state);if(!Array.isArray(issues)||issues.length)throw Error("Invalid baseline");
- const bytes=encode({version:1,current:{revision:0,state,tombstones:[],applied:[]},history:[]});
+ const bytes=encode({version:1,current:{revision:0,state,tombstones:[],applied:[]},history:[],...(source?{source}:{})});
  const written=await bucket.put(key,bytes,{onlyIf:{etagDoesNotMatch:"*"},httpMetadata:{contentType:"application/json"}});
  return {status:written?"initialized":"already-initialized"};
 }
@@ -28,7 +28,7 @@ export async function persistRevision(bucket,user,batch,options){
   if(!stored)return {status:"baseline-required"};
   const result=planReconciliation(stored.value.current,batch,options);
   if(result.status!=="candidate")return result;
-  const value={version:1,current:result.next,history:[...stored.value.history,{revision:result.revision,deviceId:options.deviceId,batchId:batch.id,baseRevision:options.baseRevision}]};
+  const value={...stored.value,current:result.next,history:[...stored.value.history,{revision:result.revision,deviceId:options.deviceId,batchId:batch.id,baseRevision:options.baseRevision}]};
   const bytes=encode(value);
   const written=await bucket.put(key,bytes,{onlyIf:{etagMatches:stored.etag},httpMetadata:{contentType:"application/json"}});
   if(written)return {status:"committed",revision:result.revision};

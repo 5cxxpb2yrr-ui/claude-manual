@@ -42,3 +42,24 @@ test("server validation rejects unjournaled or negative inventory and duplicate 
  assert.ok(validateSyncState({...state,inventory:[{id:"p",quantity:-1}]}).length);
  assert.ok(validateSyncState({...state,vehicles:[{id:"v"},{id:"v"}]}).length);
 });
+
+test("reviewed immutable backup initializes exactly once and keeps source provenance",async()=>{
+ const h=harness();
+ const full={schemaVersion:9,maintenanceSetupVersion:1,vehicles:[{id:"v",name:"Car"}],logs:[],projects:[],inventory:[],inventoryLedger:[],vendorOrders:[],toolInventory:[],maintenancePlans:[],archivedMaintenance:[]};
+ const save=async s=>{const b=new TextEncoder().encode(JSON.stringify(s)),id=createHash("sha256").update(b).digest("hex");await h.bucket.put("v1/"+user+"/"+id,b,{onlyIf:{etagDoesNotMatch:"*"}});return id;};
+ const snapshotId=await save(full),otherId=await save({...full,vehicles:[{id:"v",name:"Other"}]});
+ const review=await h.call("baseline/review?snapshotId="+snapshotId);assert.equal(review.status,200);
+ const report=await review.json();assert.equal(report.report.counts.vehicles,1);assert.equal(report.state,undefined);
+ assert.equal((await (await h.call("revisions")).json()).initialized,false);
+ assert.equal((await h.call("baseline/confirm",{snapshotId})).status,400);
+ const confirmed={snapshotId,confirmation:"INITIALIZE FROM THIS BACKUP"};
+ assert.equal((await h.call("baseline/confirm",confirmed,user,{origin:"https://other.test"})).status,403);
+ assert.equal((await h.call("baseline/confirm",confirmed,other)).status,403);
+ assert.equal((await h.call("baseline/confirm",confirmed)).status,201);
+ assert.equal((await h.call("baseline/confirm",confirmed)).status,200);
+ assert.equal((await h.call("baseline/confirm",{...confirmed,snapshotId:otherId})).status,409);
+ assert.equal((await (await h.call("revisions")).json()).revision,0);
+ assert.equal((await h.call("batches",body)).status,201);
+ assert.equal((await h.call("commit",commit)).status,200);
+ assert.equal((await h.call("baseline/confirm",confirmed)).status,200);
+});

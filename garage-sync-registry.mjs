@@ -1,3 +1,4 @@
+import {reviewBaseline,confirmBaseline} from "./garage-sync-baseline.mjs";
 import {readRevision,persistRevision} from "./garage-sync-persistence.mjs";
 import {validateSyncState} from "./garage-sync-validator.mjs";
 // Staging transport only. Never apply records, acknowledge local queues, or assign a global revision here.
@@ -36,9 +37,26 @@ export async function serveSyncRegistry(request,env,user,path){
  if(!UUID.test(device||""))return json(400,{error:"Invalid device identity."});
  if(!await bucket.get("devices/v1/"+user+"/"+device))return json(403,{error:"Device not registered."});
  const prefix="sync-staging/v1/"+user+"/"+device+"/";
- if(path==="sync/revisions"||path==="sync/commit"){
+ if(path==="sync/revisions"||path==="sync/commit"||path==="sync/baseline/review"||path==="sync/baseline/confirm"){
   if(env.GARAGE_SYNC_REVISIONS!=="enabled")return json(503,{error:"Persistent revisions are disabled."});
   try{
+   if(path==="sync/baseline/review"&&request.method==="GET"){
+    const id=url.searchParams.get("snapshotId");
+    if(!HASH.test(id||""))return json(400,{error:"Select a verified backup."});
+    const existing=await readRevision(bucket,user);
+    if(existing)return json(409,{status:"baseline-exists",revision:existing.current.revision});
+    const reviewed=await reviewBaseline(bucket,user,id);
+    const {state,...report}=reviewed;
+    return json(reviewed.status==="review-ready"?200:reviewed.status==="not-found"?404:409,report);
+   }
+   if(path==="sync/baseline/confirm"&&request.method==="POST"){
+    if(request.headers.get("origin")!==url.origin||request.headers.get("sec-fetch-site")==="cross-site")return json(403,{error:"Same-origin confirmation required."});
+    if((request.headers.get("content-type")||"").split(";")[0].trim().toLowerCase()!=="application/json")return json(415,{error:"JSON request required."});
+    let input;try{const bytes=await bounded(request);if(bytes.length>4096)return json(413,{error:"Confirmation too large."});input=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));}catch{return json(400,{error:"Invalid confirmation."});}
+    if(!object(input)||!HASH.test(input.snapshotId||"")||input.confirmation!=="INITIALIZE FROM THIS BACKUP")return json(400,{error:"Explicit backup confirmation required."});
+    const result=await confirmBaseline(bucket,user,input.snapshotId,device);
+    return json(result.status==="initialized"?201:result.status==="already-initialized"?200:result.status==="not-found"?404:result.status==="retry-required"?503:409,result);
+   }
    if(path==="sync/revisions"&&request.method==="GET"){
     const saved=await readRevision(bucket,user);
     return json(200,{initialized:!!saved,revision:saved?.current.revision??null});

@@ -43,15 +43,28 @@ export function applyExplicitResolution(db,{page,deviceId,decision,validateState
    const now=new Date().toISOString(),choice={...decision,sequence:last+1,createdAt:now};
    result=planExplicitResolution({checkpoint:checkpoint.result?.value,localState:current.result?.value,pending,page,deviceId,validateState},choice);
    if(result.status!=="resolution-candidate")return;
-   for(const original of result.superseded){
+   // Serialize request completion within this transaction. In particular, never
+   // abort with an unobserved add/delete still queued behind a synchronous error.
+   const candidate=result,steps=[];
+   for(const original of candidate.superseded){
     const key=RESOLUTION_PREFIX+original.batch.id;
-    m.add({key,value:{...original,resolvedAt:now,deviceId,replacementId:result.pending[0]?.id??null}});
-    m.delete(PREFIX+original.batch.id);
+    steps.push(()=>m.add({key,value:{...original,resolvedAt:now,deviceId,replacementId:candidate.pending[0]?.id??null}}));
+    steps.push(()=>m.delete(PREFIX+original.batch.id));
    }
-   for(const batch of result.pending)m.add({key:PREFIX+batch.id,value:batch});
-   if(result.pending.length)m.put({key:SEQUENCE,value:last+1});
-   s.put({key:"current",value:result.localState});m.put({key:CHECKPOINT_KEY,value:result.checkpoint});
-   result={status:"resolved",revision:result.checkpoint.current.revision,choice:choice.choice,archivedIds:result.superseded.map(x=>x.batch.id),replacementId:result.pending[0]?.id??null};
+   for(const batch of candidate.pending)steps.push(()=>m.add({key:PREFIX+batch.id,value:batch}));
+   if(candidate.pending.length)steps.push(()=>m.put({key:SEQUENCE,value:last+1}));
+   steps.push(()=>s.put({key:"current",value:candidate.localState}));
+   steps.push(()=>m.put({key:CHECKPOINT_KEY,value:candidate.checkpoint}));
+   let writeIndex=0;
+   const writeNext=()=>{try{
+    if(writeIndex===steps.length){
+     result={status:"resolved",revision:candidate.checkpoint.current.revision,choice:choice.choice,archivedIds:candidate.superseded.map(x=>x.batch.id),replacementId:candidate.pending[0]?.id??null};return;
+    }
+    const req=steps[writeIndex++]();
+    req.onsuccess=writeNext;
+    // Native request failures abort the transaction; do not suppress them.
+   }catch(e){abort(e);}};
+   writeNext();
   }catch(e){abort(e);}}
 
  });

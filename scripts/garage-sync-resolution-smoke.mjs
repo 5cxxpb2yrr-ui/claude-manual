@@ -45,6 +45,21 @@ export async function verifyAtomicResolution(page){
     let abortOutcome="";try{abortOutcome=JSON.stringify(await apply(decision));}catch(e){abortOutcome=String(e);aborted=abortOutcome.includes("Injected resolution checkpoint failure");}finally{IDBObjectStore.prototype.put=put;}
     if(!aborted)throw Error("Injected write failure unexpected outcome: "+abortOutcome);
     const rollbackUnchanged=before===JSON.stringify(await snapshot());
+    if(!rollbackUnchanged)throw Error("Exact record rollback did not preserve the original state");
+    const listKeys=async()=>{const t=db.transaction("meta","readonly"),end=done(t),keys=await request(t.objectStore("meta").getAllKeys());await end;return keys;};
+    // Check the key index as well as individual records. If an engine reports
+    // a phantom key after rollback, the resolver must refuse to proceed on it.
+    stage="verify rollback key index";
+    const expectedKeys=["sync-checkpoint-v1","sync-journal-sequence-v1","sync-journal-v1:own"].sort();
+    const keysAfterAbort=(await listKeys()).sort();
+    let reopenRequired=JSON.stringify(keysAfterAbort)!==JSON.stringify(expectedKeys);
+    if(reopenRequired){
+     let blocked=false;try{const r=await apply(decision);blocked=r.status==="review-required";}catch(e){blocked=String(e).includes("Invalid journal identity");}
+     if(!blocked||before!==JSON.stringify(await snapshot()))throw Error("Inconsistent journal index was not safely blocked");
+     console.log("Resolution rollback requires database reopen; exact records preserved");
+     db.close();db=await request(indexedDB.open(name,1));
+     if(JSON.stringify((await listKeys()).sort())!==JSON.stringify(expectedKeys)||before!==JSON.stringify(await snapshot()))throw Error("Journal index or data remains inconsistent after reopen");
+    }
     stage="commit after rollback";
     const result=await apply(decision);db.close();db=await request(indexedDB.open(name,1));
     stage="reopen and history";

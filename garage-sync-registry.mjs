@@ -1,3 +1,4 @@
+import {readDelta} from "./garage-sync-delta.mjs";
 import {reviewBaseline,confirmBaseline} from "./garage-sync-baseline.mjs";
 import {readRevision,persistRevision} from "./garage-sync-persistence.mjs";
 import {validateSyncState} from "./garage-sync-validator.mjs";
@@ -37,9 +38,14 @@ export async function serveSyncRegistry(request,env,user,path){
  if(!UUID.test(device||""))return json(400,{error:"Invalid device identity."});
  if(!await bucket.get("devices/v1/"+user+"/"+device))return json(403,{error:"Device not registered."});
  const prefix="sync-staging/v1/"+user+"/"+device+"/";
- if(path==="sync/revisions"||path==="sync/commit"||path==="sync/baseline/review"||path==="sync/baseline/confirm"){
+ if(path==="sync/delta"||path==="sync/revisions"||path==="sync/commit"||path==="sync/baseline/review"||path==="sync/baseline/confirm"){
   if(env.GARAGE_SYNC_REVISIONS!=="enabled")return json(503,{error:"Persistent revisions are disabled."});
   try{
+   if(path==="sync/delta"&&request.method==="GET"){
+    const parse=name=>{const raw=url.searchParams.get(name);if(raw===null)return undefined;if(!/^[0-9]+$/.test(raw))return NaN;return Number(raw);};
+    const result=await readDelta(bucket,user,{after:parse("after"),through:parse("through"),limit:parse("limit")});
+    return json(result.status==="delta"?200:result.status==="invalid-cursor"?400:result.status==="history-unavailable"?503:409,result);
+   }
    if(path==="sync/baseline/review"&&request.method==="GET"){
     const id=url.searchParams.get("snapshotId");
     if(!HASH.test(id||""))return json(400,{error:"Select a verified backup."});

@@ -63,3 +63,24 @@ test("reviewed immutable backup initializes exactly once and keeps source proven
  assert.equal((await h.call("commit",commit)).status,200);
  assert.equal((await h.call("baseline/confirm",confirmed)).status,200);
 });
+
+test("incremental pull is ordered, bounded, device-isolated and pins its target across new commits",async()=>{
+ const h=harness();
+ assert.equal((await h.call("delta?after=0")).status,409);
+ await initializeRevision(h.bucket,user,{...state,vehicles:[{id:"v",name:"Car"},{id:"w",name:"Truck"}]},validateSyncState);
+ const send=async(op,baseRevision=0)=>{const raw=JSON.stringify(op),sum=createHash("sha256").update(raw).digest("hex");assert.equal((await h.call("batches",raw,user,{"x-sync-sha256":sum})).status,201);assert.equal((await h.call("commit",{id:op.id,checksum:sum,baseRevision})).status,200);};
+ await send(operation);
+ const second={...operation,id:"87654321-4321-4321-8321-abcdef123457",sequence:2,operations:[{kind:"delete",collection:"vehicles",recordId:"w",before:{id:"w",name:"Truck"}}]};
+ await send(second);
+ assert.equal((await h.call("delta?after=0",undefined,other)).status,403);
+ assert.equal((await h.call("delta?after=3")).status,400);
+ assert.equal((await h.call("delta?after=0&limit=26")).status,400);
+ assert.equal((await h.call("delta?after=0&through=1.5")).status,400);
+ const first=await (await h.call("delta?after=0&limit=1")).json();
+ assert.equal(first.through,2);assert.equal(first.next,1);assert.equal(first.hasMore,true);assert.deepEqual(first.entries[0].batch,operation);
+ await send({...operation,id:"87654321-4321-4321-8321-abcdef123458",sequence:3,operations:[{kind:"create",collection:"vehicles",recordId:"x",after:{id:"x",name:"New"}}]},2);
+ const next=await (await h.call("delta?after=1&through=2&limit=1")).json();
+ assert.equal(next.serverRevision,3);assert.equal(next.next,2);assert.equal(next.hasMore,false);assert.deepEqual(next.entries[0].batch,second);
+ const tail=await (await h.call("delta?after=2")).json();assert.equal(tail.entries[0].revision,3);
+ const empty=await (await h.call("delta?after=3")).json();assert.deepEqual(empty.entries,[]);assert.equal(empty.next,3);
+});

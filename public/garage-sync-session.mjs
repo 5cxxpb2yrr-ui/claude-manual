@@ -51,9 +51,9 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   const receipt=await call("sync/baseline/confirm",{snapshotId:id,confirmation:"INITIALIZE FROM THIS BACKUP"});
   return adoptConfirmedBaseline(db,{bytes,snapshotId:id,receipt,confirmation:"ADOPT MATCHING BASELINE",validateState:validator});
  }
- async function pull(){
+ async function pull(maxPages=100){
   let through,applied=0;
-  for(let i=0;i<100;i++){
+  for(let i=0;i<maxPages;i++){
    const snapshot=await readReviewSnapshot(db);
    if(!snapshot.checkpoint)return {status:"baseline-required",applied};
    if(validator(snapshot.localState).length||validator(snapshot.checkpoint.current.state).length)return {status:"review-required",conflict:{code:"state-or-attachment-review"},applied};
@@ -68,12 +68,13 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
    if(!page.hasMore)return {status:"pulled",applied,revision:page.next};
    through=page.through;
   }
-  throw Error("Synchronization page limit reached. Continue with Sync now.");
+  return {status:"more-work",applied};
  }
- async function synchronize(){
+ async function synchronize({maxBatches=50,maxPages=100}={}){
+  if(!Number.isSafeInteger(maxBatches)||maxBatches<1||maxBatches>50||!Number.isSafeInteger(maxPages)||maxPages<1||maxPages>100)throw Error("Invalid synchronization limits");
   let sent=0,pulled=0;
-  for(let i=0;i<50;i++){
-   const incoming=await pull();pulled+=incoming.applied||0;
+  for(let i=0;i<maxBatches;i++){
+   const incoming=await pull(maxPages);pulled+=incoming.applied||0;
    if(incoming.status!=="pulled")return {...incoming,sent,pulled};
    const snapshot=await readReviewSnapshot(db);
    if(!snapshot.checkpoint||snapshot.checkpoint.current.revision!==incoming.revision)return {status:"review-required",sent,pulled,conflict:{code:"local-checkpoint-changed"}};
@@ -92,7 +93,7 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
    // response is recovered on the next pull rather than blindly resending.
    sent++;
   }
-  const incoming=await pull();return {...incoming,sent,pulled:pulled+(incoming.applied||0),status:incoming.status==="pulled"?"more-work":incoming.status};
+  const incoming=await pull(maxPages);return {...incoming,sent,pulled:pulled+(incoming.applied||0),status:incoming.status==="pulled"?"more-work":incoming.status};
  }
  async function resolutionOffer(){
   const snapshot=await readReviewSnapshot(db);if(!snapshot.checkpoint||snapshot.pending.length!==1)return null;

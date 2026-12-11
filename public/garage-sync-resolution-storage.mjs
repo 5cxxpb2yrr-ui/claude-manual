@@ -12,18 +12,29 @@ export function applyExplicitResolution(db,{page,deviceId,decision,validateState
   tx.onabort=()=>reject(failure||tx.error||Error("Resolution transaction aborted"));
   tx.onerror=()=>reject(tx.error||Error("Resolution transaction failed"));
   const current=s.get("current"),checkpoint=m.get(CHECKPOINT_KEY),counter=m.get(SEQUENCE);
-  // Bulk reads avoid cursor advancement/value lifetime differences in WebKit.
-  // Both requests are queued in this same read/write transaction.
-  const range=IDBKeyRange.bound(PREFIX,"sync-journal-v1;",false,true);
-  const keys=m.getAllKeys(range),rows=m.getAll(range);
-  rows.onsuccess=()=>{try{
-   const values=rows.result,identities=keys.result;
-   if(!Array.isArray(values)||!Array.isArray(identities)||values.length!==identities.length)throw Error("Journal key/value count mismatch");
-   for(let i=0;i<values.length;i++){
-    const row=values[i],key=identities[i],id=row?.value?.id;
-    if(typeof id!=="string"||!id||key!==PREFIX+id||row?.key!==key)throw Error("Invalid journal identity in bulk read");
-    pending.push(row.value);
+  // Enumerate actual keys, then read each journal record by its exact key.
+  // Do not rely on range cursor behavior or separately ordered bulk values.
+  const keys=m.getAllKeys();
+  const abort=e=>{failure=e;tx.abort();};
+  keys.onsuccess=()=>{try{
+   const saved=checkpoint.result?.value;
+   if(!saved||page?.after!==saved.current?.revision){
+    result={status:"review-required",conflict:{code:"invalid-delta"}};return;
    }
+   const identities=keys.result.filter(k=>typeof k==="string"&&k.startsWith(PREFIX));
+   if(!identities.length){finishResolution();return;}
+   let remaining=identities.length;
+   for(const key of identities){
+    const req=m.get(key);
+    req.onsuccess=()=>{try{
+     const row=req.result,id=row?.value?.id;
+     if(!row||typeof id!=="string"||!id||key!==PREFIX+id||row.key!==key)throw Error("Invalid journal identity in exact read ("+(!row?"missing-row":row.key!==key?"stored-key-mismatch":"batch-id-mismatch")+")");
+     pending.push(row.value);
+     if(--remaining===0)finishResolution();
+    }catch(e){abort(e);}};
+   }
+  }catch(e){abort(e);}};
+  function finishResolution(){try{
    const last=counter.result?.value;
    if(!Number.isSafeInteger(last)||last<0||last>=Number.MAX_SAFE_INTEGER||pending.some(b=>!Number.isSafeInteger(b.sequence)||b.sequence>last))throw Error("Invalid journal sequence");
    // Recompute against current transaction state, not a cached UI candidate.
@@ -39,7 +50,8 @@ export function applyExplicitResolution(db,{page,deviceId,decision,validateState
    if(result.pending.length)m.put({key:SEQUENCE,value:last+1});
    s.put({key:"current",value:result.localState});m.put({key:CHECKPOINT_KEY,value:result.checkpoint});
    result={status:"resolved",revision:result.checkpoint.current.revision,choice:choice.choice,archivedIds:result.superseded.map(x=>x.batch.id),replacementId:result.pending[0]?.id??null};
-  }catch(e){failure=e;tx.abort();}};
+  }catch(e){abort(e);}}
+
  });
 }
 // Metadata-only history; never expose the archived raw record in a summary.

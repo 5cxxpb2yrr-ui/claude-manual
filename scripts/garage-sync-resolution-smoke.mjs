@@ -19,25 +19,33 @@ export async function verifyAtomicResolution(page){
    const newId=crypto.randomUUID(),decision={choice,confirmed:true,batchId:"own",recordId:"v",expectedRevision:1,expectedLocalName:"Local",expectedServerName:"Server",newId};
    const snapshot=async()=>{const t=db.transaction(["state","meta"],"readonly"),s=t.objectStore("state"),m=t.objectStore("meta"),end=done(t);const rows=await Promise.all([request(s.get("current")),request(m.get(CHECKPOINT_KEY)),request(m.get("sync-journal-v1:own")),request(m.get("sync-journal-v1:"+newId)),request(m.get(RESOLUTION_PREFIX+"own")),request(m.get("sync-journal-sequence-v1"))]);await end;return rows;};
    const apply=d=>applyExplicitResolution(db,{page:delta,deviceId:"phone",decision:d,validateState:()=>[]});
+   let stage="seed";
    try{
     const t=db.transaction(["state","meta"],"readwrite"),s=t.objectStore("state"),m=t.objectStore("meta"),end=done(t);
     s.put({key:"current",value:local});m.put({key:CHECKPOINT_KEY,value:checkpoint});m.put({key:"sync-journal-v1:own",value:own});m.put({key:"sync-journal-sequence-v1",value:4});await end;
     // Ensure key/value validation still rejects inconsistent persisted journal rows.
+    stage="malformed journal";
     const corrupt=db.transaction("meta","readwrite"),corruptDone=done(corrupt);
     corrupt.objectStore("meta").put({key:"sync-journal-v1:corrupt",value:{...own,id:"different"}});await corruptDone;
     let invalidRejected=false;try{await apply(decision);}catch(e){invalidRejected=String(e).includes("Invalid journal identity");}
     if(!invalidRejected)throw Error("Malformed journal was not rejected");
     const clean=db.transaction("meta","readwrite"),cleanDone=done(clean);clean.objectStore("meta").delete("sync-journal-v1:corrupt");await cleanDone;
+    stage="stale decision after cleanup";
     const before=JSON.stringify(await snapshot()),stale=await apply({...decision,expectedServerName:"Outdated"});
     const staleUnchanged=before===JSON.stringify(await snapshot());
+    stage="injected write failure";
     const put=IDBObjectStore.prototype.put;let aborted=false;
     IDBObjectStore.prototype.put=function(row,...rest){if(row?.key===CHECKPOINT_KEY)throw Error("Injected resolution checkpoint failure");return put.call(this,row,...rest);};
-    try{await apply(decision);}catch{aborted=true;}finally{IDBObjectStore.prototype.put=put;}
+    try{await apply(decision);}catch(e){aborted=String(e).includes("Injected resolution checkpoint failure");}finally{IDBObjectStore.prototype.put=put;}
     const rollbackUnchanged=before===JSON.stringify(await snapshot());
+    stage="commit after rollback";
     const result=await apply(decision);db.close();db=await request(indexedDB.open(name,1));
-    const after=await snapshot(),history=await readResolutionHistory(db),retry=await apply(decision);
+    stage="reopen and history";
+    const after=await snapshot(),history=await readResolutionHistory(db);
+    stage="replay resolved decision";
+    const retry=await apply(decision);
     out.push({choice,stale:stale.status,staleUnchanged,aborted,rollbackUnchanged,result,name:after[0].value.vehicles[0].name,mileage:after[0].value.vehicles[0].mileage,revision:after[1].value.current.revision,oldGone:after[2]===undefined,replacement:after[3]?.value??null,archived:after[4].value.batch,sequence:after[5].value,history,retry:retry.status,original:own});
-   }finally{db.close();await request(indexedDB.deleteDatabase(name));}
+   }catch(e){throw Error("Atomic resolution fixture "+choice+" / "+stage+": "+e.message);}finally{db.close();await request(indexedDB.deleteDatabase(name));}
   }
   return out;
  });

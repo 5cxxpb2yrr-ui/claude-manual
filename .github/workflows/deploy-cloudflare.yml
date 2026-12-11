@@ -405,7 +405,7 @@ jobs:
               MOTORNOTE_AUDIT_BASE="$VERSION_BASE" node scripts/audit-factory-illustrations.mjs
               # Publish only the separately protected development Worker after immutable verification.
               # Explicit name prevents production changes; dedicated config disables alternate preview origins.
-              npx --yes wrangler@4 deploy --config wrangler.preview.jsonc --name motornote-preview --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:2ebdc8f359f8944bd050d31fdb7bb619aca19273462a64e8ca54f53cad357cc4' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID"
+              npx --yes wrangler@4 deploy --config wrangler.preview.jsonc --name motornote-preview --var 'GARAGE_SYNC_STAGING:enabled' --var 'GARAGE_SYNC_REVISIONS:enabled' --var 'GARAGE_SYNC_ATTACHMENTS:enabled' --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:2ebdc8f359f8944bd050d31fdb7bb619aca19273462a64e8ca54f53cad357cc4' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID"
               node scripts/verify-persistent-preview.mjs "$BUILD_ID"
               echo "Stable MotorNote preview: https://motornote-preview.phillipstg.workers.dev/garage" >> "$GITHUB_STEP_SUMMARY"
 

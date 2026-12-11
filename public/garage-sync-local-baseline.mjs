@@ -2,7 +2,7 @@
 import {CHECKPOINT_KEY} from "./garage-sync-storage.mjs";
 import {scanJournal,BASELINE_COVERAGE_KEY} from "./garage-sync-journal.mjs";
 const HASH=/^[a-f0-9]{64}$/;
-const MAX=8*1024*1024;
+const MAX=16*1024*1024;
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
 const comparable=x=>{const c={...x};delete c.savedAt;return JSON.stringify(canonical(c));};
 export async function verifyBaselineBytes(bytes,snapshotId,validateState){

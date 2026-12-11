@@ -7,7 +7,7 @@ const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SH
 export async function reviewBaseline(bucket,user,id,{attachmentsEnabled=false}={}){
  const object=await bucket.get("v1/"+user+"/"+id);
  if(!object)return {status:"not-found"};
- if(object.size>MAX)return {status:"size-limit"};
+ if(object.size>16*1024*1024)return {status:"size-limit"};
  const bytes=await object.arrayBuffer();
  if(await hash(bytes)!==id)return {status:"checksum-mismatch"};
  try{

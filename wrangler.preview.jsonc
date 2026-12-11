@@ -19,6 +19,11 @@
       { "binding": "MANUALS", "bucket_name": "motornote-manual-site" }
     ]
   },
+  "vars": {
+    "GARAGE_SYNC_STAGING": "enabled",
+    "GARAGE_SYNC_REVISIONS": "enabled",
+    "GARAGE_SYNC_ATTACHMENTS": "enabled"
+  },
   "workers_dev": true,
   "preview_urls": false
 }

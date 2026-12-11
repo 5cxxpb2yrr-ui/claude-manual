@@ -1,7 +1,7 @@
 // Explicit atomic application of a verified delta. Not called by normal app startup.
 import {planClientPull} from "./garage-sync-client.mjs";
+import {scanJournal,acknowledgedSlot} from "./garage-sync-journal.mjs";
 export const CHECKPOINT_KEY="sync-checkpoint-v1";
-const PREFIX="sync-journal-v1:";
 export function applyClientDelta(db,{page,deviceId,validateState}={}){
  return new Promise((resolve,reject)=>{
   if(!db||typeof validateState!=="function"){reject(Error("Synchronization database or validator unavailable"));return;}
@@ -9,23 +9,21 @@ export function applyClientDelta(db,{page,deviceId,validateState}={}){
   let failure,result;
   tx.oncomplete=()=>resolve(result);
   tx.onabort=()=>reject(failure||tx.error||Error("Synchronization transaction aborted"));
-  tx.onerror=()=>reject(tx.error||Error("Synchronization transaction failed"));
-  const current=state.get("current"),checkpoint=meta.get(CHECKPOINT_KEY),pending=[];
-  const cursor=meta.openCursor(IDBKeyRange.bound(PREFIX,PREFIX+"\uffff"));
-  cursor.onsuccess=()=>{try{
-   const row=cursor.result;
-   if(row){
-    if(row.key!==PREFIX+row.value?.value?.id||row.value?.key!==row.key)throw Error("Invalid local journal identity");
-    pending.push(row.value.value);row.continue();return;
-   }
+  const current=state.get("current"),checkpoint=meta.get(CHECKPOINT_KEY);
+  scanJournal(meta,slots=>{
+   const pending=slots.flatMap(slot=>slot.batch?[slot.batch]:[]);
    // The read/write transaction serializes this read against normal journaled saves.
    result=planClientPull({checkpoint:checkpoint.result?.value,localState:current.result?.value,pending,page,deviceId,validateState});
    if(result.status!=="candidate")return;
    state.put({key:"current",value:result.localState});
    meta.put({key:CHECKPOINT_KEY,value:result.checkpoint});
-   for(const id of result.acknowledged)meta.delete(PREFIX+id);
+   for(const id of result.acknowledged){
+    const slot=slots.find(s=>s.batch?.id===id);
+    if(!slot)throw Error("Acknowledged journal slot missing");
+    if(slot.envelope)meta.put(acknowledgedSlot(slot));else meta.delete(slot.key);
+   }
    // Never reset the local sequence counter or create a journal entry for remote edits.
    result={status:"applied",revision:result.checkpoint.current.revision,acknowledged:result.acknowledged,pendingCount:result.pending.length,hasMore:result.hasMore,through:result.through};
-  }catch(e){failure=e;tx.abort();}};
+  },e=>{failure=e;tx.abort();});
  });
 }

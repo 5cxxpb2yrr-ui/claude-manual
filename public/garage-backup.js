@@ -177,14 +177,16 @@ function summarizeJournal(rows,limit=20){
  }
  return {batches,operations,reviewRequired,latestSequence,recent};
 }
-function readJournalSummary(db){
+async function readJournalSummary(db){
+ if(!db)throw Error("IndexedDB unavailable; change journal not active.");
+ const {scanJournal}=await import("./garage-sync-journal.mjs");
  return new Promise((resolve,reject)=>{
-  if(!db){reject(Error("IndexedDB unavailable; change journal not active."));return;}
   const tx=db.transaction("meta","readonly"),store=tx.objectStore("meta");
-  const rows=[];let failure,result;const range=IDBKeyRange.bound("sync-journal-v1:","sync-journal-v1:\uffff"),cursor=store.openCursor(range);
-  tx.oncomplete=()=>failure?reject(failure):resolve(result);tx.onabort=()=>reject(failure||tx.error||Error("Journal read aborted."));tx.onerror=()=>reject(tx.error||Error("Journal read failed."));
-  cursor.onsuccess=()=>{try{const item=cursor.result;if(item){const b=item.value?.value;rows.push({key:item.key,value:{...b,operations:b?.operations?.map(op=>({kind:op?.kind}))}});item.continue();}else result=summarizeJournal(rows);}catch(e){failure=e;tx.abort();}};
+  let failure,result;
+  tx.oncomplete=()=>resolve(result);tx.onabort=()=>reject(failure||tx.error||Error("Journal read aborted."));
+  scanJournal(store,slots=>{result=summarizeJournal(slots.flatMap(slot=>slot.batch?[{key:"sync-journal-v1:"+slot.batch.id,value:{...slot.batch,operations:slot.batch.operations.map(op=>({kind:op?.kind}))}}]:[]));},e=>{failure=e;tx.abort();});
  });
 }
+
 const api={portable,candidate,attachments,validData,inspect,restoreFingerprint,reviewCloudRestore,buildChangeBatch,persistJournaledState,summarizeJournal,readJournalSummary};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

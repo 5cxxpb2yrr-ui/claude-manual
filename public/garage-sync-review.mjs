@@ -2,7 +2,7 @@
 import {planClientPull} from "./garage-sync-client.mjs";
 import {validateSyncState} from "./garage-sync-validator.mjs";
 import {CHECKPOINT_KEY} from "./garage-sync-storage.mjs";
-const prefix="sync-journal-v1:";
+import {scanJournal} from "./garage-sync-journal.mjs";
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
 const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 const fields=new Set(["name","title","description","displayDescription","partNumber","quantity","reservedQuantity","unitCost","storageLocation","status","mileage","date","vehicleId","assignedVehicleId","unit"]);
@@ -39,11 +39,10 @@ export function readReviewSnapshot(db){
  return new Promise((resolve,reject)=>{
   if(!db){reject(Error("Local database unavailable"));return;}
   const tx=db.transaction(["state","meta"],"readonly"),s=tx.objectStore("state"),m=tx.objectStore("meta"),pending=[];
-  const current=s.get("current"),checkpoint=m.get(CHECKPOINT_KEY),cursor=m.openCursor(IDBKeyRange.bound(prefix,prefix+"\uffff"));let error;
+  const current=s.get("current"),checkpoint=m.get(CHECKPOINT_KEY);let error;
   tx.oncomplete=()=>resolve({localState:current.result?.value,checkpoint:checkpoint.result?.value,pending});
   tx.onabort=()=>reject(error||tx.error||Error("Conflict review read aborted"));
-  tx.onerror=()=>reject(tx.error||Error("Conflict review read failed"));
-  cursor.onsuccess=()=>{try{const r=cursor.result;if(!r)return;if(r.key!==prefix+r.value?.value?.id)throw Error("Invalid journal identity");pending.push(r.value.value);r.continue();}catch(e){error=e;tx.abort();}};
+  scanJournal(m,slots=>{for(const slot of slots)if(slot.batch)pending.push(slot.batch);},e=>{error=e;tx.abort();});
  });
 }
 export async function inspectRemoteConflicts(db,deviceId,fetcher=fetch){

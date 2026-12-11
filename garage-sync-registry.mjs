@@ -45,7 +45,7 @@ export async function serveSyncRegistry(request,env,user,path){
    }
    if(path==="sync/commit"&&request.method==="POST"){
     if(request.headers.get("origin")!==url.origin||request.headers.get("sec-fetch-site")==="cross-site")return json(403,{error:"Same-origin commit required."});
-    if(!/^application\\/json(?:;|$)/i.test(request.headers.get("content-type")||""))return json(415,{error:"JSON request required."});
+    if((request.headers.get("content-type")||"").split(";")[0].trim().toLowerCase()!=="application/json")return json(415,{error:"JSON request required."});
     let input;try{const bytes=await bounded(request);if(bytes.length>4096)return json(413,{error:"Commit request too large."});input=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));}catch{return json(400,{error:"Invalid commit request."});}
     if(!object(input)||!UUID.test(input.id||"")||!Number.isSafeInteger(input.baseRevision)||input.baseRevision<0||!HASH.test(input.checksum||""))return json(400,{error:"Invalid commit reference."});
     const staged=await bucket.get(prefix+input.id);

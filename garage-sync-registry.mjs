@@ -1,3 +1,4 @@
+import {serveSyncAttachment} from "./garage-sync-attachments.mjs";
 import {readDelta} from "./garage-sync-delta.mjs";
 import {reviewBaseline,confirmBaseline} from "./garage-sync-baseline.mjs";
 import {readRevision,persistRevision} from "./garage-sync-persistence.mjs";
@@ -37,6 +38,10 @@ export async function serveSyncRegistry(request,env,user,path){
  const device=request.headers.get("x-backup-device-id");
  if(!UUID.test(device||""))return json(400,{error:"Invalid device identity."});
  if(!await bucket.get("devices/v1/"+user+"/"+device))return json(403,{error:"Device not registered."});
+ if(path.startsWith("sync/attachments/")){
+  if(env.GARAGE_SYNC_REVISIONS!=="enabled"||env.GARAGE_SYNC_ATTACHMENTS!=="enabled")return json(503,{error:"Attachment synchronization is disabled."});
+  return serveSyncAttachment(request,bucket,user,path.slice("sync/attachments/".length));
+ }
  const prefix="sync-staging/v1/"+user+"/"+device+"/";
  if(path==="sync/delta"||path==="sync/revisions"||path==="sync/commit"||path==="sync/baseline/review"||path==="sync/baseline/confirm"){
   if(env.GARAGE_SYNC_REVISIONS!=="enabled")return json(503,{error:"Persistent revisions are disabled."});

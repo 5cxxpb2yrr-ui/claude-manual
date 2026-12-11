@@ -27,8 +27,14 @@ export async function verifyAtomicResolution(page){
     stage="malformed journal";
     const corrupt=db.transaction("meta","readwrite"),corruptDone=done(corrupt);
     corrupt.objectStore("meta").put({key:"sync-journal-v1:corrupt",value:{...own,id:"different"}});await corruptDone;
-    let invalidRejected=false;try{await apply(decision);}catch(e){invalidRejected=String(e).includes("Invalid journal identity");}
-    if(!invalidRejected)throw Error("Malformed journal was not rejected");
+    const corruptedBefore=JSON.stringify(await snapshot());
+    let invalidRejected=false,invalidOutcome="";
+    try{const value=await apply(decision);invalidOutcome=JSON.stringify(value);}catch(e){invalidOutcome=String(e);invalidRejected=invalidOutcome.includes("Invalid journal identity");}
+    if(!invalidRejected)throw Error("Malformed journal validation unexpected outcome: "+invalidOutcome);
+    if(corruptedBefore!==JSON.stringify(await snapshot()))throw Error("Malformed journal validation changed persisted state");
+    const verifyCorrupt=db.transaction("meta","readonly"),verifyDone=done(verifyCorrupt);
+    const corruptRow=await request(verifyCorrupt.objectStore("meta").get("sync-journal-v1:corrupt"));await verifyDone;
+    if(corruptRow?.value?.id!=="different")throw Error("Malformed journal evidence was not retained");
     const clean=db.transaction("meta","readwrite"),cleanDone=done(clean);clean.objectStore("meta").delete("sync-journal-v1:corrupt");await cleanDone;
     stage="stale decision after cleanup";
     const before=JSON.stringify(await snapshot()),stale=await apply({...decision,expectedServerName:"Outdated"});
@@ -36,7 +42,8 @@ export async function verifyAtomicResolution(page){
     stage="injected write failure";
     const put=IDBObjectStore.prototype.put;let aborted=false;
     IDBObjectStore.prototype.put=function(row,...rest){if(row?.key===CHECKPOINT_KEY)throw Error("Injected resolution checkpoint failure");return put.call(this,row,...rest);};
-    try{await apply(decision);}catch(e){aborted=String(e).includes("Injected resolution checkpoint failure");}finally{IDBObjectStore.prototype.put=put;}
+    let abortOutcome="";try{abortOutcome=JSON.stringify(await apply(decision));}catch(e){abortOutcome=String(e);aborted=abortOutcome.includes("Injected resolution checkpoint failure");}finally{IDBObjectStore.prototype.put=put;}
+    if(!aborted)throw Error("Injected write failure unexpected outcome: "+abortOutcome);
     const rollbackUnchanged=before===JSON.stringify(await snapshot());
     stage="commit after rollback";
     const result=await apply(decision);db.close();db=await request(indexedDB.open(name,1));

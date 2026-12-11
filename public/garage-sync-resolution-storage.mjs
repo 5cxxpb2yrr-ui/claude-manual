@@ -9,13 +9,14 @@ export function applyExplicitResolution(db,{page,deviceId,decision,validateState
   const tx=db.transaction(["state","meta"],"readwrite"),s=tx.objectStore("state"),m=tx.objectStore("meta");
   let result,failure;const pending=[];
   tx.oncomplete=()=>resolve(result);
+  // Pending requests can emit AbortError before the transaction abort event.
+  // Settle only at transaction completion/abort, preserving the original cause.
   tx.onabort=()=>reject(failure||tx.error||Error("Resolution transaction aborted"));
-  tx.onerror=()=>reject(tx.error||Error("Resolution transaction failed"));
   const current=s.get("current"),checkpoint=m.get(CHECKPOINT_KEY),counter=m.get(SEQUENCE);
   // Enumerate actual keys, then read each journal record by its exact key.
   // Do not rely on range cursor behavior or separately ordered bulk values.
   const keys=m.getAllKeys();
-  const abort=e=>{failure=e;tx.abort();};
+  const abort=e=>{if(failure)return;failure=e;tx.abort();};
   keys.onsuccess=()=>{try{
    const saved=checkpoint.result?.value;
    if(!saved||page?.after!==saved.current?.revision){
@@ -23,16 +24,17 @@ export function applyExplicitResolution(db,{page,deviceId,decision,validateState
    }
    const identities=keys.result.filter(k=>typeof k==="string"&&k.startsWith(PREFIX));
    if(!identities.length){finishResolution();return;}
-   let remaining=identities.length;
-   for(const key of identities){
-    const req=m.get(key);
+   let index=0;
+   const readNext=()=>{
+    if(index===identities.length){finishResolution();return;}
+    const key=identities[index++],req=m.get(key);
     req.onsuccess=()=>{try{
      const row=req.result,id=row?.value?.id;
      if(!row||typeof id!=="string"||!id||key!==PREFIX+id||row.key!==key)throw Error("Invalid journal identity in exact read ("+(!row?"missing-row":row.key!==key?"stored-key-mismatch":"batch-id-mismatch")+")");
-     pending.push(row.value);
-     if(--remaining===0)finishResolution();
+     pending.push(row.value);readNext();
     }catch(e){abort(e);}};
-   }
+   };
+   readNext();
   }catch(e){abort(e);}};
   function finishResolution(){try{
    const last=counter.result?.value;

@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+export async function verifySyncSession(page){
+ const result=await page.evaluate(async()=>{
+  const {createSyncSession}=await import("/garage-sync-session.mjs");
+  const {planReconciliation}=await import("/garage-sync-reconcile.mjs");
+  const {readReviewSnapshot}=await import("/garage-sync-review.mjs");
+  const {readResolutionHistory}=await import("/garage-sync-resolution-storage.mjs");
+  const request=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+  const done=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>reject(t.error||Error("aborted"));});
+  const validator=()=>[],baseline={schemaVersion:9,vehicles:[{id:"v",name:"Car"},{id:"w",name:"Other"}],inventory:[],inventoryLedger:[],savedAt:"2026-12-10T10:00:00Z"};
+  const bytes=new TextEncoder().encode(JSON.stringify(baseline)),hash=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),n=>n.toString(16).padStart(2,"0")).join(""),sourceSnapshotId=await hash(bytes);
+  const phone=crypto.randomUUID(),tablet=crypto.randomUUID(),staged=new Map();let server=null,lose=false,commits=0;
+  const json=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{"content-type":"application/json"}});
+  const fetcher=async(path,opts)=>{
+   const u=new URL(path,location.origin),p=u.pathname.split("/api/garage-backup/")[1],device=opts.headers["x-backup-device-id"];
+   if(p==="sync/revisions")return json({initialized:!!server,revision:server?.revision??null,sourceSnapshotId:server?sourceSnapshotId:null});
+   if(p==="sync/baseline/review")return json({status:"review-ready",snapshotId:sourceSnapshotId});
+   if(p==="snapshots/"+sourceSnapshotId)return new Response(bytes,{headers:{"x-backup-sha256":sourceSnapshotId}});
+   if(p==="sync/baseline/confirm"){
+    const already=!!server;server??={revision:0,state:baseline,tombstones:[],applied:[]};
+    return json({status:already?"already-initialized":"initialized",snapshotId:sourceSnapshotId,revision:server.revision});
+   }
+   if(p==="sync/delta"){
+    const after=Number(u.searchParams.get("after")),through=u.searchParams.has("through")?Number(u.searchParams.get("through")):server.revision;
+    return json({status:"delta",sourceSnapshotId,after,through,serverRevision:server.revision,next:through,hasMore:false,entries:server.applied.slice(after,through).map(({deviceId,id,baseRevision,revision,batch})=>({deviceId,id,baseRevision,revision,batch}))});
+   }
+   if(p==="sync/batches"){
+    const batch=JSON.parse(opts.body),checksum=await hash(new TextEncoder().encode(opts.body));
+    if(checksum!==opts.headers["x-sync-sha256"])return json({error:"checksum"},400);
+    staged.set(device+":"+batch.id,{batch,checksum});
+    return json({id:batch.id,checksum,staged:true,applied:false});
+   }
+   if(p==="sync/commit"){
+    const {id,checksum,baseRevision}=JSON.parse(opts.body),row=staged.get(device+":"+id);
+    if(!row||row.checksum!==checksum)return json({error:"stage missing"},400);
+    const plan=planReconciliation(server,row.batch,{deviceId:device,baseRevision,validateState:validator});
+    if(plan.status!=="candidate")return json(plan,409);
+    server=plan.next;commits++;
+    if(lose){lose=false;throw Error("Simulated lost commit response");}
+    return json({status:"committed",applied:true,id,checksum,revision:server.revision});
+   }
+   return json({error:"unexpected path"},404);
+  };
+  const databases=[];
+  async function open(){
+   const name="motornote-session-"+crypto.randomUUID(),req=indexedDB.open(name,1);
+   req.onupgradeneeded=()=>{req.result.createObjectStore("state",{keyPath:"key"});req.result.createObjectStore("meta",{keyPath:"key"});};
+   const db=await request(req);databases.push({db,name});const t=db.transaction("state","readwrite"),end=done(t);t.objectStore("state").put({key:"current",value:baseline});await end;return db;
+  }
+  const edit=async(db,id,name)=>{
+   const snapshot=await readReviewSnapshot(db),next={...snapshot.localState,savedAt:new Date(Math.max(Date.now(),Date.parse(snapshot.localState.savedAt)+1)).toISOString(),vehicles:snapshot.localState.vehicles.map(r=>r.id===id?{...r,name}:r)};
+   await window.MotorNoteBackup.persistJournaledState(db,next,"Edit",crypto.randomUUID(),snapshot.localState.savedAt);
+  };
+  try{
+   const a=await open(),b=await open(),A=createSyncSession({db:a,deviceId:phone,fetcher,validator}),B=createSyncSession({db:b,deviceId:tablet,fetcher,validator});
+   const review=await A.reviewBaseline(sourceSnapshotId),adoptA=await A.confirmBaseline(sourceSnapshotId,true),adoptB=await B.confirmBaseline(sourceSnapshotId,true);
+   await edit(a,"v","Phone");await edit(b,"w","Tablet");
+   const stale=(await readReviewSnapshot(b)).localState;
+   lose=true;let lost=false;try{await A.synchronize();}catch(e){lost=e.message.includes("lost commit");}
+   const retained=(await readReviewSnapshot(a)).pending.length;
+   const retried=await A.synchronize(),merged=await B.synchronize();await A.synchronize();
+   const names=(await readReviewSnapshot(a)).localState.vehicles.map(v=>v.name);
+   let staleBlocked=false;try{await window.MotorNoteBackup.persistJournaledState(b,stale,"Stale edit",crypto.randomUUID(),stale.savedAt);}catch(e){staleBlocked=e.message.includes("Reload before saving");}
+   await edit(a,"v","Local");await edit(b,"v","Remote");await B.synchronize();
+   const conflict=await A.synchronize(),offer=await A.resolutionOffer(),resolved=await A.resolve(offer,"keep-local",true);
+   const finalA=await A.synchronize(),finalB=await B.synchronize(),lastA=await readReviewSnapshot(a),lastB=await readReviewSnapshot(b),history=await readResolutionHistory(a);
+   return {review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits};
+  }finally{for(const {db,name} of databases){db.close();await request(indexedDB.deleteDatabase(name));}}
+ });
+ assert.equal(result.review.counts.vehicles,2);assert.equal(result.adoptA.status,"adopted");assert.equal(result.adoptB.status,"adopted");
+ assert.ok(result.lost&&result.staleBlocked);assert.equal(result.retained,1);assert.equal(result.retried.sent,0);
+ assert.equal(result.merged.status,"synchronized");assert.deepEqual(result.names,["Phone","Tablet"]);
+ assert.equal(result.conflict,"review-required");assert.equal(result.offer.expectedServerName,"Remote");assert.equal(result.resolved.status,"resolved");
+ assert.deepEqual(result.lastNamesA,["Local","Tablet"]);assert.deepEqual(result.lastNamesB,result.lastNamesA);assert.equal(result.pendingA+result.pendingB,0);assert.equal(result.history,1);assert.equal(result.commits,4);
+}

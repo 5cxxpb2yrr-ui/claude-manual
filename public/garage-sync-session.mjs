@@ -11,6 +11,7 @@ const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}
 const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),n=>n.toString(16).padStart(2,"0")).join("");
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
 const comparable=x=>{const c={...x};delete c.savedAt;return JSON.stringify(canonical(c));};
+export const sameSyncState=(a,b)=>!!a&&!!b&&comparable(a)===comparable(b);
 const noAttachments=s=>[...(s?.logs||[]),...(s?.projects||[])].every(r=>!r.attachments?.length);
 const safeState=state=>[...validateSyncState(state),...(!noAttachments(state)?["Attachment synchronization requires a separate verified workflow."]:[])];
 export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState}={}){
@@ -55,6 +56,7 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   for(let i=0;i<100;i++){
    const snapshot=await readReviewSnapshot(db);
    if(!snapshot.checkpoint)return {status:"baseline-required",applied};
+   if(validator(snapshot.localState).length||validator(snapshot.checkpoint.current.state).length)return {status:"review-required",conflict:{code:"state-or-attachment-review"},applied};
    const page=await delta(snapshot.checkpoint.current.revision,through);
    const plan=planClientPull({...snapshot,page,deviceId,validateState:validator});
    if(plan.status!=="candidate")return {...plan,applied};

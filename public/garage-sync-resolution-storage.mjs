@@ -12,10 +12,18 @@ export function applyExplicitResolution(db,{page,deviceId,decision,validateState
   tx.onabort=()=>reject(failure||tx.error||Error("Resolution transaction aborted"));
   tx.onerror=()=>reject(tx.error||Error("Resolution transaction failed"));
   const current=s.get("current"),checkpoint=m.get(CHECKPOINT_KEY),counter=m.get(SEQUENCE);
-  const cursor=m.openCursor(IDBKeyRange.bound(PREFIX,PREFIX+"\uffff"));
-  cursor.onsuccess=()=>{try{
-   const row=cursor.result;
-   if(row){if(row.key!==PREFIX+row.value?.value?.id||row.value?.key!==row.key)throw Error("Invalid journal identity");pending.push(row.value.value);row.continue();return;}
+  // Bulk reads avoid cursor advancement/value lifetime differences in WebKit.
+  // Both requests are queued in this same read/write transaction.
+  const range=IDBKeyRange.bound(PREFIX,"sync-journal-v1;",false,true);
+  const keys=m.getAllKeys(range),rows=m.getAll(range);
+  rows.onsuccess=()=>{try{
+   const values=rows.result,identities=keys.result;
+   if(!Array.isArray(values)||!Array.isArray(identities)||values.length!==identities.length)throw Error("Journal key/value count mismatch");
+   for(let i=0;i<values.length;i++){
+    const row=values[i],key=identities[i],id=row?.value?.id;
+    if(typeof id!=="string"||!id||key!==PREFIX+id||row?.key!==key)throw Error("Invalid journal identity in bulk read");
+    pending.push(row.value);
+   }
    const last=counter.result?.value;
    if(!Number.isSafeInteger(last)||last<0||last>=Number.MAX_SAFE_INTEGER||pending.some(b=>!Number.isSafeInteger(b.sequence)||b.sequence>last))throw Error("Invalid journal sequence");
    // Recompute against current transaction state, not a cached UI candidate.

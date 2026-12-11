@@ -22,6 +22,12 @@ export async function verifyAtomicResolution(page){
    try{
     const t=db.transaction(["state","meta"],"readwrite"),s=t.objectStore("state"),m=t.objectStore("meta"),end=done(t);
     s.put({key:"current",value:local});m.put({key:CHECKPOINT_KEY,value:checkpoint});m.put({key:"sync-journal-v1:own",value:own});m.put({key:"sync-journal-sequence-v1",value:4});await end;
+    // Ensure key/value validation still rejects inconsistent persisted journal rows.
+    const corrupt=db.transaction("meta","readwrite"),corruptDone=done(corrupt);
+    corrupt.objectStore("meta").put({key:"sync-journal-v1:corrupt",value:{...own,id:"different"}});await corruptDone;
+    let invalidRejected=false;try{await apply(decision);}catch(e){invalidRejected=String(e).includes("Invalid journal identity");}
+    if(!invalidRejected)throw Error("Malformed journal was not rejected");
+    const clean=db.transaction("meta","readwrite"),cleanDone=done(clean);clean.objectStore("meta").delete("sync-journal-v1:corrupt");await cleanDone;
     const before=JSON.stringify(await snapshot()),stale=await apply({...decision,expectedServerName:"Outdated"});
     const staleUnchanged=before===JSON.stringify(await snapshot());
     const put=IDBObjectStore.prototype.put;let aborted=false;

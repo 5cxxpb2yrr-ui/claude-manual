@@ -14,7 +14,7 @@ import {MANUAL_DOCUMENT_CSP} from "../worker.js";
 const require=createRequire(import.meta.url);
 const {chromium,webkit}=require("../.browser-tests/node_modules/playwright");
 const root=resolve("public"),types={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json",".svg":"image/svg+xml"};
-let networkBlocked=false,blockedRequests=0,rollbackMode=false;
+let networkBlocked=false,blockedRequests=0,rollbackMode=false,documentRollbackMode=false;
 const blockedPaths=[];
 const rollbackCommit="4a2d43c5cdc8e6e98c72e03a57871a0ace4a5334";
 assert.ok(process.env.MOTORNOTE_RECOVERY_ROOT,"Build the pinned recovery fixture and set MOTORNOTE_RECOVERY_ROOT before running browser smoke");
@@ -23,6 +23,12 @@ const rollbackHtml=await readFile(resolve(rollbackRoot,"garage.html"),"utf8");
 assert.equal(rollbackHtml,execFileSync("git",["show",rollbackCommit+":public/garage.html"],{encoding:"utf8",maxBuffer:8*1024*1024}));
 assert.match(rollbackHtml,/appSchemaVersion: 9/);
 assert.doesNotMatch(rollbackHtml,/data-common-specs/);
+const documentRollbackCommit="7cdcba82e68c7e1835e3598c0a4c0a4e66563ec5";
+assert.ok(process.env.MOTORNOTE_DOCUMENT_RECOVERY_ROOT,"Build the pinned document-aware recovery fixture");
+const documentRollbackRoot=resolve(process.env.MOTORNOTE_DOCUMENT_RECOVERY_ROOT,"public");
+const documentRollbackHtml=await readFile(resolve(documentRollbackRoot,"garage.html"),"utf8");
+assert.equal(documentRollbackHtml,execFileSync("git",["show",documentRollbackCommit+":public/garage.html"],{encoding:"utf8",maxBuffer:8*1024*1024}));
+assert.match(documentRollbackHtml,/sourceDocuments/);
 const shellVersion=async dir=>{
  const source=await readFile(resolve(dir,"garage-sw.js"),"utf8");
  const hash=source.match(/const VERSION = "([a-f0-9]{64})";/)?.[1];
@@ -135,7 +141,7 @@ const server=createServer(async(req,res)=>{
  if(req.url===isolationPath+"1.html"||req.url===isolationPath+"2.html"){
   res.writeHead(200,{"Content-Type":types[".html"],"Content-Security-Policy":MANUAL_DOCUMENT_CSP,"Cache-Control":"no-store"}).end('<h1>Fixture manual</h1><script>window.manualScriptExecuted=true;localStorage.setItem("manual-script-ran","yes")</script><a href="2.html">Next diagram</a>');return;
  }
- try{const url=new URL(req.url,"http://localhost"),assetRoot=rollbackMode?rollbackRoot:root,p=resolve(assetRoot,"."+decodeURIComponent(url.pathname==="/garage"?"/garage.html":url.pathname));if(!p.startsWith(assetRoot+sep)){res.writeHead(404).end();return;}const bytes=await readFile(p);res.writeHead(200,{"Content-Type":types[extname(p)]||"application/octet-stream","Cache-Control":"no-store",...(rollbackMode?{"X-Test-Recovery-Commit":rollbackCommit}:{})}).end(bytes);}
+ try{const url=new URL(req.url,"http://localhost"),assetRoot=documentRollbackMode?documentRollbackRoot:rollbackMode?rollbackRoot:root,p=resolve(assetRoot,"."+decodeURIComponent(url.pathname==="/garage"?"/garage.html":url.pathname));if(!p.startsWith(assetRoot+sep)){res.writeHead(404).end();return;}const bytes=await readFile(p);res.writeHead(200,{"Content-Type":types[extname(p)]||"application/octet-stream","Cache-Control":"no-store",...(documentRollbackMode?{"X-Test-Recovery-Commit":documentRollbackCommit}:rollbackMode?{"X-Test-Recovery-Commit":rollbackCommit}:{})}).end(bytes);}
  catch{if(!res.headersSent)res.writeHead(404);res.end();}
 });
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
@@ -367,6 +373,54 @@ async function verifyOwnerNeutralStartup(browser,name){
   console.log(name,"reminder maintenance conversion, two-way routing, duplicate prevention and reload passed");
   console.log(name,"universal reminder capture, mobile inbox, edit, snooze, resolve, reopen and reload passed");
 
+ }finally{await ctx.close();}
+}
+// Use an independent browser profile and switch the assets on one origin.
+// The legacy V9 fixture above remains unchanged; it predates library documents.
+async function verifyDocumentRecovery(browser,name){
+ const ctx=await browser.newContext({serviceWorkers:"block"});
+ try{
+  const p=await ctx.newPage();
+  await p.route("**/*",route=>route.request().url().startsWith(origin+"/")?route.continue():route.abort());
+  await ctx.addInitScript(state=>{if(!sessionStorage.getItem("document-recovery-seeded")){localStorage.setItem("motornote_pro_app_state",JSON.stringify(state));sessionStorage.setItem("document-recovery-seeded","1");}},fixture);
+  await p.goto(origin+"/garage?document-recovery=before");await saved(p);
+  const expected=await app(p,async a=>{
+   const part={id:"recovery-document-part",partNumber:"DOC-FIXTURE",description:"Synthetic part",quantity:0,reservedQuantity:0,unitCost:0};
+   a.inventory=[part,...a.inventory];
+   const bytes=new Uint8Array(2*1024*1024).fill(59);
+   bytes.set(new TextEncoder().encode("%PDF-1.4"));
+   const source=await window.MotorNoteCapture.receiptFile(new File([bytes],"Recovery original.pdf",{type:"application/pdf"}),{maxBytes:15*1024*1024});
+   const text="Synthetic rollback document original";
+   const textHash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,"0")).join("");
+   const row={id:"document-"+source.sha256,name:source.name,kind:"invoice",source,text,textHash,links:[{kind:"part",id:part.id,label:"Recovery fixture part"}]};
+   a.sourceDocuments=[row,...a.sourceDocuments];
+   if(!await a.saveToStorage("Document recovery fixture"))throw Error(a.lastSaveError||"Document fixture save failed");
+   return {id:row.id,sha256:source.sha256,size:source.size,links:row.links};
+  });
+  const snapshot=()=>app(p,async(a,expected)=>{
+   const {readReviewSnapshot}=await import("/garage-sync-review.mjs");
+   const saved=await a.loadGarageState(),row=saved.sourceDocuments.find(d=>d.id===expected.id);
+   const ids=(await readReviewSnapshot(a.garageDB)).pending.filter(b=>b.operations.some(op=>op.collection==="sourceDocuments"&&op.recordId===expected.id)).map(b=>b.id);
+   const portable=await a.portableGarageState();
+   const report=await window.MotorNoteBackup.inspect(portable,a.appSchemaVersion,window.MotorNoteInventoryEngine.audit);
+   const hash=async source=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",Uint8Array.from(atob(source.base64),c=>c.charCodeAt(0)))),b=>b.toString(16).padStart(2,"0")).join("");
+   return {sha256:await hash(row.source),size:row.source.size,links:row.links,ids,exportSha256:await hash(portable.sourceDocuments.find(d=>d.id===expected.id).source),portable:report.portable};
+  },expected);
+  const before=await snapshot();
+  assert.equal(before.sha256,expected.sha256);assert.equal(before.size,expected.size);assert.deepEqual(before.links,expected.links);
+  assert.equal(before.ids.length,1,"The original must be pending in the journal");
+  assert.equal(before.exportSha256,expected.sha256);assert.equal(before.portable,true);
+  documentRollbackMode=true;
+  try{
+   const response=await p.goto(origin+"/garage?document-recovery=pinned");
+   assert.equal(response?.headers()["x-test-recovery-commit"],documentRollbackCommit);
+   await saved(p);
+   assert.deepEqual(await snapshot(),before,"Document-aware recovery startup must preserve exact bytes, links, journal and portable export");
+  }finally{documentRollbackMode=false;}
+  const response=await p.goto(origin+"/garage?document-recovery=return");
+  assert.equal(response?.status(),200);assert.equal(response?.headers()["x-test-recovery-commit"],undefined);
+  await saved(p);assert.deepEqual(await snapshot(),before,"Current build must reopen the recovered records without duplicating pending operations");
+  console.log(name,"document-aware recovery preserved original bytes, links, pending journal and portable export");
  }finally{await ctx.close();}
 }
 async function run(name,launcher){
@@ -2305,6 +2359,7 @@ async function run(name,launcher){
  }
 
  assert.deepEqual(external,[],"Unexpected external requests");assert.deepEqual(errors,[],"Browser runtime errors");assert.deepEqual(runtimeDetails,[],"Browser runtime diagnostics");
+ await verifyDocumentRecovery(browser,name);
  await verifyOwnerNeutralStartup(browser,name);
  await verifyManualIsolation(browser,name);
  }catch(e){await mkdir("browser-diagnostics",{recursive:true});await page.screenshot({path:"browser-diagnostics/"+name+".png",fullPage:true}).catch(()=>{});await writeFile("browser-diagnostics/"+name+".json",JSON.stringify({error:String(e),errors,runtimeDetails,consoleDetails,navigationRetries,dialogs,external,url:page.url(),state:await app(page,a=>({saveState:a.saveState,lastSaveError:a.lastSaveError,projects:a.projects.map(p=>({id:p.id,title:p.title,attachments:(p.attachments||[]).map(x=>({id:x.id,storageKey:x.storageKey,name:x.name,hydrated:!!x.data}))}))})).catch(()=>null)},null,2));throw e;}

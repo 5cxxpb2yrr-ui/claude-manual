@@ -85,6 +85,13 @@ jobs:
           ln -s "$GITHUB_WORKSPACE/node_modules" "$RECOVERY_ROOT/node_modules"
           (cd "$RECOVERY_ROOT" && npm run build)
           echo "MOTORNOTE_RECOVERY_ROOT=$RECOVERY_ROOT" >> "$GITHUB_ENV"
+          DOC_RECOVERY_COMMIT=7cdcba82e68c7e1835e3598c0a4c0a4e66563ec5
+          git fetch --no-tags --depth=1 origin "$DOC_RECOVERY_COMMIT"
+          DOC_RECOVERY_ROOT="$(mktemp -d "$RUNNER_TEMP/motornote-doc-recovery.XXXXXX")"
+          git archive "$DOC_RECOVERY_COMMIT" | tar -x -C "$DOC_RECOVERY_ROOT"
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$DOC_RECOVERY_ROOT/node_modules"
+          (cd "$DOC_RECOVERY_ROOT" && npm run build)
+          echo "MOTORNOTE_DOCUMENT_RECOVERY_ROOT=$DOC_RECOVERY_ROOT" >> "$GITHUB_ENV"
 
       - name: Run isolated mobile browser lifecycle
         run: node scripts/garage-browser-smoke.mjs

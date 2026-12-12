@@ -6,18 +6,172 @@ function barcode(value){
  if(!s||s.length>128||/[\x00-\x1f\x7f]/.test(s))throw Error("Enter a valid barcode value.");
  return s;
 }
-function matches(value,inventory=[]){const code=barcode(value);return inventory.filter(p=>String(p.barcode||"").trim()===code||(Array.isArray(p.barcodes)&&p.barcodes.some(b=>String(b).trim()===code)));}
+function validGTIN(value){
+ const s=String(value??"").trim();
+ if(!/^(?:\d{8}|\d{12}|\d{13}|\d{14})$/.test(s))return false;
+ let sum=0;for(let i=s.length-2,j=0;i>=0;i--,j++)sum+=Number(s[i])*(j%2===0?3:1);
+ return (10-sum%10)%10===Number(s.at(-1));
+}
+function barcodeKey(value){const s=String(value??"").trim();return validGTIN(s)?s.padStart(14,"0"):s;}
+function itemBarcodes(p){return [p.barcode,...(Array.isArray(p.barcodes)?p.barcodes:[])].map(barcodeKey).filter(Boolean);}
+function matches(value,inventory=[]){const code=barcodeKey(barcode(value));return inventory.filter(p=>itemBarcodes(p).includes(code));}
+// Conservative classification of product titles, not vehicle fitment or quantity.
+function classifyProduct(product={}){
+ const title=String(product.title||product.description||"").toLowerCase(),category=String(product.category||"").toLowerCase(),s=title+" "+category;
+ const rules=[
+ ["washer-fluid",/\b(?:windshield |windscreen )?washer fluid\b/],
+ ["engine-oil",/\b(?:motor oil|engine oil)\b/],
+ ["brake-fluid",/\bbrake fluid\b/],
+ ["coolant",/\b(?:antifreeze|engine coolant|radiator coolant)\b/],
+ ["transmission-fluid",/\b(?:automatic |manual )?transmission fluid\b|\bcvt fluid\b/],
+ ["gear-oil",/\b(?:gear oil|differential fluid)\b/],
+ ["power-steering-fluid",/\bpower steering fluid\b/],
+ ["shop-rags",/\b(?:shop towels?|shop rags?|mechanic.s wipes)\b/],
+ ["cleaner",/\b(?:brake cleaner|parts cleaner|degreaser)\b/],
+ ["grease",/\b(?:lubricating grease|bearing grease|silicone grease|lithium grease)\b/]
+ ];
+ // Tools, replacement parts, additives and kits do not establish bulk consumables.
+ const excluded=/\b(?:filter|pump|reservoir|cap|sensor|tester|funnel|dispenser|wrench|additive|treatment|kit|hose|nozzle|motor assembly)\b/;
+ const rule=!excluded.test(title)?rules.find(([,re])=>re.test(s)):null;
+ return {inventoryClass:rule?"consumable":"unclassified",consumableCategory:rule?.[0]||"",packageSizeLabel:String(product.size||product.packageSizeLabel||"").trim().slice(0,120)};
+}
+const productIdentityText=s=>String(s??"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+const identityNumber=s=>String(s??"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+function variantKey(s){return [...String(s||"").toUpperCase().matchAll(/\b(?:\d{1,2}W\s*[- ]?\s*\d{2}|DOT\s*[345](?:\.1)?|DEXRON\s*[IVX]+|ATF\s*[- ]?\s*WS)\b/g)].map(m=>m[0].replace(/[^A-Z0-9]/g,"")).sort().join("|");}
+// Package measurements are reference metadata. No stock or ledger unit conversion.
+const volumeMl={ml:1,l:1000,"fl oz":29.5735295625,qt:946.352946,gal:3785.411784};
+function parsePackageMeasure(value){
+ const s=String(value??"").trim().toLowerCase();
+ if(!s||s.length>160||/\b(?:imperial|uk|case|pack|bundle|set|each|per|multipack)\b|[×*]|\d\s*x\s*\d/i.test(s))return null;
+ const matches=[...s.matchAll(/(?:^|[^\w.])(\d+(?:\.\d+)?)\s*(?:us\s*)?(fl\.?\s*oz\.?|fluid ounces?|quarts?|qts?\.?|gallons?|gal\.?|lit(?:er|re)s?|l|ml)\b/g)];
+ if(!matches.length)return null;
+ const measures=matches.map(m=>{const raw=m[2],unit=/^fl|^fluid/.test(raw)?"fl oz":/^q/.test(raw)?"qt":/^gal/.test(raw)?"gal":raw==="ml"?"ml":"l";return {amount:Number(m[1]),unit};});
+ if(measures.some(m=>!Number.isFinite(m.amount)||m.amount<=0||m.amount*volumeMl[m.unit]>1e7))return null;
+ const first=measures[0],ml=first.amount*volumeMl[first.unit];
+ if(measures.some(m=>Math.abs(m.amount*volumeMl[m.unit]-ml)/ml>0.03))return null;
+ return measures.find(m=>["qt","gal","fl oz"].includes(m.unit))||first;
+}
+function validatePackageMeasure(amount,unit){
+ const n=Number(amount);if(amount==null||String(amount).trim()===""||!Object.hasOwn(volumeMl,unit)||!Number.isFinite(n)||n<=0||n*volumeMl[unit]>1e7)throw Error("Enter a positive package volume and supported unit.");
+ return {amount:n,unit,basis:"one-stock-unit",confirmed:true};
+}
+function nominalPackageVolume(part,available=part?.quantity,unit="qt"){
+ const m=part?.packageMeasure;
+ if(!m||m.confirmed!==true||m.basis!=="one-stock-unit"||!Object.hasOwn(volumeMl,unit)||part.componentConversion||part.manualArchive)return null;
+ if(!["each","container","jug","bottle","can","pack","case"].includes(String(part.unit||"each").toLowerCase()))return null;
+ if(available==null||String(available).trim()===""||!Number.isFinite(Number(available))||Number(available)<0)return null;
+ try{const v=validatePackageMeasure(m.amount,m.unit);return {amount:Math.round(Number(available)*v.amount*volumeMl[v.unit]/volumeMl[unit]*1000)/1000,unit};}catch{return null;}
+}
+// A measured stocktake is evidence, not a consumption transaction. Tie it to
+// the stock balance, package identity and most recent canonical ledger entry.
+function volumeObservationBasis(part,ledger=[],reserved=part?.reservedQuantity??0){
+ const capacity=nominalPackageVolume(part,1,"ml"),count=Number(part?.quantity),held=Number(reserved);
+ if(!capacity||part.inventoryClass!=="consumable"||part.id==null||!Number.isSafeInteger(count)||count<0||!Number.isFinite(held)||held<0||held>count)return null;
+ const m=part.packageMeasure;
+ const entries=ledger.filter(e=>String(e.itemId)===String(part.id));
+ const last=entries[entries.length-1];
+ return {itemId:String(part.id),count,reserved:held,capacityMl:m.amount*volumeMl[m.unit],stockUnit:String(part.unit||"each").toLowerCase(),partNumber:String(part.partNumber||""),description:String(part.description||""),barcode:String(part.barcode||""),ledgerId:last?.id??null};
+}
+function measureRemainingVolume(part,ledger,reserved,input,now=new Date().toISOString()){
+ const basis=volumeObservationBasis(part,ledger,reserved);
+ if(!basis||!input||JSON.stringify(input.basis)!==JSON.stringify(basis))throw Error("Stock, reservation or package details changed. Reopen the volume count.");
+ if(input.confirmed!==true||!Object.hasOwn(volumeMl,input.unit))throw Error("Confirm the measured remaining volume and unit.");
+ const full=Number(input.fullCount),partial=Number(input.openVolume),open=basis.count-full;
+ if(input.fullCount==null||String(input.fullCount).trim()===""||input.openVolume==null||String(input.openVolume).trim()===""||!Number.isSafeInteger(full)||full<0||full>basis.count||!Number.isFinite(partial)||partial<0)throw Error("Enter a valid full-package count and measured open-package volume.");
+ const openMl=partial*volumeMl[input.unit];
+ if(openMl>open*basis.capacityMl+1e-6)throw Error("Measured open volume exceeds the capacity of the remaining packages.");
+ if(!Number.isFinite(Date.parse(now)))throw Error("Invalid observation timestamp.");
+ return {basis,fullCount:full,openVolume:partial,unit:input.unit,observedAt:now};
+}
+function measuredVolumeStatus(part,ledger=[],reserved=part?.reservedQuantity??0,unit="qt"){
+ const observation=part?.volumeObservation;if(!observation)return {status:"unmeasured"};
+ const basis=volumeObservationBasis(part,ledger,reserved);
+ if(!basis||JSON.stringify(basis)!==JSON.stringify(observation.basis)||!Object.hasOwn(volumeMl,unit))return {status:"stale",observedAt:observation.observedAt};
+ try{
+  measureRemainingVolume(part,ledger,reserved,{...observation,confirmed:true},observation.observedAt);
+  const total=observation.fullCount*basis.capacityMl+observation.openVolume*volumeMl[observation.unit];
+  // Without container-level reservation assignments, subtract full capacity
+  // for every held package. This is a lower bound, not an exact allocation.
+  const available=Math.max(0,total-basis.reserved*basis.capacityMl);
+  const convert=v=>Math.round(v/volumeMl[unit]*1000)/1000;
+  return {status:"measured",observedAt:observation.observedAt,total:convert(total),unreservedMinimum:convert(available),unit,fullCount:observation.fullCount,openCount:basis.count-observation.fullCount};
+ }catch{return {status:"stale",observedAt:observation.observedAt};}
+}
+// Measured use keeps whole-package stock counts separate from actual remaining fluid.
+function measuredFluidUse(part,ledger,reserved,input,now=new Date().toISOString()){
+ const basis=volumeObservationBasis(part,ledger,reserved),obs=part?.volumeObservation;
+ if(!basis||!obs||JSON.stringify(basis)!==JSON.stringify(obs.basis)||JSON.stringify(basis)!==JSON.stringify(input?.basis)||JSON.stringify(obs)!==JSON.stringify(input?.observation))throw Error("Measured stock changed. Record a fresh fluid stocktake.");
+ if(basis.reserved!==0)throw Error("Resolve all reservations before measured fluid use.");
+ measureRemainingVolume(part,ledger,reserved,{...obs,confirmed:true},obs.observedAt);
+ if(input.confirmed!==true||!Object.hasOwn(volumeMl,input.unit)||!Number.isFinite(Date.parse(now)))throw Error("Confirm actual usage and volume unit.");
+ const nonblank=v=>v!=null&&String(v).trim()!=="";
+ const used=Number(input.quantity),empty=Number(input.emptiedCount),full=Number(input.fullCount),count=basis.count-empty;
+ if(![input.quantity,input.emptiedCount,input.fullCount].every(nonblank)||!Number.isFinite(used)||used<=0||!Number.isSafeInteger(empty)||empty<0||empty>basis.count||!Number.isSafeInteger(full)||full<0||full>count||full>obs.fullCount)throw Error("Enter actual volume, emptied stock units and remaining full stock units.");
+ const total=obs.fullCount*basis.capacityMl+obs.openVolume*volumeMl[obs.unit],usedMl=used*volumeMl[input.unit],remaining=total-usedMl,openCount=count-full,openMl=remaining-full*basis.capacityMl,tolerance=1e-6;
+ if(remaining< -tolerance||openMl< -tolerance||openMl>openCount*basis.capacityMl+tolerance||(!openCount&&Math.abs(openMl)>tolerance)||(openCount>0&&openMl<=tolerance))throw Error("Remaining volume does not agree with the reported full and emptied stock units.");
+ // Do not infer volume from empty containers. The physical count changes only when explicitly removed.
+ return {quantity:count,fullCount:full,openVolume:Math.max(0,openMl)/volumeMl[input.unit],unit:input.unit,observedAt:now,usedVolume:used,emptiedCount:empty,remainingVolume:Math.max(0,remaining)/volumeMl[input.unit]};
+}
+function packageVolume(s){
+ const m=String(s||"").toLowerCase().match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(us\s*)?(fl\.?\s*oz|fluid ounces?|quarts?|qts?|gallons?|gal|lit(?:er|re)s?|l|ml)\b/);
+ if(!m)return null;const n=Number(m[1]),u=m[3];return n*(/^fl|^fluid/.test(u)?0.0295735296:/^q/.test(u)?0.946352946:/^gal/.test(u)?3.785411784:u==="ml"?0.001:1);
+}
+function legacyBarcodeCandidates(code,product,inventory=[]){
+ const key=barcodeKey(barcode(code)),mpn=identityNumber(product.model||product.partNumber||product.manufacturerPartNumber),brand=identityNumber(product.brand||product.manufacturer);
+ const title=productIdentityText(product.title||product.description),classify=classifyProduct(product),pv=variantKey(product.title||product.description),volume=packageVolume(product.size||product.packageSizeLabel)||packageVolume(product.title||product.description);
+ const tokens=new Set(title.split(" ").filter(t=>t.length>2&&!["the","and","for","with"].includes(t)));
+ const out=[];
+ for(const p of inventory){
+  if(!p||p.id==null||p.componentConversion||p.componentSource||p.manualArchive)continue;
+  const barcodes=itemBarcodes(p),pn=identityNumber(p.partNumber),pb=identityNumber(p.brand||p.productSpec?.brand||p.barcodeProductSpec?.brand||p.manufacturer||p.productSpec?.manufacturer),desc=productIdentityText(p.description);
+  const numberMatch=!!mpn&&mpn===pn,brandMatch=!!brand&&brand===pb,descriptionMatch=!!title&&title===desc;
+  const words=new Set(desc.split(" ").filter(t=>t.length>2&&!["the","and","for","with"].includes(t)));
+  const overlap=[...tokens].filter(t=>words.has(t)).length,similarity=overlap/Math.max(tokens.size,words.size,1);
+  if(!numberMatch&&!descriptionMatch&&!(overlap>=3&&similarity>=0.55))continue;
+  const conflicts=[];
+  if(barcodes.length&&!barcodes.includes(key))conflicts.push("Different recorded barcode");
+  if(mpn&&pn&&mpn!==pn)conflicts.push("Different manufacturer number");
+  if(brand&&pb&&brand!==pb)conflicts.push("Different brand");
+  const iv=variantKey(p.description),ivol=packageVolume(p.packageSizeLabel||p.barcodeProductSpec?.size)||packageVolume(p.description);
+  if(pv&&iv&&pv!==iv)conflicts.push("Different product specification");
+  if(volume&&ivol&&Math.abs(volume-ivol)/Math.max(volume,ivol)>0.03)conflicts.push("Different package size");
+  if(classify.inventoryClass==="consumable"&&p.inventoryClass&&p.inventoryClass!=="unclassified"&&p.inventoryClass!=="consumable")conflicts.push("Different inventory classification");
+  const evidence=numberMatch?(brandMatch?"Manufacturer number + brand":"Manufacturer number; brand unconfirmed"):descriptionMatch?"Exact description; verify packaging":"Similar description; verify identity";
+  out.push({id:String(p.id),description:p.description||"Inventory item",partNumber:p.partNumber||"",quantity:Number(p.quantity)||0,unit:p.unit||"each",vehicleCompatibility:p.vehicleCompatibility||"Not verified",evidence,conflicts,eligible:!conflicts.length,rank:numberMatch?(brandMatch?4:3):descriptionMatch?2:1});
+ }
+ return out.sort((a,b)=>Number(b.eligible)-Number(a.eligible)||b.rank-a.rank||a.description.localeCompare(b.description)).slice(0,12);
+}
+function reviewedBarcodeSpec(code,product,source){
+ const clipped=(s,n)=>String(s??"").trim().slice(0,n);
+ const httpsUrl=(value,photo=false)=>{if(typeof value!=="string"||value.length>2000)return "";try{const u=new URL(value),host=u.hostname.toLowerCase();if(u.protocol!=="https:"||u.port||u.username||u.password||u.hash)return "";if(photo&&(!["m.media-amazon.com","images-na.ssl-images-amazon.com","images.costco-static.com","costco.scene7.com","i5.walmartimages.com","i.ebayimg.com","images.upcitemdb.com","images.barcodelookup.com","images.openfoodfacts.org","accesoriosmolina.com.mx"].includes(host)||(!/\.(?:jpe?g|png|webp|avif)$/i.test(u.pathname)&&host!=="costco.scene7.com")))return "";return u.href;}catch{return "";}};
+ return {barcode:barcode(code),title:clipped(product.title,250),brand:clipped(product.brand,100),model:clipped(product.model,100),size:clipped(product.size,120),category:clipped(product.category,150),source:clipped(source,150),reviewedAt:new Date().toISOString(),description:clipped(product.description,4000),color:clipped(product.color,120),manufacturer:clipped(product.manufacturer,150),imageUrl:httpsUrl(product.imageUrl,true),sourceUrl:httpsUrl(product.sourceUrl)};
+}
+function linkLegacyBarcode(inventory,id,code,product,source,{classification=false}={}){
+ if(!validGTIN(code))throw Error("Invalid public product barcode.");
+ const all=matches(code,inventory);
+ if(all.some(p=>String(p.id)!==String(id)))throw Error("Barcode already belongs to another record.");
+ const candidate=legacyBarcodeCandidates(code,product,inventory).find(c=>c.id===String(id));
+ if(!candidate||!candidate.eligible)throw Error("Product identity conflicts or inventory match changed. Review again.");
+ const current=inventory.find(p=>String(p.id)===String(id));
+ if(!current)throw Error("Inventory record no longer exists.");
+ const classificationFields=classifyProduct(product);
+ const classified=classification&&classificationFields.inventoryClass==="consumable"?{inventoryClass:current.inventoryClass&&current.inventoryClass!=="unclassified"?current.inventoryClass:classificationFields.inventoryClass,consumableCategory:current.consumableCategory||classificationFields.consumableCategory,packageSizeLabel:current.packageSizeLabel||classificationFields.packageSizeLabel}:{};
+ return inventory.map(p=>p===current?{...p,...classified,barcode:p.barcode||barcode(code),barcodeProductSpec:reviewedBarcodeSpec(code,product,source)}:p);
+}
+
 function applyBarcode(value,line,inventory=[]){
  const code=barcode(value),found=matches(code,inventory);
  if(found.length>1)throw Error("Barcode matches multiple stock records. Resolve the duplicate before linking.");
  if(!found.length)return {...line,barcode:code,inventoryId:""};
  const p=found[0];return {...line,barcode:code,inventoryId:String(p.id),description:p.description||line.description,partNumber:p.partNumber||"",unit:p.unit||"each",vehicleCompatibility:p.vehicleCompatibility||"Not verified"};
 }
-async function receiptFile(file){
- if(!file||file.size<=0||file.size>2*1024*1024)throw Error("Choose a nonempty receipt file up to 2 MB.");
+async function receiptFile(file,{maxBytes=2*1024*1024}={}){
+ if(!file||!Number.isFinite(file.size)||file.size<=0)throw Error("The selected file is empty or unreadable. Choose it again.");
+ if(!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>15*1024*1024)throw Error("Invalid document size limit.");
+ if(file.size>maxBytes)throw Error("Selected file is "+(file.size/1048576).toFixed(1)+" MB; limit is "+(maxBytes/1048576)+" MB. Split the PDF or choose a smaller file.");
  const allowed=["application/pdf","image/jpeg","image/png","image/webp","image/heic","image/heif","text/plain","text/csv","text/tab-separated-values"];
  const ext={pdf:"application/pdf",jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",heic:"image/heic",heif:"image/heif",txt:"text/plain",csv:"text/csv",tsv:"text/tab-separated-values"};
- const type=file.type||ext[String(file.name).split(".").pop().toLowerCase()];
+ const type=file.type&&file.type!=="application/octet-stream"?file.type:ext[String(file.name).split(".").pop().toLowerCase()];
  if(!allowed.includes(type))throw Error("Unsupported receipt format.");
  const bytes=new Uint8Array(await file.arrayBuffer());
  if(bytes.length!==file.size)throw Error("Receipt file could not be read completely.");
@@ -28,9 +182,65 @@ async function receiptFile(file){
 }
 function duplicateReceipt(receipt,orders=[]){return !!receipt?.sha256&&orders.some(o=>o.receiptSource?.sha256===receipt.sha256);}
 async function scanImage(file){
- if(typeof root.BarcodeDetector!=="function"||typeof root.createImageBitmap!=="function")throw Error("Image barcode recognition is unavailable here. Use the iPhone scanner or enter the barcode manually.");
- const bitmap=await root.createImageBitmap(file);
- try{const detector=new root.BarcodeDetector();const results=await detector.detect(bitmap);const values=[...new Set(results.map(r=>barcode(r.rawValue)))];if(values.length!==1)throw Error(values.length?"Multiple barcodes found. Capture a single label.":"No barcode found. Enter it manually.");return values[0];}finally{bitmap.close?.();}
+ if(!file||file.size<=0||file.size>15*1048576||!String(file.type||"").startsWith("image/"))throw Error("Choose a readable barcode photo up to 15 MB.");
+ if(typeof root.BarcodeDetector==="function"&&typeof root.createImageBitmap==="function"){
+  const bitmap=await root.createImageBitmap(file).catch(()=>null);
+  if(bitmap){try{let results=null;try{results=await new root.BarcodeDetector().detect(bitmap);}catch{}if(results){const values=[...new Set(results.map(r=>barcode(r.rawValue)))];if(values.length>1)throw Error("Multiple barcodes found. Capture a single label.");if(values.length===1)return values[0];}}finally{bitmap.close?.();}}
+ }
+ // Safari-compatible same-origin ZXing bundle. Decode one photographed label locally.
+ if(typeof root.ZXing?.BrowserMultiFormatReader!=="function")throw Error("Local barcode decoder unavailable. Enter the barcode manually.");
+ const url=root.URL.createObjectURL(file);const reader=new root.ZXing.BrowserMultiFormatReader();
+ try{
+  const image=await new Promise((resolve,reject)=>{const img=new root.Image();img.onload=()=>resolve(img);img.onerror=()=>reject(Error("Photo could not be decoded. Try JPEG or PNG."));img.src=url;});
+  if(image.naturalWidth*image.naturalHeight>40e6)throw Error("Photo is too large. Retake a closer barcode photo.");
+  const result=await reader.decodeFromImageElement(image).catch(()=>null);
+  if(!result)throw Error("No barcode found. Capture one sharp label or enter its printed number.");
+  return barcode(result.getText());
+ }finally{reader.reset();root.URL.revokeObjectURL(url);}
+}
+
+// Live camera frames are decoded locally. No photos are taken or uploaded.
+function decodeBarcodeFrame(canvas,reader){
+ const z=root.ZXing;if(!z?.RGBLuminanceSource||!z?.HybridBinarizer||!z?.BinaryBitmap)throw Error("Local barcode decoder unavailable.");
+ const w=canvas.width,h=canvas.height,data=canvas.getContext("2d",{willReadFrequently:true}).getImageData(0,0,w,h).data;
+ const gray=new Uint8ClampedArray(w*h);
+ for(let i=0,j=0;i<gray.length;i++,j+=4)gray[i]=(data[j]+2*data[j+1]+data[j+2])>>2;
+ try{return barcode(reader.decode(new z.BinaryBitmap(new z.HybridBinarizer(new z.RGBLuminanceSource(gray,w,h)))).getText());}
+ catch(e){if(["NotFoundException","ChecksumException","FormatException"].some(k=>typeof z[k]==="function"&&e instanceof z[k]))return null;throw e;}
+ finally{reader.reset();}
+}
+function startLiveBarcode(video,{onResult=()=>{},onError=()=>{},onReady=()=>{},requestStream=constraints=>root.navigator.mediaDevices.getUserMedia(constraints),decodeFrame=null}={}){
+ let closed=false,stream=null,timer=null,deadline=null,track=null;
+ const stop=()=>{if(closed)return;closed=true;root.clearTimeout(timer);root.clearTimeout(deadline);root.removeEventListener?.("pagehide",hidden);root.document?.removeEventListener("visibilitychange",visibility);track?.removeEventListener?.("ended",ended);if(stream)stream.getTracks().forEach(t=>t.stop());try{video.pause();video.srcObject=null;}catch{}};
+ const fail=message=>{if(closed)return;stop();onError(message);};
+ const hidden=()=>fail("Scanner stopped when leaving the page. Reopen it to continue.");
+ const visibility=()=>{if(root.document.hidden)hidden();};
+ const ended=()=>fail("Camera disconnected. Reopen the scanner or enter the barcode manually.");
+ root.addEventListener?.("pagehide",hidden);root.document?.addEventListener("visibilitychange",visibility);
+ deadline=root.setTimeout(()=>fail("No barcode detected within 60 seconds. Try again or use a photo."),60000);
+ (async()=>{
+  try{
+   if(!root.ZXing?.MultiFormatReader&&!decodeFrame)throw Error("Local barcode decoder unavailable. Reload MotorNote or enter the number manually.");
+   const next=await requestStream({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}});
+   if(closed){next.getTracks().forEach(t=>t.stop());return;}
+   stream=next;track=stream.getVideoTracks()[0];track?.addEventListener?.("ended",ended);video.muted=true;video.playsInline=true;video.srcObject=stream;await video.play();if(closed)return;
+   onReady();const canvas=root.document.createElement("canvas"),reader=decodeFrame?null:new root.ZXing.MultiFormatReader();
+   const tick=()=>{
+    if(closed)return;
+    try{
+     if(video.readyState>=2&&video.videoWidth&&video.videoHeight){
+      const scale=Math.min(1,1280/video.videoWidth,960/video.videoHeight);
+      canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+      let code;if(decodeFrame)code=decodeFrame(video,canvas);else{canvas.getContext("2d",{willReadFrequently:true}).drawImage(video,0,0,canvas.width,canvas.height);code=decodeBarcodeFrame(canvas,reader);}
+      if(code){const value=barcode(code);stop();onResult(value);return;}
+     }
+     timer=root.setTimeout(tick,180);
+    }catch(e){fail(e.message||"Barcode scanning failed. Try again.");}
+   };
+   tick();
+  }catch(e){const message=e.name==="NotAllowedError"||e.name==="SecurityError"?"Camera permission denied. Allow camera access for MotorNote in Safari or use a photo.":e.name==="NotFoundError"?"No camera available. Use a photo or enter the barcode.":e.message||"Camera could not start.";fail(message);}
+ })();
+ return stop;
 }
 
 function parseAmazonPrintOrder(text){
@@ -75,7 +285,39 @@ function parseAmazonPrintOrder(text){
  const receiptQuantityWarning=quantityWarning;
  return {vendor:"Amazon",orderNumber:order[1],orderedDate:date.toISOString().slice(0,10),lines,receiptSelection:true,receiptQuantityWarning,receiptTotals:{subtotal:subtotal/100,shipping:shipping===null?null:shipping/100,discount:discount===null?null:discount/100,tax:tax/100,total:total/100},notice:[quantityWarning,"Select only items belonging in MotorNote. Full invoice totals are source evidence; discounts and tax are not allocated to selected items. Verify quantities, part numbers and fitment."].filter(Boolean).join(" ")};
 }
+// Historical Amazon print summaries omit return and tax details. Do not infer tax,
+// quantities or fitment from the product title. Reconcile every displayed item.
+function parseAmazonHistoricalPrintOrder(text){
+ const flat=String(text||"").slice(0,50000).replace(/\s+/g," ").trim();
+ const retention=/Due to data retention policies,\s*Tax information is not shown for orders older than 10 years\./i;
+ if(!retention.test(flat))return null;
+ const order=flat.match(/Order\s*#\s*(\d{3}-\d{7}-\d{7})/i),placed=flat.match(/Order placed\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})/i);
+ if(!order||!placed)throw Error("Historical Amazon order identity missing.");
+ const date=new Date(placed[1]+" UTC");if(!Number.isFinite(date.getTime()))throw Error("Check historical order date.");
+ const cents=s=>Math.round(Number(s.replace(/[$,]/g,""))*100);
+ const money=label=>{const m=flat.match(new RegExp(label+"\\s*:?\\s*(\\$[\\d,]+\\.\\d{2})","i"));return m?cents(m[1]):null;};
+ const subtotal=money("Item\\(s\\) Subtotal"),shipping=money("Shipping & Handling"),beforeTax=money("Total before tax"),total=money("Grand Total");
+ if([subtotal,shipping,beforeTax,total].some(n=>!Number.isSafeInteger(n))||subtotal+shipping!==beforeTax||total<beforeTax||/Your Coupon Savings|Subscribe & Save|Promotion Applied|Estimated tax to be collected/i.test(flat))throw Error("Historical Amazon totals require manual review.");
+ let body=flat.slice(flat.search(retention)).replace(retention,"").trim()
+ .replace(/https?:\/\/(?:www\.)?amazon\.com\/gp\/css\/summary\/print\.html[^\n]{0,650}?Page\s+\d+\s+of\s+\d+\s*/gi," ")
+ .split(/Customer Service About Amazon/i)[0].trim();
+ const lines=[];let offset=0;
+ const card=/(.{1,600}?)\s+(?:Sold by:\s*([^$]{1,200}?)\s+)?Supplied by:\s*([^$]{1,200}?)\s+(\$[\d,]+\.\d{2})(?=\s|$)/y;
+ while(offset<body.length){
+  card.lastIndex=offset;const m=card.exec(body);if(!m)throw Error("Historical Amazon item boundary requires manual review.");
+  const description=m[1].trim();if(!description||/Sold by:|Supplied by:|https?:\/\/|\$[\d,]+\.\d{2}/i.test(description)||/Sold by:|Supplied by:/i.test(m[2]||"")||/Sold by:|Supplied by:/i.test(m[3]))throw Error("Ambiguous historical Amazon item.");
+  const mpn=description.match(/\b(?:Autospecialty\s+(KOE\d+)|ACDelco\s+(\d+E\d+)|Wagner\s+(?:QuickStop\s+)?(Z\d+)|Raybestos\s+(H\d+)|WIX\s+(\d{4,}[A-Z0-9]*))\b/i);
+  lines.push({description,partNumber:mpn?.slice(1).find(Boolean)?.toUpperCase()||"",quantity:1,unitCost:cents(m[4])/100,unit:"each",vehicleCompatibility:"Not verified",inventoryId:"",demandKey:"",barcode:"",receiptIncluded:false,receiptQuantityExplicit:false});
+  offset=card.lastIndex;while(/\s/.test(body[offset]||"")&&offset<body.length)offset++;
+  if(lines.length>100)throw Error("Too many historical Amazon items.");
+ }
+ if(!lines.length||lines.reduce((n,l)=>n+Math.round(l.unitCost*100),0)!==subtotal)throw Error("Historical Amazon item prices do not reconcile with printed subtotal; review quantities manually.");
+ const receiptQuantityWarning="Displayed prices reconcile with one per row; quantities and part numbers are unverified. This historical order does not establish current stock or completed service.";
+ return {vendor:"Amazon",orderNumber:order[1],orderedDate:date.toISOString().slice(0,10),lines,receiptSelection:true,receiptQuantityWarning,receiptTotals:{subtotal:subtotal/100,shipping:shipping/100,discount:null,tax:null,total:total/100},notice:receiptQuantityWarning+" Tax not shown by Amazon. Select only relevant items; invoice totals are source evidence."};
+}
+
 function parseAmazonText(text){
+ const historical=parseAmazonHistoricalPrintOrder(text);if(historical)return historical;
  const printed=parseAmazonPrintOrder(text);if(printed)return printed;
  const raw=String(text||""),flat=raw.replace(/\s+/g," ").trim();
  const order=flat.match(/Order\s*#\s*(\d{3}-\d{7}-\d{7})/i),placed=flat.match(/Order placed\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})/i);
@@ -149,7 +391,12 @@ function parseRetailText(text){
 // Explicit copied order tables: header names establish column meaning, never guess fitment.
 function parseCopiedOrder(text){
  const rows=String(text??"").slice(0,50000).split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
- const header=rows.findIndex(s=>/^(?:description|product|item)\s*(?:\t|\|)\s*(?:manufacturer part number|part number|mpn)\s*(?:\t|\|)\s*(?:qty|quantity)\s*(?:\t|\|)\s*(?:unit price|unit cost)(?:\s*(?:\t|\|)\s*(?:line total|extended price))?$/i.test(s));
+ // Normalize Markdown table borders and alignment separators before strict column parsing.
+ for(let i=rows.length-1;i>=0;i--){
+  if(/^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(rows[i])){rows.splice(i,1);continue;}
+  if(rows[i].startsWith("|")&&rows[i].endsWith("|"))rows[i]=rows[i].slice(1,-1).trim();
+ }
+ const header=rows.findIndex(s=>/^(?:description|product|item)\s*(?:\t|\|)\s*(?:manufacturer part number|part number|mpn|sku|retailer item code)\s*(?:\t|\|)\s*(?:qty|quantity)\s*(?:\t|\|)\s*(?:unit price|unit cost)(?:\s*(?:\t|\|)\s*(?:line total|extended price))?$/i.test(s));
  if(header<0)return null;
  if(/\b(?:refund|return receipt|credit memo|core charge|core deposit|exchange)\b/i.test(rows.join(" ")))throw Error("Returns and core charges require manual review.");
  const metadata=rows.slice(0,header);
@@ -166,13 +413,13 @@ function parseCopiedOrder(text){
  const shipping=money(/^shipping\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"shipping");
  const total=money(/^(?:grand total|total)\s*:?\s*(\$?[\d,]+\.\d{2})$/i,"totals");
  if(/\b(?:discount|coupon|savings)\b/i.test(rows.join(" ")))throw Error("Discounted orders require manual review.");
- const columns=rows[header].split(/\t|\|/).length,lines=[];
+ const fields=rows[header].split(/\t|\|/).map(s=>s.trim()),columns=fields.length,retailerCode=/^(?:sku|retailer item code)$/i.test(fields[1]),lines=[];
  for(const row of rows.slice(header+1)){
   if(/^(?:subtotal|sales tax|tax|shipping|grand total|total)\s*:?\s*\$?[\d,]+\.\d{2}$/i.test(row))continue;
   const p=row.split(/\t|\|/).map(s=>s.trim());
   if(p.length!==columns||!p[0]||p[0].length>500||p[1].length>100||!/^\d{1,4}$/.test(p[2]))throw Error("Copied table has an ambiguous item row. Review manually.");
   const quantity=Number(p[2]),price=cents(p[3]);if(quantity<1||(columns===5&&cents(p[4])!==quantity*price))throw Error("Item quantity or extension does not reconcile.");
-  lines.push({description:p[0],partNumber:p[1],quantity,unitCost:price/100,unit:"each",vehicleCompatibility:"Not verified",inventoryId:"",demandKey:"",barcode:""});
+  lines.push({description:p[0],partNumber:retailerCode?"":p[1],...(retailerCode?{retailerItemCode:p[1]}:{}),quantity,unitCost:price/100,unit:"each",vehicleCompatibility:"Not verified",inventoryId:"",demandKey:"",barcode:""});
  }
  if(!lines.length||lines.length>100||subtotal===null||lines.reduce((sum,l)=>sum+Math.round(l.unitCost*100)*l.quantity,0)!==subtotal)throw Error("Item rows must reconcile with the printed subtotal.");
  if(total!==null&&(tax===null||subtotal+tax+(shipping??0)!==total))throw Error("Order totals do not reconcile.");
@@ -381,5 +628,61 @@ function classifyDocument(value){
  const first=ranked[0],second=ranked[1];
  return first.score>=2&&first.score>second.score?first.kind:"unknown";
 }
-const api={receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,matches,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+
+/* Parse-first intake: candidates only, never infer stock or completed work. */
+// Dates on an invoice are not reminder dates. Only explicit follow-up labels
+// are suggested; the user must select and confirm the reminder.
+function documentReminderCandidate(value){
+ const text=String(value??"");
+ const unique=re=>{const values=[...new Set(text.split(/\r?\n/).map(s=>s.match(re)?.[1]?.trim()).filter(Boolean))];return values.length===1?values[0]:"";};
+ const title=unique(/^(?:reminder|follow[- ]?up|recommended action|next service)\s*:\s*(.{1,160})$/i);
+ const date=unique(/^(?:reminder due|follow[- ]?up date|next service date|warranty expires|warranty expiration date|insurance renewal date)\s*:\s*(\d{4}-\d{2}-\d{2})$/i);
+ const valid=date&&Number.isFinite(Date.parse(date))&&new Date(date+"T00:00:00Z").toISOString().slice(0,10)===date;
+ const mileage=unique(/^(?:next service mileage|reminder mileage|follow[- ]?up mileage)\s*:\s*([\d,]+)(?:\s*(?:mi|miles))?$/i).replace(/,/g,"");
+ const note=unique(/^(?:reminder note|follow[- ]?up note)\s*:\s*(.{1,4000})$/i);
+ return {title,dueDate:valid?date:"",dueMileage:mileage&&Number.isSafeInteger(Number(mileage))?mileage:"",note};
+}
+function parseDocumentCandidates(value, specs=root.MotorNoteAmazonSpecs){
+ const text=String(value??"").trim();
+ if(!text||text.length>50000)throw Error("Enter 1–50,000 characters of document text.");
+ let receipt=null,product=null,listingProducts=[];const warnings=[];
+ const onlyUrl=/^https?:\/\/\S+$/i.test(text);
+ const listingLinks=text.split(/\r?\n/).map(s=>s.trim().replace(/^Amazon (?:product )?link\s*:\s*/i,"")).filter(s=>/^https:\/\/(?:www\.|m\.|smile\.)?amazon\.com\/\S*\/?(?:dp|gp\/product|gp\/aw\/d)\/[A-Z0-9]{10}(?:[/?#]|$)/i.test(s)&&!/\s/.test(s));
+ if(!onlyUrl){try{receipt=parseReceiptText(text);if(receipt.notice)warnings.push(receipt.notice);}catch(e){warnings.push(e.message);}}
+ if(!receipt&&!onlyUrl&&specs?.parseListingLinks){listingProducts=specs.parseListingLinks(text);}
+ let genericUrl="";if(onlyUrl){try{const u=new URL(text);if(!["amazon.com","www.amazon.com","m.amazon.com","smile.amazon.com"].includes(u.hostname)){if(u.protocol!=="https:"||u.username||u.password||u.port||u.href.length>1800)throw Error("Enter a public HTTPS product URL.");if(!["www.costco.com","costco.com","www.walmart.com","walmart.com","www.rockauto.com","rockauto.com","www.autozone.com","autozone.com","shop.advanceautoparts.com","www.oreillyauto.com","oreillyauto.com","www.napaonline.com","napaonline.com","www.harborfreight.com","harborfreight.com","www.homedepot.com","homedepot.com","www.lowes.com","lowes.com","www.partsgeek.com","partsgeek.com","www.carparts.com","carparts.com","www.summitracing.com","summitracing.com","www.rockauto.com","www.raybestos.com","raybestos.com","www.powerstop.com","powerstop.com","www.wagnerbrake.com","wagnerbrake.com","www.densoautoparts.com","densoautoparts.com","www.ngk.com","ngk.com","www.acdelco.com","acdelco.com","www.subaru.com","parts.subaru.com","parts.toyota.com","autoparts.toyota.com","accesoriosmolina.com.mx"].includes(u.hostname)||u.pathname==="/"||/\/(?:account|login|signin|orders?|cart|checkout|api|admin|search|redirect)(?:\/|$)/i.test(u.pathname))throw Error("Unsupported public product host or path. Paste the product specifications instead.");genericUrl=u.href;}}catch(e){throw Error(e.message||"Invalid product URL.");}}
+ if(genericUrl){
+ product={provider:"Public product page",schemaVersion:1,sourceUrl:genericUrl,description:"Product details pending",partNumber:"",linkOnly:true};
+ warnings.length=0;warnings.push("Public product link — retrieve product identity before importing.");
+ }else if(listingProducts.length){
+ warnings.length=0;warnings.push("Copied Amazon product links: "+listingProducts.length+" unique products. Titles and part numbers are listing evidence only. No purchase quantity, price, stock or fitment is established.");
+ if(listingProducts.length===1){product=listingProducts[0].spec;}
+ }else if(!receipt&&(onlyUrl||listingLinks.length)&&detectReceiptVendor(text)!=="Amazon"){
+  if(!specs)throw Error("Product link parser unavailable.");
+  const links=onlyUrl?[text]:listingLinks,asins=[...new Set(links.map(specs.amazonAsin))];
+  if(asins.length!==1)throw Error("Import one Amazon product listing at a time.");
+  const raw=text.split(/\r?\n/).filter(s=>!links.includes(s.trim().replace(/^Amazon (?:product )?link\s*:\s*/i,""))).join("\n").trim();
+  product=specs.parse(raw||"ASIN: "+asins[0],"https://www.amazon.com/dp/"+asins[0]);
+  warnings.length=0;
+  if(!raw){product.linkOnly=true;warnings.push("ASIN identified from link only. Listing title, part number, price and fitment have not been retrieved. Open the listing and paste its Product details to enrich this reference.");}
+  else warnings.push(...product.warnings);
+ }else if(!receipt&&specs&&detectReceiptVendor(text)!=="Amazon"){try{product=specs.parse(text);}catch(e){warnings.push(e.message);}}
+ const explicit=(re)=>{const values=[...new Set(text.split(/\r?\n/).map(s=>s.match(re)?.[1]?.trim()).filter(Boolean))];return values.length===1?values[0]:"";};
+ const items=receipt?receipt.lines.map((l,i)=>({key:"line-"+i,description:l.description,partNumber:l.partNumber||"",quantity:l.quantity,unitCost:l.unitCost,partEligible:!!l.partNumber&&!/\b(?:labor|labour|diagnostic fee|shop supplies)\b/i.test(l.description)})):listingProducts.length?listingProducts.map(({spec,automotive,conflicting})=>({key:"asin-"+spec.asin,description:spec.description,partNumber:spec.partNumber,quantity:null,unitCost:null,partEligible:!conflicting,productSpec:spec,automotiveSuggestion:automotive,identityConflict:conflicting})):product?[{key:"product",description:product.description,partNumber:product.partNumber,quantity:null,unitCost:null,partEligible:true}]:[];
+ return {receipt,product,listingProducts:listingProducts.length,items,warnings,reminder:documentReminderCandidate(text),kind:receipt?"purchase":product||listingProducts.length?"part":classifyDocument(text),service:{date:receipt?.orderedDate||explicit(/^(?:service date|invoice date|date)\s*:\s*(\d{4}-\d{2}-\d{2})$/i),vehicle:explicit(/^vehicle\s*:\s*(.{1,100})$/i),mileage:explicit(/^(?:odometer|mileage)\s*:\s*([\d,]+)(?:\s*(?:mi|miles))?$/i).replace(/,/g,""),title:explicit(/^(?:service performed|service description|repair performed)\s*:\s*(.{1,500})$/i)}};
+}
+async function documentIdentity(text,source){
+ let canonical=String(text).trim().replace(/\s+/g," ");
+ const wrapped=canonical.match(/^\[(https:\/\/[^\]\s]+)\]\((https:\/\/[^\s)]+)\)$/i);
+ if((wrapped||/^https:\/\/\S+$/i.test(canonical))&&root.MotorNoteAmazonSpecs){try{const asin=root.MotorNoteAmazonSpecs.amazonAsin(wrapped?wrapped[2]:canonical);if(!wrapped||root.MotorNoteAmazonSpecs.amazonAsin(wrapped[1])===asin)canonical="https://www.amazon.com/dp/"+asin;}catch{}}
+ if(!canonical||!root.crypto?.subtle)throw Error("Secure document identity unavailable.");
+ const textHash=Array.from(new Uint8Array(await root.crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonical))),b=>b.toString(16).padStart(2,"0")).join("");
+ return {id:"document-"+(source?.sha256||textHash),textHash};
+}
+function findDocumentDuplicate(docs,identity,receipt){
+ const norm=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+ return (docs||[]).find(d=>d.id===identity.id||d.textHash===identity.textHash||(receipt&&d.invoice&&norm(d.invoice.vendor)===norm(receipt.vendor)&&norm(d.invoice.orderNumber)===norm(receipt.orderNumber)));
+}
+
+const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,validGTIN,matches,classifyProduct,parsePackageMeasure,validatePackageMeasure,nominalPackageVolume,volumeObservationBasis,measureRemainingVolume,measuredVolumeStatus,measuredFluidUse,legacyBarcodeCandidates,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

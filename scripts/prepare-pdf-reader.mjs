@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dependency = new URL("../node_modules/pdfjs-dist/", import.meta.url);
 const version = "4.10.38";
-const pins = {"pdfjs-dist":"4.10.38","tesseract.js":"6.0.1","tesseract.js-core":"6.0.0","@tesseract.js-data/eng":"1.0.0","tailwindcss":"4.1.17","@tailwindcss/cli":"4.1.17","alpinejs":"3.14.9"};
+const pins = {"pdfjs-dist":"4.10.38","tesseract.js":"6.0.1","tesseract.js-core":"6.0.0","@tesseract.js-data/eng":"1.0.0","tailwindcss":"4.1.17","@tailwindcss/cli":"4.1.17","alpinejs":"3.14.9","@zxing/library":"0.21.3"};
 const pkg = name => new URL("../node_modules/" + name + "/", import.meta.url);
 const installed = name => { try { return JSON.parse(readFileSync(new URL("package.json", pkg(name)), "utf8")).version; } catch { return ""; } };
 if (Object.entries(pins).some(([name,v]) => installed(name) !== v)) {
@@ -41,6 +41,8 @@ const cssBuild=spawnSync(process.execPath,[fileURLToPath(new URL(typeof cli==="s
 if(cssBuild.status!==0)throw Error("Garage CSS compilation failed");
 copyFileSync(new URL("dist/cdn.min.js",pkg("alpinejs")),new URL("alpine.min.js",ui));
 for(const name of ["tailwindcss","alpinejs"]){const license=readdirSync(pkg(name)).find(x=>/^licen[cs]e(?:\.|$)/i.test(x));if(license)copyFileSync(new URL(license,pkg(name)),new URL(name+"-LICENSE.txt",ui));}
+copyFileSync(new URL("umd/index.min.js",pkg("@zxing/library")),new URL("zxing.min.js",ui));
+const zxingLicense=readdirSync(pkg("@zxing/library")).find(x=>/^licen[cs]e(?:\.|$)/i.test(x));if(zxingLicense)copyFileSync(new URL(zxingLicense,pkg("@zxing/library")),new URL("zxing-LICENSE.txt",ui));
 console.log("Garage UI bytes",readFileSync(cssPath).length,readFileSync(new URL("alpine.min.js",ui)).length);
 
 // Version the offline shell from its actual built bytes, including the runtime and CSS.

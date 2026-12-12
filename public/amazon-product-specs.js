@@ -1,0 +1,206 @@
+/* Local, inert Amazon product-specification parser. No network, DOM, order or stock mutation. */
+(function(root){
+"use strict";
+const clean=s=>String(s??"").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,"").replace(/\u00a0/g," ").trim();
+const keys={"manufacturer":"manufacturer","brand":"brand","item weight":"weight","product dimensions":"dimensions","item model number":"modelNumber","manufacturer part number":"manufacturerPartNumber","oem part number":"oemPartNumber","position":"position","asin":"asin","customer reviews":"reviews","best sellers rank":"rank","date first available":"dateFirstAvailable","product title":"title","title":"title"};
+const label=s=>clean(s).replace(/^\*\*|\*\*$/g,"").replace(/:$/,"").trim().toLowerCase();
+const identity=s=>clean(s).toUpperCase().replace(/[^A-Z0-9]/g,"");
+const knownKey=s=>Object.hasOwn(keys,label(s))?keys[label(s)]:null;
+function amazonAsin(url){
+ const s=clean(url);if(!s)return "";
+ let u;try{u=new URL(s);}catch{throw Error("Enter an Amazon product URL.");}
+ if(u.protocol!=="https:"||!["amazon.com","www.amazon.com","smile.amazon.com","m.amazon.com"].includes(u.hostname)||u.username||u.password||u.port)throw Error("Use a direct HTTPS Amazon.com product link.");
+ const m=u.pathname.match(/\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})(?:\/|$)/i);
+ if(!m)throw Error("Amazon link does not contain a product ASIN.");
+ return m[1].toUpperCase();
+}
+function parse(text,url="",title=""){
+ const raw=clean(text);if(!raw||raw.length>20000)throw Error("Paste product specifications (maximum 20,000 characters).");
+ const data={},warnings=[],unmapped=[];let pending="",rank=[];
+ const set=(k,v)=>{v=clean(v).replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g,"$1").replace(/\\#/g,"#");if(!v)return;if(v.length>1500)throw Error("Product field is too long.");if(data[k]&&data[k]!==v){warnings.push("Conflicting "+k+" values; review original listing.");if(k==="asin"||k==="manufacturerPartNumber")throw Error("Conflicting "+k+" values in pasted specifications.");return;}data[k]=v;};
+ for(const original of raw.split(/\r?\n/)){
+  let line=clean(original).replace(/^\d+\.\s*/,"").replace(/^[-*]\s+/,"").trim();
+  if(!line||/^[-|:\s]+$/.test(line)||/^#{1,6}\s/.test(line)||/^additional information$/i.test(line))continue;
+  let parts=line.startsWith("|")?line.slice(1).replace(/\|$/,"").split("|"):line.includes("\t")?line.split(/\t+/):null;
+  let k=parts&&knownKey(parts[0]),v=parts&&parts.slice(1).join(" ").trim();
+  if(!k){const m=line.match(/^([^:]{1,50}):\s*(.*)$/);if(m&&knownKey(m[1])){k=knownKey(m[1]);v=m[2];}}
+  if(!k&&knownKey(line)){k=knownKey(line);v="";}
+  if(k){pending=k;if(v){set(k,v);if(k!=="rank")pending="";}continue;}
+  if(pending==="rank"&&/^\\?#?[\d,]+\s+in\s/i.test(line)){rank.push(line.replace(/\\#/g,"#").replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g,"$1"));continue;}
+  if(pending&&pending!=="rank"){set(pending,line);pending="";continue;}
+  if(unmapped.length<20)unmapped.push(line.slice(0,200));
+ }
+ if(rank.length)data.rank=[data.rank,...rank].filter(Boolean).join("\n");
+ if(data.asin){data.asin=data.asin.toUpperCase();if(!/^[A-Z0-9]{10}$/.test(data.asin))throw Error("Invalid ASIN.");}
+ const fromUrl=amazonAsin(url);if(fromUrl&&data.asin&&fromUrl!==data.asin)throw Error("ASIN does not match the Amazon product link.");
+ const asin=data.asin||fromUrl||"";
+ if(!data.manufacturerPartNumber&&!data.modelNumber&&!asin)throw Error("No manufacturer part number, model number or ASIN found.");
+ const partNumber=data.manufacturerPartNumber||data.modelNumber||"";
+ const description=clean(title)||data.title||[data.brand||data.manufacturer,partNumber].filter(Boolean).join(" ")||asin;
+ if(description.length>250)throw Error("Product title is too long.");
+ if(data.oemPartNumber)warnings.push("OEM part number is an Amazon listing claim, not verified original-equipment interchange.");
+ warnings.push("Product specifications do not establish vehicle fitment, physical stock, purchase cost or receipt.");
+ return {schemaVersion:1,provider:"Amazon",asin,sourceUrl:asin?"https://www.amazon.com/dp/"+asin:"",description,partNumber,manufacturer:data.manufacturer||"",brand:data.brand||"",modelNumber:data.modelNumber||"",manufacturerPartNumber:data.manufacturerPartNumber||"",oemPartNumber:data.oemPartNumber||"",position:data.position||"",weight:data.weight||"",dimensions:data.dimensions||"",listingReviews:data.reviews||"",listingRank:data.rank||"",dateFirstAvailable:data.dateFirstAvailable||"",fitmentStatus:"unverified",warnings,unmapped,rawText:raw};
+}
+// Copied Amazon order-history hyperlinks are references, not receipts.
+function parseListingLinks(text){
+ const groups=new Map();
+ for(const line of String(text||"").split(/\r?\n/)){
+  for(const m of line.matchAll(/\[([^\]\r\n]{1,1500})\]\((https:\/\/[^\s)]+)\)/gi)){
+   let asin;try{asin=amazonAsin(m[2]);}catch{continue;}
+   const title=clean(m[1]),url=new URL(m[2]),ref=url.searchParams.get("ref_")||"";
+   if(!groups.has(asin))groups.set(asin,{asin,titles:[],orderedTitles:[]});
+   const row=groups.get(asin);
+   if(!/^image$/i.test(title)&&!/^https?:\/\//i.test(title)){
+    if(!row.titles.includes(title))row.titles.push(title);
+    if(/ppx_printOD_title/i.test(ref)&&!row.orderedTitles.includes(title))row.orderedTitles.push(title);
+   }
+  }
+ }
+ if(!groups.size)return [];
+ if(groups.size>100)throw Error("Review at most 100 linked products per import.");
+ return [...groups.values()].map(row=>{
+  const title=row.orderedTitles[0]||row.titles[0]||row.asin;
+  const codes=new Set();
+  for(const t of row.titles){
+   const hit=t.match(/\b(?:(?:PowerStop|Autospecialty)\b.{0,100}?\b(KOE\d+)|ACDelco\b.{0,45}?\b(\d+E\d+)|Wagner\b.{0,50}?\b(Z\d+)|Raybestos\b.{0,140}?\b(H\d+)|WIX\b.{0,30}?\b(\d{4,}[A-Z0-9]*))\b/i);
+   if(hit)codes.add(hit.slice(1).find(Boolean).toUpperCase());
+  }
+  const partNumber=codes.size===1?[...codes][0]:"";
+  const automotive=!!partNumber||/\b(?:brake (?:pad|shoe|rotor|hardware|kit|wheel cylinder)s?|drum brake|parking brake|alternator|oxygen sensor|spark plug|oil filter|water pump)\b/i.test(row.titles.join(" "));
+  const spec=parse("ASIN: "+row.asin+(partNumber?"\nManufacturer Part Number: "+partNumber:""),"https://www.amazon.com/dp/"+row.asin,title.slice(0,250));
+  spec.listingTitles=row.titles.map(t=>t.slice(0,500));
+  spec.titleDerivedPartNumber=!!partNumber;
+  spec.listingReference=true;
+  spec.linkOnly=!row.titles.length;
+  spec.warnings=[...spec.warnings,"Copied listing titles are not independently verified specifications. No purchase quantity or price was provided."];
+  if(codes.size>1)spec.warnings.push("Conflicting title-derived part numbers; verify manually.");
+  return {spec,automotive,conflicting:codes.size>1};
+ });
+}
+// A reference-only enrichment must not erase previously captured specifications or stock.
+function mergeListingReference(part,spec){
+ const prior=part.productSpec;
+ if(matchEvidence(spec,part).startsWith("Conflicting"))throw Error("Product identity conflicts with the existing record. Verify before linking.");
+ if(part.partNumber&&spec.partNumber&&identity(part.partNumber)!==identity(spec.partNumber))throw Error("Manufacturer part number differs from this record. Verify the correct part.");
+ if(prior?.asin&&prior.asin!==spec.asin)throw Error("ASIN differs from the saved listing. Review identity before replacing.");
+ const productSpec={...spec,...prior,asin:spec.asin,sourceUrl:spec.sourceUrl,listingTitles:[...new Set([...(prior?.listingTitles||[]),...spec.listingTitles])].slice(0,20),importedAt:prior?.importedAt||new Date().toISOString()};
+ return {...part,productSpec};
+}
+function matchEvidence(spec,part){
+ if(!part||part.componentConversion)return "";
+ if(spec.provider==="Public product page"){
+  const number=identity(spec.partNumber),storedNumber=identity(part.partNumber),code=String(spec.barcode||""),storedCode=String(part.barcode||part.barcodeProductSpec?.barcode||part.publicProductSpecs?.find(x=>x.barcode)?.barcode||"");
+  const exactCode=code&&storedCode===code,exactNumber=number&&storedNumber===number;
+  if(!exactCode&&!exactNumber)return "";
+  const brand=identity(spec.brand||spec.manufacturer),storedBrand=identity(part.productSpec?.brand||part.brand||part.manufacturer||part.barcodeProductSpec?.brand||part.publicProductSpecs?.find(x=>x.brand)?.brand);
+  if((code&&storedCode&&code!==storedCode)||(number&&storedNumber&&number!==storedNumber)||(brand&&storedBrand&&brand!==storedBrand))return "Conflicting identity — review existing record";
+  return exactCode?"Exact barcode":brand&&storedBrand?"Manufacturer number + brand":"Exact manufacturer number — existing record has no verified brand";
+ }
+ const asin=spec.asin&&part.productSpec?.asin===spec.asin;
+ const number=identity(spec.partNumber),partNumber=identity(part.partNumber);
+ const exactNumber=!!number&&number===partNumber;
+ const brand=identity(spec.brand||spec.manufacturer),storedBrand=identity(part.productSpec?.brand||part.brand||part.manufacturer||part.productSpec?.manufacturer);
+ if(!asin&&!exactNumber)return "";
+ const conflict=(spec.asin&&part.productSpec?.asin&&part.productSpec.asin!==spec.asin)||(number&&partNumber&&number!==partNumber)||(brand&&storedBrand&&brand!==storedBrand&&identity(spec.manufacturer)!==storedBrand&&identity(part.productSpec?.manufacturer)!==brand);
+ return conflict?"Conflicting identity — review existing record":asin?"Exact ASIN":brand&&storedBrand?"Manufacturer number + brand":"Exact manufacturer number — existing record has no verified brand";
+}
+function isAutomotive(spec){
+ return /\b(?:brake (?:pad|shoe|rotor|hardware|kit|wheel cylinder)s?|drum brake|parking brake|alternator|oxygen sensors?|air[ /-]fuel(?: ratio)? sensors?|spark plugs?|oil filters?|water pumps?)\b/i.test([spec.description,...(spec.listingTitles||[])].join(" "));
+}
+function isSetListing(spec){
+ const title=String(spec.description||"");
+ return /\b(?:\d+\s*(?:pcs?|pieces?|pack)\b|set of \d+|pair of|sensor set|sensor kit)\b/i.test(title)||(/\bupstream\b/i.test(title)&&/\bdownstream\b/i.test(title));
+}
+function relatedSetSuggestions(spec,parts=[]){
+ if(!spec.listingRetrievedAt||!isSetListing(spec))return [];
+ const text=String(spec.description||"").toUpperCase();
+ const titleNumbers=new Set((text.match(/\b[A-Z0-9]+(?:[-/][A-Z0-9]+)*\b/g)||[]).filter(t=>/\d/.test(t)&&/[A-Z]/.test(t)).map(identity).filter(t=>t.length>=5&&t!==identity(spec.asin)));
+ return parts.filter(p=>{
+  if(!p||matchEvidence(spec,p))return false;
+  const number=identity(p.partNumber);
+  return (p.componentConversion&&(p.productSpec?.asin===spec.asin||number&&number===identity(spec.partNumber)))||(number&&titleNumbers.has(number));
+ }).map(p=>({id:p.id,description:p.description,reason:p.componentConversion?"Existing set parent — review component history before importing":"Number referenced in set listing — review as related part, not a verified set match"}));
+}
+function lookupSuggestions(spec,parts=[]){
+ const number=String(spec.partNumber||"").trim().toUpperCase(),brand=String(spec.brand||spec.manufacturer||"").trim().toUpperCase();
+ if(!number)return [];
+ const tokens=s=>String(s||"").toUpperCase().match(/[A-Z0-9]+/g)||[];
+ const descriptions=parts.filter(p=>!p.componentConversion&&!matchEvidence(spec,p)&&!identity(p.partNumber)&&tokens(p.description).includes(number)&&(!brand||tokens(p.description).includes(brand))).map(p=>({id:p.id,description:p.description,reason:"Part number appears in existing description; confirm manually"}));
+ return [...new Map([...descriptions,...relatedSetSuggestions(spec,parts)].map(p=>[p.id,p])).values()];
+}
+// Researched public catalog references: exact retailer product identifier, not live price/stock or an MPN.
+const catalogReferences={
+ "costco.com:100527865":{provider:"Public product page",schemaVersion:1,sourceUrl:"https://www.costco.com/p/-/100527865",title:"Kirkland Signature 5W-30 Full Synthetic Motor Oil, 5-quart, 2-pack",description:"Kirkland Signature 5W-30 Full Synthetic Motor Oil, 5-quart, 2-pack",brand:"Kirkland Signature",partNumber:"",barcode:"",sku:"997930",retailerProductId:"100527865",retailerIdentityOnly:true,catalogReviewedAt:"2026-12-09",listingEvidence:"Previously researched Costco catalog reference; not a live retrieval.",imageUrl:"https://gdx-assets.costco.com/adobe/assets/urn%3Aaaid%3Aaem%3Afb77adf6-9ee2-4ea1-8140-2ee291261604/as/997930-847__1.avif?fit=contain&height=1024&width=1024",attributes:[{name:"Oil type",value:"Full synthetic"},{name:"Viscosity",value:"5W-30"},{name:"Container type",value:"Jug"},{name:"Container size",value:"5 US qt"},{name:"Containers per retail package",value:"2"},{name:"Total nominal package volume",value:"10 US qt"}],linkOnly:false,listingReference:false}
+};
+function researchedCatalogReference(value){
+ try{const u=new URL(value);if(u.protocol!=="https:"||u.username||u.password||u.port||!["www.costco.com","costco.com"].includes(u.hostname))return null;
+ const id=u.pathname.match(/^\/(?:[^/]*\.)?product\.(\d+)\.html$/i)?.[1]||u.pathname.match(/^\/p\/-\/(?:[^/]+\/)?(\d+)\/?$/i)?.[1]||u.pathname.match(/^\/\.product\.(\d+)\.html$/i)?.[1];
+ const entry=catalogReferences["costco.com:"+id];return entry?JSON.parse(JSON.stringify(entry)):null;
+ }catch{return null;}
+}
+const publicLookupCooldowns=new Map();
+function publicRateLimitError(until){
+ const error=Error("Retailer is temporarily limiting product lookups. Retry after "+new Date(until).toLocaleString()+", or enter copied product details without losing the URL.");
+ error.code="RETAILER_RATE_LIMIT";error.retryAt=new Date(until).toISOString();return error;
+}
+async function retrieveListing(url,fetcher=root.fetch){
+ const u=new URL(url);
+ if(!["amazon.com","www.amazon.com","m.amazon.com","smile.amazon.com"].includes(u.hostname)){
+  if(u.protocol!=="https:"||u.username||u.password||u.port)throw Error("Enter a public HTTPS product URL.");
+  const reference=researchedCatalogReference(u.href);if(reference)return reference;
+  const host=u.hostname.replace(/^www\./,""),stored=publicLookupCooldowns.get(host)||0;
+  if(stored>Date.now())throw publicRateLimitError(stored);
+  publicLookupCooldowns.delete(host);
+  const response=await fetcher("/api/product-lookup/url",{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"x-motornote-product-lookup":"1","Accept":"application/json","Content-Type":"application/json"},body:JSON.stringify({url:u.href})});
+  const data=await response.json().catch(()=>null);
+  if(response.status===429){
+   const now=Date.now(),reported=Date.parse(data?.retryAt||""),header=response.headers.get("retry-after")||"",seconds=/^\d+$/.test(header)?Number(header):NaN,fromHeader=Number.isFinite(seconds)?now+seconds*1000:Date.parse(header);
+   const until=Math.max(now+1000,...[reported,fromHeader].filter(t=>Number.isFinite(t)&&t<=8640000000000000),...(!Number.isFinite(reported)&&!Number.isFinite(fromHeader)?[now+60000]:[]));
+   publicLookupCooldowns.set(host,until);throw publicRateLimitError(until);
+  }
+  if(!response.ok||!data)throw Error(data?.error||"Product lookup unavailable. Paste specifications instead.");
+  const source=new URL(data.sourceUrl);
+  const normalize=value=>{const x=new URL(value);for(const k of [...x.searchParams.keys()])if(!["productId","partNumber","pn","pk","cc","id","sku","pid"].includes(k))x.searchParams.delete(k);x.hash="";return x.href;};
+  const requested=normalize(u.href),chain=data.redirectChain||[source.href],sameRetailer=x=>{const v=new URL(x);return v.protocol==="https:"&&!v.username&&!v.password&&!v.port&&v.hostname.replace(/^www\./,"")===u.hostname.replace(/^www\./,"");};
+  const verified=Array.isArray(chain)&&chain.length>=1&&chain.length<=5&&chain[0]===requested&&chain[chain.length-1]===source.href&&new Set(chain).size===chain.length&&chain.every(sameRetailer)&&(!data.requestedUrl||data.requestedUrl===requested);
+  if(data.provider!=="Public product page"||data.schemaVersion!==1||!verified||!data.description||(!data.partNumber&&!data.barcode))throw Error("Product lookup returned incomplete or unverified identity.");
+  return data;
+ }
+ const asin=amazonAsin(url);
+ let response;
+ try{response=await fetcher("/api/product-lookup/amazon/"+asin,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"manual",headers:{"x-motornote-product-lookup":"1","Accept":"application/json"}});}
+ catch{throw Error("Product lookup network request failed. Check connection and retry.");}
+ if(response.type==="opaqueredirect"||response.redirected)throw Error("Product lookup was redirected. Verify MotorNote preview authentication and retry.");
+ const data=await response.json().catch(()=>null);
+ if(!data)throw Error("Product lookup endpoint returned an unexpected response (HTTP "+response.status+"; "+(response.headers.get("content-type")||"unknown content type")+"). Verify preview routing and authentication.");
+ if(!response.ok)throw Error(data.error||"Product lookup failed (HTTP "+response.status+").");
+ if(data.asin!==asin||data.sourceUrl!=="https://www.amazon.com/dp/"+asin||typeof data.specText!=="string")throw Error("Product lookup response did not contain verified identity for "+asin+".");
+ const spec=parse(data.specText,data.sourceUrl,data.title);
+ if(!spec.partNumber||spec.asin!==asin)throw Error("No reliable listing part number; review manually.");
+ return {...spec, imageUrl:typeof data.imageUrl==="string"?data.imageUrl:"",listingRetrievedAt:data.retrievedAt,listingEvidence:"Amazon public product page",listingReference:false,linkOnly:false};
+}
+function matches(spec,parts=[]){return parts.filter(p=>!!matchEvidence(spec,p));}
+function applyToPart(part,spec,{existing=false,retailerConfirmed=false}={}){
+ if(spec?.provider==="Public product page"){
+  const retailerOnly=spec.retailerIdentityOnly===true&&!!spec.catalogReviewedAt&&!!spec.sku&&!!spec.retailerProductId;
+  if(spec.schemaVersion!==1||spec.linkOnly||(!spec.listingRetrievedAt&&!spec.manualReviewedAt&&!retailerOnly)||!spec.description||(!spec.partNumber&&!spec.barcode&&!retailerOnly))throw Error("Retrieve or manually review product identity first.");
+  if(retailerOnly&&(!existing||!retailerConfirmed||part.componentConversion||part.componentSource))throw Error("Select and confirm an existing inventory record for retailer-only evidence.");
+  if(existing&&!retailerOnly&&(!matchEvidence(spec,part)||matchEvidence(spec,part).startsWith("Conflicting")))throw Error("Product identity differs from the saved inventory record.");
+  const reviewed={...spec,importedAt:new Date().toISOString()},saved=(part.publicProductSpecs||[]).filter(p=>p.sourceUrl!==spec.sourceUrl);
+  const fields={publicProductSpecs:[...saved,reviewed]};
+  if(existing)return {...part,...fields};
+  return {...part,...fields,description:spec.description,partNumber:spec.partNumber||"",barcode:spec.barcode||"",vendor:new URL(spec.sourceUrl).hostname,quantity:0,unitCost:0,vehicleCompatibility:""};
+ }
+ if(!spec||spec.provider!=="Amazon"||spec.schemaVersion!==1)throw Error("Review a parsed Amazon specification first.");
+ if(existing&&part.partNumber&&spec.partNumber&&identity(part.partNumber)!==identity(spec.partNumber))throw Error("Manufacturer part number differs from this record. Verify the correct part.");
+ if(existing&&part.productSpec?.asin&&spec.asin&&part.productSpec.asin!==spec.asin)throw Error("ASIN differs from the saved listing. Review identity before replacing.");
+ if(existing&&matchEvidence(spec,part).startsWith("Conflicting"))throw Error("Product identity conflicts with the existing record. Verify before linking.");
+ const previous=existing?part.productSpec||{}:{};
+ const metadata=spec.listingRetrievedAt?{...previous,...Object.fromEntries(Object.entries(spec).filter(([,value])=>value!==""&&value!=null)),listingTitles:previous.listingTitles||spec.listingTitles||[]}:spec;
+ const fields={productSpec:{...metadata,importedAt:new Date().toISOString()}};
+ if(existing)return {...part,...fields};
+ return {...part,...fields,description:spec.description,partNumber:spec.partNumber,vendor:"Amazon",quantity:0,unitCost:0,vehicleCompatibility:""};
+}
+const api={researchedCatalogReference,amazonAsin,parse,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,isAutomotive,isSetListing,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
+})(typeof window!=="undefined"?window:globalThis);

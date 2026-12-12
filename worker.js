@@ -1,10 +1,13 @@
-import { serveFactoryCorpus } from "./factory-corpus-gateway.mjs";
+import { serveGarageBackup } from "./garage-backup-gateway.mjs";
+import { serveBarcodeLookup } from "./barcode-product-lookup.mjs";
+import { serveAmazonListing, servePublicProduct } from "./amazon-listing-lookup.mjs";
+import { verifyCorpusAccess, serveFactoryCorpus } from "./factory-corpus-gateway.mjs";
 import { resolveManualRootPath, resolveScionPageKey } from "./manual-link-repairs.mjs";
 import { PDF_READER_FILES } from "./pdf-reader-data.mjs";
 
 const OCR_TYPES={"tesseract.min.js":"text/javascript","worker.min.js":"text/javascript","tesseract-core-lstm.wasm.js":"text/javascript","tesseract-core-lstm.wasm":"application/wasm","eng.traineddata.gz":"application/octet-stream"};
 export async function serveGarageUi(request,env){
- const name=new URL(request.url).pathname.slice("/garage-ui-v1/".length),types={"garage.css":"text/css; charset=utf-8","alpine.min.js":"text/javascript; charset=utf-8","tailwindcss-LICENSE.txt":"text/plain; charset=utf-8","alpinejs-LICENSE.txt":"text/plain; charset=utf-8"};
+ const name=new URL(request.url).pathname.slice("/garage-ui-v1/".length),types={"garage.css":"text/css; charset=utf-8","alpine.min.js":"text/javascript; charset=utf-8","zxing.min.js":"text/javascript; charset=utf-8","zxing-LICENSE.txt":"text/plain; charset=utf-8","tailwindcss-LICENSE.txt":"text/plain; charset=utf-8","alpinejs-LICENSE.txt":"text/plain; charset=utf-8"};
  if(!Object.hasOwn(types,name))return new Response("Not found",{status:404});
  if(!["GET","HEAD"].includes(request.method))return new Response("Method not allowed",{status:405});
  const response=await env.ASSETS.fetch(new Request(request.url,{method:request.method,headers:{Accept:"*/*"}}));
@@ -148,6 +151,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (url.pathname.startsWith("/api/garage-backup/")) return serveGarageBackup(request,env);
+    if (url.pathname.startsWith("/api/product-lookup/barcode/")) return serveBarcodeLookup(request,env,{authorize:verifyCorpusAccess});
+    if (url.pathname==="/api/product-lookup/url") return servePublicProduct(request,env,{authorize:verifyCorpusAccess});
+    if (url.pathname.startsWith("/api/product-lookup/")) return serveAmazonListing(request,env,{authorize:verifyCorpusAccess});
     if (url.pathname.startsWith("/api/factory-corpus/")) return serveFactoryCorpus(request,env);
     if (url.pathname.startsWith("/garage-ui-v1/")) return serveGarageUi(request,env);
     if (url.pathname.startsWith("/receipt-ocr-v6/")) return serveReceiptOcr(request,env);

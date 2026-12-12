@@ -18,7 +18,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: claude-manual-${{ github.ref }}
+  # PR, branch and dispatch runs for the same development branch share one lock.
+  group: claude-manual-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -84,6 +85,13 @@ jobs:
           ln -s "$GITHUB_WORKSPACE/node_modules" "$RECOVERY_ROOT/node_modules"
           (cd "$RECOVERY_ROOT" && npm run build)
           echo "MOTORNOTE_RECOVERY_ROOT=$RECOVERY_ROOT" >> "$GITHUB_ENV"
+          DOC_RECOVERY_COMMIT=7cdcba82e68c7e1835e3598c0a4c0a4e66563ec5
+          git fetch --no-tags --depth=1 origin "$DOC_RECOVERY_COMMIT"
+          DOC_RECOVERY_ROOT="$(mktemp -d "$RUNNER_TEMP/motornote-doc-recovery.XXXXXX")"
+          git archive "$DOC_RECOVERY_COMMIT" | tar -x -C "$DOC_RECOVERY_ROOT"
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$DOC_RECOVERY_ROOT/node_modules"
+          (cd "$DOC_RECOVERY_ROOT" && npm run build)
+          echo "MOTORNOTE_DOCUMENT_RECOVERY_ROOT=$DOC_RECOVERY_ROOT" >> "$GITHUB_ENV"
 
       - name: Run isolated mobile browser lifecycle
         run: node scripts/garage-browser-smoke.mjs
@@ -154,54 +162,16 @@ jobs:
           done
 
 
-  # Event-driven handoff on the V23 branch. No polling, no checkout, no agent
-  # credentials, no production access. This job cannot change repository code.
-  development-handoff:
-    name: Record V23 development handoff
-    needs: [validate, deploy-preview]
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/feat/v23-complete-repair-intelligence' && !cancelled()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    permissions:
-      contents: read
-      issues: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      VALIDATION: ${{ needs.validate.result }}
-      PREVIEW: ${{ needs.deploy-preview.result }}
-    steps:
-      - name: Record current-head completion
-        shell: bash
-        run: |
-          set -euo pipefail
-          HEAD_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feat/v23-complete-repair-intelligence" --jq '.object.sha')
-          if [[ "$HEAD_SHA" != "$GITHUB_SHA" ]]; then
-            echo "Superseded run; no development handoff."
-            exit 0
-          fi
-          if [[ "$VALIDATION" == success && "$PREVIEW" == success ]]; then
-            DECISION="READY — advance one approved roadmap increment"
-          elif [[ "$VALIDATION" == failure || "$PREVIEW" == failure ]]; then
-            DECISION="BLOCKED — diagnose, correct and revalidate"
-          else
-            DECISION="HOLD — incomplete validation; no advancement"
-          fi
-          MARKER="<!-- motornote-handoff:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT -->"
-          # A retried step must not create duplicate handoff comments.
-          if gh api --paginate "repos/$GITHUB_REPOSITORY/issues/60/comments?per_page=100" --jq '.[].body' | grep -F "$MARKER" >/dev/null; then
-            echo "Handoff already recorded."
-            exit 0
-          fi
-          BODY=$(printf '%s\n\n**%s**\n\nCommit: `%s`\nValidation: %s\nProtected preview: %s\nRun: %s/%s/actions/runs/%s\n\nCoding agent not connected. No automatic merge or production deployment.\n' "$MARKER" "$DECISION" "$GITHUB_SHA" "$VALIDATION" "$PREVIEW" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/60/comments" -f body="$BODY" --silent
-          printf '### Development handoff\n%s\n' "$DECISION" >> "$GITHUB_STEP_SUMMARY"
-
   deploy-preview:
     name: Deploy isolated preview Worker
     needs: validate
-    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125' || github.ref == 'refs/heads/feat/v22-factory-intelligence' || github.ref == 'refs/heads/feat/v23-complete-repair-intelligence')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation' || github.event.pull_request.head.ref == 'feat/v21-intelligent-capture' || github.event.pull_request.head.ref == 'fix/v21-project-management' || github.event.pull_request.head.ref == 'feat/v21-1-project-matching' || github.event.pull_request.head.ref == 'feat/v21-1-receiving' || github.event.pull_request.head.ref == 'feat/v21-1-next-action' || github.event.pull_request.head.ref == 'feat/v21-1-inventory-intelligence' || github.event.pull_request.head.ref == 'feat/v22-factory-intelligence' || github.event.pull_request.head.ref == 'feat/v23-complete-repair-intelligence' || github.event.pull_request.head.ref == 'fix-v23-8-1-factory-images'))
+    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125' || github.ref == 'refs/heads/feat/v22-factory-intelligence' || github.ref == 'refs/heads/feat/v23-complete-repair-intelligence')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation' || github.event.pull_request.head.ref == 'feat/v21-intelligent-capture' || github.event.pull_request.head.ref == 'fix/v21-project-management' || github.event.pull_request.head.ref == 'feat/v21-1-project-matching' || github.event.pull_request.head.ref == 'feat/v21-1-receiving' || github.event.pull_request.head.ref == 'feat/v21-1-next-action' || github.event.pull_request.head.ref == 'feat/v21-1-inventory-intelligence' || github.event.pull_request.head.ref == 'feat/v22-factory-intelligence' || github.event.pull_request.head.ref == 'feat/v23-complete-repair-intelligence' || github.event.pull_request.head.ref == 'feat/v25-v28-roadmap'))
     runs-on: ubuntu-latest
     environment: preview
+    # Serialize preview publication even when triggered from different refs.
+    concurrency:
+      group: claude-manual-preview-publication
+      cancel-in-progress: false
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -260,7 +230,7 @@ jobs:
             feat/v21-1-inventory-intelligence) ALIAS=preview-v21-1-intelligence ;;
             feat/v22-factory-intelligence) ALIAS=preview-v22-factory-intelligence ;;
             feat/v23-complete-repair-intelligence) ALIAS=preview-v23-complete-repair ;;
-            fix-v23-8-1-factory-images) ALIAS=preview-motornote ;;
+            feat/v25-v28-roadmap) ALIAS=preview-motornote ;;
             *) echo "Unexpected preview branch"; exit 1 ;;
           esac
           test -s node_modules/pdfjs-dist/legacy/build/pdf.mjs
@@ -268,7 +238,7 @@ jobs:
           echo "UI asset hashes before Wrangler build:"
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
           # Only the protected V22/V23 preview versions receive the corpus audience.
-          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "fix-v23-8-1-factory-images" ]]; then
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" ]]; then
             test -n "$MOTORNOTE_ACCESS_CLIENT_ID" && test -n "$MOTORNOTE_ACCESS_CLIENT_SECRET" || { echo "::error::Protected corpus preview requires Access service credentials"; exit 1; }
             export MOTORNOTE_PREVIEW_ACCESS_REQUIRED=true
             BUILD_ID="$(git rev-parse HEAD)"
@@ -291,7 +261,7 @@ jobs:
           echo "UI asset hashes after Wrangler build:"
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
           BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"
-          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "fix-v23-8-1-factory-images" ]]; then
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" ]]; then
             # Verify the immutable origin first; alias failures remain a release gate.
             ALIAS_OK=true
             IDENTITY_BASES=("$VERSION_BASE")
@@ -408,7 +378,7 @@ jobs:
             esac
           fi
 
-          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "fix-v23-8-1-factory-images" ]]; then
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" ]]; then
             # Private content stays in temporary files; never log bodies or upload artifacts.
             umask 077
             CHECK_DIR="$(mktemp -d)"
@@ -433,15 +403,16 @@ jobs:
               done
             done
             echo 'Immutable corpus verification passed'
-            if [[ "$BRANCH" == "feat/v23-complete-repair-intelligence" ]]; then
+            if [[ "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" ]]; then
               MOTORNOTE_AUDIT_BASE="$VERSION_BASE" node scripts/audit-scion-repair-packet.mjs
             fi
             if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then
               test "$ALIAS_OK" = true || { echo '::error::Preview alias still does not serve the verified build'; exit 1; }
-            elif [[ "$BRANCH" == "fix-v23-8-1-factory-images" ]]; then
+            elif [[ "$BRANCH" == "feat/v25-v28-roadmap" ]]; then
+              MOTORNOTE_AUDIT_BASE="$VERSION_BASE" node scripts/audit-factory-illustrations.mjs
               # Publish only the separately protected development Worker after immutable verification.
               # Explicit name prevents production changes; dedicated config disables alternate preview origins.
-              npx --yes wrangler@4 deploy --config wrangler.preview.jsonc --name motornote-preview --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:2ebdc8f359f8944bd050d31fdb7bb619aca19273462a64e8ca54f53cad357cc4' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID"
+              npx --yes wrangler@4 deploy --config wrangler.preview.jsonc --name motornote-preview --var 'GARAGE_SYNC_STAGING:enabled' --var 'GARAGE_SYNC_REVISIONS:enabled' --var 'GARAGE_SYNC_ATTACHMENTS:enabled' --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:2ebdc8f359f8944bd050d31fdb7bb619aca19273462a64e8ca54f53cad357cc4' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID"
               node scripts/verify-persistent-preview.mjs "$BUILD_ID"
               echo "Stable MotorNote preview: https://motornote-preview.phillipstg.workers.dev/garage" >> "$GITHUB_STEP_SUMMARY"
 

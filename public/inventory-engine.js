@@ -20,10 +20,16 @@ function reconcile(ledger,inventory,options={}){
  const old=Array.isArray(ledger)?ledger:[],latest=project(old),next=old.slice(),seen=new Set(),timestamp=options.timestamp||new Date().toISOString();
  const append=(key,part,prior,after,present)=>{
   const before=prior?.after||zero(),delta={onHand:after.onHand-before.onHand,reserved:after.reserved-before.reserved};
+  const oldAlloc=prior?.stockAllocations||[],newAlloc=part?.stockAllocations||[];
+  if(oldAlloc.length||newAlloc.length){
+   if(!present)throw Error("Return distributed stock to its primary location before deleting or merging.");
+   allocationPools(part,options.context||{});
+   if(JSON.stringify(oldAlloc)!==JSON.stringify(newAlloc)&&!(String(options.reference?.itemId)===key&&["consumable-allocation","consumable-use"].includes(options.reference?.action)))throw Error("Distributed stock must be changed through its allocation or usage workflow.");
+  }
   const count=options.reference?.action==="physical-count"&&String(options.reference.itemId)===key&&present;
   const merge=options.reference?.action==="stock-merge"&&(String(options.reference.itemId)===key||String(options.reference.sourceId)===key);
   const split=options.reference?.action==="component-split"&&(String(options.reference.itemId)===key||(options.reference.childIds||[]).some(id=>String(id)===key));
-  const storage=present&&["storage-transfer","reorder-settings"].includes(options.reference?.action)&&String(options.reference.itemId)===key;
+  const storage=present&&["storage-transfer","reorder-settings","consumable-assignment","measured-fluid-use","consumable-allocation"].includes(options.reference?.action)&&String(options.reference.itemId)===key;
   if(prior&&same(before,after)&&prior.present===present&&!count&&!merge&&!storage&&!split)return;
   let type;
   if(!prior)type=old.length?"stock-added":"opening-balance";
@@ -36,7 +42,7 @@ function reconcile(ledger,inventory,options={}){
   if(merge)type=present?"merge-in":"merge-out";
   if(split)type=String(options.reference.itemId)===key?"component-split-out":"component-split-in";
   if(storage)type=options.reference.action;
-  next.push({id:"inventory-movement-"+(next.length+1),itemId:key,name:String(part?.description||prior?.name||"Inventory item"),partNumber:String(part?.partNumber||prior?.partNumber||""),timestamp,type,reason:!prior&&!old.length&&!count&&!merge&&!storage?"Existing stock at ledger initialization":String(options.reason||"Saved inventory change"),reference:options.reference||null,before:{...before},after:{...after},delta,present});
+  next.push({id:"inventory-movement-"+(next.length+1),itemId:key,name:String(part?.description||prior?.name||"Inventory item"),partNumber:String(part?.partNumber||prior?.partNumber||""),timestamp,type,reason:!prior&&!old.length&&!count&&!merge&&!storage?"Existing stock at ledger initialization":String(options.reason||"Saved inventory change"),reference:options.reference||null,...(oldAlloc.length||newAlloc.length?{stockAllocations:copy(newAlloc)}:{}),before:{...before},after:{...after},delta,present});
  };
  for(const part of inventory||[]){
   if(part?.id==null)throw Error("Inventory item has no ID.");
@@ -51,7 +57,7 @@ function audit(ledger,inventory){
   const latest=project(ledger),stock=new Map((inventory||[]).map(p=>[String(p.id),p]));
   const issues=[];
   if(stock.size!==(inventory||[]).length)issues.push("Duplicate inventory IDs.");
-  for(const [id,p] of stock){const e=latest.get(id);if(!e||e.present===false||!same(e.after,balance(p)))issues.push("Balance mismatch: "+id);}
+  for(const [id,p] of stock){const e=latest.get(id);if(!e||e.present===false||!same(e.after,balance(p)))issues.push("Balance mismatch: "+id);if(JSON.stringify(e?.stockAllocations||[])!==JSON.stringify(p.stockAllocations||[]))issues.push("Allocation mismatch: "+id);if(p.stockAllocations?.length)allocationPools(p); }
   for(const [id,e] of latest)if(e.present!==false&&!stock.has(id))issues.push("Missing inventory item: "+id);
   return issues;
  }catch(e){return [e.message];}
@@ -108,8 +114,27 @@ function inspectInventory(inventory=[],ledger=[],context={}){
 }
 // Component conversion is a stock transformation, never a receipt or expense.
 // Stock presentation only: group live components beneath their converted parent.
+
+// Archive is a derived presentation state, not a physical location or stock mutation.
+// Only proven project consumption with zero remaining balance qualifies.
+function canArchivePart(part,projects=[],orders=[]){
+ if(!part||part.componentConversion||part.quantity==null||Number(part.quantity)!==0||Number(part.reservedQuantity||0)!==0)return false;
+ const sameId=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
+ if(Number(part.reorderMinimum||0)>0||Number(part.reorderTarget||0)>0)return false;
+ if(orders.some(o=>["Ordered","Partially received"].includes(o.status)&&(o.lines||[]).some(l=>sameId(l.inventoryId,part.id)&&Number(l.quantity)>Number(l.receivedQuantity||0))))return false;
+ if(projects.some(p=>! /^(completed|cancelled|canceled|archived)$/i.test(p.status||"")&&(p.partRequirements||[]).some(r=>sameId(r.inventoryId,part.id)&&r.status!=="Used")))return false;
+ return true;
+}
+function projectUsedArchive(part,projects=[],ledger=[],orders=[]){
+ if(!canArchivePart(part,projects,orders))return [];
+ const sameId=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
+ const movement=ledger.filter(e=>sameId(e.itemId,part.id)&&e.present!==false&&e.reference?.action==="consume"&&sameId(e.reference.itemId,part.id)&&Number(e.delta?.onHand)<0&&Number(e.after?.onHand)===0).at(-1);
+ const evidence=projects.filter(p=>(p.partRequirements||[]).some(r=>sameId(r.inventoryId,part.id)&&(Number(r.consumedQuantity||0)>0||(r.consumptionHistory||[]).some(h=>sameId(h.itemId,part.id)&&Number(h.quantity)>0)))||sameId(p.id,movement?.reference?.projectId));
+ return evidence.map(p=>({id:p.id,title:p.title||"Repair project"}));
+}
+
 function groupComponentStock(inventory=[],query="",sortByValue=false,available=p=>Math.max(0,Number(p.quantity||0)-Number(p.reservedQuantity||0))){
- const q=key(query),matches=p=>!q||[p.displayDescription,p.subdescription,p.description,p.partNumber,p.vendor,p.vehicleCompatibility,p.componentSource?.parentDescription].some(v=>key(v).includes(q));
+ const q=key(query),matches=p=>!q||[p.displayDescription,p.subdescription,p.description,p.partNumber,p.vendor,p.vehicleCompatibility,p.componentSource?.parentDescription,p.productSpec?.asin,p.productSpec?.brand,p.productSpec?.manufacturer,p.productSpec?.manufacturerPartNumber,p.productSpec?.modelNumber,p.productSpec?.oemPartNumber,p.productSpec?.position].some(v=>key(v).includes(q));
  const parents=new Map(inventory.filter(p=>p.componentConversion).map(p=>[String(p.id),p]));
  const children=new Map();
  for(const p of inventory){const id=p.componentSource?.parentId;if(id!=null&&parents.has(String(id))&&!p.componentConversion){const k=String(id);if(!children.has(k))children.set(k,[]);children.get(k).push(p);}}
@@ -188,6 +213,7 @@ function mergeStock(inventory,request,context={}){
  const target=inventory.find(p=>idIs(p.id,request.targetId)),source=inventory.find(p=>idIs(p.id,request.sourceId));
  if(!target||!source||idIs(target.id,source.id)||inventory.filter(p=>idIs(p.id,target.id)||idIs(p.id,source.id)).length!==2)throw Error("Choose two distinct, unambiguous records.");
  if(target.componentConversion||source.componentConversion||target.componentSource||source.componentSource)throw Error("Component provenance must be preserved; these records cannot be merged.");
+ if(target.stockAllocations?.length||source.stockAllocations?.length)throw Error("Return distributed stock to the primary location before merging.");
  if(locationCode(target.storageLocation)!==locationCode(source.storageLocation))throw Error("Move both records to the same storage location before merging.");
  if((target.reorderMinimum??null)!==(source.reorderMinimum??null)||(target.reorderTarget??null)!==(source.reorderTarget??null))throw Error("Reorder settings differ; review before merging.");
  const reason=String(request.reason||"").trim();
@@ -232,6 +258,50 @@ function storageSummary(inventory=[],context={}){
  }
  return {groups:[...groups.values()].sort((a,b)=>a.code.localeCompare(b.code)),reorder,issues};
 }
+// Distributed quantities are a partition of one canonical stock record, never extra stock.
+const allocationKey=(vehicleId,location)=>JSON.stringify([String(vehicleId||""),locationCode(location)]);
+const roundAllocation=n=>Math.round(n*1e6)/1e6;
+const packageStock=p=>["each","container","jug","bottle","can","pack","case"].includes(key(p.unit||"each"));
+function allocationPools(p,context={}){
+ if(!p||p.inventoryClass!=="consumable"||p.componentConversion||p.componentSource||!validNumber(p.quantity))throw Error("Select valid consumable stock.");
+ const primaryKey=allocationKey(p.assignedVehicleId,p.storageLocation),rows=p.stockAllocations??[];
+ if(!Array.isArray(rows)||rows.length>100)throw Error("Invalid distributed stock.");
+ const seen=new Set([primaryKey]),pools=[];let sum=0;
+ for(const row of rows){
+  const id=allocationKey(row.vehicleId,row.location),q=Number(row.quantity);
+  if(seen.has(id)||!validNumber(row.quantity)||q<=0||roundAllocation(q)!==q||(packageStock(p)&&!Number.isSafeInteger(q)))throw Error("Invalid or duplicate stock allocation.");
+  seen.add(id);sum+=q;pools.push({key:id,vehicleId:String(row.vehicleId||""),location:locationCode(row.location),quantity:q,available:q});
+ }
+ const remaining=roundAllocation(Number(p.quantity)-sum),held=reservationFloor(p,context);
+ if(remaining<0||held>remaining+1e-8||(rows.length&&packageStock(p)&&!Number.isSafeInteger(remaining)))throw Error("Distributed stock exceeds on-hand stock or leaves insufficient primary stock for reservations.");
+ return [{key:primaryKey,primary:true,vehicleId:String(p.assignedVehicleId||""),location:locationCode(p.storageLocation),quantity:remaining,available:Math.max(0,roundAllocation(remaining-held))},...pools];
+}
+function transferConsumable(inventory,request,context={}){
+ const matches=inventory.filter(p=>idIs(p.id,request.id)),p=matches[0];
+ if(matches.length!==1||p.manualArchive)throw Error("Select a valid consumable.");
+ const pools=allocationPools(p,context),from=pools.find(x=>x.key===request.fromKey),vehicleId=String(request.vehicleId||""),location=locationCode(request.location),toKey=allocationKey(vehicleId,location),qty=Number(request.quantity);
+ if(JSON.stringify(pools)!==JSON.stringify(request.expectedPools)||key(p.unit||"each")!==key(request.unit))throw Error("Stock allocation changed. Reopen transfer.");
+ if(vehicleId&&!(context.vehicles||[]).some(v=>idIs(v.id,vehicleId)))throw Error("Select an existing vehicle.");
+ if(!from||from.key===toKey||!validNumber(request.quantity)||qty<=0||roundAllocation(qty)!==qty||qty>from.available||(packageStock(p)&&!Number.isSafeInteger(qty)))throw Error("Choose a different destination and a valid available quantity (whole units for packages).");
+ // A measured open container cannot be treated as a full package at another location.
+ if(p.volumeObservation&&p.volumeObservation.fullCount!==Number(p.quantity))throw Error("Resolve opened-container measurements before distributing package stock.");
+ const primary=pools[0],rows=pools.slice(1).map(({vehicleId,location,quantity})=>({vehicleId,location,quantity}));
+ const change=(k,delta)=>{if(k===primary.key)return;const i=rows.findIndex(x=>allocationKey(x.vehicleId,x.location)===k);if(i<0){rows.push({vehicleId,location,quantity:delta});return;}rows[i].quantity=roundAllocation(rows[i].quantity+delta);};
+ change(from.key,-qty);change(toKey,qty);
+ const record={...p,stockAllocations:rows.filter(x=>x.quantity>0)};allocationPools(record,context);
+ return {inventory:inventory.map(x=>idIs(x.id,p.id)?record:x),reference:{action:"consumable-allocation",itemId:p.id,quantity:qty,unit:p.unit||"each",fromVehicleId:from.vehicleId,from:from.location,vehicleId,to:location}};
+}
+// Assignment is descriptive custody/intended use, not reservation or verified fitment.
+function assignConsumable(inventory,request,context={}){
+ const matches=inventory.filter(p=>idIs(p.id,request.id)),p=matches[0];
+ if(matches.length!==1||p.inventoryClass!=="consumable"||p.componentConversion||p.componentSource)throw Error("Select a valid consumable stock record.");
+ if(p.stockAllocations?.length)throw Error("Return distributed quantities to primary stock before changing the primary assignment.");
+ const before=String(p.assignedVehicleId||""),after=String(request.vehicleId||""),from=locationCode(p.storageLocation),to=locationCode(request.location);
+ if(before!==String(request.expectedVehicleId||"")||from!==locationCode(request.expectedLocation)||!validNumber(p.quantity)||!validNumber(request.expectedQuantity)||Number(p.quantity)!==Number(request.expectedQuantity))throw Error("Stock or assignment changed; reopen the record.");
+ if(after&&!(context.vehicles||[]).some(v=>idIs(v.id,after)))throw Error("Select an existing vehicle.");
+ if(before===after&&from===to)throw Error("No assignment or location changed.");
+ return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,assignedVehicleId:after,storageLocation:to}:x),reference:{action:"consumable-assignment",itemId:p.id,vehicleIdBefore:before,vehicleId:after,from,to,reason:"Consumable assignment updated"}};
+}
 // Explicit consumption is distinct from stock corrections and reservations.
 function recordConsumption(inventory,request,context={}){
  const matches=inventory.filter(p=>idIs(p.id,request.id)),p=matches[0];
@@ -241,7 +311,38 @@ function recordConsumption(inventory,request,context={}){
  if(!validNumber(p.quantity)||!validNumber(request.expectedQuantity)||Number(p.quantity)!==Number(request.expectedQuantity)||key(p.unit||"each")!==key(request.unit))throw Error("Stock or unit changed; reopen the record.");
  const floor=reservationFloor(p,context);
  if(quantity>Number(p.quantity)-floor)throw Error("Usage exceeds unreserved stock.");
- return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,quantity:Number(x.quantity)-quantity}:x),reference:{action:"consumable-use",itemId:p.id,quantity,unit:p.unit||"each",reason}};
+ const vehicleId=String(request.vehicleId||""),vehicle=vehicleId?(context.vehicles||[]).find(v=>idIs(v.id,vehicleId)):null;
+ if(vehicleId&&(!vehicle||p.inventoryClass!=="consumable"||p.componentConversion||p.componentSource||request.vehicleConfirmed!==true))throw Error("Confirm the actual vehicle and consumable suitability before recording use.");
+ let allocations=p.stockAllocations,source=null;
+ if(allocations?.length){
+  const pools=allocationPools(p,context);if(JSON.stringify(pools)!==JSON.stringify(request.expectedPools))throw Error("Distributed stock changed. Reopen usage.");
+  source=pools.find(x=>x.key===request.allocationKey);if(!source||quantity>source.available||roundAllocation(quantity)!==quantity||(packageStock(p)&&!Number.isSafeInteger(quantity)))throw Error("Select the actual source location with enough available stock; package usage requires whole units.");
+  if(source.vehicleId&&source.vehicleId!==vehicleId)throw Error("Select the assigned vehicle or transfer stock first.");
+  if(!source.primary)allocations=allocations.map(x=>allocationKey(x.vehicleId,x.location)===source.key?{...x,quantity:roundAllocation(Number(x.quantity)-quantity)}:x).filter(x=>x.quantity>0);
+ }else if(vehicleId&&p.assignedVehicleId&&String(p.assignedVehicleId)!==vehicleId)throw Error("This consumable is assigned to another vehicle. Change its assignment first.");
+ const updated={...p,quantity:Number(p.quantity)-quantity,...(p.stockAllocations?.length?{stockAllocations:allocations}:{})};if(p.stockAllocations?.length)allocationPools(updated,context);
+ return {inventory:inventory.map(x=>idIs(x.id,p.id)?updated:x),reference:{action:"consumable-use",itemId:p.id,quantity,unit:p.unit||"each",reason,...(source?{sourceLocation:source.location,sourceVehicleId:source.vehicleId}:{}),...(vehicle?{vehicleId,vehicleName:vehicle.name||""}:{})}};
+}
+// A volume-only movement still gets a ledger row; volume is not a package unit.
+function recordMeasuredFluidUse(inventory,ledger,request,context={},capture=root.MotorNoteCapture){
+ const matches=inventory.filter(p=>idIs(p.id,request.id)),p=matches[0];
+ if(matches.length!==1||!capture||p.componentSource||p.componentConversion||p.manualArchive)throw Error("Select a valid measured consumable.");
+ if(!validNumber(request.expectedQuantity)||Number(p.quantity)!==Number(request.expectedQuantity)||key(p.unit||"each")!==key(request.unit))throw Error("Stock or unit changed; reopen the record.");
+ const reason=String(request.reason||"").trim(),vehicleId=String(request.vehicleId||""),vehicle=(context.vehicles||[]).find(v=>idIs(v.id,vehicleId));
+ if(!reason||reason.length>300||!vehicle||request.vehicleConfirmed!==true)throw Error("Confirm actual vehicle, suitability and usage reason.");
+ if(p.assignedVehicleId&&String(p.assignedVehicleId)!==vehicleId)throw Error("This consumable is assigned to another vehicle. Change its assignment first.");
+ if(p.stockAllocations?.length)throw Error("Measured fluid use requires stock in one location. Return distributed stock to primary first.");
+ const held=reservationFloor(p,context),used=capture.measuredFluidUse(p,ledger,held,request.fluid);
+ const reference={action:"measured-fluid-use",itemId:p.id,vehicleId,vehicleName:vehicle.name||"",reason,quantity:used.emptiedCount,unit:p.unit||"each",volumeUsed:used.usedVolume,volumeUnit:used.unit,remainingVolume:used.remainingVolume};
+ let next=inventory.map(x=>idIs(x.id,p.id)?{...x,quantity:used.quantity}:x);
+ // Reconcile predicts the same deterministic movement ID used by the queued save.
+ const nextLedger=reconcile(ledger,next,{reason:"Measured fluid used",reference});
+ const target=next.find(x=>idIs(x.id,p.id));
+ const basis=capture.volumeObservationBasis(target,nextLedger,0);
+ if(!basis)throw Error("Unable to establish remaining volume basis.");
+ const observation=capture.measureRemainingVolume(target,nextLedger,0,{basis,fullCount:used.fullCount,openVolume:used.openVolume,unit:used.unit,confirmed:true},used.observedAt);
+ next=next.map(x=>idIs(x.id,p.id)?{...x,volumeObservation:observation}:x);
+ return {inventory:next,reference};
 }
 // Forecast is advisory only. Count verified, unit-matched physical consumption;
 // never infer use from purchases, corrections, merges, reservation or removal.
@@ -278,6 +379,7 @@ function consumptionForecast(inventory=[],ledger=[],context={},now=new Date().to
 function updateStorage(inventory,request){
  const p=inventory.find(x=>idIs(x.id,request.id));
  if(!p||inventory.filter(x=>idIs(x.id,request.id)).length!==1)throw Error("Stock record is missing or ambiguous.");
+ if(p.stockAllocations?.length&&locationCode(p.storageLocation)!==locationCode(request.location))throw Error("Move distributed stock from Consumable inventory.");
  const before=locationCode(p.storageLocation),after=locationCode(request.location),reason=String(request.reason||"").trim();
  if(!validNumber(p.quantity)||!validNumber(request.expectedQuantity)||Number(p.quantity)!==Number(request.expectedQuantity)||before!==locationCode(request.expectedLocation)||(p.reorderMinimum??null)!==(request.expectedMinimum??null)||(p.reorderTarget??null)!==(request.expectedTarget??null))throw Error("Stock or settings changed; reopen the record.");
  if(!reason||reason.length>300)throw Error("Enter a reason (up to 300 characters).");
@@ -291,5 +393,5 @@ function updateStorage(inventory,request){
  return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,storageLocation:after,reorderMinimum:minimum,reorderTarget:target}:x),reference:{action:before===after?"reorder-settings":"storage-transfer",itemId:p.id,quantity:Number(p.quantity),from:before,to:after,minimumBefore:p.reorderMinimum??null,targetBefore:p.reorderTarget??null,minimumAfter:minimum,targetAfter:target,reason}};
 }
 
-const api={groupComponentStock,componentSplitDraft,equalComponentAllocation,splitComponents,balance,project,reconcile,audit,inspectInventory,physicalCount,mergeStock,reservationFloor,locationCode,storageSummary,updateStorage,recordConsumption,consumptionForecast};root.MotorNoteInventoryEngine=api;if(typeof module!=="undefined")module.exports=api;
+const api={canArchivePart,projectUsedArchive,groupComponentStock,componentSplitDraft,equalComponentAllocation,splitComponents,balance,project,reconcile,audit,inspectInventory,physicalCount,mergeStock,reservationFloor,locationCode,storageSummary,updateStorage,allocationPools,transferConsumable,assignConsumable,recordConsumption,recordMeasuredFluidUse,consumptionForecast};root.MotorNoteInventoryEngine=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

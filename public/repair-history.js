@@ -40,5 +40,51 @@ function history({logs=[],vehicle,vehicles=[],query="",predictions=[]}={}){
  const schedule=arr(predictions).filter(p=>p.hasHistory&&["Red","Orange","Yellow"].includes(p.status)).map(p=>({id:p.id,name:p.serviceName,status:p.status,lastPerformedDate:p.lastPerformedDate||"",nextDueDate:p.nextDueDate||"",remainingMiles:p.remainingMiles}));
  return {records,filtered,repeat:[...repeated.values()].filter(g=>g.records.length>1),parts:[...parts.values()],summary:{recordCount:records.length,costCount:costs.length,costTotal:costs.reduce((n,r)=>n+r.cost,0),durationCount:times.length,durationMs:times.reduce((n,r)=>n+r.durationMs,0),installedCount:records.filter(r=>r.installed.length).length,duplicateIds:[...ids].filter(([,n])=>n>1).length},schedule};
 }
-const api={history,evidence,searchText,matchesVehicle};root.MotorNoteHistory=api;if(typeof module!=="undefined")module.exports=api;
+// Evidence is limited to explicit service actions, never notes or generic inspections.
+function maintenanceEvidence(schedule, log){
+ const actions=String(log?.serviceType||"").toLowerCase().replace(/\(s\)/g,"s").replace(/(\d),(?=\d{3}\b)/g,"$1").split(/[,;\n]+/).map(words);
+ const done=re=>actions.some(x=>re.test(x)&&!/\b(?:not|declined|recommended|due|needs?|pending|planned)\b/.test(x));
+ const oil=done(/^(?:(?:synthetic|engine|motor) )?oil(?: and filter| filter)? (?:changed|change|replacement|replaced)$|^(?:synthetic )?oil change$/);
+ const tire=done(/^(?:tires? rotated|tire rotation)(?: and (?:brake|tire) inspection)?$/);
+ const brake=done(/^(?:brakes? checked|brake inspection|tire rotation and brake inspection)$/);
+ const tireInspect=done(/^(?:tire condition and pressure checked|tire inspection|tires? checked|tire rotation and inspection|tire rotation and tire inspection)$/);
+ let full=false,partial=false;
+ switch(schedule.id){
+ case "oil":case "subaru_oil":full=oil||done(/^(?:engine |synthetic )?oil and filter (?:change|changed|replacement|replaced)$/);break;
+ case "tires":full=tire&&brake;partial=tire||brake;break;
+ case "subaru_tires":full=tire&&tireInspect;partial=tire||tireInspect;break;
+ case "air_filter":case "subaru_air_filter":full=done(/^(?:engine )?air (?:filter|cleaner element) (?:replaced|replacement|changed|change)$/);break;
+ case "cabin_filter":case "subaru_cabin_filter":full=done(/^cabin (?:air |a c )?filter (?:replaced|replacement|changed|change)$/);break;
+ case "spark_plugs":case "subaru_spark_plugs":full=done(/^spark plugs? (?:replaced|replacement|changed|change)$/);break;
+ case "trans_fluid":full=done(/^transmission fluid (?:flush|flushed|flushed changed|changed|change|replacement|replaced)$/);break;
+ case "subaru_brake_fluid":full=done(/^brake fluid (?:flushed changed|flush|flushed|changed|change|replacement|replaced)$/);break;
+ case "subaru_fuel_filter":full=done(/^fuel filter (?:replaced|replacement|changed|change)$/);break;
+ case "subaru_annual_inspection":full=done(/^annual brake axle and chassis inspection$|^annual brake axle chassis inspection$/);partial=brake;break;
+ case "subaru_30k_inspection":full=done(/^30000 mile inspection$|^30k inspection$/)||/^30000 mile drive belt fuel cooling and wheel bearing inspection$/.test(words(String(log?.serviceType||"").replace(/(\d),(?=\d{3}\b)/g,"$1")));break;
+ case "subaru_cvt_inspection":full=done(/^(?:tr580 )?cvt fluid (?:inspection|checked|inspected|changed|replaced|replacement)$/);break;
+ case "subaru_front_diff_inspection":full=done(/^front differential (?:gear oil |fluid )?(?:inspection|checked|inspected|changed|replaced|replacement)$/);break;
+ case "subaru_rear_diff_inspection":full=done(/^rear differential (?:gear oil |fluid )?(?:inspection|checked|inspected|changed|replaced|replacement)$/);break;
+ default:full=done(new RegExp("^"+words(schedule.serviceName)+"$"));break;
+ }
+ return full?"complete":partial?"partial":"none";
+}
+function knownSample(log){
+ // Exact shipped sample fingerprints; no user records are deleted or rewritten.
+ return [
+ [101,"2026-05-04",212000,"Synthetic Oil & Filter Change","Changed with Mobil 1 5W-30 High Mileage and OEM Toyota filter. Torqued drain plug to 28 ft-lbs."],
+ [102,"2026-02-12",210450,"Front Brake Pads & Rotors Replacement","Installed Akebono Ceramic Pads & Brembo rotors. Greased slide pins."],
+ [103,"2026-03-20",65000,"Synthetic Oil & Filter Change","Subaru OEM 0W-20 Synthetic oil change."]
+ ].some(([id,date,mileage,service,notes])=>String(log.id)===String(id)&&log.date===date&&Number(log.mileage)===mileage&&log.serviceType===service&&log.notes===notes);
+}
+function reconcileMaintenance(schedule,logs,vehicle,vehicles,asOf){
+ const matching=arr(logs).filter(l=>l&&matchesVehicle(l,vehicle,vehicles)&&!knownSample(l)&&maintenanceEvidence(schedule,l)!=="none");
+ const valid=l=>{const date=String(l.date||"");return /^\d{4}-\d{2}-\d{2}$/.test(date)&&date<=asOf&&Number.isFinite(Date.parse(date))&&new Date(date+"T00:00:00Z").toISOString().slice(0,10)===date;};
+ const usable=l=>valid(l)&&!l.importReviewRequired&&num(l.mileage)!==null&&num(l.mileage)<=num(vehicle.odometer);
+ const sort=(a,b)=>String(b.date).localeCompare(String(a.date))||Number(b.mileage||0)-Number(a.mileage||0);
+ const completed=matching.filter(l=>usable(l)&&maintenanceEvidence(schedule,l)==="complete").sort(sort);
+ const partial=matching.filter(l=>usable(l)&&maintenanceEvidence(schedule,l)==="partial").sort(sort);
+ const review=matching.filter(l=>!usable(l)).sort(sort);
+ return {completed,partial,review,last:completed[0]||null};
+}
+const api={history,evidence,searchText,matchesVehicle,maintenanceEvidence,knownSample,reconcileMaintenance};root.MotorNoteHistory=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

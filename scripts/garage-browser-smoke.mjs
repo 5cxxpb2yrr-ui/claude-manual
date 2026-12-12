@@ -1,3 +1,8 @@
+import {verifyDocumentVault,verifyCoveredDocumentHistory,verifyLiveDocumentMigration} from "./garage-document-vault-smoke.mjs";
+import {verifySyncSession} from "./garage-sync-session-smoke.mjs";
+import {verifyBaselineAdoption} from "./garage-sync-baseline-smoke.mjs";
+import {verifyAtomicResolution} from "./garage-sync-resolution-smoke.mjs";
+import {verifyAtomicSync} from "./garage-sync-storage-smoke.mjs";
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
 import {createHash} from "node:crypto";
@@ -10,7 +15,7 @@ import {MANUAL_DOCUMENT_CSP} from "../worker.js";
 const require=createRequire(import.meta.url);
 const {chromium,webkit}=require("../.browser-tests/node_modules/playwright");
 const root=resolve("public"),types={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json",".svg":"image/svg+xml"};
-let networkBlocked=false,blockedRequests=0,rollbackMode=false;
+let networkBlocked=false,blockedRequests=0,rollbackMode=false,documentRollbackMode=false;
 const blockedPaths=[];
 const rollbackCommit="4a2d43c5cdc8e6e98c72e03a57871a0ace4a5334";
 assert.ok(process.env.MOTORNOTE_RECOVERY_ROOT,"Build the pinned recovery fixture and set MOTORNOTE_RECOVERY_ROOT before running browser smoke");
@@ -19,6 +24,12 @@ const rollbackHtml=await readFile(resolve(rollbackRoot,"garage.html"),"utf8");
 assert.equal(rollbackHtml,execFileSync("git",["show",rollbackCommit+":public/garage.html"],{encoding:"utf8",maxBuffer:8*1024*1024}));
 assert.match(rollbackHtml,/appSchemaVersion: 9/);
 assert.doesNotMatch(rollbackHtml,/data-common-specs/);
+const documentRollbackCommit="7cdcba82e68c7e1835e3598c0a4c0a4e66563ec5";
+assert.ok(process.env.MOTORNOTE_DOCUMENT_RECOVERY_ROOT,"Build the pinned document-aware recovery fixture");
+const documentRollbackRoot=resolve(process.env.MOTORNOTE_DOCUMENT_RECOVERY_ROOT,"public");
+const documentRollbackHtml=await readFile(resolve(documentRollbackRoot,"garage.html"),"utf8");
+assert.equal(documentRollbackHtml,execFileSync("git",["show",documentRollbackCommit+":public/garage.html"],{encoding:"utf8",maxBuffer:8*1024*1024}));
+assert.match(documentRollbackHtml,/sourceDocuments/);
 const shellVersion=async dir=>{
  const source=await readFile(resolve(dir,"garage-sw.js"),"utf8");
  const hash=source.match(/const VERSION = "([a-f0-9]{64})";/)?.[1];
@@ -54,6 +65,8 @@ for(const [v,manualRoot] of [["scion-xb","scion-service-manual/2006 Scion xB Sta
 }
 factoryFiles.set("manifest.json",JSON.stringify(factoryManifest));
 let factoryDenied=false;
+let legacyListingRequests=0;
+const cloudRestoreFixtures=new Map();
 const server=createServer(async(req,res)=>{
  // Avoid reusing connections across simulated connectivity transitions.
  // A graceful TCP FIN before any HTTP response is still a transport
@@ -65,6 +78,32 @@ const server=createServer(async(req,res)=>{
  }
  res.shouldKeepAlive=false;
  res.setHeader("Connection","close");
+ const restoreMatch=/^\/api\/garage-backup\/snapshots\/([a-f0-9]{64})$/.exec(req.url);
+ if(restoreMatch){
+  const bytes=cloudRestoreFixtures.get(restoreMatch[1]);
+  if(req.method!=="GET"){res.writeHead(405).end();return;}
+  if(!bytes){res.writeHead(404).end();return;}
+  res.writeHead(200,{"Content-Type":"application/json","Content-Length":bytes.length,"Cache-Control":"private, no-store","X-Backup-Sha256":restoreMatch[1]}).end(bytes);return;
+ }
+ if(req.url==="/api/product-lookup/amazon/B000BAT002"){
+  res.writeHead(503,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({error:"Fixture lookup unavailable"}));return;
+ }
+ if(req.url==="/api/product-lookup/amazon/B000BAT003"){
+  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({asin:"B000BAT003",sourceUrl:"https://www.amazon.com/dp/B000BAT003",title:"Raybestos H99999",specText:"ASIN: B000BAT003\nBrand: Raybestos\nManufacturer Part Number: H99999",retrievedAt:"2026-12-06T00:00:00.000Z"}));return;
+ }
+ if(req.url==="/api/product-lookup/barcode/036000291452"){
+  if(req.method!=="POST"){res.writeHead(405).end();return;}
+  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({barcode:"036000291452",source:"Fixture provider",items:[{title:"Fixture Brand Full Synthetic Motor Oil 5W-30",brand:"Fixture Brand",model:"LEGACY-OIL-530",size:"5 qt",category:"Motor oil"}]}));return;
+ }
+ if(req.url==="/api/product-lookup/barcode/5901234123457"){
+  if(req.method!=="POST"){res.writeHead(405).end();return;}
+  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({barcode:"5901234123457",source:"Fixture provider",items:[{title:"Fixture barcode product",brand:"Fixture",model:"FIX-BAR-1",size:"5 qt"}]}));return;
+ }
+ if(req.url==="/api/product-lookup/amazon/B000LEG001"){
+  if(req.method!=="POST"){res.writeHead(405).end();return;}
+  legacyListingRequests++;
+  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({asin:"B000LEG001",sourceUrl:"https://www.amazon.com/dp/B000LEG001",title:"Fixture Brand LEGACY-17387 Brake Hardware",specText:"ASIN: B000LEG001\nBrand: Fixture Brand\nManufacturer Part Number: LEGACY-17387\nPosition: Rear",retrievedAt:"2026-12-06T00:00:00.000Z"}));return;
+ }
  if(req.url.startsWith("/api/factory-corpus/")){
   const raw=factoryFiles.get(req.url.slice("/api/factory-corpus/".length));
   if(factoryDenied){res.writeHead(403).end();return;}
@@ -103,7 +142,7 @@ const server=createServer(async(req,res)=>{
  if(req.url===isolationPath+"1.html"||req.url===isolationPath+"2.html"){
   res.writeHead(200,{"Content-Type":types[".html"],"Content-Security-Policy":MANUAL_DOCUMENT_CSP,"Cache-Control":"no-store"}).end('<h1>Fixture manual</h1><script>window.manualScriptExecuted=true;localStorage.setItem("manual-script-ran","yes")</script><a href="2.html">Next diagram</a>');return;
  }
- try{const url=new URL(req.url,"http://localhost"),assetRoot=rollbackMode?rollbackRoot:root,p=resolve(assetRoot,"."+decodeURIComponent(url.pathname==="/garage"?"/garage.html":url.pathname));if(!p.startsWith(assetRoot+sep)){res.writeHead(404).end();return;}const bytes=await readFile(p);res.writeHead(200,{"Content-Type":types[extname(p)]||"application/octet-stream","Cache-Control":"no-store",...(rollbackMode?{"X-Test-Recovery-Commit":rollbackCommit}:{})}).end(bytes);}
+ try{const url=new URL(req.url,"http://localhost"),assetRoot=documentRollbackMode?documentRollbackRoot:rollbackMode?rollbackRoot:root,p=resolve(assetRoot,"."+decodeURIComponent(url.pathname==="/garage"?"/garage.html":url.pathname));if(!p.startsWith(assetRoot+sep)){res.writeHead(404).end();return;}const bytes=await readFile(p);res.writeHead(200,{"Content-Type":types[extname(p)]||"application/octet-stream","Cache-Control":"no-store",...(documentRollbackMode?{"X-Test-Recovery-Commit":documentRollbackCommit}:rollbackMode?{"X-Test-Recovery-Commit":rollbackCommit}:{})}).end(bytes);}
  catch{if(!res.headersSent)res.writeHead(404);res.end();}
 });
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
@@ -337,6 +376,54 @@ async function verifyOwnerNeutralStartup(browser,name){
 
  }finally{await ctx.close();}
 }
+// Use an independent browser profile and switch the assets on one origin.
+// The legacy V9 fixture above remains unchanged; it predates library documents.
+async function verifyDocumentRecovery(browser,name){
+ const ctx=await browser.newContext({serviceWorkers:"block"});
+ try{
+  const p=await ctx.newPage();
+  await p.route("**/*",route=>route.request().url().startsWith(origin+"/")?route.continue():route.abort());
+  await ctx.addInitScript(state=>{if(!sessionStorage.getItem("document-recovery-seeded")){localStorage.setItem("motornote_pro_app_state",JSON.stringify(state));sessionStorage.setItem("document-recovery-seeded","1");}},fixture);
+  await p.goto(origin+"/garage?document-recovery=before");await saved(p);
+  const expected=await app(p,async a=>{
+   const part={id:"recovery-document-part",partNumber:"DOC-FIXTURE",description:"Synthetic part",quantity:0,reservedQuantity:0,unitCost:0};
+   a.inventory=[part,...a.inventory];
+   const bytes=new Uint8Array(2*1024*1024).fill(59);
+   bytes.set(new TextEncoder().encode("%PDF-1.4"));
+   const source=await window.MotorNoteCapture.receiptFile(new File([bytes],"Recovery original.pdf",{type:"application/pdf"}),{maxBytes:15*1024*1024});
+   const text="Synthetic rollback document original";
+   const textHash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,"0")).join("");
+   const row={id:"document-"+source.sha256,name:source.name,kind:"invoice",source,text,textHash,links:[{kind:"part",id:part.id,label:"Recovery fixture part"}]};
+   a.sourceDocuments=[row,...a.sourceDocuments];
+   if(!await a.saveToStorage("Document recovery fixture"))throw Error(a.lastSaveError||"Document fixture save failed");
+   return {id:row.id,sha256:source.sha256,size:source.size,links:row.links};
+  });
+  const snapshot=()=>app(p,async(a,expected)=>{
+   const {readReviewSnapshot}=await import("/garage-sync-review.mjs");
+   const saved=await a.loadGarageState(),row=saved.sourceDocuments.find(d=>d.id===expected.id);
+   const ids=(await readReviewSnapshot(a.garageDB)).pending.filter(b=>b.operations.some(op=>op.collection==="sourceDocuments"&&op.recordId===expected.id)).map(b=>b.id);
+   const portable=await a.portableGarageState();
+   const report=await window.MotorNoteBackup.inspect(portable,a.appSchemaVersion,window.MotorNoteInventoryEngine.audit);
+   const hash=async source=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",Uint8Array.from(atob(source.base64),c=>c.charCodeAt(0)))),b=>b.toString(16).padStart(2,"0")).join("");
+   return {sha256:await hash(row.source),size:row.source.size,links:row.links,ids,exportSha256:await hash(portable.sourceDocuments.find(d=>d.id===expected.id).source),portable:report.portable};
+  },expected);
+  const before=await snapshot();
+  assert.equal(before.sha256,expected.sha256);assert.equal(before.size,expected.size);assert.deepEqual(before.links,expected.links);
+  assert.equal(before.ids.length,1,"The original must be pending in the journal");
+  assert.equal(before.exportSha256,expected.sha256);assert.equal(before.portable,true);
+  documentRollbackMode=true;
+  try{
+   const response=await p.goto(origin+"/garage?document-recovery=pinned");
+   assert.equal(response?.headers()["x-test-recovery-commit"],documentRollbackCommit);
+   await saved(p);
+   assert.deepEqual(await snapshot(),before,"Document-aware recovery startup must preserve exact bytes, links, journal and portable export");
+  }finally{documentRollbackMode=false;}
+  const response=await p.goto(origin+"/garage?document-recovery=return");
+  assert.equal(response?.status(),200);assert.equal(response?.headers()["x-test-recovery-commit"],undefined);
+  await saved(p);assert.deepEqual(await snapshot(),before,"Current build must reopen the recovered records without duplicating pending operations");
+  console.log(name,"document-aware recovery preserved original bytes, links, pending journal and portable export");
+ }finally{await ctx.close();}
+}
 async function run(name,launcher){
  const browser=await launcher.launch({headless:true}),context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:name==="webkit",hasTouch:true,acceptDownloads:true}),page=await context.newPage(),errors=[],dialogs=[],external=[];
  page.setDefaultTimeout(15000);
@@ -370,6 +457,12 @@ async function run(name,launcher){
  try{
  await context.addInitScript(({state,cart,origin})=>{if(location.origin!==origin)return;if(!sessionStorage.getItem("fixture-seeded")){localStorage.setItem("motornote_pro_app_state",JSON.stringify(state));localStorage.setItem("lifeos.repair.project-draft.v1",JSON.stringify({id:"fixture-draft",cart}));sessionStorage.setItem("fixture-seeded","1");}},{state:fixture,cart,origin});
  await page.goto(origin+"/garage?newProject=1&repairDraft=fixture-draft");await saved(page);await tab(page,"projects");
+ phase="atomic synchronization storage";await verifyAtomicSync(page);console.log(name,"atomic synchronization commit, rollback and reopen passed");
+ phase="atomic conflict resolution";await verifyAtomicResolution(page);console.log(name,"atomic conflict resolution and retained recovery history passed");
+ phase="local synchronization baseline";await verifyBaselineAdoption(page);console.log(name,"matching baseline adoption, historical journal retention and future operation isolation passed");
+ phase="verified local original vault";await verifyDocumentVault(page);await verifyCoveredDocumentHistory(page);await verifyLiveDocumentMigration(page);console.log(name,"document vault deduplication, reopen, corruption rejection and checkpoint preservation passed");
+ phase="integrated synchronization session";await verifySyncSession(page);console.log(name,"two-device synchronization, lost receipt recovery, stale tab protection and conflict resolution passed");
+ phase="manual cart handoff";
  assert.deepEqual(await page.locator('nav[aria-label="MotorNote navigation"] span').allTextContents(),["Home","Projects","Capture","Inventory","Manuals"]);
  await page.locator('[x-model="newProjectForm.title"]').fill("Fixture cart import");
  await page.locator('button[\\@click="saveNewProject()"]').click();
@@ -863,6 +956,15 @@ async function run(name,launcher){
  await detail.getByRole("button",{name:"Close project",exact:true}).click();
  await app(page,a=>{a.currentTab="database";});
  await tab(page,"database");
+ const syncCard=page.locator("[data-database-sync]");
+ await syncCard.getByRole("button",{name:"Open synchronization",exact:true}).waitFor({state:"visible"});
+ assert.ok((await syncCard.getByRole("button",{name:"Open synchronization",exact:true}).boundingBox()).height>=44);
+ await syncCard.getByRole("button",{name:"Open synchronization",exact:true}).click();
+ const syncDialog=page.getByRole("dialog",{name:"Synchronization journal",exact:true});
+ await syncDialog.getByRole("button",{name:"Prepare synchronization",exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.modals.importExport),false);
+ await syncDialog.getByRole("button",{name:"Exit",exact:true}).click();
+ await syncDialog.waitFor({state:"hidden"});
  const storage=page.locator("[data-factory-storage]");
  await storage.getByText("Offline factory storage",{exact:true}).click();
  await storage.getByText(/1 \/ 128 references/).waitFor({state:"visible"});
@@ -1189,9 +1291,17 @@ async function run(name,launcher){
  await currentSub.locator("[data-guided-substep-note]").click();
  const noteDialog=page.getByRole("dialog",{name:"Repair note",exact:true});
  await noteDialog.getByRole("textbox",{name:"Note",exact:true}).fill("Synthetic substep observation");
+ await noteDialog.locator("[data-guided-note-files]").setInputFiles([{name:"substep-evidence.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4 note fixture")},{name:"discard.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4 discarded")}]);
+ await noteDialog.getByText("substep-evidence.pdf",{exact:true}).waitFor({state:"visible"});
+ await noteDialog.getByRole("button",{name:"Remove",exact:true}).last().click();
+ await noteDialog.getByText("discard.pdf",{exact:true}).waitFor({state:"hidden"});
  await noteDialog.getByRole("button",{name:"Save note",exact:true}).click();await saved(page);await noteDialog.waitFor({state:"hidden"});
  const noteRecord=await app(page,async(a,id)=>{const e=(await a.loadGarageState()).projects.find(p=>p.id===id).guidedExecution;return e.notes.find(n=>n.text==="Synthetic substep observation");},ids.p);
  assert.equal(noteRecord.context.substepLabel,"1a");assert.equal(noteRecord.context.stepTitle,"Synthetic cross-reference operation");assert.ok(noteRecord.timestamp);assert.ok(noteRecord.workElapsedMs>=0);assert.equal(noteRecord.timerRunning,true);
+ const noteFile=await app(page,async(a,id)=>{const p=(await a.loadGarageState()).projects.find(p=>p.id===id),note=p.guidedExecution.notes.find(n=>n.text==="Synthetic substep observation"),att=p.attachments.find(x=>x.id===note.attachmentIds[0]),blob=await a.readGarageAttachment(att.storageKey);return {noteId:note.id,owner:att.noteId,count:note.attachmentIds.length,name:att.name,content:await blob.text()};},ids.p);
+ assert.equal(noteFile.owner,noteFile.noteId);assert.equal(noteFile.count,1);assert.equal(noteFile.name,"substep-evidence.pdf");assert.equal(noteFile.content,"%PDF-1.4 note fixture");
+ console.log(name,"step note attachment committed with source context and verified bytes");
+
  await currentSub.locator("[data-guided-substep-confirm]").click();await saved(page);
  await currentSub.getByText("Current substep 1b",{exact:true}).waitFor({state:"visible"});
  assert.equal(await durableCurrent.locator('[data-guided-substep-position="next"]').count(),0);
@@ -1253,7 +1363,7 @@ async function run(name,launcher){
  const att=p.attachments?.[0],blob=att?.storageKey?await a.readGarageAttachment(att.storageKey):null;
  return {ok,count:p.attachments?.length||0,storedBytes:blob?.size||0,storageKey:att?.storageKey||null};
  },ids.p);
- assert.equal(uploaded.ok,true,"Attachment metadata save");assert.equal(uploaded.count,1,"Attachment reference created");assert.equal(uploaded.storedBytes,17,"Committed attachment bytes readable");await saved(page);
+ assert.equal(uploaded.ok,true,"Attachment metadata save");assert.equal(uploaded.count,2,"Project and note attachment references retained");assert.equal(uploaded.storedBytes,17,"Committed attachment bytes readable");await saved(page);
  console.log(name,"attachment committed and read back",uploaded.storedBytes);
  await page.reload();await saved(page);await balance(page,0,0);
  phase="attachment reload";
@@ -1262,6 +1372,8 @@ async function run(name,launcher){
  phase="backup restore";
  const backup=await app(page,a=>a.portableGarageState());const payload="data:application/pdf;base64,Zml4dHVyZSBwZGYgYnl0ZXM=";
  assert.equal(backup.projects.find(p=>p.id===ids.p).attachments[0].dataUrl,payload);
+ const backupProject=backup.projects.find(p=>p.id===ids.p),backupNote=backupProject.guidedExecution.notes.find(n=>n.text==="Synthetic substep observation");
+ assert.equal(backupProject.attachments.find(x=>x.id===backupNote.attachmentIds[0]).dataUrl,"data:application/pdf;base64,"+Buffer.from("%PDF-1.4 note fixture").toString("base64"));
  phase="read-only backup inspection";
  const committedBeforeInspection=await app(page,async a=>JSON.stringify(await a.loadGarageState()));
  await app(page,a=>{a.modals.importExport=true;});
@@ -1286,6 +1398,29 @@ async function run(name,launcher){
  assert.equal(await app(page,async(a,id)=>{const att=a.projects.find(p=>p.id===id).attachments[0];return (await a.readGarageAttachment(att.storageKey)).size;},ids.p),17);
  await inspectFile(backup);await inspection.waitFor({state:"visible"});
  assert.equal(await backupDialog.getByRole("alert").isVisible(),false);
+ phase="cloud restore modal";
+ const cloudRestoreReviewBytes=Buffer.from(JSON.stringify(backup)),cloudRestoreReviewId=await app(page,async(a,raw)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw))),v=>v.toString(16).padStart(2,"0")).join(""),cloudRestoreReviewBytes.toString());
+ cloudRestoreFixtures.set(cloudRestoreReviewId,cloudRestoreReviewBytes);
+ await app(page,(a,row)=>{a.r2BackupRows=[row];},{id:cloudRestoreReviewId,bytes:cloudRestoreReviewBytes.length,uploadedAt:"2026-12-10T18:30:33Z"});
+ const cloudRestoreReviewButton=backupDialog.getByRole("button",{name:"Review restore",exact:true});
+ await cloudRestoreReviewButton.click();
+ const cloudRestoreRestoreDialog=page.getByRole("dialog",{name:"Cloud restore review",exact:true});
+ await cloudRestoreRestoreDialog.waitFor({state:"visible"});
+ await cloudRestoreRestoreDialog.getByText("Cloud checksum and portable backup inspection passed.",{exact:true}).waitFor();
+ assert.equal(await cloudRestoreRestoreDialog.evaluate(el=>el.matches(":modal")),true);
+ const cloudRestoreRestoreAction=cloudRestoreRestoreDialog.getByRole("button",{name:"Restore to this device",exact:true});
+ assert.equal(await cloudRestoreRestoreAction.isDisabled(),true);
+ const cloudRestoreBounds=await cloudRestoreRestoreAction.boundingBox();assert.ok(cloudRestoreBounds&&cloudRestoreBounds.y>=0&&cloudRestoreBounds.y+cloudRestoreBounds.height<=844);
+ assert.ok(await cloudRestoreRestoreDialog.evaluate(el=>el.querySelector("header").getBoundingClientRect().bottom<=el.querySelector("footer").getBoundingClientRect().top));
+ await cloudRestoreRestoreDialog.getByRole("checkbox").check();
+ assert.equal(await cloudRestoreRestoreAction.isEnabled(),true);
+ await cloudRestoreRestoreDialog.getByRole("button",{name:"Cancel",exact:true}).click();
+ await cloudRestoreRestoreDialog.waitFor({state:"hidden"});
+ assert.equal(await backupDialog.isVisible(),true);
+ assert.equal(await app(page,a=>a.cloudRestoreRaw), "");
+ assert.equal(await app(page,async a=>JSON.stringify(await a.loadGarageState())),committedBeforeInspection);
+ cloudRestoreFixtures.delete(cloudRestoreReviewId);
+ console.log(name,"cloud restore native modal, pinned action, explicit consent and cancellation passed");
  await backupDialog.getByRole("button",{name:"Close",exact:true}).click();
  await backupDialog.waitFor({state:"hidden"});
  console.log(name,"valid and incomplete backup inspection, unchanged persisted records and attachment bytes, and blocked reset passed");
@@ -1295,6 +1430,8 @@ async function run(name,launcher){
  assert.equal(await app(page,(a,id)=>a.logs.filter(l=>l.projectId===id).length,ids.p),1);
  assert.equal(await app(page,a=>window.MotorNoteInventoryEngine.audit(a.inventoryLedger,a.inventory).length),0);
  assert.equal(await app(page,(a,id)=>a.projects.find(p=>p.id===id).attachments[0].dataUrl,ids.p),payload);
+  const restoredNoteFile=await app(page,(a,id)=>{const p=a.projects.find(x=>x.id===id),n=p.guidedExecution.notes.find(x=>x.text==="Synthetic substep observation"),att=a.guidedNoteAttachments(p,n)[0];return {name:att.name,available:!!(att.data||att.dataUrl),linked:att.noteId===n.id};},ids.p);
+ assert.deepEqual(restoredNoteFile,{name:"substep-evidence.pdf",available:true,linked:true});
  console.log(name,"reload, attachment backup and restore passed");
  phase="service history import";
  // Use synthetic records only; never commit personal service histories.
@@ -1494,7 +1631,9 @@ async function run(name,launcher){
   if(name==="chromium")assert.equal(response.fromServiceWorker(),true,"Chromium cold response must come from the service worker");
   await saved(page);
   const pinned=await page.evaluate(()=>[...document.querySelectorAll('script[src],link[rel="stylesheet"][href]')].map(el=>new URL(el.src||el.href,location.href).searchParams.get("garage-offline")));
-  assert.equal(pinned.length,14,"All essential Garage resources including reminders must be version pinned");
+  assert.equal(pinned.length,16,"All essential Garage resources including reminders and product specifications must be version pinned");
+  assert.equal(await page.locator('script[src^="/amazon-product-specs.js?garage-offline="]').count(),1);
+  assert.equal(await page.evaluate(()=>window.MotorNoteAmazonSpecs.parse("Manufacturer: Fixture Brake\nManufacturer Part Number: OFFLINE-SPEC\nASIN: B000TEST01").partNumber),"OFFLINE-SPEC","Product specification parsing must work during offline cold startup");
   assert.equal(await page.locator('script[src^="/garage-reminders.js?garage-offline="]').count(),1);
   assert.equal(await page.evaluate(()=>typeof window.MotorNoteReminders?.readVehicles),"function");
   assert.ok(pinned.every(version=>/^[a-f0-9]{64}$/.test(version||"")&&version===pinned[0]),"Offline document must load a single coherent version");
@@ -1703,7 +1842,7 @@ async function run(name,launcher){
    assert.equal(diagnostic.controlled,true);
    assert.equal(diagnostic.activeController,true,"Offline probe must use the fully activated controller");
    assert.deepEqual(diagnostic.caches,[prefix+version]);
-   const expectedAssets=version===recoveryShell?12:14;
+   const expectedAssets=version===recoveryShell?12:16;
    assert.equal(diagnostic.pinned.length,expectedAssets);
    assert.deepEqual(diagnostic.pinned,Array(expectedAssets).fill(version),"Offline resources must all use the selected build");
    if(name==="chromium")assert.equal(response.fromServiceWorker(),true);
@@ -1739,6 +1878,7 @@ async function run(name,launcher){
  await tab(page,"inventory");
  const beforeSplit=await app(page,a=>({orders:JSON.stringify(a.vendorOrders),kitId:a.inventory.find(p=>p.partNumber==="KIT-FIXTURE").id}));
  await app(page,(a,id)=>a.openEditPartModal(a.inventory.find(p=>p.id===id)),beforeSplit.kitId);
+ await page.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Records",exact:true}).click();
  await page.getByRole("button",{name:"Split into components",exact:true}).click();
  const splitPanel=page.getByRole("region",{name:"Split set into components"});
  await splitPanel.waitFor({state:"visible"});
@@ -1763,9 +1903,465 @@ async function run(name,launcher){
  assert.equal(await setCard.getByText("Downstream oxygen sensor",{exact:true}).isVisible(),true);
  console.log(name,"nested set cards retain component search and aggregated balances");
 
+ {
+ phase="universal product specification import";
+ const productText=["Manufacturer: Fixture Brake","Brand: Fixture","Manufacturer Part Number: SPEC-FIXTURE","Item model number: SPEC-FIXTURE","Position: Rear","ASIN: B000TEST01"].join("\n");
+ const beforeSpecs=await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,projects:a.projects}));
+ await app(page,a=>{a.modals.captureMenu=true;});
+ const captureMenu=page.getByRole("dialog",{name:"Capture menu",exact:true});
+ await captureMenu.getByText("Universal import",{exact:true}).click();
+ await captureMenu.getByText("Manual import options",{exact:true}).click();
+ await captureMenu.getByRole("combobox",{name:"Import type",exact:true}).selectOption("part");
+ await captureMenu.getByRole("textbox",{name:"Document text",exact:true}).fill(productText);
+ await captureMenu.getByRole("button",{name:"Review import →",exact:true}).click();
+ const specPanel=page.locator("[data-amazon-spec-import]");
+ await specPanel.getByText("Fixture SPEC-FIXTURE",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,projects:a.projects})),beforeSpecs,"Review must not commit");
+ await specPanel.getByRole("button",{name:"Save reference-only part",exact:true}).click();await saved(page);
+ const partInfo=()=>app(page,a=>{const p=a.inventory.find(x=>x.partNumber==="SPEC-FIXTURE");return {count:a.inventory.filter(x=>x.partNumber==="SPEC-FIXTURE").length,quantity:p?.quantity,cost:p?.unitCost,fitment:p?.vehicleCompatibility,asin:p?.productSpec?.asin,id:p?.id};});
+ const imported=await partInfo();
+ assert.equal(imported.count,1);assert.equal(imported.quantity,0);assert.equal(imported.cost,0);assert.equal(imported.fitment,"");assert.equal(imported.asin,"B000TEST01");
+ await page.reload();await saved(page);assert.deepEqual(await partInfo(),imported);
+ assert.ok(await app(page,a=>a.searchGarageRecords("B000TEST01").some(x=>x.target.stockId===a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE")?.id)));
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();a.amazonSpecPaste="Manufacturer: Fixture Brake\nManufacturer Part Number: SPEC-FIXTURE\nASIN: B000TEST01";a.amazonSpecOpen=true;a.parseAmazonSpec();});
+ await specPanel.getByRole("button",{name:/Use existing part:/}).click();
+ await specPanel.getByRole("button",{name:"Save specifications to this part",exact:true}).click();await saved(page);
+ assert.deepEqual(await partInfo(),imported,"Existing metadata import must not duplicate inventory");
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"universal import review, zero-stock reference, duplicate matching and reload/search passed");
 
+ await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventoryArchiveFilter="active";a.inventorySearch="";a.openEditPartModal(a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE"));});
+ await page.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Records",exact:true}).click();
+ await page.getByRole("button",{name:"Archive reference part",exact:true}).click();await saved(page);
+ assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").manualArchive),true);
+ assert.equal(await app(page,a=>a.inventoryVisibleStock.some(r=>r.item.partNumber==="SPEC-FIXTURE")),false);
+ await page.reload();await saved(page);
+ await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventoryArchiveFilter="archive";a.inventorySearch="";});
+ assert.equal(await app(page,a=>a.inventoryVisibleStock.some(r=>r.item.partNumber==="SPEC-FIXTURE"&&r.archived)),true);
+ await app(page,a=>a.openEditPartModal(a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE")));
+ await page.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Records",exact:true}).click();
+ await page.getByRole("button",{name:"Restore to active inventory",exact:true}).click();await saved(page);
+ assert.deepEqual(await partInfo(),imported,"Manual archive and restore must preserve identity, stock and specifications");
+ assert.equal(await app(page,a=>!!a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").manualArchive),false);
+ await app(page,a=>{a.inventoryArchiveFilter="active";});
+ console.log(name,"reference archive and restore persist without stock changes");
+
+ }
+
+
+
+
+
+ {
+ phase="parse-first multi-record document transaction";
+ const invoice=["Vendor: Fixture supplier","Order Number: V26-INVOICE-001","Order Date: 2026-11-28","Vehicle: Scion xB","Mileage: 219000","Service performed: Fixture brake service V26","Product: Fixture V26 brake shoe","Part Number: V26-SHOE","Quantity: 1","Unit Price: $40.00","Product: Fixture V26 fluid","Part Number: V26-FLUID","Quantity: 1","Unit Price: $10.00","Subtotal: $50.00","Tax: $0.00","Total: $50.00"].join("\n");
+ const state=()=>app(page,a=>JSON.stringify({stock:a.inventory,orders:a.vendorOrders,logs:a.logs,docs:a.sourceDocuments,ledger:a.inventoryLedger}));
+ const before=await state();
+ await app(page,a=>{a.modals.captureMenu=true;});
+ const menu=page.getByRole("dialog",{name:"Capture menu",exact:true});
+ await menu.getByText("Universal import",{exact:true}).click();
+ await menu.getByRole("button",{name:"Paste text",exact:true}).click();
+ await menu.getByRole("textbox",{name:"Document text",exact:true}).fill(invoice);
+ await menu.getByRole("button",{name:"Parse document →",exact:true}).click();
+ const review=menu.locator("[data-universal-review]");
+ await review.getByText("Fixture V26 brake shoe",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await state(),before,"Parsing must not mutate records");
+ await app(page,a=>{const d=a.documentReview;d.purchase=true;d.items[0].purchase=true;d.items[0].part=true;d.serviceSelected=true;d.service.vehicleId=String(a.vehicles.find(v=>/scion/i.test(v.name)).id);d.service.confirmed=true;});
+ const failed=await app(page,async a=>{const save=a.saveToStorage;a.saveToStorage=async()=>false;try{return await a.commitUniversalDocument();}finally{a.saveToStorage=save;}});
+ assert.equal(failed,false);assert.equal(await state(),before,"All selected changes roll back on failed save");
+ await review.getByRole("button",{name:"Save selected records",exact:true}).click();await saved(page);
+ const result=await app(page,a=>{const doc=a.sourceDocuments.find(d=>d.invoice?.orderNumber==="V26-INVOICE-001"),order=a.vendorOrders.find(o=>o.sourceDocumentId===doc?.id),log=a.logs.find(l=>l.sourceDocumentId===doc?.id),part=a.inventory.find(p=>p.partNumber==="V26-SHOE");return {doc,order,log,part,excluded:a.inventory.some(p=>p.partNumber==="V26-FLUID")};});
+ assert.equal(result.doc.links.length,3);assert.equal(result.doc.text,invoice);assert.equal(result.order.lines.length,1);assert.equal(result.order.lines[0].receivedQuantity,0);assert.equal(result.part.quantity,0);assert.equal(result.part.unitCost,0);assert.equal(result.log.cost,null);assert.equal(result.excluded,false);
+ await page.reload();await saved(page);
+ assert.equal(await app(page,a=>a.sourceDocuments.some(d=>d.invoice?.orderNumber==="V26-INVOICE-001")),true);
+ const duplicateBefore=await state();
+ const duplicate=await app(page,async(a,text)=>{a.intakeText=text;a.parseUniversalDocument();a.documentReview.items[0].part=true;return await a.commitUniversalDocument();},invoice);
+ assert.equal(duplicate,false);assert.equal(await state(),duplicateBefore,"Duplicate source must not create records");
+ const portable=await app(page,async a=>{const b=await a.portableGarageState();return b.sourceDocuments.some(d=>d.invoice?.orderNumber==="V26-INVOICE-001");});assert.equal(portable,true);
+ console.log(name,"parse-first invoice selection, atomic rollback, linked records, duplicate source and portable persistence passed");
+
+ const sizes=await app(page,async a=>{
+ const c=window.MotorNoteCapture,large=new File([new Uint8Array(3*1048576)],"large-original.pdf",{type:"application/pdf"});
+ let legacyRejected=false,oversizedRejected=false,emptyRejected=false;
+ try{await c.receiptFile(large);}catch(e){legacyRejected=/limit is 2 MB/.test(e.message);}
+ const original=await c.receiptFile(large,{maxBytes:15*1048576});
+ try{await c.receiptFile(new File([new Uint8Array(16*1048576)],"too-large.pdf",{type:"application/pdf"}),{maxBytes:15*1048576});}catch(e){oversizedRejected=/limit is 15 MB/.test(e.message);}
+ try{await c.receiptFile(new File([],"empty.pdf",{type:"application/pdf"}),{maxBytes:15*1048576});}catch(e){emptyRejected=/empty or unreadable/.test(e.message);}
+ const portable=await a.portableGarageState();portable.sourceDocuments=[...portable.sourceDocuments,{id:"document-"+original.sha256,textHash:"f".repeat(64),name:original.name,text:"Large original fixture",source:original,links:[{kind:"part",id:a.inventory[0].id,label:"Fixture"}]}];
+ const checked=await window.MotorNoteBackup.inspect(portable,a.appSchemaVersion,window.MotorNoteInventoryEngine.audit);
+ return {legacyRejected,oversizedRejected,emptyRejected,size:original.size,backup:checked.portable};
+ });
+ assert.deepEqual(sizes,{legacyRejected:true,oversizedRejected:true,emptyRejected:true,size:3*1048576,backup:true});
+ console.log(name,"large original intake, specific size errors and portable backup validation passed");
+
+ phase="shared document library and additional records";
+ await app(page,a=>{a.intakeText="";a.intakeSource=null;a.documentReview=null;a.openDocumentLibrary();});
+ const library=page.getByRole("dialog",{name:"Document library",exact:true});
+ await library.getByRole("searchbox",{name:"Search documents"}).fill("V26-INVOICE-001");
+ assert.equal(await app(page,a=>a.filteredDocumentLibrary.length),1,"Shared source and purchase receipt appear once");
+ await library.getByRole("button",{name:/Pasted document.txt/}).click();
+ await library.getByText("Linked records",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.selectedLibraryDocument.links.length),3);
+ assert.ok(await app(page,a=>a.searchGarageRecords("V26-INVOICE-001").some(x=>x.target.documentKey==="shared:"+a.selectedLibraryDocument.id)));
+ await library.getByRole("button",{name:/part: Fixture V26 brake shoe/}).click();
+ const linkedPartEditor=page.getByRole("dialog",{name:"Inventory item",exact:true});
+ await linkedPartEditor.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Records",exact:true}).click();
+ const partLinks=linkedPartEditor.locator('section[aria-label="Related records"]:visible');
+ await partLinks.waitFor({state:"visible"});
+ await partLinks.getByRole("button",{name:/Source document · Pasted document.txt/}).click();
+ await library.getByRole("button",{name:"Create additional linked records",exact:true}).click();
+ await review.getByText("Fixture V26 fluid",{exact:true}).waitFor({state:"visible"});
+ const reopenedBefore=await state();
+ await app(page,a=>{a.documentReview.items[0].part=true;});
+ assert.equal(await app(page,a=>a.commitUniversalDocument()),false);assert.equal(await state(),reopenedBefore);
+ await app(page,a=>{a.documentReview.items[0].part=false;a.documentReview.items[1].part=true;});
+ await review.getByRole("button",{name:"Save selected records",exact:true}).click();await saved(page);
+ await page.reload();await saved(page);
+ const extended=await app(page,a=>{const doc=a.sourceDocuments.find(d=>d.invoice?.orderNumber==="V26-INVOICE-001");return {id:doc.id,text:doc.text,links:doc.links.length,docs:a.sourceDocuments.filter(d=>d.id===doc.id).length,orders:a.vendorOrders.filter(o=>o.sourceDocumentId===doc.id).length,logs:a.logs.filter(l=>l.sourceDocumentId===doc.id).length,part:a.inventory.find(p=>p.partNumber==="V26-FLUID")?.quantity};});
+ assert.deepEqual(extended,{id:result.doc.id,text:invoice,links:4,docs:1,orders:1,logs:1,part:0});
+ console.log(name,"shared document search, two-way part navigation, additional record deduplication and persistence passed");
+
+
+ phase="document linked follow-up reminder";
+ const reminderText="Reminder: Fixture document follow-up\nFollow-up date: 2027-03-15\nReminder note: Verify warranty coverage";
+ const reminderState=()=>app(page,a=>JSON.stringify({vehicles:a.vehicles,documents:a.sourceDocuments,stock:a.inventory,orders:a.vendorOrders,logs:a.logs,ledger:a.inventoryLedger}));
+ const reminderBefore=await reminderState();
+ await app(page,(a,text)=>{a.modals.captureMenu=true;a.intakeText=text;a.intakeSource=null;a.reopenedDocumentId=null;a.parseUniversalDocument();},reminderText);
+ await review.getByText("Follow-up reminder",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await reminderState(),reminderBefore,"Parsing a follow-up must be read-only");
+ await review.getByRole("checkbox",{name:"Follow-up reminder",exact:true}).check();
+ assert.equal(await app(page,a=>a.documentReview.reminder.dueDate),"2027-03-15");
+ assert.equal(await app(page,a=>a.commitUniversalDocument()),false,"Require explicit confirmation");
+ assert.equal(await reminderState(),reminderBefore);
+ await review.getByRole("checkbox",{name:"Confirm reminder and schedule",exact:true}).check();
+ assert.equal(await app(page,async a=>{const save=a.saveToStorage;a.saveToStorage=async()=>false;try{return await a.commitUniversalDocument();}finally{a.saveToStorage=save;}}),false);
+ assert.equal(await reminderState(),reminderBefore,"Failed save must roll back reminder and source together");
+ await review.getByRole("button",{name:"Save selected records",exact:true}).click();await saved(page);
+ await page.reload();await saved(page);
+ const followup=await app(page,a=>{const doc=a.sourceDocuments.find(d=>d.text.includes("Fixture document follow-up"));const link=doc.links.find(l=>l.kind==="reminder");return {doc,link,record:a.reminderRecords.find(r=>r.id===link.id),target:a.documentRecordTarget(link),reverse:a.sourceLinksForRecord("reminder",link.id),financial:JSON.stringify({stock:a.inventory,orders:a.vendorOrders,logs:a.logs,ledger:a.inventoryLedger})};});
+ assert.equal(followup.doc.text,reminderText);assert.equal(followup.record.title,"Fixture document follow-up");assert.equal(followup.record.dueDate,"2027-03-15");assert.equal(followup.record.status,"open");assert.deepEqual(followup.target,{reminderId:followup.link.id});assert.equal(followup.reverse[0].key,"shared:"+followup.doc.id);
+ const beforeFinance=JSON.parse(reminderBefore);assert.equal(followup.financial,JSON.stringify({stock:beforeFinance.stock,orders:beforeFinance.orders,logs:beforeFinance.logs,ledger:beforeFinance.ledger}));
+ await app(page,(a,key)=>a.openDocumentLibrary(key),"shared:"+followup.doc.id);
+ await library.getByRole("button",{name:/reminder: Fixture document follow-up/}).click();
+ const reminderEditor=page.getByRole("dialog",{name:"Reminder editor",exact:true});
+ await reminderEditor.getByRole("button",{name:/Source document · Pasted document.txt/}).click();
+ await library.getByRole("button",{name:"Create additional linked records",exact:true}).click();
+ assert.equal(await review.getByRole("checkbox",{name:"Follow-up reminder",exact:true}).isDisabled(),true);
+ await app(page,a=>{a.documentReview.reminderSelected=true;a.documentReview.reminder.confirmed=true;});
+ assert.equal(await app(page,a=>a.commitUniversalDocument()),false,"Reject repeat reminder for the same source");
+ await app(page,a=>{a.documentReview=null;a.reopenedDocumentId=null;a.intakeText="";a.intakeSource=null;a.modals.captureMenu=false;});
+ console.log(name,"document reminder confirmation, atomic rollback, source navigation, reload and duplicate prevention passed");
+
+ phase="copied Amazon linked products";
+ const linkedProducts=["[Raybestos H17387 Rear Brake Hardware Kit](https://www.amazon.com/dp/B000IYKXDW?ref_=ppx_printOD_image_mob) ([image](https://m.media-amazon.com/images/I/fixture.jpg))","[Raybestos H17387 Professional Grade Drum Brake Hardware Kit](https://www.amazon.com/dp/B000IYKXDW?ref_=ppx_printOD_title_mob)","Sold by: Amazon.com","Supplied by: Other","[Household fixture](https://www.amazon.com/dp/B000OTHER0?ref_=ppx_printOD_title_mob)","Supplied by: Other"].join("\n\n");
+ const beforeBatch=await app(page,a=>({orders:a.vendorOrders.length,logs:a.logs.length,ledger:JSON.stringify(a.inventoryLedger),stock:a.inventory.length,docs:a.sourceDocuments.length}));
+ await app(page,(a,t)=>{a.modals.captureMenu=true;a.intakeText=t;a.parseUniversalDocument();},linkedProducts);
+ await review.getByRole("button",{name:"Select likely automotive parts",exact:true}).click();
+ assert.deepEqual(await app(page,a=>a.documentReview.items.map(i=>[i.productSpec.asin,i.part])),[["B000IYKXDW",true],["B000OTHER0",false]]);
+ await review.getByRole("button",{name:"Save selected records",exact:true}).click();await saved(page);
+ await page.reload();await saved(page);
+ const batch=await app(page,a=>({orders:a.vendorOrders.length,logs:a.logs.length,ledger:JSON.stringify(a.inventoryLedger),stock:a.inventory.length,docs:a.sourceDocuments.length,part:a.inventory.find(p=>p.productSpec?.asin==="B000IYKXDW"),excluded:a.inventory.some(p=>p.productSpec?.asin==="B000OTHER0")}));
+ assert.equal(batch.orders,beforeBatch.orders);assert.equal(batch.logs,beforeBatch.logs);const priorLedger=JSON.parse(beforeBatch.ledger),afterLedger=JSON.parse(batch.ledger);
+ assert.deepEqual(afterLedger.slice(0,priorLedger.length),priorLedger,"Prior inventory movements must remain intact");
+ const addedLedger=afterLedger.slice(priorLedger.length);
+ assert.equal(addedLedger.length,1,"One new reference ledger entry expected");
+ assert.equal(String(addedLedger[0].itemId),String(batch.part.id));
+ assert.equal(addedLedger[0].delta.onHand,0);assert.equal(addedLedger[0].delta.reserved,0);
+ assert.equal(addedLedger[0].after.onHand,0);assert.equal(addedLedger[0].after.reserved,0);assert.equal(batch.stock,beforeBatch.stock+1);assert.equal(batch.docs,beforeBatch.docs+1);assert.equal(batch.part.partNumber,"H17387");assert.equal(batch.part.quantity,0);assert.equal(batch.part.unitCost,0);assert.equal(batch.excluded,false);
+ await app(page,a=>{a.intakeText="[https://www.amazon.com/dp/B000IYKXDW](https://www.amazon.com/dp/B000IYKXDW)";a.parseUniversalDocument();});
+ assert.equal(await app(page,a=>a.documentPartMatches(a.documentReview.items[0]).length),1);
+ console.log(name,"Amazon copied cards, explicit automotive selection and subsequent URL identity matching passed");
+
+ phase="Amazon listing reconciliation against legacy inventory";
+ await app(page,a=>{a.modals.captureMenu=false;a.openNewPartModal();a.newPartForm={...a.newPartForm,description:"Legacy brake hardware fixture",partNumber:"LEGACY-17387",quantity:2,unitCost:13.9,vehicleCompatibility:"Not verified"};});
+ assert.equal(await app(page,a=>a.saveNewPart()),true);await saved(page);
+ const legacyBefore=await app(page,a=>({part:a.inventory.find(p=>p.partNumber==="LEGACY-17387"),count:a.inventory.length,orders:a.vendorOrders.length,logs:a.logs.length}));
+ assert.ok(!legacyBefore.part.productSpec?.asin);
+ const requestsBefore=legacyListingRequests;
+ await app(page,async a=>{a.modals.captureMenu=true;a.intakeText="https://www.amazon.com/dp/B000LEG001";await a.parseUniversalDocumentAndLookup();});
+ assert.equal(legacyListingRequests,requestsBefore+1);
+ assert.equal(await app(page,a=>a.documentReview.items[0].lookupComplete),true);
+ assert.equal(await app(page,a=>a.documentPartMatches(a.documentReview.items[0])[0]?.id),legacyBefore.part.id);
+ await review.getByText("Reference part (no stock)",{exact:true}).click();
+ await review.getByRole("button",{name:"Save selected records",exact:true}).click();await saved(page);
+ await page.reload();await saved(page);
+ const legacyAfter=await app(page,a=>({part:a.inventory.find(p=>p.partNumber==="LEGACY-17387"),count:a.inventory.length,orders:a.vendorOrders.length,logs:a.logs.length}));
+ assert.equal(legacyAfter.count,legacyBefore.count);assert.equal(legacyAfter.orders,legacyBefore.orders);assert.equal(legacyAfter.logs,legacyBefore.logs);
+ assert.equal(legacyAfter.part.id,legacyBefore.part.id);assert.equal(legacyAfter.part.quantity,2);assert.equal(legacyAfter.part.unitCost,13.9);assert.equal(legacyAfter.part.description,legacyBefore.part.description);
+ assert.equal(legacyAfter.part.productSpec.asin,"B000LEG001");assert.equal(legacyAfter.part.productSpec.listingEvidence,"Amazon public product page");
+ console.log(name,"Amazon lookup fixture reconciled existing ASIN-free stock and preserved quantity, cost and identity");
+
+ phase="Amazon product identity conflict protection";
+ const conflictResult=await app(page,a=>{
+  const api=window.MotorNoteAmazonSpecs;
+  const existing={id:"identity-conflict-fixture",partNumber:"FIX-123",brand:"Fixture A",quantity:3,unitCost:12.5,productSpec:{asin:"B000CNF001",brand:"Fixture A"}};
+  const snapshot=JSON.stringify(existing);
+  const cases=[
+   api.parse("ASIN: B000CNF001\nBrand: Fixture A\nManufacturer Part Number: FIX-999"),
+   api.parse("ASIN: B000CNF002\nBrand: Fixture A\nManufacturer Part Number: FIX-123"),
+   api.parse("ASIN: B000CNF001\nBrand: Fixture B\nManufacturer Part Number: FIX-123")
+  ];
+  const results=cases.map(spec=>{
+   const evidence=api.matchEvidence(spec,existing);
+   const candidateCount=api.matches(spec,[existing]).length;
+   let fullBlocked=false,listingBlocked=false;
+   try{api.applyToPart(existing,spec,{existing:true});}catch{fullBlocked=true;}
+   try{api.mergeListingReference(existing,{...spec,listingTitles:[]});}catch{listingBlocked=true;}
+   return {conflict:evidence.startsWith("Conflicting"),candidateCount,fullBlocked,listingBlocked};
+  });
+  const good=api.parse("ASIN: B000CNF001\nBrand: Fixture A\nManufacturer Part Number: FIX-123");
+  const merged=api.mergeListingReference(existing,{...good,listingTitles:["Fixture A FIX-123"]});
+  return {results,unchanged:JSON.stringify(existing)===snapshot,positive:{id:merged.id,quantity:merged.quantity,unitCost:merged.unitCost,asin:merged.productSpec.asin},ambiguous:api.matches(good,[existing,{...existing,id:"other"}]).length};
+ });
+ assert.deepEqual(conflictResult.results,Array.from({length:3},()=>({conflict:true,candidateCount:1,fullBlocked:true,listingBlocked:true})));
+ assert.equal(conflictResult.unchanged,true);
+ assert.deepEqual(conflictResult.positive,{id:"identity-conflict-fixture",quantity:3,unitCost:12.5,asin:"B000CNF001"});
+ assert.equal(conflictResult.ambiguous,2);
+ console.log(name,"Amazon identity conflicts block full and copied listing enrichment; positive identity and ambiguous candidates preserved");
+
+
+ phase="Amazon mixed batch lookup";
+ const batchBefore=await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,logs:a.logs}));
+ await app(page,async a=>{
+  a.modals.captureMenu=true;
+  a.intakeText=["[Fixture brake hardware](https://www.amazon.com/dp/B000LEG001)","[Raybestos H88888 brake hardware](https://www.amazon.com/dp/B000BAT002)","[Raybestos H77777 brake hardware](https://www.amazon.com/dp/B000BAT003)"].join("\n");
+  await a.parseUniversalDocumentAndLookup();
+ });
+ const mixed=await app(page,a=>a.documentReview.items.map(i=>({asin:i.productSpec.asin,complete:!!i.lookupComplete,error:i.lookupError||"",selected:!!i.part,matches:a.documentPartMatches(i).map(p=>p.id)})));
+ assert.equal(mixed.length,3);
+ assert.equal(mixed[0].complete,true);assert.deepEqual(mixed[0].matches,[legacyAfter.part.id]);
+ assert.equal(mixed[1].complete,false);assert.match(mixed[1].error,/Fixture lookup unavailable/);
+ assert.equal(mixed[2].complete,false);assert.match(mixed[2].error,/conflicts/);
+ assert.ok(mixed.every(i=>!i.selected));
+ assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,logs:a.logs})),batchBefore);
+ await app(page,a=>{a.documentReview.items[0].part=true;a.documentReview.items[1].part=true;});
+ assert.equal(await app(page,a=>a.commitUniversalDocument()),false);
+ assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,logs:a.logs})),batchBefore);
+ await app(page,a=>{a.documentReview.items[1].part=false;});
+ assert.equal(await app(page,a=>a.commitUniversalDocument()),true);await saved(page);
+ await page.reload();await saved(page);
+ assert.equal(await app(page,a=>a.inventory.length),legacyAfter.count);
+ assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="LEGACY-17387").quantity),2);
+ console.log(name,"Amazon mixed batch isolates lookup failures, rejects invalid selection and saves verified reference only");
+
+ phase="barcode-first inventory capture";
+ await app(page,a=>{a.modals.captureMenu=true;a.openBarcodeInventory();});
+ const barcodePanel=page.locator('section[aria-label="Inventory barcode"]:visible');
+ await barcodePanel.waitFor({state:"visible"});
+ // Force the actual local decoder path with a known valid EAN-13 label.
+ const decoded=await app(page,async a=>{
+  const code="5901234123457",canvas=document.createElement("canvas");
+  const L=["0001101","0011001","0010011","0111101","0100011","0110001","0101111","0111011","0110111","0001011"];
+  const invert=s=>s.replace(/[01]/g,x=>x==="0"?"1":"0");
+  const G=L.map(s=>invert([...s].reverse().join(""))),R=L.map(invert);
+  const parity="LGGLLG"; // EAN-13 first digit 5.
+  const bits="101"+[...code.slice(1,7)].map((d,i)=>(parity[i]==="L"?L:G)[Number(d)]).join("")+"01010"+[...code.slice(7)].map(d=>R[Number(d)]).join("")+"101";
+  canvas.width=460;canvas.height=160;const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,460,160);ctx.fillStyle="#000";
+  [...bits].forEach((bit,i)=>{if(bit==="1")ctx.fillRect(40+i*4,20,4,120);});
+  assertLocalFrame: {
+   const result=window.MotorNoteCapture.decodeBarcodeFrame(canvas,new window.ZXing.MultiFormatReader());
+   if(result!==code)throw Error("Live frame decoder returned "+result);
+  }
+  const file=new File([await new Promise(resolve=>canvas.toBlob(resolve,"image/png"))],"fixture.png",{type:"image/png"});
+  const original=window.BarcodeDetector;try{window.BarcodeDetector=undefined;return await window.MotorNoteCapture.scanImage(file);}finally{window.BarcodeDetector=original;}
+ });
+ assert.equal(decoded,"5901234123457");
+ const live=await app(page,async a=>{
+  const c=window.MotorNoteCapture;let stops=0,frames=0,ready=0;
+  const track={stop(){stops++},addEventListener(){},removeEventListener(){}};
+  const stream={getTracks:()=>[track],getVideoTracks:()=>[track]};
+  const video={readyState:2,videoWidth:640,videoHeight:480,play:async()=>{},pause(){},srcObject:null};
+  const code=await new Promise((resolve,reject)=>c.startLiveBarcode(video,{requestStream:async()=>stream,decodeFrame:()=>++frames===2?"5901234123457":null,onReady:()=>ready++,onResult:resolve,onError:reject}));
+  let resolveStream;const pending=new Promise(resolve=>resolveStream=resolve);
+  const cancel=c.startLiveBarcode(video,{requestStream:()=>pending,decodeFrame:()=>null});
+  cancel();resolveStream(stream);await Promise.resolve();await Promise.resolve();
+  return {code,stops,frames,ready,released:video.srcObject===null};
+ });
+ assert.deepEqual(live,{code:"5901234123457",stops:2,frames:2,ready:1,released:true});
+ await app(page,a=>{
+  const c=window.MotorNoteCapture,original=c.startLiveBarcode;
+  c.startLiveBarcode=(video,options)=>{c.startLiveBarcode=original;options.onReady();const timer=setTimeout(()=>options.onResult("5901234123457"),100);return ()=>clearTimeout(timer);};
+ });
+ await barcodePanel.getByRole("button",{name:"Start live barcode scanner"}).click();
+ await page.waitForFunction(()=>document.querySelector('[aria-label="Inventory barcode number"]').value==="5901234123457");
+ assert.equal(await app(page,a=>a.inventoryBarcodeLive),false);
+ await barcodePanel.getByText("Fixture barcode product",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.newPartForm.description),"","Automatic lookup does not apply product or save stock");
+ assert.equal(await app(page,a=>a.inventory.filter(p=>p.barcode==="5901234123457").length),0);
+ await barcodePanel.getByRole("button",{name:"Use these product details",exact:true}).click();
+ assert.equal(await app(page,a=>a.newPartForm.description),"Fixture barcode product");
+ assert.equal(await app(page,a=>a.newPartForm.partNumber),"FIX-BAR-1");
+ await app(page,async a=>{a.barcodeAutoLookup=false;await a.handleScannedInventoryBarcode("5901234123457");});
+ assert.equal(await app(page,a=>a.barcodeProduct),null,"Local-only scan must not fetch product");
+ await app(page,a=>{a.barcodeAutoLookup=true;});
+ const barcodeInput=barcodePanel.getByRole("textbox",{name:"Inventory barcode number"});
+ await barcodeInput.fill(decoded);
+ await barcodePanel.getByRole("button",{name:"Find existing inventory"}).click();
+ await app(page,a=>{a.newPartForm.description="Barcode fixture filter";a.newPartForm.quantity=2;a.newPartForm.unitCost=8;});
+ assert.equal(await app(page,a=>a.saveNewPart()),true);await saved(page);
+ await page.reload();await saved(page);
+ await app(page,a=>a.openBarcodeInventory());
+ await barcodeInput.fill(decoded);
+ await barcodePanel.getByRole("button",{name:"Find existing inventory"}).click();
+ assert.equal(await app(page,a=>a.newPartForm.quantity),2);
+ assert.equal(await app(page,a=>a.inventory.filter(p=>p.barcode==="5901234123457").length),1);
+ await app(page,a=>{a.modals.newPart=false;a.openNewPartModal();a.newPartForm={...a.newPartForm,barcode:"5901234123457",description:"Duplicate fixture",quantity:1,unitCost:1};});
+ assert.equal(await app(page,a=>a.saveNewPart()),false);
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"local barcode decoder, direct inventory save, reload, existing match and duplicate rejection passed");
+ phase="legacy barcode reconciliation and consumable classification";
+ const legacy=await app(page,async a=>{
+ a.openNewPartModal();Object.assign(a.newPartForm,{description:"Fixture Brand Full Synthetic Motor Oil 5W-30",partNumber:"LEGACY-OIL-530",quantity:2,unitCost:19.25,vehicleCompatibility:"Universal"});
+ if(!await a.saveNewPart())throw Error(a.inventoryError);
+ const row=a.inventory.find(p=>p.partNumber==="LEGACY-OIL-530");
+ return JSON.parse(JSON.stringify({row,count:a.inventory.length,logs:a.logs,ledger:a.inventoryLedger,projects:a.projects}));
+ });
+ await app(page,async a=>{a.openBarcodeInventory();await a.handleScannedInventoryBarcode("036000291452");});
+ const matches=page.locator("[data-barcode-legacy-results]:visible");
+ await matches.getByRole("button",{name:"Link barcode to existing item",exact:true}).waitFor({state:"visible"});
+ await matches.getByRole("button",{name:"Link barcode to existing item",exact:true}).click();
+ await page.getByText("Barcode linked to existing item. Stock, cost and fitment unchanged.",{exact:true}).waitFor({state:"visible"});
+ await saved(page);
+ const after=await app(page,a=>JSON.parse(JSON.stringify({row:a.inventory.find(p=>p.partNumber==="LEGACY-OIL-530"),count:a.inventory.length,logs:a.logs,ledger:a.inventoryLedger,projects:a.projects})));
+ for(const key of ["id","quantity","unitCost","vehicleCompatibility","partNumber","description","reservedQuantity"])assert.deepEqual(after.row[key],legacy.row[key],key);
+ assert.equal(after.count,legacy.count);assert.deepEqual(after.logs,legacy.logs);assert.deepEqual(after.projects,legacy.projects);assert.deepEqual(after.ledger,legacy.ledger);
+ assert.equal(after.row.inventoryClass,"consumable");assert.equal(after.row.consumableCategory,"engine-oil");assert.equal(after.row.packageSizeLabel,"5 qt");
+ await page.reload();await saved(page);
+ assert.equal(await app(page,(a,id)=>a.inventory.find(p=>p.id===id)?.barcodeProductSpec?.source,after.row.id),"Fixture provider");
+ const enrichment=await app(page,(a,id)=>{const p=a.inventory.find(p=>p.id===id),docs=a.sourceDocuments.filter(d=>d.kind==="product-lookup"&&d.links.some(l=>l.kind==="part"&&l.id===id));return {spec:p.barcodeProductSpec,docs:docs.map(d=>({text:d.text,links:d.links,source:d.source})),recordLinks:a.inventoryRecordLinks(id)};},after.row.id);
+ assert.equal(enrichment.docs.length,1,"Reviewed product metadata is linked after reload");
+ assert.equal(JSON.parse(enrichment.docs[0].text).model,"LEGACY-OIL-530");
+ assert.equal(JSON.parse(enrichment.docs[0].text).source,"Fixture provider");
+ assert.ok(enrichment.recordLinks.some(l=>l.target.documentKey),"Product document is accessible from inventory");
+ assert.equal(enrichment.docs[0].source,null,"No fabricated photo for provider without image");
+ console.log(name,"barcode enrichment document persistence passed");
+ phase="enrich already linked barcode without stock mutation";
+ const beforeRefresh=await app(page,(a,id)=>{const p=a.inventory.find(p=>p.id===id);a.openEditPartModal(p);return JSON.parse(JSON.stringify({record:p,ledger:a.inventoryLedger,count:a.inventory.length,docs:a.sourceDocuments.length}));},after.row.id);
+ await page.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Product",exact:true}).click();
+ await page.getByRole("button",{name:"Look up product details online",exact:true}).click();
+ await page.getByRole("button",{name:"Enrich existing inventory",exact:true}).click();
+ await page.getByText("Product information saved to existing inventory. Stock and cost unchanged.",{exact:true}).waitFor({state:"visible"});
+ await saved(page);
+ await page.reload();await saved(page);
+ const refreshed=await app(page,(a,id)=>JSON.parse(JSON.stringify({record:a.inventory.find(p=>p.id===id),ledger:a.inventoryLedger,count:a.inventory.length,docs:a.sourceDocuments.length})),after.row.id);
+ const {barcodeProductSpec:oldSpec,...oldRecord}=beforeRefresh.record,{barcodeProductSpec:newSpec,...newRecord}=refreshed.record;
+ assert.deepEqual(newRecord,oldRecord);assert.deepEqual(refreshed.ledger,beforeRefresh.ledger);assert.equal(refreshed.count,beforeRefresh.count);assert.equal(refreshed.docs,beforeRefresh.docs);assert.equal(newSpec.source,oldSpec.source);
+ console.log(name,"existing barcode enrichment preserved stock, identity and document count after reload");
+ phase="shared product photo persistence";
+ const photoTest=await app(page,async (a,id)=>{
+ const record=a.inventory.find(p=>p.id===id),imageUrl="https://images.upcitemdb.com/fixture.png",otherUrl="https://images.upcitemdb.com/other.png",spec={provider:"Public product page",sourceUrl:"https://www.powerstop.com/product/fixture",partNumber:"PHOTO-FIXTURE",imageUrl,listingRetrievedAt:"2026-12-09T00:00:00Z"};
+ const originalFetch=window.fetch;let downloads=0;
+ try{
+ window.fetch=async (...args)=>{if(args[0]!==imageUrl)return originalFetch(...args);downloads++;return new Response(Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf2sAAAAASUVORK5CYII="),c=>c.charCodeAt(0)),{headers:{"content-type":"image/png"}});};
+ const first=await a.productLookupDocuments(record,spec,a.sourceDocuments);
+ const second=await a.productLookupDocuments(record,{...spec,listingRetrievedAt:"2026-12-10T00:00:00Z"},first);
+ a.sourceDocuments=second;
+ if(!await a.saveToStorage("Product photo fixture",{itemId:id}))throw Error(a.lastSaveError);
+ return {downloads,first:first.length,second:second.length,photo:a.sourceDocumentPhoto(id,imageUrl),other:a.sourceDocumentPhoto(id,otherUrl)};
+ }finally{window.fetch=originalFetch;}
+ },after.row.id);
+ assert.equal(photoTest.downloads,1);assert.equal(photoTest.first,photoTest.second);assert.match(photoTest.photo,/^data:image\/png;base64,/);assert.equal(photoTest.other,"");
+ await page.reload();await saved(page);
+ assert.match(await app(page,(a,id)=>a.sourceDocumentPhoto(id,"https://images.upcitemdb.com/fixture.png"),after.row.id),/^data:image\/png;base64,/);
+ console.log(name,"shared product photo persisted and matched exact source after reload");
+ phase="consumable inventory assignment and vehicle usage";
+ const assignmentBefore=await app(page,(a,id)=>{a.currentTab="inventory";a.inventoryView="consumable-stock";const p=a.inventory.find(x=>x.id===id);return JSON.parse(JSON.stringify({part:p,vehicle:a.vehicles[0],count:a.inventory.length}));},after.row.id);
+ const consumableCard=page.locator("[data-consumable-stock] article").filter({hasText:assignmentBefore.part.description});
+ await consumableCard.getByRole("button",{name:"Assign / move",exact:true}).click();
+ await consumableCard.getByLabel("Assigned vehicle",{exact:true}).selectOption(String(assignmentBefore.vehicle.id));
+ await consumableCard.getByLabel("Storage location",{exact:true}).fill("GARAGE/OIL");
+ await consumableCard.getByRole("button",{name:"Save assignment",exact:true}).click();
+ await page.getByText("Assignment saved. Stock unchanged.",{exact:true}).waitFor({state:"visible"});
+ await saved(page);
+ const assigned=await app(page,(a,id)=>JSON.parse(JSON.stringify(a.inventory.find(x=>x.id===id))),after.row.id);
+ assert.equal(assigned.quantity,assignmentBefore.part.quantity);assert.equal(assigned.unitCost,assignmentBefore.part.unitCost);assert.equal(assigned.vehicleCompatibility,assignmentBefore.part.vehicleCompatibility);assert.equal(assigned.assignedVehicleId,String(assignmentBefore.vehicle.id));assert.equal(assigned.storageLocation,"GARAGE/OIL");
+ await consumableCard.getByRole("button",{name:"Use on vehicle",exact:true}).click();
+ const usage=page.getByRole("dialog",{name:"Record stock used"});
+ await usage.getByRole("checkbox").check();
+ await usage.getByLabel("Actual quantity used",{exact:false}).fill("1");
+ await usage.getByLabel("Reason",{exact:true}).fill("Fixture vehicle use");
+ await usage.getByRole("button",{name:"Confirm stock used",exact:true}).click();
+ await usage.waitFor({state:"hidden"});await saved(page);
+ await page.reload();await saved(page);
+ const used=await app(page,(a,id)=>JSON.parse(JSON.stringify({part:a.inventory.find(x=>x.id===id),count:a.inventory.length,entry:a.inventoryLedger.filter(x=>x.itemId===String(id)).at(-1)})),after.row.id);
+ assert.equal(used.part.quantity,assigned.quantity-1);assert.equal(used.part.unitCost,assigned.unitCost);assert.equal(used.part.storageLocation,"GARAGE/OIL");assert.equal(used.count,assignmentBefore.count);assert.equal(used.entry.reference.vehicleId,String(assignmentBefore.vehicle.id));assert.equal(used.entry.reference.action,"consumable-use");
+ console.log(name,"consumable vehicle assignment, storage and vehicle use survived reload");
+ phase="measured partial container usage";
+ await app(page,async(a,id)=>{const p=a.inventory.find(x=>x.id===id),c=window.MotorNoteCapture;p.packageMeasure=c.validatePackageMeasure(5,"qt");const basis=c.volumeObservationBasis(p,a.inventoryLedger,0);p.volumeObservation=c.measureRemainingVolume(p,a.inventoryLedger,0,{basis,fullCount:p.quantity,openVolume:0,unit:"qt",confirmed:true});if(!await a.saveToStorage("Measured package fixture"))throw Error(a.lastSaveError);a.currentTab="inventory";a.inventoryView="consumable-stock";},after.row.id);
+ await saved(page);
+ const measuredCard=page.locator("[data-consumable-stock] article").filter({hasText:assignmentBefore.part.description});
+ await measuredCard.getByRole("button",{name:"Use on vehicle",exact:true}).click();
+ const measuredUsage=page.getByRole("dialog",{name:"Record stock used"});
+ await measuredUsage.getByLabel("Usage method",{exact:true}).selectOption("fluid");
+ await measuredUsage.getByLabel("Actual fluid used",{exact:true}).fill("0.5");
+ await measuredUsage.getByLabel("Full stock units remaining",{exact:true}).fill("0");
+ await measuredUsage.getByText("Confirm actual volume and remaining packages",{exact:true}).click();
+ await measuredUsage.getByText("I confirm this product is suitable for this vehicle and the quantity was actually used.",{exact:true}).click();
+ await measuredUsage.getByLabel("Reason",{exact:true}).fill("Fixture measured fluid use");
+ await measuredUsage.getByRole("button",{name:"Confirm stock used",exact:true}).click();
+ await measuredUsage.waitFor({state:"hidden"});await saved(page);await page.reload();await saved(page);
+ const fluidResult=await app(page,(a,id)=>{const p=a.inventory.find(x=>x.id===id);return {quantity:p.quantity,volume:window.MotorNoteCapture.measuredVolumeStatus(p,a.inventoryLedger,0),entry:a.inventoryLedger.filter(x=>x.itemId===String(id)).at(-1)};},after.row.id);
+ assert.equal(fluidResult.quantity,1);assert.equal(fluidResult.volume.total,4.5);assert.equal(fluidResult.entry.reference.volumeUsed,0.5);assert.equal(fluidResult.entry.delta.onHand,0);
+ console.log(name,"partial-container fluid consumption persisted without fractional package stock");
+ phase="distributed consumable inventory";
+ const distributedId=await app(page,async a=>{a.openNewPartModal();Object.assign(a.newPartForm,{description:"Fixture distributed shop oil",quantity:4,unitCost:12,manualInventoryClass:"consumable",manualConsumableCategory:"engine-oil",vehicleCompatibility:"Universal"});if(!await a.saveNewPart())throw Error(a.inventoryError);const p=a.inventory.find(x=>x.description==="Fixture distributed shop oil");a.currentTab="inventory";a.inventoryView="consumable-stock";return p.id;});
+ await saved(page);
+ const dist=page.locator("[data-consumable-stock] article").filter({hasText:"Fixture distributed shop oil"});
+ await dist.getByRole("button",{name:"Transfer quantity",exact:true}).click();
+ await dist.getByLabel("Destination vehicle",{exact:true}).selectOption(String(assignmentBefore.vehicle.id));
+ await dist.getByLabel("Destination location",{exact:true}).fill("TRUNK");
+ await dist.getByLabel("Quantity to transfer",{exact:true}).fill("2");
+ await dist.getByRole("button",{name:"Confirm transfer",exact:true}).click();
+ await page.getByText("Transfer saved. Total stock unchanged.",{exact:true}).waitFor({state:"visible"});await saved(page);
+ const distributed=await app(page,(a,id)=>{const p=a.inventory.find(x=>x.id===id);return {part:JSON.parse(JSON.stringify(p)),pools:a.consumablePools(p)};},distributedId);
+ assert.equal(distributed.part.quantity,4);assert.equal(distributed.part.unitCost,12);assert.deepEqual(distributed.pools.map(p=>p.quantity),[2,2]);
+ await dist.getByRole("button",{name:"Use on vehicle",exact:true}).click();
+ const distUse=page.getByRole("dialog",{name:"Record stock used"});
+ await distUse.getByLabel("Source stock location",{exact:true}).selectOption(distributed.pools[1].key);
+ await distUse.getByText("I confirm this product is suitable for this vehicle and the quantity was actually used.",{exact:true}).click();
+ await distUse.getByLabel("Actual quantity used",{exact:false}).fill("1");
+ await distUse.getByLabel("Reason",{exact:true}).fill("Fixture distributed usage");
+ await distUse.getByRole("button",{name:"Confirm stock used",exact:true}).click();
+ await distUse.waitFor({state:"hidden"});await saved(page);await page.reload();await saved(page);
+ const distAfter=await app(page,(a,id)=>{const p=a.inventory.find(x=>x.id===id);return {quantity:p.quantity,pools:a.consumablePools(p),entry:a.inventoryLedger.filter(e=>e.itemId===String(id)).at(-1)};},distributedId);
+ assert.equal(distAfter.quantity,3);assert.deepEqual(distAfter.pools.map(p=>p.quantity),[2,1]);assert.equal(distAfter.entry.reference.sourceLocation,"TRUNK");
+ console.log(name,"distributed stock transfer and source-specific use persisted after reload");
+ phase="compact inventory item editor";
+ await app(page,(a,id)=>a.openEditPartModal(a.inventory.find(p=>p.id===id)),distributedId);
+ const editor=page.getByRole("dialog",{name:"Inventory item",exact:true}),tabs=editor.getByRole("group",{name:"Inventory item sections"}),stock=editor.locator('[data-inventory-section="stock"]'),product=editor.locator('[data-inventory-section="product"]'),fluid=editor.locator('[data-inventory-section="fluid"]'),records=editor.locator('[data-inventory-section="records"]');
+ await editor.locator("[data-inventory-summary]").waitFor({state:"visible"});
+ await editor.getByRole("button",{name:"Edit storage & reorder settings",exact:true}).click();
+ await editor.getByText("Automatically suggest replenishment",{exact:true}).click();
+ await editor.getByLabel("Low stock threshold",{exact:true}).fill("1");
+ await editor.getByLabel("Target stock level",{exact:true}).fill("4");
+ await editor.getByRole("button",{name:"Save settings",exact:true}).click();
+ await editor.getByText("Storage change saved.",{exact:true}).waitFor({state:"visible"});
+ await saved(page);
+ const settings=await app(page,(a,id)=>{const p=a.inventory.find(x=>x.id===id);return {quantity:p.quantity,minimum:p.reorderMinimum,target:p.reorderTarget,allocations:p.stockAllocations};},distributedId);
+ assert.equal(settings.quantity,3);assert.equal(settings.minimum,1);assert.equal(settings.target,4);assert.equal(settings.allocations[0].quantity,1);
+
+ assert.equal(await stock.isVisible(),true);assert.equal(await product.isVisible(),false);assert.equal(await fluid.isVisible(),false);assert.equal(await records.isVisible(),false);
+ const bounds=await editor.evaluate(el=>{const r=el.getBoundingClientRect(),f=el.querySelector("footer").getBoundingClientRect();return {top:r.top,bottom:r.bottom,footerBottom:f.bottom,height:innerHeight};});
+ assert.ok(bounds.top>=0&&bounds.bottom<=bounds.height+1&&bounds.footerBottom<=bounds.height+1,"Editor and save footer fit viewport");
+ await tabs.getByRole("button",{name:"Product",exact:true}).click();await product.waitFor({state:"visible"});await stock.waitFor({state:"hidden"});
+ await tabs.getByRole("button",{name:"Fluid",exact:true}).click();await fluid.waitFor({state:"visible"});await product.waitFor({state:"hidden"});
+ await tabs.getByRole("button",{name:"Records",exact:true}).click();await records.waitFor({state:"visible"});await fluid.waitFor({state:"hidden"});
+ assert.equal(await editor.getByRole("button",{name:"Save inventory part",exact:true}).isVisible(),true);
+ await editor.getByRole("button",{name:"Close",exact:true}).click();
+ await app(page,(a,id)=>a.openEditPartModal(a.inventory.find(p=>p.id===id)),distributedId);
+ await stock.waitFor({state:"visible"});await records.waitFor({state:"hidden"});
+ await editor.getByRole("button",{name:"Close",exact:true}).click();
+ console.log(name,"compact inventory editor default section, tab isolation and persistent save geometry passed");
+
+
+
+
+
+ }
 
  assert.deepEqual(external,[],"Unexpected external requests");assert.deepEqual(errors,[],"Browser runtime errors");assert.deepEqual(runtimeDetails,[],"Browser runtime diagnostics");
+ await verifyDocumentRecovery(browser,name);
  await verifyOwnerNeutralStartup(browser,name);
  await verifyManualIsolation(browser,name);
  }catch(e){await mkdir("browser-diagnostics",{recursive:true});await page.screenshot({path:"browser-diagnostics/"+name+".png",fullPage:true}).catch(()=>{});await writeFile("browser-diagnostics/"+name+".json",JSON.stringify({error:String(e),errors,runtimeDetails,consoleDetails,navigationRetries,dialogs,external,url:page.url(),state:await app(page,a=>({saveState:a.saveState,lastSaveError:a.lastSaveError,projects:a.projects.map(p=>({id:p.id,title:p.title,attachments:(p.attachments||[]).map(x=>({id:x.id,storageKey:x.storageKey,name:x.name,hydrated:!!x.data}))}))})).catch(()=>null)},null,2));throw e;}

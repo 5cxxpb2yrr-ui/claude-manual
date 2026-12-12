@@ -73,3 +73,15 @@ test('production deployment preserves the protected factory corpus and verifies 
   assert.ok(production.includes('Anonymous production access not blocked'));
   assert.doesNotMatch(production, /curl[^\n]*--location|curl[^\n]*\s-L\s/);
 });
+
+
+test('active roadmap preview uses protected immutable audit before dedicated publication', () => {
+  const preview=workflow.slice(workflow.indexOf('  deploy-preview:'));
+  assert.ok(preview.includes("github.event.pull_request.head.ref == 'feat/v25-v28-roadmap'"));
+  assert.ok(!preview.includes('fix-v23-8-1-factory-images'));
+  assert.ok(preview.includes('feat/v25-v28-roadmap) ALIAS=preview-motornote'));
+  const audit=preview.indexOf('node scripts/audit-scion-repair-packet.mjs');
+  const publish=preview.indexOf('deploy --config wrangler.preview.jsonc --name motornote-preview');
+  assert.ok(audit>=0 && publish>audit);
+  assert.ok(preview.indexOf('node scripts/verify-persistent-preview.mjs',publish)>publish);
+});

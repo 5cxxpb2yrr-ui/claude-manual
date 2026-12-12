@@ -54,3 +54,33 @@ export async function verifyCoveredDocumentHistory(page){
  });
  assert.equal(r.compact.changed,1);assert.equal(r.compact.complete,true);assert.ok(r.compact.logicalBytes>3*1024*1024);assert.equal(r.compactRef,1);assert.ok(r.compactInline&&r.compactSize<4096);assert.equal(r.repeat.changed,0);assert.equal(r.undo.changed,1);assert.ok(r.restoredBytes&&r.unchanged);assert.equal(r.restoredId,"covered");assert.equal(r.restoredSequence,1);assert.deepEqual(r.pending,["active"]);assert.equal(r.sequence,2);
 }
+
+export async function verifyLiveDocumentMigration(page){
+ const result=await page.evaluate(async()=>{
+  const {createLiveDocumentAdapter,replaceLiveDocumentRow}=await import("/garage-live-document-adapter.mjs");
+  const {describeAttachmentBytes}=await import("/garage-sync-attachments.mjs");
+  const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+  const end=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>reject(t.error||Error("aborted"));});
+  const name="live-doc-"+crypto.randomUUID(),open=indexedDB.open(name,1);
+  open.onupgradeneeded=()=>{for(const [n,k] of [["state","key"],["meta","key"],["attachments","id"]])open.result.createObjectStore(n,{keyPath:k});};
+  let db=await req(open);
+  try{
+   const bytes=new Uint8Array(3072).fill(65),d=await describeAttachmentBytes(new Blob([bytes]));
+   const full={savedAt:"2026-12-11T00:00:00Z",inventory:[{id:"part"}],sourceDocuments:[{id:"one",source:{...d,type:"application/pdf",name:"one.pdf",base64:"QUFB".repeat(1024)}}]};
+   const tx=db.transaction(["state","meta"],"readwrite"),finished=end(tx);
+   tx.objectStore("state").put({key:"current",value:full});
+   tx.objectStore("meta").put({key:"sync-journal-sequence-v1",value:12});await finished;
+   let a=createLiveDocumentAdapter(db);
+   const plan=await a.prepare(full.savedAt),before=await a.readRaw();
+   const compact=await a.migrate(full.savedAt),raw=await a.readRaw(),repeat=await a.migrate(full.savedAt);
+   db.close();db=await req(indexedDB.open(name,1));a=createLiveDocumentAdapter(db);
+   const hydrated=await a.read();
+   let stale=false;try{await replaceLiveDocumentRow(db,full,full);}catch(e){stale=/changed/.test(e.message);}
+   const restored=await a.migrate(full.savedAt,{restore:true}),after=await a.readRaw();
+   const m=db.transaction("meta","readonly"),mEnd=end(m),counter=await req(m.objectStore("meta").get("sync-journal-sequence-v1"));await mEnd;
+   const eq=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
+   return {prepared:plan.report.logicalBytesSaved>0&&eq(before,full),compacted:compact.changed&&raw.sourceDocuments[0].source.syncFileRef===1&&!raw.sourceDocuments[0].source.base64,repeat:!repeat.changed,hydrated:eq(hydrated,full)||hydrated.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64&&hydrated.inventory[0].id==="part",stale,restored:restored.changed&&after.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64,counter:counter.value};
+  }finally{db.close();await req(indexedDB.deleteDatabase(name));}
+ });
+ assert.ok(result.prepared&&result.compacted&&result.repeat&&result.hydrated&&result.stale&&result.restored);assert.equal(result.counter,12);
+}

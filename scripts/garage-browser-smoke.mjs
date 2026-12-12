@@ -1846,6 +1846,15 @@ async function run(name,launcher){
    assert.equal(diagnostic.pinned.length,expectedAssets);
    assert.deepEqual(diagnostic.pinned,Array(expectedAssets).fill(version),"Offline resources must all use the selected build");
    if(name==="chromium")assert.equal(response.fromServiceWorker(),true);
+   if(version===currentShell){
+    const graph=["garage-live-document-adapter","garage-live-document-storage","garage-document-vault","garage-sync-document-codec","garage-sync-attachments"];
+    const pinnedModules=await page.evaluate(async({cache,version,graph})=>{
+     const c=await caches.open(cache),urls=(await c.keys()).map(request=>new URL(request.url));
+     return graph.filter(name=>urls.some(url=>url.pathname==="/"+name+".mjs"&&url.search==="?garage-offline="+version));
+    },{cache:prefix+version,version,graph});
+    assert.deepEqual(pinnedModules,graph,"Cold startup must have one pinned offline document module graph");
+    assert.ok(!attempted.some(path=>graph.some(name=>path.startsWith("/"+name+".mjs"))),"Offline document startup must not reach the origin for any adapter dependency");
+   }
    assert.deepEqual(await snapshot(),beforeRollback,"Offline startup must preserve the full V9 state");
   }finally{networkBlocked=false;}
  };

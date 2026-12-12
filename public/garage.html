@@ -6698,9 +6698,10 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 					return { schemaVersion: this.appSchemaVersion, savedAt: new Date().toISOString(), vehicles: strip(this.vehicles), logs: strip(this.logs), projects: strip(this.projects), inventory: strip(this.inventory), inventoryLedger:strip(this.inventoryLedger||[]), vendorOrders:strip(this.vendorOrders||[]), ...(this.sourceDocuments.length?{sourceDocuments:strip(this.sourceDocuments)}:{}), toolInventory:strip(this.toolInventory||[]), maintenancePlans: strip(this.maintenancePlans), archivedMaintenance: strip(this.archivedMaintenance), maintenanceSetupVersion: this.maintenanceSetupVersion };
 				},
 
-				loadGarageState() {
-					if (!this.garageDB) return Promise.resolve(null);
-					return new Promise((resolve,reject) => { const req = this.garageDB.transaction('state', 'readonly').objectStore('state').get('current'); req.onsuccess = () => resolve(req.result?.value || null); req.onerror = () => reject(req.error||Error('Cannot read saved Garage state.')); });
+				async loadGarageState() {
+					if (!this.garageDB) return null;
+					const {createLiveDocumentAdapter}=await import("./garage-live-document-adapter.mjs");
+					return createLiveDocumentAdapter(this.garageDB).read();
 				},
 
 				async saveToStorage(reason="Saved inventory change",reference=null) {

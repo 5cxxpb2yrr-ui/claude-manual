@@ -1,3 +1,5 @@
+import {createDocumentCodec,decodeDocumentPage} from "./garage-sync-document-codec.mjs";
+import {createAttachmentTransport} from "./garage-sync-attachments.mjs";
 import {attachmentIssues} from "./garage-sync-attachment-state.mjs";
 import {createAttachmentLifecycle} from "./garage-sync-attachment-lifecycle.mjs";
 // Explicit synchronization session. No background writes or automatic conflict choices.
@@ -17,7 +19,9 @@ export const sameSyncState=(a,b)=>!!a&&!!b&&comparable(a)===comparable(b);
 const safeState=state=>[...validateSyncState(state),...attachmentIssues(state)];
 export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState}={}){
  if(!db||!uuid.test(deviceId||""))throw Error("Register this device before synchronization.");
- const lifecycle=createAttachmentLifecycle({db,deviceId,fetcher});
+ const lifecycle=createAttachmentLifecycle({db,deviceId,fetcher}),transport=createAttachmentTransport({deviceId,fetcher});
+ // Bound the byte cache to one page or batch, not the entire synchronization session.
+ const documentCodec=()=>createDocumentCodec(transport);
  const root="/api/garage-backup/",opts={credentials:"same-origin",redirect:"error",cache:"no-store"};
  const headers={"x-backup-device-id":deviceId};
  async function call(path,body,extra={}){
@@ -28,7 +32,8 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
  }
  const status=()=>call("sync/revisions");
  async function delta(after,through){
-  return call("sync/delta?after="+after+(through===undefined?"":"&through="+through));
+  const page=await call("sync/delta?documentWire=1&after="+after+(through===undefined?"":"&through="+through));
+  return page.documentWire===1?decodeDocumentPage(page,documentCodec()):page;
  }
  async function reviewBaseline(id){
   if(!HASH.test(id||""))throw Error("Select a verified backup.");
@@ -73,7 +78,7 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
     if(result.status!=="applied")return {...result,applied};
     applied+=page.entries.length;
    }
-   if(!page.hasMore)return {status:"pulled",applied,revision:page.next};
+   if(!page.hasMore)return {status:"pulled",applied,revision:page.next,documentWire:page.documentWire===1};
    through=page.through;
   }
   return {status:"more-work",applied};
@@ -91,7 +96,8 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
    const empty={status:"delta",sourceSnapshotId:snapshot.checkpoint.sourceSnapshotId,after:incoming.revision,through:incoming.revision,serverRevision:incoming.revision,next:incoming.revision,hasMore:false,entries:[]};
    const plan=planClientPull({...snapshot,page:empty,deviceId,validateState:validator});
    if(plan.status!=="candidate")return {...plan,sent,pulled};
-   const body=JSON.stringify(batch),bytes=new TextEncoder().encode(body);
+   const wireBatch=incoming.documentWire?await documentCodec().encodeBatch(batch):batch;
+   const body=JSON.stringify(wireBatch),bytes=new TextEncoder().encode(body);
    if(bytes.length>MAX)return {status:"review-required",sent,pulled,conflict:{code:"batch-size-limit"}};
    await lifecycle.uploadBatch(batch);
    const checksum=await digest(bytes),staged=await call("sync/batches",body,{"x-sync-sha256":checksum});

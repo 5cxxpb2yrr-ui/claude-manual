@@ -1,3 +1,4 @@
+import {createStoredDocumentCodec} from "./garage-sync-document-store.mjs";
 import {attachmentDescriptors,attachmentIssues} from "./public/garage-sync-attachment-state.mjs";
 import {serveSyncAttachment} from "./garage-sync-attachments.mjs";
 import {readDelta} from "./garage-sync-delta.mjs";
@@ -49,13 +50,13 @@ export async function serveSyncRegistry(request,env,user,path){
   try{
    if(path==="sync/delta"&&request.method==="GET"){
     const parse=name=>{const raw=url.searchParams.get(name);if(raw===null)return undefined;if(!/^[0-9]+$/.test(raw))return NaN;return Number(raw);};
-    const result=await readDelta(bucket,user,{after:parse("after"),through:parse("through"),limit:parse("limit")});
+    const result=await readDelta(bucket,user,{after:parse("after"),through:parse("through"),limit:parse("limit"),documentWire:env.GARAGE_SYNC_ATTACHMENTS==="enabled"&&url.searchParams.get("documentWire")==="1"});
     return json(result.status==="delta"?200:result.status==="invalid-cursor"?400:result.status==="history-unavailable"?503:409,result);
    }
    if(path==="sync/baseline/review"&&request.method==="GET"){
     const id=url.searchParams.get("snapshotId");
     if(!HASH.test(id||""))return json(400,{error:"Select a verified backup."});
-    const existing=await readRevision(bucket,user);
+    const existing=await readRevision(bucket,user,{compact:true});
     if(existing)return json(409,{status:"baseline-exists",revision:existing.current.revision});
     const reviewed=await reviewBaseline(bucket,user,id,{attachmentsEnabled:env.GARAGE_SYNC_ATTACHMENTS==="enabled"});
     const {state,files,...report}=reviewed;
@@ -70,7 +71,7 @@ export async function serveSyncRegistry(request,env,user,path){
     return json(result.status==="initialized"?201:result.status==="already-initialized"?200:result.status==="not-found"?404:result.status==="retry-required"?503:409,result);
    }
    if(path==="sync/revisions"&&request.method==="GET"){
-    const saved=await readRevision(bucket,user);
+    const saved=await readRevision(bucket,user,{compact:true});
     return json(200,{initialized:!!saved,revision:saved?.current.revision??null,sourceSnapshotId:saved?.source?.snapshotId??null});
    }
    if(path==="sync/commit"&&request.method==="POST"){
@@ -82,8 +83,9 @@ export async function serveSyncRegistry(request,env,user,path){
     if(!staged||staged.size>MAX)return json(404,{error:"Staged operation not found."});
     const bytes=await staged.arrayBuffer();
     if(await digest(bytes)!==input.checksum)return json(409,{error:"Staged checksum mismatch."});
-    const batch=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
-    if(!validate(batch)||batch.id!==input.id)return json(400,{error:"Invalid staged operation."});
+    const wireBatch=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+    if(!validate(wireBatch)||wireBatch.id!==input.id)return json(400,{error:"Invalid staged operation."});
+    let batch;try{batch=await createStoredDocumentCodec(bucket,user).decodeBatch(wireBatch);}catch{return json(409,{error:"Original document missing or invalid. Local operation retained."});}
     for(const op of batch.operations){
      if(!["logs","projects"].includes(op.collection)||!["create","update"].includes(op.kind))continue;
      let files;try{files=attachmentDescriptors({logs:[op.after]});}catch{return json(409,{status:"attachment-review-required"});}

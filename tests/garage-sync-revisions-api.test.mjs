@@ -1,3 +1,5 @@
+import {readRevision} from "../garage-sync-persistence.mjs";
+import {createDocumentCodec} from "../public/garage-sync-document-codec.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {serveGarageBackup} from "../garage-backup-gateway.mjs";
@@ -102,7 +104,29 @@ test("document-heavy portable backup above legacy 8 MiB limit initializes and sy
  const review=await h.call("baseline/review?snapshotId="+snapshotId);assert.equal(review.status,200);const report=await review.json();assert.equal(report.report.backupBytes,bytes.length);assert.ok(report.report.normalizedBytes>8*1024*1024);
  const confirm=await h.call("baseline/confirm",{snapshotId,confirmation:"INITIALIZE FROM THIS BACKUP"});assert.equal(confirm.status,201);
  assert.equal((await h.call("batches",body)).status,201);assert.equal((await h.call("commit",commit)).status,200);
- const revision=await h.bucket.get("sync-revisions/v1/"+user+"/head.json");const saved=JSON.parse(await revision.text());assert.equal(saved.current.revision,1);assert.equal(saved.current.state.sourceDocuments[0].source.base64,full.sourceDocuments[0].source.base64);
+ const revision=await h.bucket.get("sync-revisions/v1/"+user+"/head.json");const saved=JSON.parse(await revision.text());assert.equal(saved.current.revision,1);assert.equal(saved.current.state.sourceDocuments[0].source.syncFileRef,1);assert.equal(saved.current.state.sourceDocuments[0].source.base64,undefined);assert.ok(revision.size<1024*1024);assert.equal((await readRevision(h.bucket,user)).current.state.sourceDocuments[0].source.base64,full.sourceDocuments[0].source.base64);
  const delta=await (await h.call("delta?after=0")).json();assert.equal(delta.next,1);assert.deepEqual(delta.entries[0].batch,operation);
  const stored=await h.bucket.get("v1/"+user+"/"+snapshotId);assert.equal(createHash("sha256").update(Buffer.from(await stored.arrayBuffer())).digest("hex"),snapshotId);
+});
+
+test("large source document uploads once, stages small metadata, and returns verified delta references",async()=>{
+ const h=harness();h.env.GARAGE_SYNC_ATTACHMENTS="enabled";await initializeRevision(h.bucket,user,state,validateSyncState);
+ const raw=Buffer.alloc(2*1024*1024,77),sha256=createHash("sha256").update(raw).digest("hex"),source={sha256,size:raw.length,type:"application/pdf",name:"fixture.pdf",base64:raw.toString("base64")};
+ const doc={id:"document-"+sha256,text:"Fixture",textHash:createHash("sha256").update("Fixture").digest("hex"),kind:"invoice",links:[{kind:"part",id:"fixture",label:"Part"}],source};
+ const op={...operation,operations:[{kind:"create",collection:"sourceDocuments",recordId:doc.id,after:doc}]};
+ const binary=(method,principal=user)=>serveGarageBackup(new Request(base+"attachments/"+sha256,{method,headers:{origin,"x-backup-device-id":device,...(method==="POST"?{"content-type":"application/octet-stream","x-sync-sha256":sha256}:{})},...(method==="POST"?{body:raw}:{})}),h.env,{identify:async()=>principal});
+ const codec=createDocumentCodec({upload:async()=>({sha256,size:raw.length}),download:async()=>{const response=await binary("GET");assert.equal(response.status,200);return response.arrayBuffer();}});
+ const wire=await codec.encodeBatch(op),payload=JSON.stringify(wire),sum=createHash("sha256").update(payload).digest("hex");assert.ok(payload.length<4096);
+ assert.equal((await h.call("batches",payload,user,{"x-sync-sha256":sum})).status,201);
+ assert.equal((await h.call("commit",{id,checksum:sum,baseRevision:0})).status,409);
+ assert.equal((await (await h.call("revisions")).json()).revision,0);
+ assert.equal((await binary("POST")).status,201);assert.equal((await binary("POST")).status,200);assert.equal((await binary("GET",other)).status,403);
+ assert.equal((await h.call("commit",{id,checksum:sum,baseRevision:0})).status,200);
+ assert.equal((await h.call("commit",{id,checksum:sum,baseRevision:0})).status,200);
+ const delta=await (await h.call("delta?after=0&documentWire=1")).json();assert.equal(delta.documentWire,1);assert.ok(JSON.stringify(delta).length<4096);
+ const receiver=createDocumentCodec({download:async()=>{const response=await binary("GET");return response.arrayBuffer();}});
+ assert.deepEqual(await receiver.decodeBatch(delta.entries[0].batch),op);
+ assert.equal((await readRevision(h.bucket,user)).current.state.sourceDocuments[0].source.base64,source.base64);
+ const head=await h.bucket.get("sync-revisions/v1/"+user+"/head.json");assert.ok(head.size<8192);
+ const invalid=createDocumentCodec({download:async()=>new Uint8Array(raw.length)});await assert.rejects(invalid.decodeBatch(delta.entries[0].batch),/checksum/);
 });

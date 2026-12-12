@@ -27,7 +27,7 @@ export async function reviewBaseline(bucket,user,id,{attachmentsEnabled=false}={
  }catch{return {status:"invalid-backup"};}
 }
 export async function confirmBaseline(bucket,user,id,deviceId,options={}){
- const existing=await readRevision(bucket,user);
+ const existing=await readRevision(bucket,user,{compact:true});
  if(existing)return {status:existing.source?.snapshotId===id?"already-initialized":"baseline-exists",revision:existing.current.revision,...(existing.source?.snapshotId===id?{snapshotId:id}:{})};
  const reviewed=await reviewBaseline(bucket,user,id,options);
  if(reviewed.status!=="review-ready")return reviewed;
@@ -37,7 +37,7 @@ export async function confirmBaseline(bucket,user,id,deviceId,options={}){
   const stored=await bucket.get(key);if(!stored||stored.size!==f.size||await hash(await stored.arrayBuffer())!==f.sha256)return {status:"retry-required"};
  }
  const result=await initializeRevision(bucket,user,reviewed.state,validateSyncState,{snapshotId:id,deviceId});
- const saved=await readRevision(bucket,user);
+ const saved=await readRevision(bucket,user,{compact:true});
  if(!saved)return {status:"retry-required"};
  if(saved.source?.snapshotId!==id)return {status:"baseline-exists",revision:saved.current.revision};
  return {...result,revision:saved.current.revision,snapshotId:id};

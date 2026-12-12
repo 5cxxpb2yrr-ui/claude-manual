@@ -41,3 +41,9 @@ Integrated procurement, supplier and offline workshop intelligence: vehicle-spec
 ## Governance
 
 Use one active roadmap branch instead of proliferating feature branches; integrate only validated increments after explicit merge approval. Reuse the protected dedicated preview at https://motornote-preview.phillipstg.workers.dev/garage; never move the user to a different origin for acceptance. Extend preview CI allowlisting for this branch before publishing to the persistent preview; maintain immutable verification and authentication/anonymous-denial checks. Do not deploy production or modify its Access policies without separate explicit approval. Production service authentication prerequisites remain open. Keep the V23 print/PDF acceptance record open; no owner backups, credentials or private manual assets in Git. Earlier V24 native diagnostics and procurement scope assignments require reconciliation before treating any as completed.
+
+## Synchronization and intelligent document center — implementation record
+
+- Owner confirmed the larger baseline setup works after preview run 48901331443. Cross-device transfer and foreground automatic synchronization still require real-device acceptance; this is not release or production approval.
+- Document originals: compact, content-addressed, owner-scoped transfer of Shared Document Library original bytes; reconstruct the existing local record shape before applying or acknowledging changes. Keep portable backup format, original source identity, offline access and existing document links unchanged. Existing revision heads are compacted on the next successful CAS commit; never reset the baseline or drop historical receipts.
+- Next: separate local original-file persistence and incremental revision history scaling, then reviewed document extraction/action candidates and Siri/Shortcuts intake. No account or external AI API authorization is implied.

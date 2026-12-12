@@ -1,3 +1,5 @@
+import {createDocumentCodec,decodeDocumentPage} from "./garage-sync-document-codec.mjs";
+import {createAttachmentTransport} from "./garage-sync-attachments.mjs";
 // Explicit, read-only conflict review. No writes, acknowledgement, or automatic resolution.
 import {planClientPull} from "./garage-sync-client.mjs";
 import {validateSyncState} from "./garage-sync-validator.mjs";
@@ -49,7 +51,8 @@ export async function inspectRemoteConflicts(db,deviceId,fetcher=fetch){
  const snapshot=await readReviewSnapshot(db);
  if(!snapshot.checkpoint)return {status:"baseline-required",rows:[]};
  if(!deviceId)throw Error("Register this device first.");
- const response=await fetcher("/api/garage-backup/sync/delta?after="+encodeURIComponent(snapshot.checkpoint.current.revision),{credentials:"same-origin",redirect:"error",cache:"no-store",headers:{"x-backup-device-id":deviceId}});
+ const response=await fetcher("/api/garage-backup/sync/delta?documentWire=1&after="+encodeURIComponent(snapshot.checkpoint.current.revision),{credentials:"same-origin",redirect:"error",cache:"no-store",headers:{"x-backup-device-id":deviceId}});
  if(!response.ok)throw Error("Remote conflict review unavailable ("+response.status+"). Local changes retained.");
- return reviewSyncPage({...snapshot,page:await response.json(),deviceId});
+ const raw=await response.json(),page=raw.documentWire===1?await decodeDocumentPage(raw,createDocumentCodec(createAttachmentTransport({deviceId,fetcher}))):raw;
+ return reviewSyncPage({...snapshot,page,deviceId});
 }

@@ -31,9 +31,9 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   return value;
  }
  const status=()=>call("sync/revisions");
- async function delta(after,through){
+ async function delta(after,through,pending){
   const page=await call("sync/delta?documentWire=1&after="+after+(through===undefined?"":"&through="+through));
-  return page.documentWire===1?decodeDocumentPage(page,documentCodec()):page;
+  return page.documentWire===1?decodeDocumentPage(page,documentCodec(),{deviceId,pending,freshCodec:documentCodec}):page;
  }
  async function reviewBaseline(id){
   if(!HASH.test(id||""))throw Error("Select a verified backup.");
@@ -69,7 +69,7 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
    const snapshot=await readReviewSnapshot(db);
    if(!snapshot.checkpoint)return {status:"baseline-required",applied};
    if(validator(snapshot.localState).length||validator(snapshot.checkpoint.current.state).length)return {status:"review-required",conflict:{code:"state-or-attachment-review"},applied};
-   const page=await delta(snapshot.checkpoint.current.revision,through);
+   const page=await delta(snapshot.checkpoint.current.revision,through,snapshot.pending);
    const plan=planClientPull({...snapshot,page,deviceId,validateState:validator});
    if(plan.status!=="candidate")return {...plan,applied};
    await lifecycle.prepareIncoming(plan.localState);
@@ -112,7 +112,7 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
  }
  async function resolutionOffer(){
   const snapshot=await readReviewSnapshot(db);if(!snapshot.checkpoint||snapshot.pending.length!==1)return null;
-  const page=await delta(snapshot.checkpoint.current.revision),batch=snapshot.pending[0],op=batch.operations?.[0];
+  const page=await delta(snapshot.checkpoint.current.revision,undefined,snapshot.pending),batch=snapshot.pending[0],op=batch.operations?.[0];
   if(!op||op.collection!=="vehicles"||op.kind!=="update")return null;
   const remote=planClientPull({checkpoint:snapshot.checkpoint,localState:snapshot.checkpoint.current.state,pending:[],page,deviceId,validateState:validator});
   if(remote.status!=="candidate")return null;
@@ -125,7 +125,7 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   if(confirmed!==true||!offer)throw Error("Explicit conflict approval required.");
   const snapshot=await readReviewSnapshot(db);
   if(!snapshot.checkpoint)throw Error("Synchronization baseline required.");
-  const page=await delta(snapshot.checkpoint.current.revision);
+  const page=await delta(snapshot.checkpoint.current.revision,undefined,snapshot.pending);
   const decision={...offer,choice,confirmed:true,newId:crypto.randomUUID()};
   const seq=Math.max(0,...snapshot.pending.map(b=>b.sequence))+1;
   const plan=planExplicitResolution({...snapshot,page,deviceId,validateState:validator},{...decision,sequence:seq,createdAt:new Date().toISOString()});

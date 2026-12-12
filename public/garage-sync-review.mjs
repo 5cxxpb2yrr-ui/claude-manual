@@ -53,6 +53,7 @@ export async function inspectRemoteConflicts(db,deviceId,fetcher=fetch){
  if(!deviceId)throw Error("Register this device first.");
  const response=await fetcher("/api/garage-backup/sync/delta?documentWire=1&after="+encodeURIComponent(snapshot.checkpoint.current.revision),{credentials:"same-origin",redirect:"error",cache:"no-store",headers:{"x-backup-device-id":deviceId}});
  if(!response.ok)throw Error("Remote conflict review unavailable ("+response.status+"). Local changes retained.");
- const raw=await response.json(),page=raw.documentWire===1?await decodeDocumentPage(raw,createDocumentCodec(createAttachmentTransport({deviceId,fetcher}))):raw;
+ const raw=await response.json(),freshCodec=()=>createDocumentCodec(createAttachmentTransport({deviceId,fetcher}));
+ const page=raw.documentWire===1?await decodeDocumentPage(raw,freshCodec(),{deviceId,pending:snapshot.pending,freshCodec}):raw;
  return reviewSyncPage({...snapshot,page,deviceId});
 }

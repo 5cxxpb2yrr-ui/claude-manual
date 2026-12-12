@@ -19,6 +19,16 @@ function bytesOf(source){
 }
 export function createDocumentCodec({upload,download}){
  const cache=new Map();
+ async function remember(s){
+  const prior=cache.get(s.sha256);
+  if(prior){
+   if(prior.base64!==s.base64||prior.size!==s.size)throw Error("Conflicting original document bytes.");
+   return null;
+  }
+  const blob=new Blob([bytesOf(s)],{type:s.type}),d=await describeAttachmentBytes(blob);
+  if(d.sha256!==s.sha256||d.size!==s.size)throw Error("Original document checksum mismatch.");
+  return {blob,d};
+ }
  async function encode(row,{allowReference=false}={}){
   if(!row?.source)return row;
   const s=row.source;check(s);
@@ -26,12 +36,9 @@ export function createDocumentCodec({upload,download}){
    if(!allowReference||s.syncFileRef!==1||Object.hasOwn(s,"base64"))throw Error("Unexpected document reference.");
    return row;
   }
-  const prior=cache.get(s.sha256);
-  if(prior&&(prior.base64!==s.base64||prior.size!==s.size))throw Error("Conflicting original document bytes.");
-  if(!prior){
-   const blob=new Blob([bytesOf(s)],{type:s.type}),d=await describeAttachmentBytes(blob);
-   if(d.sha256!==s.sha256||d.size!==s.size)throw Error("Original document checksum mismatch.");
-   const receipt=await upload(blob,d);
+  const verified=await remember(s);
+  if(verified){
+   const {blob,d}=verified,receipt=await upload(blob,d);
    if(receipt.sha256!==d.sha256||receipt.size!==d.size)throw Error("Original document upload receipt mismatch.");
    cache.set(s.sha256,{base64:s.base64,size:s.size});
   }
@@ -68,10 +75,27 @@ export function createDocumentCodec({upload,download}){
   const rows=[];for(const row of state.sourceDocuments)rows.push(await transform(row));
   return {...state,sourceDocuments:rows};
  }
- return {encodeBatch:(b,options)=>batch(b,r=>encode(r,options)),decodeBatch:b=>batch(b,decode),encodeState:(s,options)=>state(s,r=>encode(r,options)),decodeState:s=>state(s,decode)};
+ async function seedBatch(b){
+  for(const op of b.operations||[]){
+   if(op.collection!=="sourceDocuments"||!["create","update","delete"].includes(op.kind))continue;
+   for(const row of [op.before,op.after]){
+    const s=row?.source;if(!s?.base64)continue;
+    check(s);await remember(s);cache.set(s.sha256,{base64:s.base64,size:s.size});
+   }
+  }
+ }
+ return {encodeBatch:(b,options)=>batch(b,r=>encode(r,options)),decodeBatch:b=>batch(b,decode),encodeState:(s,options)=>state(s,r=>encode(r,options)),decodeState:s=>state(s,decode),seedBatch};
 }
-export async function decodeDocumentPage(page,codec){
+export async function decodeDocumentPage(page,codec,{deviceId,pending,freshCodec}={}){
  if(!page||!Array.isArray(page.entries))return page;
- const entries=[];for(const entry of page.entries)entries.push({...entry,batch:await codec.decodeBatch(entry.batch)});
+ const entries=[];
+ for(const entry of page.entries){
+  const own=deviceId&&entry.deviceId===deviceId?pending?.find(b=>b.id===entry.id):null;
+  let decoder=codec;
+  // Reuse verified local bytes only for this device's matching receipt. Keep
+  // remote entries on the download path and compare the full receipt downstream.
+  if(own&&freshCodec){decoder=freshCodec();await decoder.seedBatch(own);}
+  entries.push({...entry,batch:await decoder.decodeBatch(entry.batch)});
+ }
  return {...page,entries};
 }

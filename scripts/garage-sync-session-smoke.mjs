@@ -5,14 +5,16 @@ export async function verifySyncSession(page){
   const {planReconciliation}=await import("/garage-sync-reconcile.mjs");
   const {readReviewSnapshot}=await import("/garage-sync-review.mjs");
   const {readResolutionHistory}=await import("/garage-sync-resolution-storage.mjs");
+  const {createDocumentCodec}=await import("/garage-sync-document-codec.mjs");
   const {describeAttachmentBytes}=await import("/garage-sync-attachments.mjs");
   const request=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
   const done=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>reject(t.error||Error("aborted"));});
   const validator=()=>[],baseline={schemaVersion:9,vehicles:[{id:"v",name:"Car"},{id:"w",name:"Other"}],inventory:[],inventoryLedger:[],logs:[],savedAt:"2026-12-10T10:00:00Z"};
   const bytes=new TextEncoder().encode(JSON.stringify(baseline)),hash=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),n=>n.toString(16).padStart(2,"0")).join(""),sourceSnapshotId=await hash(bytes);
-  const phone=crypto.randomUUID(),tablet=crypto.randomUUID(),staged=new Map();let server=null,lose=false,commits=0;const files=new Map();let corruptDownload=false,uploads=0;
+  const phone=crypto.randomUUID(),tablet=crypto.randomUUID(),staged=new Map();let server=null,lose=false,commits=0;const files=new Map();let corruptDownload=false,uploads=0,offline=false;const wireReceipts=new Map(),downloads=[];
   const json=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{"content-type":"application/json"}});
   const fetcher=async(path,opts)=>{
+   if(offline)throw Error("Fixture offline");
    const u=new URL(path,location.origin),p=u.pathname.split("/api/garage-backup/")[1],device=opts.headers["x-backup-device-id"];
    if(p==="sync/revisions")return json({initialized:!!server,revision:server?.revision??null,sourceSnapshotId:server?sourceSnapshotId:null});
    if(p==="sync/baseline/review")return json({status:"review-ready",snapshotId:sourceSnapshotId});
@@ -23,7 +25,7 @@ export async function verifySyncSession(page){
    }
    if(p==="sync/delta"){
     const after=Number(u.searchParams.get("after")),through=u.searchParams.has("through")?Number(u.searchParams.get("through")):server.revision;
-    return json({status:"delta",sourceSnapshotId,after,through,serverRevision:server.revision,next:through,hasMore:false,entries:server.applied.slice(after,through).map(({deviceId,id,baseRevision,revision,batch})=>({deviceId,id,baseRevision,revision,batch}))});
+    return json({status:"delta",sourceSnapshotId,after,through,serverRevision:server.revision,next:through,hasMore:false,documentWire:1,entries:server.applied.slice(after,through).map(({deviceId,id,baseRevision,revision,batch})=>({deviceId,id,baseRevision,revision,batch:wireReceipts.get(revision)??batch}))});
    }
    if(p.startsWith("sync/attachments/")){
     const sha=p.split("/").at(-1);
@@ -32,7 +34,7 @@ export async function verifySyncSession(page){
      if(!files.has(sha)){files.set(sha,data);uploads++;}
      return json({sha256:sha,bytes:data.byteLength,verified:true});
     }
-    const data=files.get(sha);if(!data)return json({error:"missing"},404);
+    downloads.push({device,sha});const data=files.get(sha);if(!data)return json({error:"missing"},404);
     return new Response(corruptDownload?new Uint8Array(data.byteLength):data,{headers:{"content-type":"application/octet-stream","x-sync-sha256":sha}});
    }
    if(p==="sync/batches"){
@@ -44,9 +46,10 @@ export async function verifySyncSession(page){
    if(p==="sync/commit"){
     const {id,checksum,baseRevision}=JSON.parse(opts.body),row=staged.get(device+":"+id);
     if(!row||row.checksum!==checksum)return json({error:"stage missing"},400);
-    const plan=planReconciliation(server,row.batch,{deviceId:device,baseRevision,validateState:validator});
+    const decoded=await createDocumentCodec({download:async({sha256})=>files.get(sha256)}).decodeBatch(row.batch);
+    const plan=planReconciliation(server,decoded,{deviceId:device,baseRevision,validateState:validator});
     if(plan.status!=="candidate")return json(plan,409);
-    server=plan.next;commits++;
+    server=plan.next;wireReceipts.set(server.revision,row.batch);commits++;
     if(lose){lose=false;throw Error("Simulated lost commit response");}
     return json({status:"committed",applied:true,id,checksum,revision:server.revision});
    }
@@ -88,13 +91,37 @@ export async function verifySyncSession(page){
    const post=await readReviewSnapshot(b),readTx=b.transaction("attachments","readonly"),readEnd=done(readTx),received=await request(readTx.objectStore("attachments").get("pdf"));await readEnd;
    await B.synchronize();
    const attachmentResult={corruptBlocked,unchanged:pre.checkpoint.current.revision===blocked.checkpoint.current.revision&&!blocked.localState.logs?.length,received:Array.from(new Uint8Array(received.bytes)),reference:post.localState.logs[0].attachments[0].syncSha256,expected:d.sha256,uploads};
-   return {attachmentResult,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits};
+   const contents=new Uint8Array(2*1024*1024).fill(73),fullHash=await hash(contents),text="Browser PDF fixture",textHash=await hash(new TextEncoder().encode(text));
+   let binary="";for(let i=0;i<contents.length;i+=32768)binary+=String.fromCharCode(...contents.subarray(i,i+32768));
+   const doc={id:"document-"+fullHash,text,textHash,name:"Large original.pdf",kind:"invoice",links:[{kind:"service",id:"receipt-log",label:"Linked service"}],source:{sha256:fullHash,size:contents.length,type:"application/pdf",name:"Large original.pdf",base64:btoa(binary)}};
+   const beforeDoc=await readReviewSnapshot(a);
+   await window.MotorNoteBackup.persistJournaledState(a,{...beforeDoc.localState,savedAt:new Date(Math.max(Date.now(),Date.parse(beforeDoc.localState.savedAt)+1)).toISOString(),sourceDocuments:[doc]},"Save large original",crypto.randomUUID(),beforeDoc.localState.savedAt);
+   lose=true;let lostDoc=false;try{await A.synchronize();}catch(e){lostDoc=e.message.includes("lost commit");}
+   const pendingDoc=(await readReviewSnapshot(a)).pending.length;
+   const retryDoc=await A.synchronize();
+   const beforeReceive=await readReviewSnapshot(b);
+   corruptDownload=true;let badDoc=false;try{await B.synchronize();}catch(e){badDoc=e.message.includes("checksum");}
+   const rejectedDoc=await readReviewSnapshot(b);
+   corruptDownload=false;await B.synchronize();await B.synchronize();
+   const target=databases.find(x=>x.db===b);b.close();offline=true;
+   target.db=await request(indexedDB.open(target.name,1));
+   const reopened=await readReviewSnapshot(target.db);
+   const backup=await window.MotorNoteBackup.portable(reopened.localState,async id=>{
+    const entry=await request(target.db.transaction("attachments").objectStore("attachments").get(id));
+    return "data:application/pdf;base64,"+btoa(String.fromCharCode(...new Uint8Array(entry.bytes)));
+   });
+   const documentResult={lostDoc,pendingDoc,retrySent:retryDoc.sent,badDoc,rejectedUnchanged:beforeReceive.checkpoint.current.revision===rejectedDoc.checkpoint.current.revision&&!rejectedDoc.localState.sourceDocuments?.length,count:reopened.localState.sourceDocuments.length,link:reopened.localState.sourceDocuments[0].links[0].id,exactBytes:backup.sourceDocuments[0].source.base64===doc.source.base64,originalUploads:uploads-attachmentResult.uploads,senderDownloads:downloads.filter(d=>d.device===phone&&d.sha===fullHash).length,recipientDownloads:downloads.filter(d=>d.device===tablet&&d.sha===fullHash).length,wireSize:JSON.stringify(wireReceipts.get(server.revision)).length};
+   return {attachmentResult,documentResult,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits};
   }finally{for(const {db,name} of databases){db.close();await request(indexedDB.deleteDatabase(name));}}
  });
  assert.equal(result.review.counts.vehicles,2);assert.equal(result.adoptA.status,"adopted");assert.equal(result.adoptB.status,"adopted");
  assert.ok(result.lost&&result.staleBlocked);assert.equal(result.retained,1);assert.equal(result.retried.sent,0);
  assert.equal(result.merged.status,"synchronized");assert.deepEqual(result.names,["Phone","Tablet"]);
  assert.equal(result.conflict,"review-required");assert.equal(result.offer.expectedServerName,"Remote");assert.equal(result.resolved.status,"resolved");
- assert.deepEqual(result.lastNamesA,["Local","Tablet"]);assert.deepEqual(result.lastNamesB,result.lastNamesA);assert.equal(result.pendingA+result.pendingB,0);assert.equal(result.history,1);assert.equal(result.commits,5);
+ assert.deepEqual(result.lastNamesA,["Local","Tablet"]);assert.deepEqual(result.lastNamesB,result.lastNamesA);assert.equal(result.pendingA+result.pendingB,0);assert.equal(result.history,1);assert.equal(result.commits,6);
  assert.ok(result.attachmentResult.corruptBlocked&&result.attachmentResult.unchanged);assert.deepEqual(result.attachmentResult.received,[1,2,3,4,5]);assert.equal(result.attachmentResult.reference,result.attachmentResult.expected);assert.equal(result.attachmentResult.uploads,1);
+ const d=result.documentResult;
+ assert.ok(d.lostDoc&&d.badDoc&&d.rejectedUnchanged&&d.exactBytes);
+ assert.equal(d.pendingDoc,1);assert.equal(d.retrySent,0);assert.equal(d.count,1);assert.equal(d.link,"receipt-log");
+ assert.equal(d.originalUploads,1);assert.equal(d.senderDownloads,0);assert.equal(d.recipientDownloads,2);assert.ok(d.wireSize<4096);
 }

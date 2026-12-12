@@ -45,5 +45,5 @@ export function createLocalDocumentVault(db){
   return {compact,report:{documents:(state.sourceDocuments||[]).length,originals:originals.size,embeddedBytes,verifiedBytes,verified:true}};
  }
  async function hydrate(state){return createDocumentCodec({upload,download}).decodeState(state);}
- return {prepare,hydrate,download};
+ return {prepare,hydrate,download,prepareBatch:batch=>createDocumentCodec({upload,download}).encodeBatch(batch,{allowReference:true}),hydrateBatch:batch=>createDocumentCodec({upload,download}).decodeBatch(batch)};
 }

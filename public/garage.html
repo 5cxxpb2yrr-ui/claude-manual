@@ -6660,7 +6660,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 							if(requestedVehicle&&this.vehicles.some(v=>String(v.id)===String(requestedVehicle)))this.activeVehicleId=requestedVehicle;
 							if (!this.activeVehicleId || !this.activeVehicle) this.activeVehicleId = this.vehicles[0]?.id;
 							try { localStorage.setItem("lifeos.garage.activeVehicle.v1", JSON.stringify({ vehicleId: this.activeVehicleId, vehicleName: this.activeVehicle?.name || "", updatedAt: new Date().toISOString() })); } catch (error) { console.warn("Active vehicle could not be shared with Manual Explorer", error); }
-							await this.saveToStorage();
+							if(!await this.saveToStorage())throw Error(this.lastSaveError||'Initial state save failed. Reload before editing.');
 							this.refreshRepairCartLinks();
  this.setupAutomaticSync().catch(e=>console.warn("Automatic sync setup unavailable",e.message));
 							if(requestedRepair){const record=this.logs.find(l=>String(l.id)===String(requestedRepair));if(record)this.openRepairDetail(record);}
@@ -6750,14 +6750,14 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 						try {
 							// Alpine reactive proxies are not structured-cloneable in IndexedDB.
                             // Read the latest committed ledger inside the save queue, but detach all proxies.
+                            state.savedAt=new Date(Math.max(Date.now(),(Date.parse(this.lastSavedAt||'')||0)+1)).toISOString();
                             const journal=JSON.parse(JSON.stringify(this.inventoryLedger||[]));
                             const ref=reference==null?null:JSON.parse(JSON.stringify(reference));
                             state.inventoryLedger=window.MotorNoteInventoryEngine.reconcile(journal,state.inventory,{reason,reference:ref,timestamp:state.savedAt,context:state});
 							if(!this.garageDB)localStorage.setItem('motornote_pro_app_state',JSON.stringify(state));
 							else {
- const {createLiveDocumentAdapter}=await import("./garage-live-document-adapter.mjs");
- const adapter=createLiveDocumentAdapter(this.garageDB),raw=await adapter.readRaw();
- const prepared=raw===null?null:{raw,full:await adapter.hydrate(raw)};
+ const {stageLiveDocumentState}=await import("./garage-live-document-adapter.mjs");
+ const prepared=await stageLiveDocumentState(this.garageDB);
  await window.MotorNoteBackup.persistJournaledState(this.garageDB,state,reason,crypto.randomUUID(),this.lastSavedAt,prepared);
  }
 							this.inventoryLedger=state.inventoryLedger;

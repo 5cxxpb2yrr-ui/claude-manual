@@ -1,10 +1,12 @@
+import {stageLiveDocumentState,verifiedTransactionState} from "./garage-live-document-adapter.mjs";
 // Explicit atomic application of a verified delta. Not called by normal app startup.
 import {planClientPull} from "./garage-sync-client.mjs";
 import {scanJournal,acknowledgedSlot} from "./garage-sync-journal.mjs";
 export const CHECKPOINT_KEY="sync-checkpoint-v1";
-export function applyClientDelta(db,{page,deviceId,validateState}={}){
+export async function applyClientDelta(db,{page,deviceId,validateState}={}){
+ if(!db||typeof validateState!=="function"){throw Error("Synchronization database or validator unavailable");}
+ const staged=await stageLiveDocumentState(db);
  return new Promise((resolve,reject)=>{
-  if(!db||typeof validateState!=="function"){reject(Error("Synchronization database or validator unavailable"));return;}
   const tx=db.transaction(["state","meta"],"readwrite"),state=tx.objectStore("state"),meta=tx.objectStore("meta");
   let failure,result;
   tx.oncomplete=()=>resolve(result);
@@ -13,7 +15,7 @@ export function applyClientDelta(db,{page,deviceId,validateState}={}){
   scanJournal(meta,slots=>{
    const pending=slots.flatMap(slot=>slot.batch?[slot.batch]:[]);
    // The read/write transaction serializes this read against normal journaled saves.
-   result=planClientPull({checkpoint:checkpoint.result?.value,localState:current.result?.value,pending,page,deviceId,validateState});
+   result=planClientPull({checkpoint:checkpoint.result?.value,localState:verifiedTransactionState(staged,current.result?.value),pending,page,deviceId,validateState});
    if(result.status!=="candidate")return;
    const prior=Date.parse(current.result?.value?.savedAt||"")||0;
    state.put({key:"current",value:{...result.localState,savedAt:new Date(Math.max(Date.now(),prior+1)).toISOString()}});

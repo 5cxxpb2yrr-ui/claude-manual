@@ -17,6 +17,25 @@ const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Obje
 const comparable=x=>{const c={...x};delete c.savedAt;return JSON.stringify(canonical(c));};
 export const sameSyncState=(a,b)=>!!a&&!!b&&comparable(a)===comparable(b);
 const safeState=state=>[...validateSyncState(state),...attachmentIssues(state)];
+const collections=["vehicles","logs","projects","inventory","inventoryLedger","vendorOrders","toolInventory","maintenancePlans","archivedMaintenance","sourceDocuments"];
+// Bounded local-only diagnostics. No original bytes or record payloads are exposed.
+export function describeBaselineDifferences(local,server,revision){
+ const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+ const groups=[];
+ for(const collection of collections){
+  const a=local?.[collection],b=server?.[collection];
+  if(equal(a,b))continue;
+  const rowsA=Array.isArray(a)?a:[],rowsB=Array.isArray(b)?b:[];
+  const index=rows=>new Map(rows.map(row=>[String(row?.id),row]));
+  const x=index(rowsA),y=index(rowsB);
+  const onlyLocal=[...x.keys()].filter(k=>!y.has(k)),onlyServer=[...y.keys()].filter(k=>!x.has(k));
+  const changed=[...x.keys()].filter(k=>y.has(k)&&!equal(x.get(k),y.get(k)));
+  const details=changed.slice(0,8).map(id=>{const l=x.get(id),r=y.get(id);return {recordId:id,label:String(l?.name||l?.title||l?.description||id).slice(0,120),fields:[...new Set([...Object.keys(l||{}),...Object.keys(r||{})])].filter(k=>!equal(l?.[k],r?.[k])).slice(0,12)};});
+  groups.push({collection,localCount:rowsA.length,serverCount:rowsB.length,onlyLocal:onlyLocal.length,onlyServer:onlyServer.length,changed:changed.length,orderDiffers:!equal([...x.keys()],[...y.keys()]),details});
+ }
+ const other=[...new Set([...Object.keys(local||{}),...Object.keys(server||{})])].filter(k=>k!=="savedAt"&&!collections.includes(k)&&!equal(local?.[k],server?.[k]));
+ return {revision,groups,otherFields:other.slice(0,12)};
+}
 export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState}={}){
  if(!db||!uuid.test(deviceId||""))throw Error("Register this device before synchronization.");
  const lifecycle=createAttachmentLifecycle({db,deviceId,fetcher}),transport=createAttachmentTransport({deviceId,fetcher});
@@ -26,7 +45,8 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
  const headers={"x-backup-device-id":deviceId};
  async function call(path,body,extra={}){
   const response=await fetcher(root+path,{...opts,headers:{...headers,...(body!==undefined?{"content-type":"application/json"}:{}),...extra},...(body!==undefined?{method:"POST",body:typeof body==="string"?body:JSON.stringify(body)}:{})});
-  const value=await response.json();
+  if(response.status===401||response.status===403)throw Error("Synchronization authorization unavailable. Reopen the protected app and sign in again. Local changes retained.");
+  let value;try{value=await response.json();}catch{throw Error("Synchronization server returned an unexpected response ("+response.status+"). Check your protected-app login. Local changes retained.");}
   if(!response.ok)throw Error(value.error||value.status||"Synchronization request failed ("+response.status+")");
   return value;
  }
@@ -57,13 +77,26 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
    if(page.through!==target||page.next<=current.revision)throw Error("Server history changed or is incomplete. No records were replaced.");
    const plan=planClientPull({checkpoint:{sourceSnapshotId:id,current},localState:current.state,pending:[],page,deviceId:"baseline-replay",validateState:validator});
    if(plan.status!=="candidate")throw Error("Server history could not be verified: "+(plan.conflict?.code||plan.status));
+   // First validate the complete page. Then inspect each earlier revision
+   // only when searching for a match; confirmation always pins one revision.
+   if(targetRevision===undefined&&page.entries.length>1){
+    for(const entry of page.entries.slice(0,-1)){
+     const step={...page,after:current.revision,next:entry.revision,hasMore:entry.revision<page.through,entries:[entry]};
+     const candidate=planClientPull({checkpoint:{sourceSnapshotId:id,current},localState:current.state,pending:[],page:step,deviceId:"baseline-replay",validateState:validator});
+     if(candidate.status!=="candidate")throw Error("Intermediate server history could not be verified.");
+     current=candidate.checkpoint.current;
+     if(matches())break;
+    }
+    if(matches())break;
+   }
    current=plan.checkpoint.current;
+   if(targetRevision===undefined&&matches())break;
   }
-  if(current.revision!==target)throw Error("Server history exceeds the safe review limit. No records were replaced.");
+  if(current.revision!==target&&!matches())throw Error("Server history exceeds the safe review limit. No records were replaced.");
   if(!matches()){
-   const keys=[...new Set([...Object.keys(prepared.local||{}),...Object.keys(current.state)])].filter(k=>k!=="savedAt"&&JSON.stringify(canonical(prepared.local?.[k]))!==JSON.stringify(canonical(current.state[k])));
-   const known=["schemaVersion","maintenanceSetupVersion","vehicles","logs","projects","inventory","inventoryLedger","vendorOrders","toolInventory","maintenancePlans","archivedMaintenance","sourceDocuments"];
-   throw Error("Local records differ from verified server revision "+current.revision+". Review "+(keys.filter(k=>known.includes(k)).join(", ")||"additional metadata")+". No records were replaced.");
+   const difference=describeBaselineDifferences(prepared.local,current.state,current.revision);
+   const error=Error("Local records differ from verified server revision "+current.revision+". Review "+(difference.groups.map(g=>g.collection).join(", ")||"additional metadata")+". No records were replaced.");
+   error.baselineDifference=difference;throw error;
   }
   return {bytes,local,prepared,current,review:{snapshotId:id,serverInitialized:remote.initialized,matchingRevision:current.revision,counts:Object.fromEntries(["vehicles","logs","projects","inventory","vendorOrders","sourceDocuments"].map(k=>[k,(current.state[k]||[]).length])),historicalBatches:local.pending.length,backupBytes:bytes.byteLength,normalizedBytes:serverReview?.report?.normalizedBytes??null,revisionCapacityBytes:serverReview?.report?.revisionCapacityBytes??null}};
  }

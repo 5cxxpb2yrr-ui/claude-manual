@@ -88,6 +88,19 @@ export async function verifySyncSession(page){
    const homeSync=await H.synchronize();
    const homeJoin={revision:reviewHome.matchingRevision,adopted:adoptedHome.revision,covered:adoptedHome.coveredBatches,blocked:wrongRevisionBlocked,unchanged:JSON.stringify(homeBefore)===JSON.stringify(unchangedHome),same:JSON.stringify(homeBefore.localState)===JSON.stringify(homeAfter.localState),retained:JSON.stringify(retainedRestore)===JSON.stringify(restoreBatch),pending:homeAfter.pending.length,sent:homeSync.sent};
 
+   // A restored intermediate revision is also a safe exact-match baseline.
+   const mid=await open(),M=createSyncSession({db:mid,deviceId:crypto.randomUUID(),fetcher,validator});
+   await edit(mid,"v","Phone");
+   const midReview=await M.reviewBaseline(sourceSnapshotId);
+   const midAdopted=await M.confirmBaseline(sourceSnapshotId,true,midReview.matchingRevision);
+   await M.synchronize();
+   const midFinal=await readReviewSnapshot(mid);
+   const diff=await open(),D=createSyncSession({db:diff,deviceId:crypto.randomUUID(),fetcher,validator});
+   await edit(diff,"v","Unique local name");
+   const diffBefore=await readReviewSnapshot(diff);let diffReport;
+   try{await D.reviewBaseline(sourceSnapshotId);}catch(e){diffReport=e.baselineDifference;}
+   const diffAfter=await readReviewSnapshot(diff);
+   const setupChecks={midRevision:midReview.matchingRevision,adopted:midAdopted.revision,final:midFinal.checkpoint.current.revision,names:midFinal.localState.vehicles.map(v=>v.name),difference:diffReport?.groups.find(g=>g.collection==="vehicles")?.details[0]?.fields,unchanged:JSON.stringify(diffBefore)===JSON.stringify(diffAfter),noCheckpoint:!diffAfter.checkpoint};
    let staleBlocked=false;try{await window.MotorNoteBackup.persistJournaledState(b,stale,"Stale edit",crypto.randomUUID(),stale.savedAt);}catch(e){staleBlocked=e.message.includes("Reload before saving");}
    await edit(a,"v","Local");await edit(b,"v","Remote");await B.synchronize();
    const conflict=await A.synchronize(),offer=await A.resolutionOffer(),resolved=await A.resolve(offer,"keep-local",true);
@@ -125,9 +138,10 @@ export async function verifySyncSession(page){
     return "data:application/pdf;base64,"+btoa(String.fromCharCode(...new Uint8Array(entry.bytes)));
    });
    const documentResult={lostDoc,pendingDoc,retrySent:retryDoc.sent,badDoc,rejectedUnchanged:beforeReceive.checkpoint.current.revision===rejectedDoc.checkpoint.current.revision&&!rejectedDoc.localState.sourceDocuments?.length,count:reopened.localState.sourceDocuments.length,link:reopened.localState.sourceDocuments[0].links[0].id,exactBytes:backup.sourceDocuments[0].source.base64===doc.source.base64,originalUploads:uploads-attachmentResult.uploads,senderDownloads:downloads.filter(d=>d.device===phone&&d.sha===fullHash).length,recipientDownloads:downloads.filter(d=>d.device===tablet&&d.sha===fullHash).length,wireSize:JSON.stringify(wireReceipts.get(server.revision)).length};
-   return {homeJoin,attachmentResult,documentResult,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits};
+   return {setupChecks,homeJoin,attachmentResult,documentResult,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits};
   }finally{for(const {db,name} of databases){db.close();await request(indexedDB.deleteDatabase(name));}}
  });
+ assert.deepEqual(result.setupChecks,{midRevision:1,adopted:1,final:2,names:["Phone","Tablet"],difference:["name"],unchanged:true,noCheckpoint:true});
  assert.deepEqual(result.homeJoin,{revision:2,adopted:2,covered:1,blocked:true,unchanged:true,same:true,retained:true,pending:0,sent:0});
  assert.equal(result.review.counts.vehicles,2);assert.equal(result.adoptA.status,"adopted");assert.equal(result.adoptB.status,"adopted");
  assert.ok(result.lost&&result.staleBlocked);assert.equal(result.retained,1);assert.equal(result.retried.sent,0);

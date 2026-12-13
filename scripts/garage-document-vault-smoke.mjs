@@ -94,12 +94,25 @@ export async function verifyLiveDocumentMigration(page){
    const updated=await a.readRaw();
    let staleStage=false;try{verifiedTransactionState(staged,updated);}catch(e){staleStage=/changed/.test(e.message);}
    await a.migrate(updated.savedAt);
+   // A portable backup must include original bytes, never a device-local key.
+   const backup=globalThis.MotorNoteBackup,validDoc={...full.sourceDocuments[0],id:"document-"+d.sha256,textHash:"b".repeat(64),text:"Synthetic receipt",links:[{kind:"part",id:"part",label:"Part"}]};
+   const backupFull={schemaVersion:9,maintenanceSetupVersion:0,vehicles:[{id:"vehicle"}],logs:[],projects:[],inventory:[{id:"part",quantity:0}],inventoryLedger:[],vendorOrders:[],toolInventory:[],maintenancePlans:[],archivedMaintenance:[],sourceDocuments:[validDoc]};
+   const backupCompact=(await a.prepare(updated.savedAt)).compact;
+   const portableInput={...backupFull,sourceDocuments:[{...validDoc,source:backupCompact.sourceDocuments[0].source}]};
+   let referenceRejected=false,unresolvedRejected=false;
+   try{await backup.inspect(portableInput,9,()=>[]);}catch(e){referenceRejected=/local document references/.test(e.message);}
+   try{await backup.portable(portableInput,async()=>null);}catch(e){unresolvedRejected=/verified local original/.test(e.message);}
+   const exported=await backup.portable(portableInput,async()=>null,{hydrateLocalDocuments:a.hydrate});
+   const checked=await backup.inspect(exported,9,()=>[]);
+   const portableVerified=checked.portable&&exported.sourceDocuments[0].source.base64===validDoc.source.base64&&!Object.hasOwn(exported.sourceDocuments[0].source,"syncFileRef");
    const corrupt=db.transaction("attachments","readwrite"),corruptEnd=end(corrupt);
    corrupt.objectStore("attachments").clear();await corruptEnd;
+   let missingBackupBlocked=false;
+   try{await backup.portable(portableInput,async()=>null,{hydrateLocalDocuments:a.hydrate});}catch(e){missingBackupBlocked=/unavailable/.test(e.message);}
    const beforeFailure=await a.readRaw();
    let missingBlocked=false;try{await applyClientDelta(db,{page,deviceId:"local",validateState:()=>[]});}catch(e){missingBlocked=/unavailable/.test(e.message);}
-   return {journalUnchanged,reviewHydrated:review.localState.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64,deltaApplied:applied.status==="applied"&&updated.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64,staleStage,missingBlocked:missingBlocked&&eq(beforeFailure,await a.readRaw()),prepared:plan.report.logicalBytesSaved>0&&eq(before,full),compacted:compact.changed&&raw.sourceDocuments[0].source.syncFileRef===1&&!raw.sourceDocuments[0].source.base64,repeat:!repeat.changed,hydrated:eq(hydrated,full)||hydrated.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64&&hydrated.inventory[0].id==="part",stale,restored:restored.changed&&after.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64,counter:counter.value};
+   return {portableVerified,referenceRejected,unresolvedRejected,missingBackupBlocked,journalUnchanged,reviewHydrated:review.localState.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64,deltaApplied:applied.status==="applied"&&updated.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64,staleStage,missingBlocked:missingBlocked&&eq(beforeFailure,await a.readRaw()),prepared:plan.report.logicalBytesSaved>0&&eq(before,full),compacted:compact.changed&&raw.sourceDocuments[0].source.syncFileRef===1&&!raw.sourceDocuments[0].source.base64,repeat:!repeat.changed,hydrated:eq(hydrated,full)||hydrated.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64&&hydrated.inventory[0].id==="part",stale,restored:restored.changed&&after.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64,counter:counter.value};
   }finally{db.close();await req(indexedDB.deleteDatabase(name));}
  });
- assert.ok(result.prepared&&result.compacted&&result.repeat&&result.hydrated&&result.stale&&result.restored);assert.equal(result.counter,12);assert.ok(result.journalUnchanged&&result.reviewHydrated&&result.deltaApplied&&result.staleStage&&result.missingBlocked);
+ assert.ok(result.prepared&&result.compacted&&result.repeat&&result.hydrated&&result.stale&&result.restored);assert.equal(result.counter,12);assert.ok(result.journalUnchanged&&result.reviewHydrated&&result.deltaApplied&&result.staleStage&&result.missingBlocked);assert.ok(result.portableVerified&&result.referenceRejected&&result.unresolvedRejected&&result.missingBackupBlocked);
 }

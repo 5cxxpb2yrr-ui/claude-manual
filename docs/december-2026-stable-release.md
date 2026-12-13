@@ -35,4 +35,7 @@ On iPhone Home Screen and Safari, open Database → App version & updates. Recor
 
 ### Print acceptance scope
 
-Service Expense Reporting must print one grayscale Letter ledger (no duplicated mobile cards, navigation or controls). CI checks print media in Chromium and WebKit and generates a PDF in Chromium. Owner acceptance still requires iPhone Print / Save to Files inspection. This is not the V27 illustrated repair packet: that separate contract still requires the shared reviewed repair model, complete authorized original figures, deterministic final pagination, and real printed-output review. Do not certify the full repair guide based on expense-report tests.
+Service Expense Reporting must print one grayscale Letter ledger (no duplicated mobile cards, navigation or controls). CI checks print media in Chromium and WebKit and extracts text from a multipage Chromium Letter PDF to verify repeated headers, no blank pages and exactly-once ledger rows. Owner acceptance still requires iPhone Print / Save to Files inspection. This is not the V27 illustrated repair packet: that separate contract still requires the shared reviewed repair model, complete authorized original figures, deterministic final pagination, and real printed-output review. Do not certify the full repair guide based on expense-report tests.
+
+
+iPhone check after the matching protected preview passes: on a disposable profile, open a vehicle's Service Expense Reporting with enough synthetic history to span pages. Tap **Print / PDF Export**, check Letter margins, readable grayscale text, repeated headers and the final row. Save to Files, reopen the PDF, and confirm the report made no changes to the vehicle history. Do not clear or replace existing data to prepare this check.

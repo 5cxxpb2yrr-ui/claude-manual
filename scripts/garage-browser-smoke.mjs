@@ -4,6 +4,7 @@ import {verifyBaselineAdoption} from "./garage-sync-baseline-smoke.mjs";
 import {verifyAtomicResolution} from "./garage-sync-resolution-smoke.mjs";
 import {verifyAtomicSync} from "./garage-sync-storage-smoke.mjs";
 import assert from "node:assert/strict";
+import {verifyMultipageServicePdf} from "./garage-service-print-smoke.mjs";
 import {createServer} from "node:http";
 import {createHash} from "node:crypto";
 import {CORPUS_REVISION} from "../public/factory-corpus-adapter.mjs";
@@ -1419,8 +1420,7 @@ async function run(name,launcher){
   }));
   assert.deepEqual(geometry,{table:"block",mobile:"none",rows:expectedRows,ink:"rgb(17, 17, 17)",navigation:"none",button:"none"});
   if(name==="chromium"){
-   const pdf=await page.pdf({format:"Letter",preferCSSPageSize:true,printBackground:false});
-   assert.equal(pdf.subarray(0,5).toString(),"%PDF-");assert.ok(pdf.length>1000);
+   await verifyMultipageServicePdf({page,app,report});
   }
  }finally{await page.emulateMedia({media:"screen"});}
  assert.equal(await app(page,async a=>JSON.stringify(await a.loadGarageState())),beforePrint,"Print must not mutate records");

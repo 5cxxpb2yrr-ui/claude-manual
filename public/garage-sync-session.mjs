@@ -35,7 +35,9 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   const page=await call("sync/delta?documentWire=1&after="+after+(through===undefined?"":"&through="+through));
   return page.documentWire===1?decodeDocumentPage(page,documentCodec(),{deviceId,pending,freshCodec:documentCodec}):page;
  }
- async function reviewBaseline(id){
+ // Read-only reconstruction of a selected server revision. A restored
+ // second device can match the current server even when revision zero differs.
+ async function inspectBaseline(id,{targetRevision,persist=false}={}){
   if(!HASH.test(id||""))throw Error("Select a verified backup.");
   const local=await readReviewSnapshot(db);
   if(local.checkpoint)throw Error("This device already has a synchronization checkpoint.");
@@ -44,24 +46,33 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   const serverReview=!remote.initialized?await call("sync/baseline/review?snapshotId="+id):null;
   const response=await fetcher(root+"snapshots/"+id,{...opts,headers});
   if(!response.ok||response.headers.get("x-backup-sha256")!==id)throw Error("Baseline backup download could not be verified.");
-  const bytes=new Uint8Array(await response.arrayBuffer()),raw=await verifyBaselineBytes(bytes,id,state=>validator===safeState?validateSyncState(state):validator(state)),prepared=await lifecycle.prepareBaseline(raw,local.localState),state=prepared.remote;
-  if(validator(state).length)throw Error("Local synchronization integrity validation failed. No records were replaced.");
-  if(!local.localState||comparable(prepared.local)!==comparable(state)){
-   const keys=[...new Set([...Object.keys(prepared.local||{}),...Object.keys(state)])].filter(k=>k!=="savedAt"&&JSON.stringify(canonical(prepared.local?.[k]))!==JSON.stringify(canonical(state[k])));
-   const known=["schemaVersion","maintenanceSetupVersion","vehicles","logs","projects","inventory","inventoryLedger","vendorOrders","toolInventory","maintenancePlans","archivedMaintenance","sourceDocuments"];
-   throw Error("Local records differ from this backup. Review "+(keys.filter(k=>known.includes(k)).join(", ")||"additional metadata")+". No records were replaced.");
+  const bytes=new Uint8Array(await response.arrayBuffer()),raw=await verifyBaselineBytes(bytes,id,state=>validator===safeState?validateSyncState(state):validator(state)),prepared=await lifecycle.prepareBaseline(raw,local.localState,{persist});
+  if(validator(prepared.remote).length||!local.localState)throw Error("Local synchronization integrity validation failed. No records were replaced.");
+  let current={revision:0,state:prepared.remote,tombstones:[],applied:[]};
+  const matches=()=>comparable(prepared.local)===comparable(current.state);
+  const target=targetRevision??(matches()?0:remote.initialized?remote.revision:0);
+  if(!Number.isSafeInteger(target)||target<0||target>(remote.initialized?remote.revision:0))throw Error("Reviewed server revision is unavailable. Review again.");
+  for(let i=0;current.revision<target&&i<100;i++){
+   const page=await delta(current.revision,target,[]);
+   if(page.through!==target||page.next<=current.revision)throw Error("Server history changed or is incomplete. No records were replaced.");
+   const plan=planClientPull({checkpoint:{sourceSnapshotId:id,current},localState:current.state,pending:[],page,deviceId:"baseline-replay",validateState:validator});
+   if(plan.status!=="candidate")throw Error("Server history could not be verified: "+(plan.conflict?.code||plan.status));
+   current=plan.checkpoint.current;
   }
-  return {snapshotId:id,serverInitialized:remote.initialized,counts:Object.fromEntries(["vehicles","logs","projects","inventory","vendorOrders","sourceDocuments"].map(k=>[k,(state[k]||[]).length])),historicalBatches:local.pending.length,backupBytes:bytes.byteLength,normalizedBytes:serverReview?.report?.normalizedBytes??null,revisionCapacityBytes:serverReview?.report?.revisionCapacityBytes??null};
+  if(current.revision!==target)throw Error("Server history exceeds the safe review limit. No records were replaced.");
+  if(!matches()){
+   const keys=[...new Set([...Object.keys(prepared.local||{}),...Object.keys(current.state)])].filter(k=>k!=="savedAt"&&JSON.stringify(canonical(prepared.local?.[k]))!==JSON.stringify(canonical(current.state[k])));
+   const known=["schemaVersion","maintenanceSetupVersion","vehicles","logs","projects","inventory","inventoryLedger","vendorOrders","toolInventory","maintenancePlans","archivedMaintenance","sourceDocuments"];
+   throw Error("Local records differ from verified server revision "+current.revision+". Review "+(keys.filter(k=>known.includes(k)).join(", ")||"additional metadata")+". No records were replaced.");
+  }
+  return {bytes,local,prepared,current,review:{snapshotId:id,serverInitialized:remote.initialized,matchingRevision:current.revision,counts:Object.fromEntries(["vehicles","logs","projects","inventory","vendorOrders","sourceDocuments"].map(k=>[k,(current.state[k]||[]).length])),historicalBatches:local.pending.length,backupBytes:bytes.byteLength,normalizedBytes:serverReview?.report?.normalizedBytes??null,revisionCapacityBytes:serverReview?.report?.revisionCapacityBytes??null}};
  }
- async function confirmBaseline(id,confirmed){
+ async function reviewBaseline(id){return (await inspectBaseline(id)).review;}
+ async function confirmBaseline(id,confirmed,targetRevision){
   if(confirmed!==true)throw Error("Explicit baseline approval required.");
-  await reviewBaseline(id);
-  const response=await fetcher(root+"snapshots/"+id,{...opts,headers});
-  if(!response.ok||response.headers.get("x-backup-sha256")!==id)throw Error("Baseline backup unavailable.");
-  const bytes=new Uint8Array(await response.arrayBuffer()),raw=await verifyBaselineBytes(bytes,id,state=>validator===safeState?validateSyncState(state):validator(state)),local=await readReviewSnapshot(db),prepared=await lifecycle.prepareBaseline(raw,local.localState,{persist:true});
-  if(local.checkpoint||validator(prepared.remote).length||comparable(prepared.local)!==comparable(prepared.remote))throw Error("Local state changed; review again.");
+  const {bytes,local,prepared,current}=await inspectBaseline(id,{targetRevision,persist:true});
   const receipt=await call("sync/baseline/confirm",{snapshotId:id,confirmation:"INITIALIZE FROM THIS BACKUP"});
-  return adoptConfirmedBaseline(db,{bytes,snapshotId:id,receipt,confirmation:"ADOPT MATCHING BASELINE",validateState:validator,prepare:async raw=>{const normalized=await lifecycle.prepareBaseline(raw,local.localState);return {state:normalized.remote,local:normalized.local,original:local.localState};}});
+  return adoptConfirmedBaseline(db,{bytes,snapshotId:id,receipt,confirmation:"ADOPT MATCHING BASELINE",validateState:validator,prepare:async()=>({state:current.state,local:prepared.local,original:local.localState,current})});
  }
  async function pull(maxPages=100){
   let through,applied=0;

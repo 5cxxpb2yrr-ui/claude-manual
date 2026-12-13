@@ -337,6 +337,49 @@ async function verifyOwnerNeutralStartup(browser,name){
 
  }finally{await ctx.close();}
 }
+async function verifyPredictiveInventory(browser,name){
+ const ctx=await browser.newContext({viewport:{width:390,height:844}});
+ try{
+  const p=await ctx.newPage();await p.goto(origin+"/garage");await saved(p);
+  const fixture=await app(p,async a=>{
+   const active=a.vehicles[0],v=a.vehicles[1];if(!v)throw Error("Expected a second vehicle template");
+   const schedule=a.schedules.find(s=>s.vehicleId===v.id)||a.schedules.find(s=>!s.vehicleId);
+   if(!schedule)throw Error("Expected vehicle schedule");
+   a.activeVehicleId=active.id;v.odometer=schedule.intervalMiles*3;
+   a.logs.push({id:"predictive-fixture-history",vehicleId:v.id,vehicle:v.name,mileage:100,date:"2020-01-01",serviceType:schedule.serviceName,attachments:[],history:[]});
+   a.inventory.push({id:"predictive-fixture-part",description:"Fixture maintenance part",partNumber:"PRED-PART",quantity:2,reservedQuantity:0,unit:"each",unitCost:4,vehicleCompatibility:v.name},{id:"predictive-fixture-fluid",description:"Fixture maintenance fluid",partNumber:"PRED-FLUID",quantity:5,reservedQuantity:0,unit:"qt",unitCost:3,vehicleCompatibility:v.name});
+   if(!await a.saveToStorage("Predictive inventory fixture"))throw Error(a.lastSaveError);
+   a.currentTab="dashboard";
+   const item=a.missionPrediction(a.garageMission.next)[0];if(!item)throw Error("Expected predictive next best action");
+   return {vehicleId:v.id,vehicleName:v.name,activeId:active.id,itemId:item.id,serviceName:item.serviceName,mileage:v.odometer};
+  });await saved(p);await tab(p,"dashboard");
+  const card=p.locator('[data-garage-tab="dashboard"] [data-predictive-card]');
+  await card.waitFor({state:"visible"});
+  for(const label of ["Urgency Meter","NEXT DUE MI","REMAINING MI","ESTIMATED DUE","REMAINING DAYS","Prediction Basis","Confidence"])assert.match(await card.textContent(),new RegExp(label));
+  assert.match(await card.textContent(),/Overdue/);
+  await card.getByRole("button",{name:"Use / Assign Inventory"}).click();
+  assert.deepEqual(await app(p,a=>({id:a.predictiveService.vehicleId,vehicle:a.newRepairForm.vehicle,mileage:a.newRepairForm.mileage})),{id:fixture.vehicleId,vehicle:fixture.vehicleName,mileage:fixture.mileage});
+  const section=p.getByRole("region",{name:"Maintenance inventory"});await section.waitFor({state:"visible"});
+  for(const [id,qty] of [["predictive-fixture-part","1"],["predictive-fixture-fluid","1.5"]]){
+   await section.getByRole("button",{name:"+ Add inventory used",exact:true}).click();
+   await section.getByLabel("Maintenance stock item").last().selectOption(id);
+   await section.getByLabel("Maintenance quantity").last().fill(qty);
+  }
+  const snapshot=()=>app(p,a=>({stock:a.inventory.filter(x=>String(x.id).startsWith("predictive-fixture-")).map(x=>[x.id,x.quantity]),logs:a.logs.filter(l=>String(l.id).startsWith("predictive-service-")).length,ledger:a.inventoryLedger.filter(e=>e.reference?.action==="predictive-maintenance-use").length}));
+  const before=await snapshot();assert.equal(before.logs,0);assert.deepEqual(before.stock.map(x=>x[1]),[2,5]);
+  await app(p,a=>{const save=a.saveToStorage;a.saveToStorage=async function(){a.saveToStorage=save;return false;};});
+  assert.equal(await app(p,a=>a.savePredictiveService()),false);assert.deepEqual(await snapshot(),before);
+  await ctx.setOffline(true);
+  assert.equal(await app(p,a=>a.savePredictiveService()),true);await saved(p);
+  const after=await snapshot();assert.deepEqual(after.stock.map(x=>x[1]),[1,3.5]);assert.equal(after.logs,1);assert.equal(after.ledger,2);
+  const evidence=await app(p,(a,f)=>{const log=a.logs.find(l=>String(l.id).startsWith("predictive-service-")),vehicle=a.vehicles.find(v=>v.id===f.vehicleId),prediction=a.predictiveForVehicle(vehicle).find(x=>x.id===f.itemId);return {vehicleId:log.vehicleId,serviceName:log.serviceType,cost:log.materialConsumedValue,parts:log.installedParts.length,last:prediction.lastPerformedMileage,status:prediction.status,issues:a.inventoryIntegrity.ledgerIssues.length};},fixture);
+  assert.deepEqual(evidence,{vehicleId:fixture.vehicleId,serviceName:fixture.serviceName,cost:8.5,parts:2,last:fixture.mileage,status:"Green",issues:0});
+  await ctx.setOffline(false);await p.reload();await saved(p);assert.deepEqual(await snapshot(),after);
+  const duplicate=await app(p,async(a,f)=>{const v=a.vehicles.find(v=>v.id===f.vehicleId);const item=a.predictiveForVehicle(v).find(x=>x.id===f.itemId);a.openPredictiveService({...item,vehicleId:v.id,vehicleName:v.name});return {saved:await a.savePredictiveService(),error:a.predictiveServiceError};},fixture);
+  assert.equal(duplicate.saved,false);assert.match(duplicate.error,/matching service record/);assert.deepEqual(await snapshot(),after);
+  console.log(name,"predictive Home card, cross-vehicle context, fractional inventory, rollback, offline completion, reload and duplicate protection passed");
+ }finally{await ctx.close();}
+}
 async function run(name,launcher){
  const browser=await launcher.launch({headless:true}),context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:name==="webkit",hasTouch:true,acceptDownloads:true}),page=await context.newPage(),errors=[],dialogs=[],external=[];
  page.setDefaultTimeout(15000);
@@ -1777,6 +1820,7 @@ async function run(name,launcher){
 
  assert.deepEqual(external,[],"Unexpected external requests");assert.deepEqual(errors,[],"Browser runtime errors");assert.deepEqual(runtimeDetails,[],"Browser runtime diagnostics");
  await verifyOwnerNeutralStartup(browser,name);
+ await verifyPredictiveInventory(browser,name);
  await verifyManualIsolation(browser,name);
  }catch(e){await mkdir("browser-diagnostics",{recursive:true});await page.screenshot({path:"browser-diagnostics/"+name+".png",fullPage:true}).catch(()=>{});await writeFile("browser-diagnostics/"+name+".json",JSON.stringify({error:String(e),errors,runtimeDetails,consoleDetails,navigationRetries,dialogs,external,url:page.url(),state:await app(page,a=>({saveState:a.saveState,lastSaveError:a.lastSaveError,projects:a.projects.map(p=>({id:p.id,title:p.title,attachments:(p.attachments||[]).map(x=>({id:x.id,storageKey:x.storageKey,name:x.name,hydrated:!!x.data}))}))})).catch(()=>null)},null,2));throw e;}
  finally{await context.close();await browser.close();}

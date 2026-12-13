@@ -19,7 +19,8 @@ env:
   START_SHA: 866573eb76b9154d51045fa31b91310f3141a117
 jobs:
   gate:
-    if: github.repository == '5cxxpb2yrr-ui/claude-manual' && github.ref == 'refs/heads/main'
+    # Paused at owner request: no paid API development until explicitly reauthorized.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

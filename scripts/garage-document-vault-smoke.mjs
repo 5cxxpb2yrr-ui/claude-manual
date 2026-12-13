@@ -79,8 +79,27 @@ export async function verifyLiveDocumentMigration(page){
    const restored=await a.migrate(full.savedAt,{restore:true}),after=await a.readRaw();
    const m=db.transaction("meta","readonly"),mEnd=end(m),counter=await req(m.objectStore("meta").get("sync-journal-sequence-v1"));await mEnd;
    const eq=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
-   return {prepared:plan.report.logicalBytesSaved>0&&eq(before,full),compacted:compact.changed&&raw.sourceDocuments[0].source.syncFileRef===1&&!raw.sourceDocuments[0].source.base64,repeat:!repeat.changed,hydrated:eq(hydrated,full)||hydrated.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64&&hydrated.inventory[0].id==="part",stale,restored:restored.changed&&after.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64,counter:counter.value};
+   const {readReviewSnapshot}=await import("/garage-sync-review.mjs");
+   const {applyClientDelta}=await import("/garage-sync-storage.mjs");
+   const {stageLiveDocumentState,verifiedTransactionState}=await import("/garage-live-document-adapter.mjs");
+   await import("/garage-backup.js");
+   const snapshotId="a".repeat(64),checkpoint={sourceSnapshotId:snapshotId,current:{revision:0,state:full,tombstones:[],applied:[]}};
+   const setup=db.transaction("meta","readwrite"),setupEnd=end(setup);
+   setup.objectStore("meta").put({key:"sync-checkpoint-v1",value:checkpoint});await setupEnd;
+   await a.migrate(full.savedAt);
+   const staged=await stageLiveDocumentState(db),review=await readReviewSnapshot(db);
+   const journalUnchanged=globalThis.MotorNoteBackup.buildChangeBatch(staged.full,full,{id:"same",sequence:13,reason:"Save"})===null;
+   const page={status:"delta",sourceSnapshotId:snapshotId,after:0,through:0,serverRevision:0,next:0,hasMore:false,entries:[]};
+   const applied=await applyClientDelta(db,{page,deviceId:"local",validateState:()=>[]});
+   const updated=await a.readRaw();
+   let staleStage=false;try{verifiedTransactionState(staged,updated);}catch(e){staleStage=/changed/.test(e.message);}
+   await a.migrate(updated.savedAt);
+   const corrupt=db.transaction("attachments","readwrite"),corruptEnd=end(corrupt);
+   corrupt.objectStore("attachments").clear();await corruptEnd;
+   const beforeFailure=await a.readRaw();
+   let missingBlocked=false;try{await applyClientDelta(db,{page,deviceId:"local",validateState:()=>[]});}catch(e){missingBlocked=/unavailable/.test(e.message);}
+   return {journalUnchanged,reviewHydrated:review.localState.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64,deltaApplied:applied.status==="applied"&&updated.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64,staleStage,missingBlocked:missingBlocked&&eq(beforeFailure,await a.readRaw()),prepared:plan.report.logicalBytesSaved>0&&eq(before,full),compacted:compact.changed&&raw.sourceDocuments[0].source.syncFileRef===1&&!raw.sourceDocuments[0].source.base64,repeat:!repeat.changed,hydrated:eq(hydrated,full)||hydrated.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64&&hydrated.inventory[0].id==="part",stale,restored:restored.changed&&after.sourceDocuments[0].source.base64===full.sourceDocuments[0].source.base64,counter:counter.value};
   }finally{db.close();await req(indexedDB.deleteDatabase(name));}
  });
- assert.ok(result.prepared&&result.compacted&&result.repeat&&result.hydrated&&result.stale&&result.restored);assert.equal(result.counter,12);
+ assert.ok(result.prepared&&result.compacted&&result.repeat&&result.hydrated&&result.stale&&result.restored);assert.equal(result.counter,12);assert.ok(result.journalUnchanged&&result.reviewHydrated&&result.deltaApplied&&result.staleStage&&result.missingBlocked);
 }

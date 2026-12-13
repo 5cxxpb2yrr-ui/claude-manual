@@ -28,3 +28,7 @@ No paid automation is authorized. Existing service quotas still apply.
 ## Efficient development delivery
 
 Bundle related implementation, regression tests, offline asset graph changes and documentation into one atomic commit on the roadmap branch. Stage files against one observed head and update the branch only after the complete change set is prepared. Never force-push shared history. Validate the latest bundle, not intermediate file edits. Superseded roadmap runs may be cancelled; preserve main and production deployment safeguards. Paid coding automation remains archived.
+
+### Installed app update acceptance
+
+On iPhone Home Screen and Safari, open Database → App version & updates. Record the loaded shell build fingerprint, check for an update while online, and reopen only after saving/closing any work. A waiting worker is not a failure: finish work and close other app windows. Never clear app/site data to force an update. Confirm committed records and pending journal survive reopening. The shell fingerprint identifies the built offline application assets, not a claim about every server-side module or service.

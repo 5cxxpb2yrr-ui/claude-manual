@@ -969,6 +969,16 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>a.modals.importExport),false);
  await syncDialog.getByRole("button",{name:"Exit",exact:true}).click();
  await syncDialog.waitFor({state:"hidden"});
+ const updateCard=page.locator("[data-app-updates]");
+ await updateCard.getByText("App version & updates",{exact:true}).click();
+ await updateCard.getByRole("button",{name:"Check for app update",exact:true}).waitFor({state:"visible"});
+ assert.ok((await updateCard.getByRole("button",{name:"Reload saved app",exact:true}).boundingBox()).height>=44);
+ assert.equal(await app(page,a=>a.appShellBuild()),currentShell,"Loaded document identifies the actual built shell");
+ const beforeUpdateCheck=await app(page,async a=>JSON.stringify(await a.loadGarageState()));
+ const updateGuard=await app(page,async a=>{const old=a.saveState;a.saveState="saving";try{return await a.reloadAppSafely();}finally{a.saveState=old;}});
+ assert.equal(updateGuard,false,"An active save blocks explicit reload");
+ assert.equal(await app(page,async a=>JSON.stringify(await a.loadGarageState())),beforeUpdateCheck);
+ await updateCard.getByText("App version & updates",{exact:true}).click();
  const docStorage=page.locator("[data-document-storage]");
  await docStorage.getByText("Document storage optimization",{exact:true}).click();
  const reviewStorage=docStorage.getByRole("button",{name:"Review document storage",exact:true});
@@ -1884,6 +1894,7 @@ async function run(name,launcher){
    assert.deepEqual(diagnostic.pinned,Array(expectedAssets).fill(version),"Offline resources must all use the selected build");
    if(name==="chromium")assert.equal(response.fromServiceWorker(),true);
    if(version===currentShell){
+    assert.equal(await page.evaluate(()=>document.querySelector('meta[name="motornote-shell-build"]')?.content),version,"Offline document preserves the exact loaded shell identity");
     const graph=["garage-live-document-adapter","garage-live-document-storage","garage-document-vault","garage-sync-document-codec","garage-sync-attachments"];
     const pinnedModules=await page.evaluate(async({cache,version,graph})=>{
      const c=await caches.open(cache),urls=(await c.keys()).map(request=>new URL(request.url));

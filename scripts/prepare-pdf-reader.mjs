@@ -50,8 +50,20 @@ const offlineTemplate=readFileSync(new URL("garage-sw.template.js",import.meta.u
 const {createHash}=await import("node:crypto");
 const shellHash=createHash("sha256").update(offlineTemplate);
 const shellAssets=JSON.parse(offlineTemplate.match(/const ASSETS = (\[[\s\S]*?\]);/)[1]),digests={};
+// Normalize the generated stamp before hashing so repeated builds of the
+// same inputs produce the same fingerprint. Hash the stamped HTML separately
+// for the worker's actual response-byte verification.
+const htmlPath=new URL("../public/garage.html",import.meta.url);
+const stampPattern=/<meta name="motornote-shell-build" content="(?:unbuilt|[a-f0-9]{64})">/g;
+const placeholder='<meta name="motornote-shell-build" content="unbuilt">';
+const html=readFileSync(htmlPath,"utf8");
+if([...html.matchAll(stampPattern)].length!==1)throw Error("Garage shell build stamp missing or duplicated.");
+const normalized=html.replace(stampPattern,placeholder);
 for(const path of shellAssets){
- const bytes=readFileSync(new URL("../public"+(path==="/garage"?"/garage.html":path),import.meta.url));
+ const bytes=path==="/garage"?Buffer.from(normalized):readFileSync(new URL("../public"+path,import.meta.url));
  shellHash.update(path).update(bytes);digests[path]=createHash("sha256").update(bytes).digest("hex");
 }
-writeFileSync(new URL("../public/garage-sw.js",import.meta.url),offlineTemplate.replace("__GARAGE_BUILD_HASH__",shellHash.digest("hex")).replace("__GARAGE_ASSET_DIGESTS__",JSON.stringify(digests)));
+const shellVersion=shellHash.digest("hex"),stamped=normalized.replace(placeholder,'<meta name="motornote-shell-build" content="'+shellVersion+'">');
+writeFileSync(htmlPath,stamped);
+digests["/garage"]=createHash("sha256").update(stamped).digest("hex");
+writeFileSync(new URL("../public/garage-sw.js",import.meta.url),offlineTemplate.replace("__GARAGE_BUILD_HASH__",shellVersion).replace("__GARAGE_ASSET_DIGESTS__",JSON.stringify(digests)));

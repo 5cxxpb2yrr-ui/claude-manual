@@ -30,3 +30,26 @@ test("planner propagates verification failure",async()=>{
 test("planner rejects missing live state",async()=>{
  await assert.rejects(planLiveDocumentStorage(null,{}),/unavailable/);
 });
+
+test("empty or legacy document collections preserve exact record shape",async()=>{
+ for(const state of [{savedAt:"old",inventory:[]},{savedAt:"old",inventory:[],sourceDocuments:[]}]){
+  const plan=await planLiveDocumentStorage(state,{});
+  assert.deepEqual(plan.compact,state);
+  assert.equal(plan.report.documents,0);
+  assert.equal(plan.report.originals,0);
+  assert.equal(plan.report.currentBytes,plan.report.compactBytes);
+  assert.equal(plan.report.remainingLogicalBytesSaved,0);
+  assert.equal(plan.report.liveStateChanged,false);
+ }
+});
+test("review distinguishes remaining payload reduction from already compacted state",async()=>{
+ const state=fixture(),vault=mockVault(state);
+ const before=await planLiveDocumentStorage(state,vault);
+ const after=await planLiveDocumentStorage(before.compact,vault);
+ assert.equal(before.report.referenceCount,0);
+ assert.equal(before.report.remainingLogicalBytesSaved,before.report.logicalBytesSaved);
+ assert.equal(after.report.referenceCount,1);
+ assert.equal(after.report.remainingLogicalBytesSaved,0);
+ assert.equal(after.report.logicalBytesSaved,before.report.logicalBytesSaved);
+ assert.equal(after.report.currentBytes,before.report.compactBytes);
+});

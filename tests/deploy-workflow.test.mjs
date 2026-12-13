@@ -85,3 +85,11 @@ test('active roadmap preview uses protected immutable audit before dedicated pub
   assert.ok(audit>=0 && publish>audit);
   assert.ok(preview.indexOf('node scripts/verify-persistent-preview.mjs',publish)>publish);
 });
+
+
+test('superseded roadmap CI cancels while main and production remain protected', () => {
+  const concurrency=workflow.slice(workflow.indexOf('concurrency:'),workflow.indexOf('jobs:'));
+  assert.ok(concurrency.includes('group: claude-manual-${{ github.head_ref || github.ref_name }}'));
+  assert.ok(concurrency.includes("cancel-in-progress: ${{ (github.head_ref || github.ref_name) == 'feat/v25-v28-roadmap' }}"));
+  assert.match(workflow, /if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/);
+});

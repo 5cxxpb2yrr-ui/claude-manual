@@ -24,3 +24,7 @@ Target readiness: December 21, 2026, subject to verified CI and owner acceptance
 6. Preserve verified portable backups and the prior compatible recovery build. Stop rather than deploy when a blocking finding is unresolved.
 
 No paid automation is authorized. Existing service quotas still apply.
+
+## Efficient development delivery
+
+Bundle related implementation, regression tests, offline asset graph changes and documentation into one atomic commit on the roadmap branch. Stage files against one observed head and update the branch only after the complete change set is prepared. Never force-push shared history. Validate the latest bundle, not intermediate file edits. Superseded roadmap runs may be cancelled; preserve main and production deployment safeguards. Paid coding automation remains archived.

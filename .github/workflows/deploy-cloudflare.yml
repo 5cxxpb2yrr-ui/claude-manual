@@ -20,7 +20,8 @@ permissions:
 concurrency:
   # PR, branch and dispatch runs for the same development branch share one lock.
   group: claude-manual-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: false
+  # Cancel superseded roadmap previews; never interrupt a main/production run.
+  cancel-in-progress: ${{ (github.head_ref || github.ref_name) == 'feat/v25-v28-roadmap' }}
 
 jobs:
   validate:

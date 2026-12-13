@@ -19,3 +19,11 @@ test("automatic retry is bounded and reconnect bypasses delay but not eligibilit
  eligible=false;assert.equal((await s.tick({wake:true})).status,"deferred");
  eligible=true;assert.equal((await s.tick({wake:true})).nextAt,150000);assert.equal(calls,3);
 });
+
+ test("authorization failures pause automatic requests until explicit resume",async()=>{
+ let now=0,calls=0,result={status:"authorization-required"};
+ const scheduler=createAutoSyncScheduler({now:()=>now,eligible:()=>true,run:async()=>{calls++;return result;}});
+ assert.equal((await scheduler.tick()).status,"authorization-required");
+ now=600000;assert.equal((await scheduler.tick({wake:true})).status,"deferred");assert.equal(calls,1);
+ scheduler.resume();result={status:"synchronized"};assert.equal((await scheduler.tick()).status,"synchronized");assert.equal(calls,2);
+ });

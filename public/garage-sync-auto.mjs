@@ -9,7 +9,7 @@ export function createAutoSyncScheduler({run,eligible,now=()=>Date.now(),interva
   running=true;
   try{
    const result=await run(),status=result?.status;
-   if(["review-required","baseline-required","reload-required"].includes(status)){paused=true;return result;}
+   if(["review-required","baseline-required","reload-required","authorization-required"].includes(status)){paused=true;return result;}
    if(status==="busy"||status==="deferred"){nextAt=now()+interval;return result;}
    if(!["synchronized","more-work"].includes(status))throw Error(result?.message||"Synchronization temporarily unavailable.");
    failures=0;nextAt=now()+interval;return result;

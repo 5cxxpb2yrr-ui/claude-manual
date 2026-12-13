@@ -45,7 +45,7 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
  const headers={"x-backup-device-id":deviceId};
  async function call(path,body,extra={}){
   const response=await fetcher(root+path,{...opts,headers:{...headers,...(body!==undefined?{"content-type":"application/json"}:{}),...extra},...(body!==undefined?{method:"POST",body:typeof body==="string"?body:JSON.stringify(body)}:{})});
-  if(response.status===401||response.status===403)throw Error("Synchronization authorization unavailable. Reopen the protected app and sign in again. Local changes retained.");
+  if(response.status===401||response.status===403){const e=Error("Synchronization authorization unavailable. Reopen the protected app and sign in again. Local changes retained.");e.code="authorization-required";throw e;}
   let value;try{value=await response.json();}catch{throw Error("Synchronization server returned an unexpected response ("+response.status+"). Check your protected-app login. Local changes retained.");}
   if(!response.ok)throw Error(value.error||value.status||"Synchronization request failed ("+response.status+")");
   return value;

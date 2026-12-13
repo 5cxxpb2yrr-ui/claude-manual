@@ -11,10 +11,11 @@ export async function verifySyncSession(page){
   const done=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>reject(t.error||Error("aborted"));});
   const validator=()=>[],baseline={schemaVersion:9,vehicles:[{id:"v",name:"Car"},{id:"w",name:"Other"}],inventory:[],inventoryLedger:[],logs:[],savedAt:"2026-12-10T10:00:00Z"};
   const bytes=new TextEncoder().encode(JSON.stringify(baseline)),hash=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),n=>n.toString(16).padStart(2,"0")).join(""),sourceSnapshotId=await hash(bytes);
-  const phone=crypto.randomUUID(),tablet=crypto.randomUUID(),staged=new Map();let server=null,lose=false,commits=0;const files=new Map();let corruptDownload=false,uploads=0,offline=false;const wireReceipts=new Map(),downloads=[];
+  const phone=crypto.randomUUID(),tablet=crypto.randomUUID(),staged=new Map();let server=null,lose=false,commits=0;const files=new Map();let corruptDownload=false,uploads=0,offline=false,unauthorized=false;const wireReceipts=new Map(),downloads=[];
   const json=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{"content-type":"application/json"}});
   const fetcher=async(path,opts)=>{
    if(offline)throw Error("Fixture offline");
+   if(unauthorized)return new Response("Sign in",{status:403});
    const u=new URL(path,location.origin),p=u.pathname.split("/api/garage-backup/")[1],device=opts.headers["x-backup-device-id"];
    if(p==="sync/revisions")return json({initialized:!!server,revision:server?.revision??null,sourceSnapshotId:server?sourceSnapshotId:null});
    if(p==="sync/baseline/review")return json({status:"review-ready",snapshotId:sourceSnapshotId});
@@ -67,6 +68,8 @@ export async function verifySyncSession(page){
   };
   try{
    const a=await open(),b=await open(),A=createSyncSession({db:a,deviceId:phone,fetcher,validator}),B=createSyncSession({db:b,deviceId:tablet,fetcher,validator});
+   unauthorized=true;let authorizationBlocked=false;try{await A.status();}catch(e){authorizationBlocked=e.code==="authorization-required";}
+   unauthorized=false;
    const review=await A.reviewBaseline(sourceSnapshotId),adoptA=await A.confirmBaseline(sourceSnapshotId,true),adoptB=await B.confirmBaseline(sourceSnapshotId,true);
    await edit(a,"v","Phone");await edit(b,"w","Tablet");
    const stale=(await readReviewSnapshot(b)).localState;
@@ -138,9 +141,10 @@ export async function verifySyncSession(page){
     return "data:application/pdf;base64,"+btoa(String.fromCharCode(...new Uint8Array(entry.bytes)));
    });
    const documentResult={lostDoc,pendingDoc,retrySent:retryDoc.sent,badDoc,rejectedUnchanged:beforeReceive.checkpoint.current.revision===rejectedDoc.checkpoint.current.revision&&!rejectedDoc.localState.sourceDocuments?.length,count:reopened.localState.sourceDocuments.length,link:reopened.localState.sourceDocuments[0].links[0].id,exactBytes:backup.sourceDocuments[0].source.base64===doc.source.base64,originalUploads:uploads-attachmentResult.uploads,senderDownloads:downloads.filter(d=>d.device===phone&&d.sha===fullHash).length,recipientDownloads:downloads.filter(d=>d.device===tablet&&d.sha===fullHash).length,wireSize:JSON.stringify(wireReceipts.get(server.revision)).length};
-   return {setupChecks,homeJoin,attachmentResult,documentResult,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits};
+   return {authorizationBlocked,setupChecks,homeJoin,attachmentResult,documentResult,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits};
   }finally{for(const {db,name} of databases){db.close();await request(indexedDB.deleteDatabase(name));}}
  });
+ assert.equal(result.authorizationBlocked,true);
  assert.deepEqual(result.setupChecks,{midRevision:1,adopted:1,final:2,names:["Phone","Tablet"],difference:["name"],unchanged:true,noCheckpoint:true});
  assert.deepEqual(result.homeJoin,{revision:2,adopted:2,covered:1,blocked:true,unchanged:true,same:true,retained:true,pending:0,sent:0});
  assert.equal(result.review.counts.vehicles,2);assert.equal(result.adoptA.status,"adopted");assert.equal(result.adoptB.status,"adopted");

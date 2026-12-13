@@ -23,6 +23,12 @@ export async function adoptConfirmedBaseline(db,{bytes,snapshotId,receipt,confir
  const raw=await verifyBaselineBytes(bytes,snapshotId,prepare?()=>[]:validateState);
  const prepared=prepare?await prepare(raw):null,state=prepared?.state??raw;
  if(validateState(state).length)throw Error("Normalized baseline integrity check failed");
+ // A second device may already contain a verified later server state.
+ // The session reconstructs it from the checksum-verified original and
+ // validated delta pages. Never invent a revision from local record counts.
+ const verified=prepared?.current??{revision:0,state,tombstones:[],applied:[]};
+ if(!Number.isSafeInteger(verified.revision)||verified.revision<0||verified.revision>receipt.revision||!Array.isArray(verified.tombstones)||!Array.isArray(verified.applied)||comparable(verified.state)!==comparable(state))throw Error("Invalid verified adoption checkpoint.");
+
  const staged=await stageLiveDocumentState(db);
  return new Promise((resolve,reject)=>{
   const tx=db.transaction(["state","meta"],"readwrite"),s=tx.objectStore("state"),m=tx.objectStore("meta");
@@ -43,12 +49,11 @@ export async function adoptConfirmedBaseline(db,{bytes,snapshotId,receipt,confir
     if(!b||b.sequence>last||ids.has(b.id)||sequences.has(b.sequence)){fail("invalid-journal-sequence");return;}
     ids.add(b.id);sequences.add(b.sequence);
    }
-   // Even if the server advanced, start at revision zero of the exact verified
-   // source snapshot, and let subsequent incremental pulls advance normally.
+   // Preserve the exact reconstructed checkpoint and cover only existing journal slots.
    if(prepared&&comparable(local)!==comparable(state))s.put({key:"current",value:{...state,savedAt:new Date(Math.max(Date.now(),(Date.parse(local.savedAt)||0)+1)).toISOString()}});
-   m.add({key:CHECKPOINT_KEY,value:{sourceSnapshotId:snapshotId,current:{revision:0,state,tombstones:[],applied:[]}}});
+   m.add({key:CHECKPOINT_KEY,value:{sourceSnapshotId:snapshotId,current:verified}});
    m.add({key:BASELINE_COVERAGE_KEY,value:{version:1,sourceSnapshotId:snapshotId,throughSequence:last,coveredIds:[...ids],adoptedAt:new Date().toISOString()}});
-   result={status:"adopted",revision:0,serverRevision:receipt.revision,coveredBatches:ids.size};
+   result={status:"adopted",revision:verified.revision,serverRevision:receipt.revision,coveredBatches:ids.size};
   },e=>{failure=e;tx.abort();});
  });
 }

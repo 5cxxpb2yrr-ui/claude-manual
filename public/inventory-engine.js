@@ -256,8 +256,8 @@ function consumptionForecast(inventory=[],ledger=[],context={},now=new Date().to
   // A merge or record removal/recreation ends the comparable observation window.
   for(const e of movements)if(["merge-in","merge-out","stock-removed","opening-balance","stock-added"].includes(e.type)&&Number.isFinite(Date.parse(e.timestamp)))start=Math.max(start,Date.parse(e.timestamp));
   const events=movements.filter(e=>{
-   const t=Date.parse(e.timestamp),ref=e.reference||{},q=Number(ref.quantity);
-   const explicit=ref.action==="consumable-use"&&e.reason==="Consumable stock used"||e.reason==="Consumable replenishment confirmed"&&!!ref.reportId;
+   const t=Date.parse(e.timestamp),reference=e.reference||{},maintenance=reference.action==="predictive-maintenance-use"&&e.reason==="Predictive maintenance completed"&&!!reference.serviceLogId,ref=maintenance?(Array.isArray(reference.items)?reference.items.find(row=>idIs(row.itemId,p.id))||{}:{}):reference,q=Number(ref.quantity);
+   const explicit=maintenance||ref.action==="consumable-use"&&e.reason==="Consumable stock used"||e.reason==="Consumable replenishment confirmed"&&!!ref.reportId;
    return explicit&&e.present!==false&&idIs(ref.itemId,p.id)&&key(ref.unit)===key(unit)&&key(e.name)===key(p.description)&&identity(e.partNumber)===identity(p.partNumber)&&Number.isFinite(q)&&q>0&&Math.abs(e.delta.onHand+q)<1e-8&&e.delta.reserved===0&&Number.isFinite(t)&&t>=start&&t<=end;
   }).sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp));
   if(!events.length)continue;

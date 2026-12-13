@@ -124,6 +124,10 @@ async function reviewCloudRestore(bytes,id,local,maxSchemaVersion,audit){
 // Local-only change journal: no transport or automatic merge is authorized.
 const journalKeys=[...keys,"sourceDocuments"];
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// Hydration can restore base64 at a different object key position. Compare
+// document values structurally while retaining exact equality for physical CAS.
+const canonicalDocumentValue=x=>Array.isArray(x)?x.map(canonicalDocumentValue):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonicalDocumentValue(x[k])])):x;
+const documentEqual=(a,b)=>equal(canonicalDocumentValue(a),canonicalDocumentValue(b));
 function indexRows(rows){
  const indexed=new Map();
  for(const row of rows){if(!row||!["string","number"].includes(typeof row.id)||!String(row.id).trim()||indexed.has(String(row.id)))return null;indexed.set(String(row.id),row);}
@@ -134,11 +138,12 @@ function buildChangeBatch(previous,next,{id,sequence,reason}){
  const operations=[];
  for(const collection of journalKeys){
   const before=previous[collection]||[],after=next[collection]||[];
-  if(equal(before,after))continue;
+  const compare=collection==="sourceDocuments"?documentEqual:equal;
+  if(compare(before,after))continue;
   const old=indexRows(before),updated=indexRows(after);
   if(!old||!updated){operations.push({collection,kind:"replace-collection",before,after});continue;}
   for(const [recordId,row] of old){if(!updated.has(recordId))operations.push({collection,kind:"delete",recordId,before:row});}
-  for(const [recordId,row] of updated){if(!old.has(recordId))operations.push({collection,kind:"create",recordId,after:row});else if(!equal(old.get(recordId),row))operations.push({collection,kind:"update",recordId,before:old.get(recordId),after:row});}
+  for(const [recordId,row] of updated){if(!old.has(recordId))operations.push({collection,kind:"create",recordId,after:row});else if(!compare(old.get(recordId),row))operations.push({collection,kind:"update",recordId,before:old.get(recordId),after:row});}
   const oldOrder=[...old.keys()],newOrder=[...updated.keys()];
   if(!equal(oldOrder,newOrder))operations.push({collection,kind:"order",before:oldOrder,after:newOrder});
  }
@@ -160,7 +165,7 @@ function persistJournaledState(db,state,reason,id,expectedSavedAt,prepared=null)
    if(!Number.isSafeInteger(last)||last<0||last>=Number.MAX_SAFE_INTEGER)throw Error("Invalid local journal sequence.");
    const raw=previous.result?.value;
    if(prepared && !equal(raw,prepared.raw))throw Error("Saved records changed during document preparation. Reload before saving.");
-   if(!prepared && (raw?.sourceDocuments||[]).some(row=>row.source?.syncFileRef!==undefined))throw Error("Compact documents require verified hydration before saving.");
+   if(!prepared && (raw?.sourceDocuments||[]).some(row=>row?.source?.syncFileRef!==undefined))throw Error("Compact documents require verified hydration before saving.");
    batch=buildChangeBatch(prepared?prepared.full:raw,state,{id,sequence:last+1,reason});
    if(batch){meta.add({key:"sync-journal-v1:"+id,value:batch});meta.put({key:"sync-journal-sequence-v1",value:batch.sequence});}
    store.put({key:"current",value:state});

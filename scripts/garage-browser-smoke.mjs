@@ -1395,6 +1395,17 @@ async function run(name,launcher){
  assert.equal(backupProject.attachments.find(x=>x.id===backupNote.attachmentIds[0]).dataUrl,"data:application/pdf;base64,"+Buffer.from("%PDF-1.4 note fixture").toString("base64"));
  phase="read-only backup inspection";
  const committedBeforeInspection=await app(page,async a=>JSON.stringify(await a.loadGarageState()));
+ const committedBackupProof=await app(page,async a=>{
+  const before=await a.readCommittedGarageState(),original=a.lastSavedAt;
+  a.lastSavedAt="2000-01-01T00:00:00.000Z";
+  let staleBlocked=false;
+  try{await a.readCommittedGarageState();}catch(e){staleBlocked=/Reload before continuing/.test(e.message);}
+  finally{a.lastSavedAt=original;}
+  const after=await a.readCommittedGarageState();
+  return {staleBlocked,unchanged:JSON.stringify(before)===JSON.stringify(after)};
+ });
+ assert.deepEqual(committedBackupProof,{staleBlocked:true,unchanged:true});
+
  await app(page,a=>{a.modals.importExport=true;});
  const backupDialog=page.getByRole("dialog",{name:"Backup and export",exact:true});
  await backupDialog.waitFor({state:"visible"});

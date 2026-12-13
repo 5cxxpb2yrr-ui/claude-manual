@@ -965,6 +965,21 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>a.modals.importExport),false);
  await syncDialog.getByRole("button",{name:"Exit",exact:true}).click();
  await syncDialog.waitFor({state:"hidden"});
+ const docStorage=page.locator("[data-document-storage]");
+ await docStorage.getByText("Document storage optimization",{exact:true}).click();
+ const reviewStorage=docStorage.getByRole("button",{name:"Review document storage",exact:true});
+ await reviewStorage.waitFor({state:"visible"});
+ assert.ok((await reviewStorage.boundingBox()).height>=44);
+ const readLiveRow=()=>app(page,async a=>{
+  const {createLiveDocumentAdapter}=await import("/garage-live-document-adapter.mjs");
+  return createLiveDocumentAdapter(a.garageDB).readRaw();
+ });
+ const liveBeforeReview=await readLiveRow();
+ await reviewStorage.click();
+ await docStorage.locator("[data-document-storage-report]").waitFor({state:"visible"});
+ assert.deepEqual(await readLiveRow(),liveBeforeReview,"Storage review must not rewrite the current database row");
+ assert.ok(await app(page,a=>a.liveDocumentStorageReport.verified&&a.liveDocumentStorageReport.liveStateChanged===false));
+ await docStorage.getByText("Document storage optimization",{exact:true}).click();
  const storage=page.locator("[data-factory-storage]");
  await storage.getByText("Offline factory storage",{exact:true}).click();
  await storage.getByText(/1 \/ 128 references/).waitFor({state:"visible"});

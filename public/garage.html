@@ -6772,12 +6772,12 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 				},
 
 				async repairDatabase() {
-					await this.createSafetySnapshot(this.getPersistableState(), 'pre-repair');
+					if(!await this.createSafetySnapshot(this.getPersistableState(), 'pre-repair')){alert('Database repair stopped: a verified safety snapshot could not be created.');return false;}
 					this.normalizeData();
 					for (const log of this.logs) { if (!Array.isArray(log.attachments)) log.attachments=[]; if (!Array.isArray(log.history)) log.history=[]; }
 					for (const p of this.projects) { if (!Array.isArray(p.tasks)) p.tasks=[]; }
 					this.inventory.forEach(p => { p.quantity=Math.max(0, Number(p.quantity)||0); p.unitCost=Math.max(0, Number(p.unitCost)||0); });
-					await this.saveToStorage();
+					if(!await this.saveToStorage()){alert('Database repair was not saved. Reload before continuing.');return false;}
 					await this.runDatabaseHealthCheck();
 					alert('Safe data repair completed. A pre-repair snapshot was saved.');
 				},
@@ -8075,7 +8075,11 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  const blob=await this.readGarageAttachment(key);
  if(!blob)return null;
  return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error||Error("Attachment read failed"));r.readAsDataURL(blob);});
- });
+ },{hydrateLocalDocuments:async compact=>{
+ if(!this.garageDB)throw Error("Local original storage unavailable.");
+ const {createLiveDocumentAdapter}=await import("./garage-live-document-adapter.mjs");
+ return createLiveDocumentAdapter(this.garageDB).hydrate(compact);
+ }});
  },
  async inspectBackupFile(event){
  const file=event.target.files?.[0];event.target.value="";

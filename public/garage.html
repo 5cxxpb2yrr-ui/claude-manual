@@ -2125,7 +2125,7 @@
 			>
 				<div
 					class="w-full max-w-xl bg-zinc-900 border border-amber-500/30 rounded-2xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-4"
-					@click.away="if(!predictiveServiceBusy)modals.newRepair = false"
+					@click.away="if(!predictiveServiceBusy&&!maintenanceStockPicker&&!$event.target.closest('[data-maintenance-stock-picker]'))modals.newRepair = false"
 				>
 					<div class="flex justify-between items-center">
 						<h3 class="text-base font-bold text-white">
@@ -2227,8 +2227,8 @@
 
 <section x-show="predictiveService" class="rounded-xl border border-zinc-700 p-3 space-y-3" aria-label="Maintenance inventory">
 <h4 class="font-bold text-white">Parts &amp; consumables used</h4><p class="text-zinc-400">Select actual stock used. Stock is deducted only when the service is saved. Verify fitment and recorded units.</p>
-<template x-for="(row,index) in predictiveServiceRows" :key="index"><div class="space-y-2 border-b border-zinc-800 pb-2"><select aria-label="Maintenance stock item" x-model="row.id" @change="selectPredictiveStock(row)" :disabled="predictiveServiceBusy" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="">Select inventory</option><template x-for="p in predictiveStockChoices" :key="p.id"><option :value="String(p.id)" x-text="p.description+' · '+projectAvailableInventory(p)+' '+(p.unit||'each')+' available'"></option></template></select><label class="block">Actual quantity (<span x-text="row.unit||'unit'"></span>)<input aria-label="Maintenance quantity" type="number" min="0" step="any" inputmode="decimal" x-model="row.quantity" :disabled="predictiveServiceBusy" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label><button type="button" @click="predictiveServiceRows.splice(index,1)" :disabled="predictiveServiceBusy" class="garage-tap text-rose-300">Remove item</button></div></template>
-<button type="button" @click="predictiveServiceRows.push({id:'',quantity:'',unit:'',expectedQuantity:null})" :disabled="predictiveServiceBusy" class="garage-tap w-full border border-blue-400/50 rounded-lg text-blue-300 font-bold">+ Add inventory used</button><p role="alert" class="text-rose-300" x-show="predictiveServiceError" x-text="predictiveServiceError"></p></section>
+<template x-for="(row,index) in predictiveServiceRows" :key="row.id"><div class="space-y-2 border-b border-zinc-800 pb-2"><p class="font-bold text-white break-words" x-text="row.description"></p><p class="text-zinc-400" x-text="row.partNumber||'Part number not recorded'"></p><label class="block">Actual quantity (<span x-text="row.unit"></span>)<input aria-label="Maintenance quantity" type="number" min="0" step="any" inputmode="decimal" x-model="row.quantity" :disabled="predictiveServiceBusy" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label><button type="button" @click="predictiveServiceRows.splice(index,1)" :disabled="predictiveServiceBusy" class="garage-tap text-rose-300">Remove item</button></div></template>
+<button type="button" @click="openMaintenanceStockPicker()" :disabled="predictiveServiceBusy" class="garage-tap w-full border border-blue-400/50 rounded-lg text-blue-300 font-bold">+ Add inventory used</button><p role="alert" class="text-rose-300" x-show="predictiveServiceError" x-text="predictiveServiceError"></p></section>
 						<button :disabled="predictiveServiceBusy"
 							@click="saveNewRepairFromForm()"
 							class="w-full py-3 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-black rounded-xl shadow-lg shadow-emerald-500/20"
@@ -2239,7 +2239,12 @@
 				</div>
 			</div>
 
-			<!-- 4. NEW/EDIT PROJECT MODAL -->
+			<template x-if="maintenanceStockPicker"><div data-maintenance-stock-picker role="dialog" aria-modal="true" aria-label="Select maintenance inventory" class="fixed inset-0 z-[70] bg-black/85 flex items-center justify-center p-3"><div class="w-full max-w-lg h-[90dvh] bg-zinc-900 border border-blue-400/40 rounded-2xl flex flex-col overflow-hidden">
+<div class="p-3 border-b border-zinc-800 flex justify-between items-center gap-2"><div><h3 class="font-bold text-white">Select inventory</h3><p class="text-xs text-zinc-400" x-text="newRepairForm.vehicle"></p></div><button type="button" class="garage-tap text-zinc-300 px-3" @click="maintenanceStockPicker=false">Exit</button></div>
+<div class="p-3 space-y-2"><input type="search" aria-label="Search maintenance inventory" x-model="maintenanceStockSearch" placeholder="Search name, part number or barcode" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl p-3 text-white"><p class="text-xs text-zinc-400" x-text="maintenanceStockResults.length+' matching · '+Object.keys(maintenanceStockSelections).length+' selected'"></p></div>
+<div class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-2"><p x-show="!maintenanceStockResults.length" class="text-zinc-400">No available compatible inventory matches.</p><template x-for="part in maintenanceStockResults" :key="part.id"><div class="rounded-xl border p-3 space-y-2" :class="maintenanceStockSelections[String(part.id)]?'border-blue-400 bg-blue-950/20':'border-zinc-700 bg-zinc-950'"><button type="button" :aria-pressed="!!maintenanceStockSelections[String(part.id)]" @click="toggleMaintenanceStock(part)" class="garage-tap flex items-start text-left w-full gap-3"><span class="text-blue-300 shrink-0" x-text="maintenanceStockSelections[String(part.id)]?'☑':'☐'"></span><span class="min-w-0 flex-1"><strong class="block break-words line-clamp-2" x-text="part.displayDescription||part.description"></strong><small class="block text-zinc-400 break-all" x-text="part.partNumber||'No part number'"></small><small class="block text-emerald-300" x-text="projectAvailableInventory(part)+' '+(part.unit||'each')+' available'"></small><small class="block text-zinc-400" x-text="part.vehicleCompatibility||'Fitment not verified'"></small></span></button><template x-if="maintenanceStockSelections[String(part.id)]"><label class="block text-sm">Quantity (<span x-text="part.unit||'each'"></span>)<input aria-label="Selected maintenance quantity" type="number" min="0" step="any" inputmode="decimal" x-model="maintenanceStockSelections[String(part.id)].quantity" class="w-full p-2 rounded-lg bg-zinc-900 border border-zinc-700"></label></template></div></template></div>
+<div class="p-3 border-t border-zinc-800 space-y-2"><p role="alert" x-show="maintenanceStockError" x-text="maintenanceStockError" class="text-rose-300 text-sm"></p><button type="button" @click="addMaintenanceStockSelections()" :disabled="!Object.keys(maintenanceStockSelections).length" class="garage-tap w-full rounded-xl bg-blue-600 text-white font-bold disabled:opacity-40" x-text="'Add selected ('+Object.keys(maintenanceStockSelections).length+')'"></button></div></div></div></template>
+<!-- 4. NEW/EDIT PROJECT MODAL -->
 			<div
 				x-show="modals.newProject"
 				class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
@@ -3108,7 +3113,7 @@
 					isEditingRepair: false,
 					appSchemaVersion: 9, vendorOrders:[], vendorDuplicateId:null, vendorReceiptPreview:null, vendorReceiptPreviewBusy:false, missingStockDraft:{orderId:null,lineId:null,count:"",unitCost:"",partNumber:"",vehicleCompatibility:"",error:""}, vendorDraft:null,vendorPaste:"",captureBusy:false,vendorError:"",vendorBusy:false,vendorReceiveId:null,vendorReceiveAmounts:{}, inventoryLedger:[], inventorySaveTail:null, inventoryView:"stock",componentDraft:{id:null,rows:[],reason:"",verified:false},componentError:"",reconcileDraft:null,reconcileError:"",storageDraft:null,storageError:"",storageFilter:"",priceSearch:"",inventorySearch:"",inventoryForecastHorizon:20, inventoryShoppingMessage:"",
 					garageDB: null,
-					predictiveService:null,predictiveServiceRows:[],predictiveServiceBusy:false,predictiveServiceError:"",usageDraft:null,usageError:'',usageBusy:false,consumableDraft:null,consumableError:'',consumableBusy:false,consumableQuantity:'',
+					predictiveService:null,predictiveServiceRows:[],maintenanceStockPicker:false,maintenanceStockSearch:"",maintenanceStockSelections:{},maintenanceStockError:"",predictiveServiceBusy:false,predictiveServiceError:"",usageDraft:null,usageError:'',usageBusy:false,consumableDraft:null,consumableError:'',consumableBusy:false,consumableQuantity:'',
                     serviceImportRows: [], serviceImportError: '', serviceImportBusy: false, serviceImportSummary: '',
                     saveState: 'saved', lastSaveError:'', backupBusy:false, startupReadFailed:false, backupInspectBusy:false,backupInspectReport:null,backupInspectError:'',
 					lastSavedAt: null,
@@ -6368,6 +6373,10 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 						return 'bg-emerald-400';
 					},
 
+ openMaintenanceStockPicker(){this.maintenanceStockSearch="";this.maintenanceStockSelections={};this.maintenanceStockError="";this.maintenanceStockPicker=true;},
+ get maintenanceStockResults(){const q=this.maintenanceStockSearch.trim().toLowerCase();return this.predictiveStockChoices.filter(p=>!this.predictiveServiceRows.some(r=>String(r.id)===String(p.id))&&(!q||[p.description,p.displayDescription,p.partNumber,p.barcode,p.vendor].some(v=>String(v||"").toLowerCase().includes(q))));},
+ toggleMaintenanceStock(p){const id=String(p.id);if(this.maintenanceStockSelections[id]){delete this.maintenanceStockSelections[id];return;}this.maintenanceStockSelections[id]={id,description:p.displayDescription||p.description,partNumber:p.partNumber||"",quantity:Math.min(1,this.projectAvailableInventory(p)),unit:p.unit||"each",expectedQuantity:Number(p.quantity)};},
+ addMaintenanceStockSelections(){const rows=Object.values(this.maintenanceStockSelections);if(!rows.length)return;for(const row of rows){const p=this.predictiveStockChoices.find(p=>String(p.id)===row.id),q=Number(row.quantity);if(!p||Number(p.quantity)!==row.expectedQuantity||!Number.isFinite(q)||q<=0||q>this.projectAvailableInventory(p)||(["each","ea","piece","pieces"].includes(row.unit.toLowerCase())&&!Number.isInteger(q))){this.maintenanceStockError="Review selected quantities and available stock.";return;}}this.predictiveServiceRows.push(...rows);this.maintenanceStockPicker=false;this.maintenanceStockSelections={};},
  get predictiveStockChoices(){return this.projectCompatibleInventory({vehicleId:this.predictiveService?.vehicleId}).filter(p=>!p.componentConversion&&this.projectAvailableInventory(p)>0);},
  selectPredictiveStock(row){const p=this.predictiveStockChoices.find(p=>String(p.id)===String(row.id));row.unit=p?(p.unit||"each"):"";row.expectedQuantity=p?Number(p.quantity):null;row.quantity="";},
  openPredictiveService(item){

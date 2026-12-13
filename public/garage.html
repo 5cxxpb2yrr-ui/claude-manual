@@ -241,7 +241,8 @@
 				class="garage-ambient fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-64 bg-emerald-500/5 blur-[140px] pointer-events-none z-0"
 			></div>
 
-	<template x-if="syncWorking&&syncAutomaticRun"><div class="fixed inset-0 z-[150] bg-black/70 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Automatic synchronization in progress"><div class="rounded-xl bg-zinc-900 border border-zinc-700 p-4 w-full max-w-sm"><p class="font-bold text-white">Synchronizing saved records</p><p class="text-sm text-zinc-300">Editing resumes when this check finishes. No automatic conflict decisions.</p></div></div></template><div x-show="syncReloadRequired&&!syncJournalOpen" class="fixed inset-x-0 top-0 z-[125] bg-amber-500 text-black p-3"><p class="font-bold">Saved records changed.</p><button type="button" @click="syncJournalOpen=true" class="garage-tap underline">Review and reload</button></div><!-- ================= TOP APPLICATION HEADER ================= -->
+	<template x-if="syncWorking&&syncAutomaticRun"><div class="fixed inset-0 z-[150] bg-black/70 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Automatic synchronization in progress"><div class="rounded-xl bg-zinc-900 border border-zinc-700 p-4 w-full max-w-sm"><p class="font-bold text-white">Synchronizing saved records</p><p class="text-sm text-zinc-300">Editing resumes when this check finishes. No automatic conflict decisions.</p></div></div></template><div x-show="syncReloadRequired&&!syncJournalOpen" class="fixed inset-x-0 top-0 z-[125] bg-amber-500 text-black p-3"><p class="font-bold">Saved records changed.</p><button type="button" @click="syncJournalOpen=true" class="garage-tap underline">Review and reload</button></div><template x-if="startupReadFailed"><section role="alert" data-startup-recovery class="relative z-40 bg-rose-950 border-b border-rose-500/50 p-3 space-y-2"><p class="text-sm font-bold text-white">Saved records could not be opened safely</p><p class="text-xs text-rose-200 break-words" x-text="lastSaveError"></p><p class="text-xs text-rose-100">Editing and backup replacement are blocked. Do not clear browser storage. Close other MotorNote tabs, then reload. The history recovery page can inspect existing service records without changing them.</p><div class="grid grid-cols-2 gap-2"><button type="button" @click="location.reload()" class="garage-tap rounded-lg border border-rose-300 text-white font-bold">Reload</button><a href="/history-recovery.html" target="_blank" rel="noopener noreferrer" class="garage-tap flex items-center justify-center rounded-lg border border-rose-300 text-white text-sm font-bold">Inspect history</a></div></section></template>
+<!-- ================= TOP APPLICATION HEADER ================= -->
 <header
 	class="garage-header sticky top-0 z-40 bg-zinc-950 border-b border-zinc-800/80 px-3 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-2 overflow-hidden"
 >
@@ -6777,7 +6778,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 					} catch (e) { console.warn('Safety snapshot failed', e); return null; }
 				},
 
-				async createManualBackup() { const snapshot=await this.createSafetySnapshot(this.getPersistableState(), 'manual'); if(!snapshot){alert('Safety snapshot could not be created. Check storage and export a backup before continuing.');return false;} alert('Safety snapshot created.'); await this.runDatabaseHealthCheck();return true; },
+				async createManualBackup() { let saved;try{saved=await this.readCommittedGarageState();}catch(e){alert(e.message);return false;}const snapshot=await this.createSafetySnapshot(saved, 'manual'); if(!snapshot){alert('Safety snapshot could not be created. Check storage and export a backup before continuing.');return false;} alert('Safety snapshot created.'); await this.runDatabaseHealthCheck();return true; },
 
 				async runDatabaseHealthCheck() {
 					const issues = [], warnings = [];
@@ -8106,7 +8107,14 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
 
 					maintenancePlanCost(plan) { return (plan?.parts||[]).reduce((a,p)=>a+Number(p.unitCost||0)*Number(p.quantity||0),0); },
 
-				async portableGarageState(state=this.getPersistableState()){
+				async readCommittedGarageState(){
+ await this.inventorySaveTail;
+ if(this.startupReadFailed||this.syncReloadRequired)throw Error("Reload saved records before continuing.");
+ const state=this.garageDB?await this.loadGarageState():JSON.parse(localStorage.getItem("motornote_pro_app_state")||"null");
+ if(!state||state.savedAt!==this.lastSavedAt)throw Error("Saved records changed on another tab or device. Reload before continuing.");
+ return state;
+ },
+ async portableGarageState(state=this.getPersistableState()){
  return window.MotorNoteBackup.portable(state,async key=>{
  if(!key||!this.garageDB)return null;
  const blob=await this.readGarageAttachment(key);
@@ -8276,7 +8284,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  },
  async saveR2Backup(){
  if(this.backupBusy||this.startupReadFailed)return false;this.backupBusy=true;this.r2BackupError="";this.r2BackupStatus="Preparing verified backup…";
- try{await this.inventorySaveTail;const state=await this.portableGarageState();await window.MotorNoteBackup.inspect(state,this.appSchemaVersion,window.MotorNoteInventoryEngine.audit);const bytes=new TextEncoder().encode(JSON.stringify(state));if(bytes.byteLength>16*1048576)throw Error("Backup exceeds the current 16 MiB cloud limit. Use manual JSON export.");
+ try{const state=await this.portableGarageState(await this.readCommittedGarageState());await window.MotorNoteBackup.inspect(state,this.appSchemaVersion,window.MotorNoteInventoryEngine.audit);const bytes=new TextEncoder().encode(JSON.stringify(state));if(bytes.byteLength>16*1048576)throw Error("Backup exceeds the current 16 MiB cloud limit. Use manual JSON export.");
  const checksum=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
  this.r2BackupStatus="Uploading and verifying…";const response=await fetch("/api/garage-backup/snapshots",{method:"POST",credentials:"same-origin",redirect:"error",headers:{"content-type":"application/json","x-backup-sha256":checksum,...(this.backupDeviceId?{"x-backup-device-id":this.backupDeviceId,"x-backup-device-name":encodeURIComponent(this.backupDeviceName)}:{})},body:bytes});const result=await response.json();if(!response.ok||result.verified!==true||result.id!==checksum||result.bytes!==bytes.byteLength)throw Error(result.error||"Cloud backup was not verified.");
  this.lastR2BackupId=result.id;this.backupDeviceLastUpload=result.uploadedAt;this.persistBackupDevice();this.r2BackupStatus="R2 backup verified · "+new Date(result.uploadedAt).toLocaleString();this.r2BackupRows=null;return true;
@@ -8290,7 +8298,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  this.clearCloudRestore();this.cloudRestoreOpen=true;this.backupBusy=true;
  try{this.$refs.cloudRestoreDialog.showModal();this.$refs.cloudRestoreBody.scrollTop=0;await this.inventorySaveTail;const response=await fetch("/api/garage-backup/snapshots/"+row.id,{credentials:"same-origin",redirect:"error",cache:"no-store"});if(!response.ok||response.headers.get("x-backup-sha256")!==row.id)throw Error("Cloud backup retrieval failed.");if(row.bytes>16*1048576)throw Error("Cloud backup exceeds review limit.");
  const bytes=new Uint8Array(await response.arrayBuffer());if(bytes.byteLength!==row.bytes)throw Error("Cloud backup size changed.");
- const review=await window.MotorNoteBackup.reviewCloudRestore(bytes,row.id,this.getPersistableState(),this.appSchemaVersion,window.MotorNoteInventoryEngine.audit);
+ const review=await window.MotorNoteBackup.reviewCloudRestore(bytes,row.id,await this.readCommittedGarageState(),this.appSchemaVersion,window.MotorNoteInventoryEngine.audit);
  this.cloudRestoreRaw=review.raw;delete review.raw;this.cloudRestoreReview={...review,uploadedAt:row.uploadedAt};return true;
  }catch(e){this.cloudRestoreError=e.message;return false;}finally{this.backupBusy=false;}
  },
@@ -8306,7 +8314,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  async exportJSON(){
  if(this.backupBusy||this.startupReadFailed)return false;this.backupBusy=true;this.backupExportStatus="";this.backupExportError="";
  try{
- await this.inventorySaveTail;const state=await this.portableGarageState();
+ const state=await this.portableGarageState(await this.readCommittedGarageState());
  await window.MotorNoteBackup.inspect(state,this.appSchemaVersion,window.MotorNoteInventoryEngine.audit);
  const stamp=new Date().toISOString().replace(/[:.]/g,"-"),blob=new Blob([JSON.stringify(state,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");
  a.href=url;a.download="motornote-backup-"+stamp+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
@@ -8318,7 +8326,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  if(this.backupBusy||this.startupReadFailed||this.inventorySaving||this.vendorBusy||this.guidedSaving||this.guidedServiceBusy||this.maintenanceMutationBusy)return false;
  this.backupBusy=true;let prior=null,applied=false;
  try{
- await this.inventorySaveTail;prior=this.getPersistableState();
+ prior=await this.readCommittedGarageState();
  if(expectedFingerprint&&await window.MotorNoteBackup.restoreFingerprint(prior)!==expectedFingerprint)throw Error("Local records changed after review. Review the cloud backup again.");
  const candidate=window.MotorNoteBackup.candidate(prior,input,window.MotorNoteInventoryEngine.audit);
  window.MotorNoteConsumables.readVehicles(candidate.vehicles);

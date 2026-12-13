@@ -169,7 +169,7 @@ function persistJournaledState(db,state,reason,id,expectedSavedAt,prepared=null)
   tx.oncomplete=()=>resolve(batch);tx.onabort=()=>reject(failure||tx.error||Error("State and journal write aborted."));tx.onerror=()=>reject(failure||tx.error||Error("State and journal write failed."));
   const previous=store.get("current"),checkpoint=meta.get("sync-checkpoint-v1"),counter=meta.get("sync-journal-sequence-v1");
   counter.onsuccess=()=>{try{
-   if(checkpoint.result&&previous.result?.value?.savedAt!==expectedSavedAt)throw Error("Saved records changed on another tab or device. Reload before saving.");
+   if((checkpoint.result||prepared)&&((previous.result?.value?.savedAt??null)!==(expectedSavedAt??null)))throw Error("Saved records changed on another tab or device. Reload before saving.");
    const last=counter.result?.value??0;
    if(!Number.isSafeInteger(last)||last<0||last>=Number.MAX_SAFE_INTEGER)throw Error("Invalid local journal sequence.");
    const raw=previous.result?.value;

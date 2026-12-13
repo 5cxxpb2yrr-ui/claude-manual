@@ -1431,6 +1431,16 @@ async function run(name,launcher){
  console.log(name,"universal search categories, exact inventory and purchase routing passed");
 
  
+ phase="contextual stock selection";
+ await app(page,a=>a.openEditPartModal(a.inventory.find(p=>p.partNumber==="RAGS-FIXTURE")));
+ await page.getByRole("button",{name:"Use Inventory",exact:true}).click();
+ const contextualUsage=page.getByRole("dialog",{name:"Record stock used"});
+ await contextualUsage.waitFor({state:"visible"});
+ assert.equal(await app(page,a=>String(a.usageDraft.id)),String(initial.stockId));
+ assert.equal(await contextualUsage.locator('[x-model="usageDraft.id"]').isVisible(),false);
+ assert.match(await contextualUsage.textContent(),/Fixture shop rags/);
+ await contextualUsage.getByRole("button",{name:"Close stock usage"}).click();
+ await contextualUsage.waitFor({state:"hidden"});
  phase="confirmed consumption";
  await context.setOffline(true);
  await page.getByRole("button",{name:"Capture",exact:true}).click();

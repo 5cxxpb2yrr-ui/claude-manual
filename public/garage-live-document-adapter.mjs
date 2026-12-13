@@ -7,6 +7,22 @@ const done=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>
 // Compare the exact physical row, not only the timestamp: compaction does
 // not change logical record identity or the savedAt value.
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// Read physical state before the write transaction. Only compact references
+// require asynchronous vault access; no crypto or network waits inside IDB writes.
+export const hasLiveDocumentReferences=state=>(state?.sourceDocuments||[]).some(row=>row?.source?.syncFileRef!==undefined);
+export async function hydrateLiveDocumentState(db,state){
+ return hasLiveDocumentReferences(state)?createLocalDocumentVault(db).hydrate(state):state;
+}
+export async function stageLiveDocumentState(db){
+ const tx=db.transaction("state","readonly"),end=done(tx);
+ const row=await request(tx.objectStore("state").get("current"));await end;
+ const raw=row?.value;
+ return {raw,full:await hydrateLiveDocumentState(db,raw)};
+}
+export function verifiedTransactionState(staged,raw){
+ if(!same(staged.raw,raw))throw Error("Saved records changed during synchronization preparation. Retry from the current database.");
+ return staged.full;
+}
 export function replaceLiveDocumentRow(db,expected,replacement){
  return new Promise((resolve,reject)=>{
   const tx=db.transaction("state","readwrite"),store=tx.objectStore("state");

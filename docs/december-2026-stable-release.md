@@ -1,0 +1,26 @@
+# December 2026 stable release gate
+
+Target readiness: December 21, 2026, subject to verified CI and owner acceptance. This is a release scope, not a claim that all acceptance checks have passed.
+
+## Release scope
+
+- Existing repair projects, guided execution, factory evidence and manual navigation.
+- Inventory, purchasing, receiving, consumables, document import, linked records, reminders and maintenance.
+- Local-first operation, verified portable exports, local snapshots, R2 and optional Google Drive backup, explicit synchronization and conflict review.
+- Document-original verification and reviewable storage estimates. Covered history optimization remains explicitly reversible.
+
+## Defer until after stable release
+
+- Persistent compact live-state writes and any irreversible storage conversion. The current inline representation remains the downgrade-compatible default. Do not expose live migration as an operational control until every supported rollback build can recover the originals and a full device acceptance cycle passes.
+- New paid services, autonomous API development and unrelated roadmap expansion.
+
+## Required release evidence
+
+1. Current candidate commit passes unit tests, Chromium and WebKit browser lifecycle, Wrangler dry-run and protected preview verification. No production deployment as part of CI.
+2. Confirm no false journal operations, stale-tab overwrites, missing original exports or unsupported recovery imports. Validate pre-baseline and adopted-baseline writes, offline save/reload and two-device sync.
+3. On the protected preview, verify actual iPhone Safari navigation, guided repair steps/manual/zoom, inventory editor, document import and original opening, reminder creation, backup/export, sync conflict handling and print/PDF acceptance. Use disposable fixtures where practical; never reset personal data for acceptance.
+4. Review release diff against current main, including archived paid automation and deployment guards. Ensure any main-only governance changes survive consolidation. Record candidate SHA, CI run, device results and unresolved findings.
+5. Obtain explicit owner approval before merging the release PR. Revalidate the exact merged main commit. Obtain separate explicit approval before production deployment.
+6. Preserve verified portable backups and the prior compatible recovery build. Stop rather than deploy when a blocking finding is unresolved.
+
+No paid automation is authorized. Existing service quotas still apply.

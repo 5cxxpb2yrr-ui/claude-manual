@@ -376,19 +376,31 @@
  <p role="alert" x-show="consumableError" x-text="consumableError" class="text-sm text-rose-300"></p></div></div></template>
  <template x-if="modals.usage && usageDraft"><div class="fixed inset-0 z-[60] bg-black/75 flex items-end justify-center" role="dialog" aria-modal="true" aria-label="Record stock used"><div class="w-full max-w-md bg-zinc-900 rounded-t-2xl border border-zinc-800 p-4 space-y-3 max-h-[85dvh] overflow-y-auto" style="padding-bottom:max(16px,env(safe-area-inset-bottom))">
  <div class="flex items-center justify-between"><h2 class="font-bold text-amber-300">Record stock used</h2><button type="button" :disabled="usageBusy" @click="modals.usage=false" class="garage-close garage-labeled-close" aria-label="Close stock usage">Close</button></div>
- <label class="block text-sm">Stock item<select x-model="usageDraft.id" @change="selectUsageStock()" class="block w-full bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="">Select stock</option><template x-for="p in inventory" :key="p.id"><option :value="String(p.id)" x-text="p.description+' · '+(p.unit||'each')"></option></template></select></label>
+ <div x-show="usageDraft.locked" class="rounded-lg border border-zinc-700 p-3"><p class="font-bold" x-text="usageDraft.description"></p><p class="text-xs text-zinc-400">Selected from inventory</p></div><label x-show="!usageDraft.locked" class="block text-sm">Stock item<select x-model="usageDraft.id" @change="selectUsageStock()" class="block w-full bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="">Select stock</option><template x-for="p in inventory" :key="p.id"><option :value="String(p.id)" x-text="p.description+' · '+(p.unit||'each')"></option></template></select></label>
  <p class="text-xs text-zinc-400" x-text="usageDraft.unit?'Recorded balance: '+usageDraft.expectedQuantity+' '+usageDraft.unit:''"></p>
  <label class="block text-sm">Actual quantity used<input x-model="usageDraft.quantity" type="number" min="0" step="any" inputmode="decimal" class="block w-full bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
  <label class="block text-sm">Reason<input x-model="usageDraft.reason" maxlength="300" placeholder="Cleaned tools, wiped workbench…" class="block w-full bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label>
  <p class="text-xs text-zinc-400">Record actual unreserved stock consumed. Use physical count for corrections and the vehicle refill workflow for reservoir refills.</p>
  <button type="button" :disabled="usageBusy" @click="saveUsage()" class="garage-tap w-full bg-amber-500 text-zinc-950 rounded-lg font-bold">Confirm stock used</button><p role="alert" x-show="usageError" x-text="usageError" class="text-xs text-rose-300"></p></div></div></template>
+ <template id="mn-predictive-card"><div class="glass-panel p-4 relative space-y-3" data-predictive-card>
+<p x-show="currentTab==='dashboard'" class="text-xs font-black uppercase tracking-wide text-amber-300">Next best action</p>
+<div class="flex items-start justify-between gap-2"><span class="text-[10px] font-bold px-2 py-1 rounded uppercase border" :class="getStatusBadgeClass(item.status)" x-text="item.status"></span><button type="button" @click="openPredictiveService(item)" class="garage-tap px-3 rounded-xl bg-amber-500 text-zinc-950 font-bold shrink-0">Log Service</button></div>
+<h3 class="text-base font-bold text-white break-words" x-text="item.serviceName"></h3>
+<p class="text-xs text-zinc-400" x-text="item.vehicleName"></p>
+<p class="text-xs text-zinc-400" x-text="'Standard Interval: Every '+item.intervalMiles.toLocaleString()+' mi'"></p>
+<div class="space-y-1"><div class="flex justify-between text-xs font-mono"><span class="text-zinc-400">Urgency Meter</span><span class="font-bold text-amber-400" x-text="item.urgencyScore+'%'"></span></div><div class="w-full bg-zinc-900 h-3 rounded-full overflow-hidden border border-zinc-800"><div class="h-full" :class="getBarBgClass(item.status)" :style="'width: '+item.urgencyScore+'%'"></div></div></div>
+<div class="grid grid-cols-2 gap-3 pt-2 border-t border-zinc-800 text-xs font-mono"><div><span class="text-zinc-500 block">NEXT DUE MI</span><strong x-text="item.nextDueMileage.toLocaleString()+' mi'"></strong></div><div><span class="text-zinc-500 block">REMAINING MI</span><strong :class="item.remainingMiles<0?'text-rose-400':'text-emerald-400'" x-text="item.remainingMiles.toLocaleString()+' mi'"></strong></div><div><span class="text-zinc-500 block">ESTIMATED DUE</span><strong x-text="item.nextDueDate"></strong></div><div><span class="text-zinc-500 block">REMAINING DAYS</span><strong class="text-amber-400" x-text="item.remainingDays+' days'"></strong></div></div>
+<div class="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-800 text-xs"><div><span class="text-zinc-500 block uppercase">Prediction Basis</span><strong x-text="item.basis==='mileage'?'Mileage':'Time'"></strong></div><div><span class="text-zinc-500 block uppercase">Confidence</span><strong class="text-amber-400" x-text="item.confidence"></strong></div></div>
+<button type="button" class="garage-tap w-full rounded-xl border border-blue-400/50 text-blue-300 font-bold" @click="openPredictiveService(item)">Use / Assign Inventory</button>
+</div></template>
  <!-- ================= MAIN CONTENT AREA ================= -->
 			<main class="garage-main flex-1 px-4 sm:px-6 pt-5 pb-24 z-10">
 				<!-- 1. DASHBOARD TAB -->
 				<template x-if="currentTab === 'dashboard'"><div class="space-y-6" data-garage-tab="dashboard">
 					<div class="space-y-3"><template x-for="mission in [garageMission]" :key="'garage-mission'"><section class="space-y-3" x-data="{missionGroup:''}">
  <div class="mn-mission-heading"><div><p class="mn-eyebrow">MotorNote</p><h1>Mission Control</h1></div><span>All vehicles</span></div>
- <template x-if="mission.next"><button type="button" @click="openGarageMission(mission.next)" class="glass-panel mn-next w-full text-left px-4 py-3 flex items-center justify-between gap-3"><span class="min-w-0"><span class="block text-[10px] font-black uppercase tracking-wide text-amber-300">Next best action</span><span class="block font-bold text-white mt-1" x-text="mission.next.title"></span><span class="block text-xs text-zinc-400 mt-1" x-text="mission.next.detail"></span></span><span class="text-amber-300 shrink-0">→</span></button></template>
+ <template x-for="item in missionPrediction(mission.next)" :key="item.vehicleId+':'+item.id"><div x-html="predictiveCardMarkup"></div></template>
+ <template x-if="mission.next && !missionPrediction(mission.next).length"><button type="button" @click="openGarageMission(mission.next)" class="glass-panel mn-next w-full text-left px-4 py-3 flex items-center justify-between gap-3"><span class="min-w-0"><span class="block text-[10px] font-black uppercase tracking-wide text-amber-300">Next best action</span><span class="block font-bold text-white mt-1" x-text="mission.next.title"></span><span class="block text-xs text-zinc-400 mt-1" x-text="mission.next.detail"></span></span><span class="text-amber-300 shrink-0">→</span></button></template>
  <template x-if="!mission.next"><div class="glass-panel p-3"><p class="text-[10px] font-bold uppercase text-amber-300">Next best action</p><p class="text-sm" x-text="mission.incomplete?'Some data unavailable':'No actionable items in the current records'"></p><p class="text-xs text-zinc-400">This is a record-based review, not a mechanical safety assessment.</p></div></template>
  <button type="button" @click="openReminderList()" class="glass-panel garage-tap w-full px-3 py-2 flex items-center justify-between gap-2 text-left"><span class="min-w-0"><strong class="block text-sm">Reminders &amp; observations</strong><span class="block text-xs text-zinc-400" x-text="reminderOpenCount+' open reminders'"></span></span><span class="text-amber-300" aria-hidden="true">→</span></button>
  <p x-show="mission.incomplete" class="text-xs text-amber-300">Some source data could not be evaluated. Review the listed data issues.</p>
@@ -649,107 +661,7 @@
 					</div>
 
 					<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-						<template
-							x-for="item in predictiveItems"
-							:key="item.id"
-						>
-							<div class="glass-panel p-5 relative space-y-3">
-								<div class="flex justify-between items-start">
-									<div>
-										<span
-											class="text-[10px] font-bold px-2 py-0.5 rounded uppercase border"
-											:class="getStatusBadgeClass(item.status)"
-											x-text="item.status"
-										></span>
-										<h3
-											class="text-base font-bold text-white mt-1"
-											x-text="item.serviceName"
-										></h3>
-										<p
-											class="text-xs text-zinc-400"
-											x-text="'Standard Interval: Every ' + item.intervalMiles.toLocaleString() + ' mi'"
-										></p>
-									</div>
-									<button
-										@click="triggerUpcomingService(activeVehicle.name, item.serviceName)"
-										class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold shadow-md shadow-amber-500/20"
-									>
-										Log Service
-									</button>
-								</div>
-
-								<!-- Visual Urgency Gauge Bar -->
-								<div class="space-y-1">
-									<div
-										class="flex justify-between text-xs font-mono"
-									>
-										<span class="text-zinc-400"
-											>Urgency Meter</span
-										>
-										<span
-											class="font-bold text-amber-400"
-											x-text="item.urgencyScore + '%'"
-										></span>
-									</div>
-									<div
-										class="w-full bg-zinc-900 h-3 rounded-full overflow-hidden border border-zinc-800"
-									>
-										<div
-											class="h-full transition-all duration-500"
-											:class="getBarBgClass(item.status)"
-											:style="`width: ${item.urgencyScore}%`"
-										></div>
-									</div>
-								</div>
-
-								<div
-									class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-zinc-800 text-xs font-mono"
-								>
-									<div>
-										<span
-											class="text-zinc-500 block text-[10px]"
-											>NEXT DUE MI</span
-										><span
-											class="text-white font-bold"
-											x-text="item.nextDueMileage.toLocaleString() + ' mi'"
-										></span>
-									</div>
-									<div>
-										<span
-											class="text-zinc-500 block text-[10px]"
-											>REMAINING MI</span
-										><span
-											class="font-bold"
-											:class="item.remainingMiles < 0 ? 'text-rose-400' : 'text-emerald-400'"
-											x-text="item.remainingMiles.toLocaleString() + ' mi'"
-										></span>
-									</div>
-									<div>
-										<span
-											class="text-zinc-500 block text-[10px]"
-											>ESTIMATED DUE</span
-										><span
-											class="text-white font-bold"
-											x-text="item.nextDueDate"
-										></span>
-									</div>
-									<div>
-										<span
-											class="text-zinc-500 block text-[10px]"
-											>REMAINING DAYS</span
-										><span
-											class="text-amber-400 font-bold"
-											x-text="item.remainingDays + ' days'"
-										></span>
-									</div>
-							</div>
-							<div class="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-800 text-[10px]">
-									<div><span class="text-zinc-500 block uppercase">Prediction Basis</span><span class="text-white font-bold" x-text="item.basis === 'mileage' ? 'Mileage' : 'Time'"></span></div>
-									<div><span class="text-zinc-500 block uppercase">Confidence</span><span class="text-amber-400 font-bold" x-text="item.confidence"></span></div>
-								</div>
-								</div>
-							</div>
-						</template>
+<template x-for="item in predictiveItems.map(p=>({...p,vehicleId:activeVehicle.id,vehicleName:activeVehicle.name}))" :key="item.id"><div x-html="predictiveCardMarkup"></div></template>
 					</div>
 				</div></template>
 
@@ -2220,7 +2132,7 @@
 							Repair Wizard Intake
 						</h3>
 						<button
-							@click="modals.newRepair = false"
+							@click="modals.newRepair = false" :disabled="predictiveServiceBusy"
 							class="text-zinc-400 hover:text-white p-2.5 -m-1 rounded-lg leading-none garage-labeled-close"
 						>Close</button>
 					</div>
@@ -2231,7 +2143,7 @@
 								>Target Vehicle</label
 							>
 							<select
-								x-model="newRepairForm.vehicle"
+								x-model="newRepairForm.vehicle" :disabled="!!predictiveService||predictiveServiceBusy"
 								class="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"
 							>
 								<template x-for="v in vehicles" :key="v.id">
@@ -2313,7 +2225,11 @@
 							></textarea>
 						</div>
 
-						<button
+<section x-show="predictiveService" class="rounded-xl border border-zinc-700 p-3 space-y-3" aria-label="Maintenance inventory">
+<h4 class="font-bold text-white">Parts &amp; consumables used</h4><p class="text-zinc-400">Select actual stock used. Stock is deducted only when the service is saved. Verify fitment and recorded units.</p>
+<template x-for="(row,index) in predictiveServiceRows" :key="index"><div class="space-y-2 border-b border-zinc-800 pb-2"><select aria-label="Maintenance stock item" x-model="row.id" @change="selectPredictiveStock(row)" :disabled="predictiveServiceBusy" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg p-2"><option value="">Select inventory</option><template x-for="p in predictiveStockChoices" :key="p.id"><option :value="String(p.id)" x-text="p.description+' · '+projectAvailableInventory(p)+' '+(p.unit||'each')+' available'"></option></template></select><label class="block">Actual quantity (<span x-text="row.unit||'unit'"></span>)<input aria-label="Maintenance quantity" type="number" min="0" step="any" inputmode="decimal" x-model="row.quantity" :disabled="predictiveServiceBusy" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg p-2"></label><button type="button" @click="predictiveServiceRows.splice(index,1)" :disabled="predictiveServiceBusy" class="garage-tap text-rose-300">Remove item</button></div></template>
+<button type="button" @click="predictiveServiceRows.push({id:'',quantity:'',unit:'',expectedQuantity:null})" :disabled="predictiveServiceBusy" class="garage-tap w-full border border-blue-400/50 rounded-lg text-blue-300 font-bold">+ Add inventory used</button><p role="alert" class="text-rose-300" x-show="predictiveServiceError" x-text="predictiveServiceError"></p></section>
+						<button :disabled="predictiveServiceBusy"
 							@click="saveNewRepairFromForm()"
 							class="w-full py-3 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-black rounded-xl shadow-lg shadow-emerald-500/20"
 						>
@@ -2613,7 +2529,7 @@
 							</div>
 						</div>
 						<p x-show="guidedInventoryCapture" class="text-sm text-amber-300">Confirm the actual quantity, cost and fitment. Saving links this stock to the original requirement; it does not reserve or consume it.</p><label class="block text-zinc-400">Vehicle compatibility<select x-model="newPartForm.vehicleCompatibility" class="mt-1 w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2 text-white"><option value="">Not verified</option><option value="Universal">Universal</option><template x-for="name in inventoryCompatibilityOptions()" :key="name"><option :value="name" x-text="name"></option></template></select></label>
-						<p x-show="editingInventoryId!==null" class="text-xs text-zinc-400" x-text="'Reserved: '+inventoryReservedCount(editingInventoryId)+' · Available after edit: '+Math.max(0,Number(newPartForm.quantity||0)-inventoryReservedCount(editingInventoryId))"></p>
+						<button type="button" x-show="editingInventoryId!==null && !guidedInventoryCapture" :disabled="inventorySaving||vendorBusy" @click="modals.newPart=false;openUsage(editingInventoryId)" class="garage-tap w-full rounded-xl border border-blue-400/50 text-blue-300 font-bold">Use Inventory</button><p x-show="editingInventoryId!==null" class="text-xs text-zinc-400" x-text="'Reserved: '+inventoryReservedCount(editingInventoryId)+' · Available after edit: '+Math.max(0,Number(newPartForm.quantity||0)-inventoryReservedCount(editingInventoryId))"></p>
 						<section x-show="editingInventoryId!==null&&inventoryRecordLinks(editingInventoryId).length" class="rounded-lg border border-zinc-800 p-3 space-y-1" aria-label="Related records"><h3 class="text-xs font-bold text-zinc-400">Related records</h3><template x-for="link in inventoryRecordLinks(editingInventoryId)" :key="link.key"><button type="button" @click="openInventoryRecordLink(link)" :disabled="inventorySaving||vendorBusy" class="block w-full text-left py-2 text-xs text-amber-300" x-text="link.label+' →'"></button></template></section>
 						<p x-show="inventoryError" x-text="inventoryError" class="text-xs text-rose-300"></p><button type="button" x-show="inventory.some(p=>String(p.id)===String(editingInventoryId)&&!p.componentConversion&&!p.componentSource&&Number(p.quantity)>0)" @click="startComponentSplit(editingInventoryId)" :disabled="inventorySaving||vendorBusy" class="w-full rounded-lg border border-amber-500/40 text-amber-300 font-bold py-2 text-xs">Split into components</button><button type="button" x-show="editingInventoryId!==null" @click="deleteInventoryItem(editingInventoryId)" :disabled="inventorySaving" class="text-xs text-rose-400 font-bold py-1">Delete item</button>
 						<button type="button" :disabled="inventorySaving" @click="saveNewPart()"
@@ -3192,7 +3108,7 @@
 					isEditingRepair: false,
 					appSchemaVersion: 9, vendorOrders:[], vendorDuplicateId:null, vendorReceiptPreview:null, vendorReceiptPreviewBusy:false, missingStockDraft:{orderId:null,lineId:null,count:"",unitCost:"",partNumber:"",vehicleCompatibility:"",error:""}, vendorDraft:null,vendorPaste:"",captureBusy:false,vendorError:"",vendorBusy:false,vendorReceiveId:null,vendorReceiveAmounts:{}, inventoryLedger:[], inventorySaveTail:null, inventoryView:"stock",componentDraft:{id:null,rows:[],reason:"",verified:false},componentError:"",reconcileDraft:null,reconcileError:"",storageDraft:null,storageError:"",storageFilter:"",priceSearch:"",inventorySearch:"",inventoryForecastHorizon:20, inventoryShoppingMessage:"",
 					garageDB: null,
-					usageDraft:null,usageError:'',usageBusy:false,consumableDraft:null,consumableError:'',consumableBusy:false,consumableQuantity:'',
+					predictiveService:null,predictiveServiceRows:[],predictiveServiceBusy:false,predictiveServiceError:"",usageDraft:null,usageError:'',usageBusy:false,consumableDraft:null,consumableError:'',consumableBusy:false,consumableQuantity:'',
                     serviceImportRows: [], serviceImportError: '', serviceImportBusy: false, serviceImportSummary: '',
                     saveState: 'saved', lastSaveError:'', backupBusy:false, startupReadFailed:false, backupInspectBusy:false,backupInspectReport:null,backupInspectError:'',
 					lastSavedAt: null,
@@ -5348,6 +5264,8 @@
  }
  return rows.sort((a,b)=>b.rank-a.rank||a.key.localeCompare(b.key));
  },
+ get predictiveCardMarkup(){return document.getElementById("mn-predictive-card").innerHTML;},
+ missionPrediction(action){if(action?.target?.tab!=="predictive"||!String(action.id).startsWith("maintenance:"))return [];const vehicle=this.vehicles.find(v=>String(v.id)===String(action.target.vehicleId));return vehicle?this.predictiveForVehicle(vehicle).filter(p=>action.id==="maintenance:"+vehicle.id+":"+p.id).map(p=>({...p,vehicleId:vehicle.id,vehicleName:vehicle.name})):[];},
  get garageMission(){
  const errors=[],safe=(section,fn,fallback)=>{try{return fn();}catch(err){errors.push({section});return fallback;}},vehicles=this.vehicles||[],name=id=>vehicles.find(v=>String(v.id)===String(id))?.name||"Vehicle not recorded";
  const predictions=safe("maintenance schedules",()=>vehicles.flatMap(v=>this.predictiveForVehicle(v).map(p=>({...p,vehicleId:v.id,vehicleName:v.name}))),[]);
@@ -5733,11 +5651,11 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
  buildInventoryIntelligence(forecast,storage,integrity){return window.MotorNoteDemandEngine.inventoryIntelligence({inventory:this.inventory||[],forecast:forecast||{},storage:storage||{},integrity,consumption:this.consumptionForecast,reports:window.MotorNoteConsumables.readVehicles(this.vehicles||[]),orders:this.vendorOrders||[],projects:this.projects||[],maintenancePlans:this.maintenancePlans||[]});},
  get consumptionForecast(){return window.MotorNoteInventoryEngine.consumptionForecast(this.inventory||[],this.inventoryLedger||[],this.reconcileContext());},
  openUsage(id=null){
- this.usageError="";this.usageDraft={id:id==null?"":String(id),expectedQuantity:null,unit:"",quantity:"",reason:""};this.selectUsageStock();this.modals.usage=true;
+ this.usageError="";this.usageDraft={id:id==null?"":String(id),locked:id!=null,description:"",expectedQuantity:null,unit:"",quantity:"",reason:""};this.selectUsageStock();this.modals.usage=true;
  },
  selectUsageStock(){
  const d=this.usageDraft,p=(this.inventory||[]).find(x=>String(x.id)===String(d.id));
- d.expectedQuantity=p?Number(p.quantity):null;d.unit=p?(p.unit||"each"):"";d.quantity="";
+ d.expectedQuantity=p?Number(p.quantity):null;d.description=p?(p.displayDescription||p.description):"Stock unavailable";d.unit=p?(p.unit||"each"):"";d.quantity="";
  },
  async saveUsage(){
  if(this.usageBusy||this.inventorySaving||this.vendorBusy||this.backupBusy||this.startupReadFailed)return false;
@@ -6449,15 +6367,50 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 						return 'bg-emerald-400';
 					},
 
+ get predictiveStockChoices(){return this.projectCompatibleInventory({vehicleId:this.predictiveService?.vehicleId}).filter(p=>!p.componentConversion&&this.projectAvailableInventory(p)>0);},
+ selectPredictiveStock(row){const p=this.predictiveStockChoices.find(p=>String(p.id)===String(row.id));row.unit=p?(p.unit||"each"):"";row.expectedQuantity=p?Number(p.quantity):null;row.quantity="";},
+ openPredictiveService(item){
+ if(this.predictiveServiceBusy||this.inventorySaving||this.backupBusy)return;
+ const v=this.vehicles.find(v=>String(v.id)===String(item.vehicleId));if(!v)return;
+ const plan=(this.maintenancePlans||[]).find(p=>String(p.vehicleId)===String(v.id)&&String(p.scheduleId)===String(item.id)&&!/^(completed|cancelled|canceled|archived)$/i.test(p.status||""));
+ if(plan){this.switchVehicle(v.id);this.currentTab="maintenance";this.openCompleteMaintenance(plan);return;}
+ this.triggerUpcomingService(v.name,item.serviceName);this.newRepairForm.mileage=v.odometer;this.newRepairForm.date=this.toolToday();this.newRepairForm.category="Scheduled Maintenance";this.newRepairForm.cost=0;this.newRepairForm.notes="";
+ this.predictiveService={vehicleId:v.id,scheduleId:item.id,serviceName:item.serviceName};this.predictiveServiceRows=[];this.predictiveServiceError="";
+ },
+ async savePredictiveService(){
+ if(this.predictiveServiceBusy||this.inventorySaving||this.vendorBusy||this.backupBusy||this.startupReadFailed)return false;
+ const context=this.predictiveService,f=this.newRepairForm,v=this.vehicles.find(v=>String(v.id)===String(context.vehicleId));
+ const mileage=Number(f.mileage),cost=Number(f.cost||0);this.predictiveServiceError="";
+ if(!v||!this.toolDateValid(f.date)||f.date>this.toolToday()||f.mileage===""||!Number.isFinite(mileage)||mileage<0||!Number.isFinite(cost)||cost<0){this.predictiveServiceError="Verify actual date, mileage and cost.";return false;}
+ this.predictiveServiceBusy=true;this.inventorySaving=true;let oldStock,oldLogs,oldMileage;
+ try{await this.inventorySaveTail;oldStock=this.inventory;oldLogs=this.logs;oldMileage=v.odometer;
+ if((this.maintenancePlans||[]).some(p=>String(p.vehicleId)===String(v.id)&&String(p.scheduleId)===String(context.scheduleId)&&!/^(completed|cancelled|canceled|archived)$/i.test(p.status||"")))throw Error("Complete the existing maintenance plan or linked project instead.");
+ if(this.inventoryIntegrity.ledgerIssues.length&&this.predictiveServiceRows.length)throw Error("Resolve inventory integrity issues first.");
+ if(oldLogs.some(l=>this.isLogForVehicle(l,v)&&l.date===f.date&&Number(l.mileage)===mileage&&String(l.serviceType).trim().toLowerCase()===context.serviceName.trim().toLowerCase()))throw Error("A matching service record already exists. Review service history before recording again.");
+ let stock=oldStock;const seen=new Set(),installedParts=[],now=new Date().toISOString();
+ for(const row of this.predictiveServiceRows){const id=String(row.id),p=stock.find(p=>String(p.id)===id),q=Number(row.quantity);
+ if(!p||seen.has(id)||p.componentConversion||!this.predictiveStockChoices.some(x=>String(x.id)===id))throw Error("Select distinct compatible inventory records.");
+ if(["each","ea","piece","pieces"].includes(String(p.unit||"each").toLowerCase())&&!Number.isInteger(q))throw Error("Enter a whole quantity for counted parts.");
+ const unitCost=Number(p.unitCost||0);if(!Number.isFinite(unitCost)||unitCost<0)throw Error("Review inventory cost.");
+ const result=window.MotorNoteInventoryEngine.recordConsumption(stock,{...row,reason:context.serviceName},this.reconcileContext());stock=result.inventory;seen.add(id);installedParts.push({itemId:p.id,description:p.description,partNumber:p.partNumber||"",quantity:q,unit:p.unit||"each",unitCost,materialCost:q*unitCost,timestamp:now});
+ }
+ const log={id:"predictive-service-"+Date.now(),vehicleId:v.id,vehicle:v.name,mileage,date:f.date,serviceType:context.serviceName,category:f.category||"Scheduled Maintenance",cost,notes:f.notes||"",attachments:[],history:[],scheduleId:context.scheduleId,installedParts,materialConsumedValue:installedParts.reduce((n,p)=>n+p.materialCost,0)};
+ this.inventory=stock;this.logs=[log,...oldLogs];if(mileage>Number(v.odometer||0))v.odometer=mileage;
+ if(!await this.saveToStorage("Predictive maintenance completed",{action:"predictive-maintenance-use",serviceLogId:log.id,vehicleId:v.id,scheduleId:context.scheduleId,items:installedParts}))throw Error(this.lastSaveError||"Service could not be saved.");
+ this.modals.newRepair=false;this.predictiveService=null;this.predictiveServiceRows=[];return true;
+ }catch(e){if(oldStock){this.inventory=oldStock;this.logs=oldLogs;v.odometer=oldMileage;}this.predictiveServiceError=e.message;return false;}finally{this.predictiveServiceBusy=false;this.inventorySaving=false;}
+ },
 					triggerUpcomingService(vehicleName, serviceName) {
+						this.predictiveService=null;this.predictiveServiceRows=[];this.predictiveServiceError="";
 						this.newRepairForm.vehicle = vehicleName;
 						this.newRepairForm.serviceTitle = serviceName;
 						this.newRepairForm.procedureReference = null;
-						this.newRepairForm.mileage = this.activeVehicle.odometer;
+						this.newRepairForm.mileage = this.vehicles.find(v=>v.name===vehicleName)?.odometer??this.activeVehicle.odometer;
 						this.modals.newRepair = true;
 					},
 
 					openNewRepairModal() {
+						this.predictiveService=null;this.predictiveServiceRows=[];this.predictiveServiceError="";
 						this.newRepairForm.vehicle = this.activeVehicle.name;
 						this.newRepairForm.procedureReference = null;
 						this.newRepairForm.mileage = this.activeVehicle.odometer;
@@ -6465,6 +6418,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 					},
 
 					saveNewRepairFromForm() {
+						if(this.predictiveService)return this.savePredictiveService();
 						const newLog = {
 							id: Date.now(),
 							vehicleId: this.vehicles.find(v => v.name === this.newRepairForm.vehicle)?.id || this.activeVehicleId,

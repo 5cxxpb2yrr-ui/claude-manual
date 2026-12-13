@@ -1,3 +1,4 @@
+import {stageLiveDocumentState,verifiedTransactionState} from "./garage-live-document-adapter.mjs";
 import {SYNC_BASELINE_MAX_BYTES,sizeLabel} from "./garage-sync-limits.mjs";
 // Local baseline adoption does not replace state or delete journal records.
 import {CHECKPOINT_KEY} from "./garage-sync-storage.mjs";
@@ -22,6 +23,7 @@ export async function adoptConfirmedBaseline(db,{bytes,snapshotId,receipt,confir
  const raw=await verifyBaselineBytes(bytes,snapshotId,prepare?()=>[]:validateState);
  const prepared=prepare?await prepare(raw):null,state=prepared?.state??raw;
  if(validateState(state).length)throw Error("Normalized baseline integrity check failed");
+ const staged=await stageLiveDocumentState(db);
  return new Promise((resolve,reject)=>{
   const tx=db.transaction(["state","meta"],"readwrite"),s=tx.objectStore("state"),m=tx.objectStore("meta");
   let failure,result;
@@ -32,7 +34,7 @@ export async function adoptConfirmedBaseline(db,{bytes,snapshotId,receipt,confir
   scanJournal(m,slots=>{
    if(checkpoint.result){fail("checkpoint-already-exists");return;}
    if(coverage.result||slots.some(x=>x.envelope||x.covered)){fail("prior-sync-history");return;}
-   const local=current.result?.value;
+   const local=verifiedTransactionState(staged,current.result?.value);
    if(!local||prepared&&(local.savedAt!==prepared.original?.savedAt||comparable(local)!==comparable(prepared.original))||comparable(prepared?.local??local)!==comparable(state)){fail("local-baseline-mismatch");return;}
    const last=sequence.result?.value??0,ids=new Set(),sequences=new Set();
    if(!Number.isSafeInteger(last)||last<0){fail("invalid-journal-sequence");return;}

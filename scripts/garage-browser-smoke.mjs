@@ -1398,6 +1398,33 @@ async function run(name,launcher){
  phase="attachment reload";
  const hydrated=await app(page,async(a,id)=>{const att=a.projects.find(p=>p.id===id)?.attachments?.[0];const blob=att?.storageKey?await a.readGarageAttachment(att.storageKey):null;return {present:!!att,hydrated:!!att?.data,bytes:blob?.size||0};},ids.p);
  assert.deepEqual(hydrated,{present:true,hydrated:true,bytes:17},"Attachment reload and hydration");
+ phase="print service expense report";
+ await app(page,a=>{a.currentTab="reports";});
+ const report=page.locator("[data-service-report]");
+ await report.waitFor({state:"visible"});
+ const printAction=report.getByRole("button",{name:"Print / PDF Export",exact:true});
+ assert.ok((await printAction.boundingBox()).height>=44);
+ const beforePrint=await app(page,async a=>JSON.stringify(await a.loadGarageState()));
+ const expectedRows=await app(page,a=>a.vehicleLogs.length);
+ assert.ok(expectedRows>0,"Print acceptance requires committed service history");
+ try{
+  await page.emulateMedia({media:"print"});
+  const geometry=await report.evaluate(el=>({
+   table:getComputedStyle(el.querySelector("[data-report-print-ledger]")).display,
+   mobile:getComputedStyle(el.querySelector("[data-report-mobile-ledger]")).display,
+   rows:el.querySelectorAll("[data-report-print-ledger] tbody tr").length,
+   ink:getComputedStyle(el.querySelector("h1")).color,
+   navigation:getComputedStyle(document.querySelector("nav.mn-nav")).display,
+   button:getComputedStyle(el.querySelector("button")).display
+  }));
+  assert.deepEqual(geometry,{table:"block",mobile:"none",rows:expectedRows,ink:"rgb(17, 17, 17)",navigation:"none",button:"none"});
+  if(name==="chromium"){
+   const pdf=await page.pdf({format:"Letter",preferCSSPageSize:true,printBackground:false});
+   assert.equal(pdf.subarray(0,5).toString(),"%PDF-");assert.ok(pdf.length>1000);
+  }
+ }finally{await page.emulateMedia({media:"screen"});}
+ assert.equal(await app(page,async a=>JSON.stringify(await a.loadGarageState())),beforePrint,"Print must not mutate records");
+ console.log(name,"service expense report grayscale print layout, single ledger and read-only output passed");
  phase="backup restore";
  const backup=await app(page,a=>a.portableGarageState());const payload="data:application/pdf;base64,Zml4dHVyZSBwZGYgYnl0ZXM=";
  assert.equal(backup.projects.find(p=>p.id===ids.p).attachments[0].dataUrl,payload);

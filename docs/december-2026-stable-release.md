@@ -32,3 +32,7 @@ Bundle related implementation, regression tests, offline asset graph changes and
 ### Installed app update acceptance
 
 On iPhone Home Screen and Safari, open Database → App version & updates. Record the loaded shell build fingerprint, check for an update while online, and reopen only after saving/closing any work. A waiting worker is not a failure: finish work and close other app windows. Never clear app/site data to force an update. Confirm committed records and pending journal survive reopening. The shell fingerprint identifies the built offline application assets, not a claim about every server-side module or service.
+
+### Print acceptance scope
+
+Service Expense Reporting must print one grayscale Letter ledger (no duplicated mobile cards, navigation or controls). CI checks print media in Chromium and WebKit and generates a PDF in Chromium. Owner acceptance still requires iPhone Print / Save to Files inspection. This is not the V27 illustrated repair packet: that separate contract still requires the shared reviewed repair model, complete authorized original figures, deterministic final pagination, and real printed-output review. Do not certify the full repair guide based on expense-report tests.

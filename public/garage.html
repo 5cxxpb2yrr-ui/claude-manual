@@ -84,6 +84,7 @@
 				box-shadow: 0 6px 20px 0 rgba(245, 158, 11, 0.5);
 			}
 			/* Printing Rules for Service Expense Reports */
+            @page { size: letter; margin: 0.55in; }
 			@media print {
 				body {
 					background: #ffffff !important;
@@ -92,6 +93,26 @@
 				header, nav, button, .no-print {
 					display: none !important;
 				}
+				/* Print the selected report, not navigation, overlays or mobile cards. */
+                body:has([data-service-report]) { display:block!important; min-height:0!important; }
+                body:has([data-service-report]) > [x-data] { display:block!important; width:100%!important; max-width:none!important; min-height:0!important; border:0!important; box-shadow:none!important; }
+                body:has([data-service-report]) > [x-data] > :not(main) { display:none!important; }
+                body:has([data-service-report]) .garage-main { display:block!important; padding:0!important; margin:0!important; overflow:visible!important; }
+                [data-service-report] { display:block!important; width:100%!important; }
+                [data-service-report] * { color:#111!important; background:transparent!important; border-color:#aaa!important; box-shadow:none!important; text-shadow:none!important; }
+                [data-service-report] [data-report-mobile-ledger] { display:none!important; }
+                [data-service-report] [data-report-print-ledger] { display:block!important; overflow:visible!important; }
+                [data-service-report] [data-report-metrics] { display:grid!important; grid-template-columns:repeat(3,minmax(0,1fr))!important; gap:8pt!important; break-inside:avoid; }
+                [data-service-report] table { width:100%!important; table-layout:fixed; border-collapse:collapse; font:10pt/1.4 system-ui,sans-serif!important; }
+                [data-service-report] thead { display:table-header-group; }
+                [data-service-report] tr { break-inside:avoid; }
+                [data-service-report] :is(td,th) { white-space:normal!important; overflow-wrap:anywhere; padding:5pt 3pt!important; vertical-align:top; border-bottom:1px solid #bbb; }
+                [data-service-report] :is(td,th):nth-child(1) { width:15%; }
+                [data-service-report] :is(td,th):nth-child(2) { width:18%; }
+                [data-service-report] :is(td,th):nth-child(3) { width:34%; }
+                [data-service-report] :is(td,th):nth-child(4) { width:17%; }
+                [data-service-report] :is(td,th):nth-child(5) { width:16%; }
+                [data-service-report] [data-report-document] { padding:0!important; border:0!important; break-inside:auto; }
 				.glass-panel {
 					border: 1px solid #cccccc !important;
 					background: #ffffff !important;
@@ -1622,7 +1643,7 @@
 				</div></template>
 
 				<!-- 10. SERVICE EXPENSE REPORTING TAB -->
-				<template x-if="currentTab === 'reports'"><div class="space-y-6" data-garage-tab="reports">
+				<template x-if="currentTab === 'reports'"><div class="space-y-6" data-garage-tab="reports" data-service-report>
 					<div class="flex justify-between items-center">
 						<div>
 							<h2 class="text-lg font-bold text-white">
@@ -1635,13 +1656,14 @@
 						</div>
 						<button
 							@click="window.print()"
-							class="px-3 py-1.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-bold shadow-md shadow-amber-500/20"
+                            :disabled="startupReadFailed||saveState!=='saved'||syncReloadRequired"
+							class="garage-tap px-3 py-1.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-bold shadow-md shadow-amber-500/20"
 						>
 							Print / PDF Export
 						</button>
 					</div>
 
-					<div class="glass-panel p-6 space-y-6">
+					<div class="glass-panel p-6 space-y-6" data-report-document>
 						<div
 							class="flex justify-between items-center border-b border-zinc-800 pb-4"
 						>
@@ -1675,7 +1697,7 @@
 						</div>
 
 						<!-- Financial Highlights Table -->
-						<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 font-mono text-xs">
+						<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 font-mono text-xs" data-report-metrics>
 							<div
 								class="bg-zinc-950 p-3 rounded-xl border border-zinc-800"
 							>
@@ -1715,7 +1737,7 @@
 								Itemized Log Ledger
 							</h3>
 							<!-- Mobile: one card per log entry -->
-							<div class="sm:hidden space-y-2">
+							<div class="sm:hidden space-y-2" data-report-mobile-ledger>
 								<template x-for="log in vehicleLogs" :key="'ledger-card-'+log?.id">
 									<div class="bg-zinc-950/60 border border-zinc-800 rounded-xl p-3 space-y-1">
 										<div class="flex justify-between items-start gap-2">
@@ -1731,8 +1753,8 @@
 								</template>
 							</div>
 
-							<!-- Tablet/Desktop: table -->
-							<div class="hidden sm:block overflow-x-auto">
+							<!-- Tablet/Desktop and print: one ledger table -->
+							<div class="hidden sm:block overflow-x-auto" data-report-print-ledger>
 								<table class="w-full text-left text-xs font-mono">
 									<thead>
 										<tr

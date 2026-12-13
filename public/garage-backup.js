@@ -35,7 +35,7 @@ function validateSourceDocuments(state){
  for(const d of docs){
   if(!d||!/^document-[a-f0-9]{64}$/.test(d.id)||ids.has(d.id)||!(/^[a-f0-9]{64}$/.test(d.textHash))||hashes.has(d.textHash)||typeof d.text!=="string"||!d.text.trim()||d.text.length>50000||!Array.isArray(d.links)||!d.links.length)throw Error("Invalid or duplicate source document.");
   ids.add(d.id);hashes.add(d.textHash);
-  if(d.source){const a=d.source;const productPhoto=d.kind==="product-lookup"&&d.id==="document-"+d.textHash&&["image/jpeg","image/png","image/webp"].includes(a.type)&&a.size<=524288;if(!/^[a-f0-9]{64}$/.test(a.sha256)||(!productPhoto&&d.id!=="document-"+a.sha256)||typeof a.base64!=="string"||a.base64.length>20971520||typeof a.name!=="string"||!["application/pdf","image/jpeg","image/png","image/webp","image/heic","image/heif","text/plain","text/csv","text/tab-separated-values"].includes(a.type))throw Error("Invalid original document reference.");let bytes;try{bytes=atob(a.base64);}catch{throw Error("Invalid original document encoding.");}if(bytes.length!==a.size||btoa(bytes)!==a.base64||!bytes.length||bytes.length>15728640)throw Error("Invalid original document bytes.");}
+  if(d.source){const a=d.source;if(Object.hasOwn(a,"syncFileRef"))throw Error("Portable backup cannot contain local document references.");const productPhoto=d.kind==="product-lookup"&&d.id==="document-"+d.textHash&&["image/jpeg","image/png","image/webp"].includes(a.type)&&a.size<=524288;if(!/^[a-f0-9]{64}$/.test(a.sha256)||(!productPhoto&&d.id!=="document-"+a.sha256)||typeof a.base64!=="string"||a.base64.length>20971520||typeof a.name!=="string"||!["application/pdf","image/jpeg","image/png","image/webp","image/heic","image/heif","text/plain","text/csv","text/tab-separated-values"].includes(a.type))throw Error("Invalid original document reference.");let bytes;try{bytes=atob(a.base64);}catch{throw Error("Invalid original document encoding.");}if(bytes.length!==a.size||btoa(bytes)!==a.base64||!bytes.length||bytes.length>15728640)throw Error("Invalid original document bytes.");}
   else if(d.id!=="document-"+d.textHash)throw Error("Invalid pasted document identity.");
   for(const l of d.links)if(!l||!["part","purchase","service","reminder"].includes(l.kind)||l.id==null||typeof l.label!=="string")throw Error("Invalid document record link.");
  }
@@ -47,8 +47,17 @@ function validateReminders(state){
  if(!root.MotorNoteReminders)throw Error("Reminder validation unavailable.");
  return root.MotorNoteReminders.readVehicles(vehicles).length;
 }
-async function portable(state,read){
- const out=copy(state);
+// Only locally generated backups may resolve a compact original from the vault.
+// Imported backups still pass candidate/inspect independently, with inline bytes.
+async function portable(state,read,{hydrateLocalDocuments}={}){
+ const hasReferences=value=>(value?.sourceDocuments||[]).some(row=>row?.source?.syncFileRef!==undefined);
+ let full=state;
+ if(hasReferences(state)){
+  if(typeof hydrateLocalDocuments!=="function")throw Error("Portable backup requires verified local original files.");
+  full=await hydrateLocalDocuments(copy(state));
+  if(hasReferences(full))throw Error("Portable backup contains unresolved original files.");
+ }
+ const out=copy(full);
  validateReminders(out);
  validateAttachments(out);validateSourceDocuments(out);
  for(const a of attachments(out)){

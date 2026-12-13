@@ -383,6 +383,19 @@ async function verifyPredictiveInventory(browser,name){
   await ctx.setOffline(false);await p.reload();await saved(p);assert.deepEqual(await snapshot(),after);
   const duplicate=await app(p,async(a,f)=>{const v=a.vehicles.find(v=>v.id===f.vehicleId);const item=a.predictiveForVehicle(v).find(x=>x.id===f.itemId);a.openPredictiveService({...item,vehicleId:v.id,vehicleName:v.name});return {saved:await a.savePredictiveService(),error:a.predictiveServiceError};},fixture);
   assert.equal(duplicate.saved,false);assert.match(duplicate.error,/matching service record/);assert.deepEqual(await snapshot(),after);
+  await app(p,a=>{a.modals.newRepair=false;a.openVendorDraft();});
+  const mode=p.getByRole("region",{name:"Purchase recording mode"});await mode.waitFor({state:"visible"});
+  await mode.getByRole("button",{name:/Historical purchase/}).click();
+  const historical=await app(p,async a=>{
+   const before=JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,logs:a.logs});
+   Object.assign(a.vendorDraft,{vendor:"Amazon",orderNumber:"historical-fixture",orderedDate:"2022-03-23",lines:[{...a.newVendorLine(),description:"Fixture maintenance part",partNumber:"PRED-PART",quantity:1,unitCost:17.88,unit:"each",vehicleCompatibility:a.vehicles[1].name,inventoryId:"predictive-fixture-part"}]});
+   await a.saveVendorDraft();
+   const order=a.vendorOrders.find(o=>o.orderNumber==="historical-fixture");
+   return {status:order?.status,link:order?.lines[0].inventoryId,unchanged:before===JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,logs:a.logs}),open:a.vendorOrders.filter(o=>["Ordered","Partially received"].includes(o.status)).some(o=>o.orderNumber==="historical-fixture")};
+  });
+  assert.deepEqual(historical,{status:"Historical",link:"predictive-fixture-part",unchanged:true,open:false});await saved(p);
+  await p.reload();await saved(p);
+  assert.equal(await app(p,a=>a.vendorOrders.find(o=>o.orderNumber==="historical-fixture")?.status),"Historical");
   console.log(name,"predictive Home card, cross-vehicle context, fractional inventory, rollback, offline completion, reload and duplicate protection passed");
  }finally{await ctx.close();}
 }

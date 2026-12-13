@@ -360,11 +360,17 @@ async function verifyPredictiveInventory(browser,name){
   await card.getByRole("button",{name:"Use / Assign Inventory"}).click();
   assert.deepEqual(await app(p,a=>({id:a.predictiveService.vehicleId,vehicle:a.newRepairForm.vehicle,mileage:a.newRepairForm.mileage})),{id:fixture.vehicleId,vehicle:fixture.vehicleName,mileage:fixture.mileage});
   const section=p.getByRole("region",{name:"Maintenance inventory"});await section.waitFor({state:"visible"});
-  for(const [id,qty] of [["predictive-fixture-part","1"],["predictive-fixture-fluid","1.5"]]){
-   await section.getByRole("button",{name:"+ Add inventory used",exact:true}).click();
-   await section.getByLabel("Maintenance stock item").last().selectOption(id);
-   await section.getByLabel("Maintenance quantity").last().fill(qty);
-  }
+  await section.getByRole("button",{name:"+ Add inventory used",exact:true}).click();
+  const picker=p.getByRole("dialog",{name:"Select maintenance inventory"});await picker.waitFor({state:"visible"});
+  const search=picker.getByLabel("Search maintenance inventory");await search.fill("PRED-PART");
+  await picker.getByRole("button",{name:/Fixture maintenance part/}).click();
+  await search.fill("PRED-FLUID");await picker.getByRole("button",{name:/Fixture maintenance fluid/}).click();
+  await picker.getByLabel("Selected maintenance quantity").fill("1.5");
+  await picker.getByRole("button",{name:"Add selected (2)",exact:true}).click();
+  await picker.waitFor({state:"hidden"});await section.waitFor({state:"visible"});
+  assert.equal(await section.getByLabel("Maintenance quantity").count(),2);
+  const receipt=await app(p,a=>window.MotorNoteCapture.parseReceiptText("Order Summary\nOrder placed March 23, 2022 Order # 111-1111111-1111111\nOrder Summary\nItem(s) Subtotal: $17.88\nShipping &\nHandling: $0.00\nTotal before tax: $17.88\nEstimated tax to be collected: $1.25\nGift Card Amount: -$19.13\nGrand Total: $0.00\nCompatible with Echo/Scion xA/xB Reusable & Washable Replacement High Flow Drop-in Air Filter (Red)\nSold by: Auto Dynasty\nSupplied by: Other\n$17.88\nCustomer Service About Amazon"));
+  assert.equal(receipt.orderedDate,"2022-03-23");assert.equal(receipt.lines.length,1);assert.equal(receipt.lines[0].unitCost,17.88);assert.equal(receipt.lines[0].quantity,1);assert.equal(receipt.receiptTotals.giftCard,-19.13);assert.equal(receipt.receiptTotals.purchaseTotal,19.13);assert.equal(receipt.receiptTotals.total,0);assert.equal(receipt.receiptSelection,true);
   const snapshot=()=>app(p,a=>({stock:a.inventory.filter(x=>String(x.id).startsWith("predictive-fixture-")).map(x=>[x.id,x.quantity]),logs:a.logs.filter(l=>String(l.id).startsWith("predictive-service-")).length,ledger:a.inventoryLedger.filter(e=>e.reference?.action==="predictive-maintenance-use").length}));
   const before=await snapshot();assert.equal(before.logs,0);assert.deepEqual(before.stock.map(x=>x[1]),[2,5]);
   await app(p,a=>{const save=a.saveToStorage;a.saveToStorage=async function(){a.saveToStorage=save;return false;};});

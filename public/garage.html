@@ -384,7 +384,7 @@
  <button type="button" :disabled="usageBusy" @click="saveUsage()" class="garage-tap w-full bg-amber-500 text-zinc-950 rounded-lg font-bold">Confirm stock used</button><p role="alert" x-show="usageError" x-text="usageError" class="text-xs text-rose-300"></p></div></div></template>
  <template id="mn-predictive-card"><div class="glass-panel p-4 relative space-y-3" data-predictive-card>
 <p x-show="currentTab==='dashboard'" class="text-xs font-black uppercase tracking-wide text-amber-300">Next best action</p>
-<div class="flex items-start justify-between gap-2"><span class="text-[10px] font-bold px-2 py-1 rounded uppercase border" :class="getStatusBadgeClass(item.status)" x-text="item.status"></span><button type="button" @click="openPredictiveService(item)" class="garage-tap px-3 rounded-xl bg-amber-500 text-zinc-950 font-bold shrink-0">Log Service</button></div>
+<div class="flex items-start justify-between gap-2"><span class="text-[10px] font-bold px-2 py-1 rounded uppercase border" :class="getStatusBadgeClass(item.status)" x-text="({Red:'Overdue',Orange:'Due soon',Yellow:'Upcoming',Green:'On track'})[item.status]||item.status"></span><button type="button" @click="openPredictiveService(item)" class="garage-tap px-3 rounded-xl bg-amber-500 text-zinc-950 font-bold shrink-0">Log Service</button></div>
 <h3 class="text-base font-bold text-white break-words" x-text="item.serviceName"></h3>
 <p class="text-xs text-zinc-400" x-text="item.vehicleName"></p>
 <p class="text-xs text-zinc-400" x-text="'Standard Interval: Every '+item.intervalMiles.toLocaleString()+' mi'"></p>
@@ -2125,7 +2125,7 @@
 			>
 				<div
 					class="w-full max-w-xl bg-zinc-900 border border-amber-500/30 rounded-2xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-4"
-					@click.away="modals.newRepair = false"
+					@click.away="if(!predictiveServiceBusy)modals.newRepair = false"
 				>
 					<div class="flex justify-between items-center">
 						<h3 class="text-base font-bold text-white">
@@ -5870,6 +5870,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 						const computed = this.schedules.filter(sch => !sch.vehicleId || sch.vehicleId === vehicle.id).map(sch => {
 							const terms=(sch.terms||[sch.serviceName.split(' ')[0]]).map(x=>x.toLowerCase());
 							const matched=logs.filter(l=>{
+ if(String(l.id||"").startsWith("predictive-service-")&&l.scheduleId!=null)return String(l.scheduleId)===String(sch.id);
  if(!l.importedHistory)return terms.some(t=>(l.serviceType||'').toLowerCase().includes(t));
  const actions=String(l.serviceType||'').toLowerCase().split(',').map(x=>x.trim());
  return actions.some(a=>{

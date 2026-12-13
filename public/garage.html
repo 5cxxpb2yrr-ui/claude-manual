@@ -6717,7 +6717,12 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
                             const ref=reference==null?null:JSON.parse(JSON.stringify(reference));
                             state.inventoryLedger=window.MotorNoteInventoryEngine.reconcile(journal,state.inventory,{reason,reference:ref,timestamp:state.savedAt,context:state});
 							if(!this.garageDB)localStorage.setItem('motornote_pro_app_state',JSON.stringify(state));
-							else await window.MotorNoteBackup.persistJournaledState(this.garageDB,state,reason,crypto.randomUUID(),this.lastSavedAt);
+							else {
+ const {createLiveDocumentAdapter}=await import("./garage-live-document-adapter.mjs");
+ const adapter=createLiveDocumentAdapter(this.garageDB),raw=await adapter.readRaw();
+ const prepared=raw===null?null:{raw,full:await adapter.hydrate(raw)};
+ await window.MotorNoteBackup.persistJournaledState(this.garageDB,state,reason,crypto.randomUUID(),this.lastSavedAt,prepared);
+ }
 							this.inventoryLedger=state.inventoryLedger;
 							this.publishRepairProjectIndex();
 							this.lastSavedAt=state.savedAt;this.saveState='saved';return true;

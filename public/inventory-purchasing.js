@@ -118,7 +118,7 @@ function validateDraft(draft,orders=[],legacy=[]){
   evidence.receiptSource=clone(draft.receiptSource);
   const recognized=searchableReceiptText(draft.receiptText);if(recognized)evidence.receiptSearchText=recognized;
   if(draft.receiptTotals){
-   evidence.receiptTotals=Object.fromEntries(["subtotal","shipping","discount","tax","total"].map(key=>{
+   evidence.receiptTotals=Object.fromEntries(["subtotal","shipping","discount","tax","total",...(draft.receiptTotals.giftCard!=null?["giftCard","purchaseTotal"]:[])].map(key=>{
     const value=draft.receiptTotals[key];
     if(value==null)return [key,null];
     if(typeof value!=="number"||!Number.isFinite(value))throw Error("Invalid extracted receipt amount: "+key);
@@ -147,7 +147,7 @@ function reviewDraft(draft,orders=[],legacy=[]){
   if(draft.receiptSelection){warnings.push("Selected item subtotal excludes other invoice items. Invoice discounts and tax are not allocated to MotorNote items.");if(draft.receiptQuantityWarning)warnings.push(String(draft.receiptQuantityWarning).slice(0,300));}
   else if(t.subtotal!=null&&itemSubtotal!==null&&Math.round(t.subtotal*100)!==Math.round(itemSubtotal*100))warnings.push("Edited item subtotal differs from the extracted receipt subtotal.");
   if(t.total==null||t.tax==null||t.subtotal==null)warnings.push("Printed totals or tax are incomplete.");
-  else if(Math.round(t.total*100)!==["subtotal","shipping","discount","tax"].reduce((sum,k)=>sum+Math.round((t[k]??0)*100),0))warnings.push("Extracted receipt amounts do not reconcile.");
+  else if(Math.round(t.total*100)!==["subtotal","shipping","discount","tax","giftCard"].reduce((sum,k)=>sum+Math.round((t[k]??0)*100),0))warnings.push("Extracted receipt amounts do not reconcile.");
  }
  if((draft.receiptSource||String(draft.receiptText||"").trim())&&!t)warnings.push("No reconciled receipt totals extracted; verify against the original.");
  return {errors,warnings,itemSubtotal};

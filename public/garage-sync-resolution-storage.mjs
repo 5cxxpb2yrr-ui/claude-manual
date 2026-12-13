@@ -1,12 +1,14 @@
+import {stageLiveDocumentState,verifiedTransactionState} from "./garage-live-document-adapter.mjs";
 // Atomic explicit resolution. The original journal batch is archived, never overwritten.
 import {planExplicitResolution} from "./garage-sync-resolution.mjs";
 import {CHECKPOINT_KEY} from "./garage-sync-storage.mjs";
 import {scanJournal,resolvedSlot} from "./garage-sync-journal.mjs";
 const PREFIX="sync-journal-v1:",SEQUENCE="sync-journal-sequence-v1";
 export const RESOLUTION_PREFIX="sync-resolution-history-v1:";
-export function applyExplicitResolution(db,{page,deviceId,decision,validateState}={}){
+export async function applyExplicitResolution(db,{page,deviceId,decision,validateState}={}){
+ if(!db||typeof validateState!=="function"){throw Error("Resolution database or validator unavailable");}
+ const staged=await stageLiveDocumentState(db);
  return new Promise((resolve,reject)=>{
-  if(!db||typeof validateState!=="function"){reject(Error("Resolution database or validator unavailable"));return;}
   const tx=db.transaction(["state","meta"],"readwrite"),s=tx.objectStore("state"),m=tx.objectStore("meta");
   let result,failure;let slots=[];
   tx.oncomplete=()=>resolve(result);
@@ -22,7 +24,7 @@ export function applyExplicitResolution(db,{page,deviceId,decision,validateState
    if(!Number.isSafeInteger(last)||last<0||last>=Number.MAX_SAFE_INTEGER||pending.some(b=>!Number.isSafeInteger(b.sequence)||b.sequence>last))throw Error("Invalid journal sequence");
    // Recompute against current transaction state, not a cached UI candidate.
    const now=new Date().toISOString(),choice={...decision,sequence:last+1,createdAt:now};
-   result=planExplicitResolution({checkpoint:checkpoint.result?.value,localState:current.result?.value,pending,page,deviceId,validateState},choice);
+   result=planExplicitResolution({checkpoint:checkpoint.result?.value,localState:verifiedTransactionState(staged,current.result?.value),pending,page,deviceId,validateState},choice);
    if(result.status!=="resolution-candidate")return;
    // Serialize request completion within this transaction. In particular, never
    // abort with an unobserved add/delete still queued behind a synchronous error.

@@ -148,7 +148,7 @@ function buildChangeBatch(previous,next,{id,sequence,reason}){
  return copy({version:1,id,sequence,createdAt:next.savedAt,reason,reviewRequired:reason==="Backup recovery",operations});
 }
 // Both state and journal entries share one IndexedDB transaction. Existing schema is unchanged.
-function persistJournaledState(db,state,reason,id,expectedSavedAt){
+function persistJournaledState(db,state,reason,id,expectedSavedAt,prepared=null){
  return new Promise((resolve,reject)=>{
   const tx=db.transaction(["state","meta"],"readwrite"),store=tx.objectStore("state"),meta=tx.objectStore("meta");
   let failure,batch=null;
@@ -158,7 +158,10 @@ function persistJournaledState(db,state,reason,id,expectedSavedAt){
    if(checkpoint.result&&previous.result?.value?.savedAt!==expectedSavedAt)throw Error("Saved records changed on another tab or device. Reload before saving.");
    const last=counter.result?.value??0;
    if(!Number.isSafeInteger(last)||last<0||last>=Number.MAX_SAFE_INTEGER)throw Error("Invalid local journal sequence.");
-   batch=buildChangeBatch(previous.result?.value,state,{id,sequence:last+1,reason});
+   const raw=previous.result?.value;
+   if(prepared && !equal(raw,prepared.raw))throw Error("Saved records changed during document preparation. Reload before saving.");
+   if(!prepared && (raw?.sourceDocuments||[]).some(row=>row.source?.syncFileRef!==undefined))throw Error("Compact documents require verified hydration before saving.");
+   batch=buildChangeBatch(prepared?prepared.full:raw,state,{id,sequence:last+1,reason});
    if(batch){meta.add({key:"sync-journal-v1:"+id,value:batch});meta.put({key:"sync-journal-sequence-v1",value:batch.sequence});}
    store.put({key:"current",value:state});
   }catch(e){failure=e;tx.abort();}};

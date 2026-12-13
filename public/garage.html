@@ -5360,7 +5360,7 @@
 						try{if(file.size>500000)throw Error("Use a CSV or text file under 500 KB.");this.vendorPaste=await file.text();this.importVendorRows();}catch(e){this.vendorError=e.message;}
 					},
 					get vendorDemandChoices(){return this.vendorDraft?.importMode==="historical"?[]:this.inventoryForecast(365).shortages;},
- setVendorImportMode(mode){if(!this.vendorDraft||this.vendorBusy)return;this.vendorDraft.importMode=mode;if(mode==="historical"){this.vendorDraft.expectedDate="";for(const l of this.vendorDraft.lines){l.demandKey="";l.consumableReportId="";delete l.replenishmentStockId;}}},,
+ setVendorImportMode(mode){if(!this.vendorDraft||this.vendorBusy)return;this.vendorDraft.importMode=mode;if(mode==="historical"){this.vendorDraft.expectedDate="";for(const l of this.vendorDraft.lines){l.demandKey="";l.consumableReportId="";delete l.replenishmentStockId;}}},
  get vendorConsumableChoices(){try{return window.MotorNoteConsumables.readVehicles(this.vehicles).filter(r=>r.status==="open");}catch{return [];}},
  consumableOrderLabel(r){return r.name+" · "+(r.scope==="garage"?"Garage":this.vehicles.find(v=>String(v.id)===String(r.vehicleId))?.name||"Vehicle");},
  vendorMatchContext(){return {inventory:this.inventory||[],demand:this.vendorDemandChoices,vehicles:this.vehicles||[],orders:this.vendorOrders||[],vendor:this.vendorDraft?.vendor||""};},

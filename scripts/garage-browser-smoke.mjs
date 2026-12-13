@@ -425,8 +425,8 @@ async function verifyDocumentRecovery(browser,name){
  }finally{await ctx.close();}
 }
 async function run(name,launcher){
- const browser=await launcher.launch({headless:true}),context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:name==="webkit",hasTouch:true,acceptDownloads:true}),page=await context.newPage(),errors=[],dialogs=[],external=[];
- page.setDefaultTimeout(15000);
+ const browser=await launcher.launch({headless:true}),context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:name==="webkit",hasTouch:true,acceptDownloads:true}),errors=[],dialogs=[],external=[];
+ let page=await context.newPage();
  const runtimeDetails=[],consoleDetails=[];
  let phase="startup";
  // WebKit can intermittently reject navigation during service-worker
@@ -446,16 +446,20 @@ async function run(name,launcher){
   }
  };
 
- page.on("pageerror",e=>{errors.push(e.message);const detail={phase,url:page.url(),name:e.name,message:e.message,stack:e.stack};runtimeDetails.push(detail);console.error(name,"pageerror",JSON.stringify(detail));});
- page.on("console",msg=>{if(["error","warning"].includes(msg.type())){const detail={phase,type:msg.type(),text:msg.text(),location:msg.location()};consoleDetails.push(detail);console.error(name,"browser console",JSON.stringify(detail));}});
- await page.exposeBinding("__garageRuntimeDiagnostic",(_source,detail)=>{runtimeDetails.push({phase,...detail});console.error(name,"browser diagnostic",JSON.stringify({phase,...detail}));});
+ const attachPageDiagnostics=p=>{
+ p.setDefaultTimeout(15000);
+ p.on("pageerror",e=>{errors.push(e.message);const detail={phase,url:p.url(),name:e.name,message:e.message,stack:e.stack};runtimeDetails.push(detail);console.error(name,"pageerror",JSON.stringify(detail));});
+ p.on("console",msg=>{if(["error","warning"].includes(msg.type())){const detail={phase,type:msg.type(),text:msg.text(),location:msg.location()};consoleDetails.push(detail);console.error(name,"browser console",JSON.stringify(detail));}});
+ };
+ await context.exposeBinding("__garageRuntimeDiagnostic",(_source,detail)=>{runtimeDetails.push({phase,...detail});console.error(name,"browser diagnostic",JSON.stringify({phase,...detail}));});
  await context.addInitScript(()=>{const describe=value=>{try{return {name:value?.name,message:value?.message,stack:value?.stack,text:String(value),properties:JSON.stringify(value,Object.getOwnPropertyNames(value??{}))};}catch{return {text:String(value)};}};
  window.addEventListener("error",event=>{void window.__garageRuntimeDiagnostic({kind:"error",message:event.message,filename:event.filename,line:event.lineno,column:event.colno,error:describe(event.error)}).catch(()=>{});});
  window.addEventListener("unhandledrejection",event=>{void window.__garageRuntimeDiagnostic({kind:"unhandledrejection",reason:describe(event.reason)}).catch(()=>{});});
- });let cancelFactoryCleanup=false;page.on("dialog",async d=>{dialogs.push(d.message());if(cancelFactoryCleanup&&/saved factory references? from this device/.test(d.message()))await d.dismiss();else if(d.type()==="prompt"&&/describe the applicable work actually addressed/.test(d.message()))await d.accept("Synthetic prerequisites addressed");else if(d.type()==="prompt"&&/Enter any applicable post-start verification/.test(d.message()))await d.accept("Synthetic post-start check");else if(d.type()==="prompt"&&/Record the actual verification result/.test(d.message()))await d.accept("Synthetic verification passed");else if(d.type()==="prompt"&&/Explain why the entire substep/.test(d.message()))await d.accept("Fixture not equipped");else if(d.type()==="prompt"&&/Explain why this required remainder was not used/.test(d.message()))await d.accept("Fixture retained after inspection");else await d.accept();});
- await page.route("**/*",route=>{const url=route.request().url();if(url.startsWith(origin+"/")||url.startsWith("data:")||url.startsWith("blob:"))return route.continue();external.push(url);return route.abort();});
+ });let cancelFactoryCleanup=false;const attachDialogs=p=>p.on("dialog",async d=>{dialogs.push(d.message());if(cancelFactoryCleanup&&/saved factory references? from this device/.test(d.message()))await d.dismiss();else if(d.type()==="prompt"&&/describe the applicable work actually addressed/.test(d.message()))await d.accept("Synthetic prerequisites addressed");else if(d.type()==="prompt"&&/Enter any applicable post-start verification/.test(d.message()))await d.accept("Synthetic post-start check");else if(d.type()==="prompt"&&/Record the actual verification result/.test(d.message()))await d.accept("Synthetic verification passed");else if(d.type()==="prompt"&&/Explain why the entire substep/.test(d.message()))await d.accept("Fixture not equipped");else if(d.type()==="prompt"&&/Explain why this required remainder was not used/.test(d.message()))await d.accept("Fixture retained after inspection");else await d.accept();});
+ attachPageDiagnostics(page);attachDialogs(page);
+ await context.route("**/*",route=>{const url=route.request().url();if(url.startsWith(origin+"/")||url.startsWith("data:")||url.startsWith("blob:"))return route.continue();external.push(url);return route.abort();});
  try{
- await context.addInitScript(({state,cart,origin})=>{if(location.origin!==origin)return;if(!sessionStorage.getItem("fixture-seeded")){localStorage.setItem("motornote_pro_app_state",JSON.stringify(state));localStorage.setItem("lifeos.repair.project-draft.v1",JSON.stringify({id:"fixture-draft",cart}));sessionStorage.setItem("fixture-seeded","1");}},{state:fixture,cart,origin});
+ await context.addInitScript(({state,cart,origin})=>{if(location.origin!==origin)return;if(!localStorage.getItem("motornote-test-fixture-seeded")){localStorage.setItem("motornote_pro_app_state",JSON.stringify(state));localStorage.setItem("lifeos.repair.project-draft.v1",JSON.stringify({id:"fixture-draft",cart}));localStorage.setItem("motornote-test-fixture-seeded","1");}sessionStorage.setItem("fixture-seeded","1");},{state:fixture,cart,origin});
  await page.goto(origin+"/garage?newProject=1&repairDraft=fixture-draft");await saved(page);await tab(page,"projects");
  phase="atomic synchronization storage";await verifyAtomicSync(page);console.log(name,"atomic synchronization commit, rollback and reopen passed");
  phase="atomic conflict resolution";await verifyAtomicResolution(page);console.log(name,"atomic conflict resolution and retained recovery history passed");
@@ -803,7 +807,7 @@ async function run(name,launcher){
 
  await guidedFactory.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.factoryReference),null);
-  await page.route("**/m/scion-service-manual/**/pages/1270.html",route=>route.fulfill({contentType:"text/html",body:"<h1>Synthetic factory manual</h1><p>Fixture instructions</p><div style='width:960px;height:1200px'>Wide and tall fixture</div>"}));
+  await context.route("**/m/scion-service-manual/**/pages/1270.html",route=>route.fulfill({contentType:"text/html",body:"<h1>Synthetic factory manual</h1><p>Fixture instructions</p><div style='width:960px;height:1200px'>Wide and tall fixture</div>"}));
   if(!await guidedFactory.locator("[data-guided-reference-details]:visible").count())await guidedFactory.locator("[data-guided-stage-toggle]").click();
   const referenceDetails=guidedFactory.locator("[data-guided-reference-details]:visible");
   if(!await referenceDetails.evaluate(el=>el.open))await referenceDetails.locator("summary").click();
@@ -820,12 +824,12 @@ async function run(name,launcher){
   for(const button of await instruction.locator("[data-manual-modal-zoom] button").all()){const size=await button.boundingBox();assert.ok(size.width>=44&&size.height>=48);}
 
   await instruction.getByRole("button",{name:"Close ✕",exact:true}).click();await instruction.waitFor({state:"hidden"});
-  assert.equal(await guidedFactory.locator("[data-guided-docs]").isVisible(),true);await page.unroute("**/m/scion-service-manual/**/pages/1270.html");
+  assert.equal(await guidedFactory.locator("[data-guided-docs]").isVisible(),true);await context.unroute("**/m/scion-service-manual/**/pages/1270.html");
   // Use a synthetic original page to exercise exact step focus and ambiguous fallback.
   await app(page,a=>{const p=a.selectedProject,d=p.repairPlan.documents[0],step=a.guidedFocusStep(p,d);d.structuredSteps=[{number:step.number,title:step.title,detail:"Synthetic detail",source:{documentId:d.id,route:d.route,quote:step.title,matchMode:"unique-heading"}}];});
   const focusTitle=await app(page,a=>a.guidedFocusStep(a.selectedProject,a.selectedProject.repairPlan.documents[0]).title);
   let duplicateFocus=false;
-  await page.route("**/m/scion-service-manual/**/pages/1270.html",route=>route.fulfill({contentType:"text/html",body:'<h1>Synthetic factory reference</h1><div style="height:1800px">Before operation</div><ol class="ARABICNUM"><li><span class="clsEmphBOLD">'+focusTitle+'</span><p>Original instruction</p></li>'+(duplicateFocus?'<li><span class="clsEmphBOLD">'+focusTitle+'</span><p>Different instruction</p></li>':'')+'</ol><div style="height:1000px">After operation</div>'}));
+  await context.route("**/m/scion-service-manual/**/pages/1270.html",route=>route.fulfill({contentType:"text/html",body:'<h1>Synthetic factory reference</h1><div style="height:1800px">Before operation</div><ol class="ARABICNUM"><li><span class="clsEmphBOLD">'+focusTitle+'</span><p>Original instruction</p></li>'+(duplicateFocus?'<li><span class="clsEmphBOLD">'+focusTitle+'</span><p>Different instruction</p></li>':'')+'</ol><div style="height:1000px">After operation</div>'}));
   const manualButton=guidedFactory.locator('[data-step-position="current"] [data-guided-step-manual]:visible');
   await manualButton.click();
   await instruction.locator("[data-manual-focus-status]").getByText("Matched factory instruction · highlighted below.",{exact:true}).waitFor({state:"visible"});
@@ -838,15 +842,15 @@ async function run(name,launcher){
   await instruction.locator("[data-manual-focus-status]").getByText("Full factory page · exact step highlight unavailable.",{exact:true}).waitFor({state:"visible"});
   assert.equal(await instruction.frameLocator("iframe").locator("[data-mn-step-highlight]").count(),0);
   await instruction.getByRole("button",{name:"Close ✕",exact:true}).click();
-  await page.unroute("**/m/scion-service-manual/**/pages/1270.html");
+  await context.unroute("**/m/scion-service-manual/**/pages/1270.html");
   console.log(name,"guided manual exact step focus, zoom and ambiguous fallback passed");
  // Reproduce the Subaru link reported from iPhone Safari: a normal click
  // follows an exact relative factory reference inside the sandboxed modal.
  const subaruRoot="/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/pages/";
  const parentRef=subaruRoot+"14687.html",childRef=subaruRoot+"14688.html",badRef=subaruRoot+"14689.html";
- await page.route("**/m/subaru-service-manual/**/pages/14687.html",route=>route.fulfill({contentType:"text/html",body:'<h1>Fixture parent reference</h1><a href="14688.html">Front Under Cover: Installation</a><a href="14689.html">Missing factory reference</a><a href="/m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/1270.html">Wrong vehicle</a><a href="https://example.invalid/">External reference</a>'}));
- await page.route("**/m/subaru-service-manual/**/pages/14688.html",route=>route.fulfill({contentType:"text/html",body:'<h1>Front Under Cover: Installation</h1><p>Synthetic source content for navigation only</p>'}));
- await page.route("**/m/subaru-service-manual/**/pages/14689.html",route=>route.fulfill({status:404,contentType:"text/plain",body:"Not found"}));
+ await context.route("**/m/subaru-service-manual/**/pages/14687.html",route=>route.fulfill({contentType:"text/html",body:'<h1>Fixture parent reference</h1><a href="14688.html">Front Under Cover: Installation</a><a href="14689.html">Missing factory reference</a><a href="/m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/1270.html">Wrong vehicle</a><a href="https://example.invalid/">External reference</a>'}));
+ await context.route("**/m/subaru-service-manual/**/pages/14688.html",route=>route.fulfill({contentType:"text/html",body:'<h1>Front Under Cover: Installation</h1><p>Synthetic source content for navigation only</p>'}));
+ await context.route("**/m/subaru-service-manual/**/pages/14689.html",route=>route.fulfill({status:404,contentType:"text/plain",body:"Not found"}));
  await app(page,(a,url)=>a.openFactoryInstruction(url,"Fixture parent reference","subaru-crosstrek"),parentRef);
  const referenceFrame=instruction.frameLocator("iframe");
  await referenceFrame.getByRole("heading",{name:"Fixture parent reference",exact:true}).waitFor({state:"visible"});
@@ -873,7 +877,7 @@ async function run(name,launcher){
  await backReference.click();
  await referenceFrame.getByRole("heading",{name:"Fixture parent reference",exact:true}).waitFor({state:"visible"});
  await instruction.getByRole("button",{name:"Close ✕",exact:true}).click();
- for(const n of [14687,14688,14689])await page.unroute("**/m/subaru-service-manual/**/pages/"+n+".html");
+ for(const n of [14687,14688,14689])await context.unroute("**/m/subaru-service-manual/**/pages/"+n+".html");
  assert.deepEqual(await factoryOwnerState(),ownerBefore,"Cross-reference navigation must not mutate repair or inventory records");
  console.log(name,"same-vehicle factory cross-reference tap, Back, denied external links and missing-source recovery passed");
 
@@ -1816,8 +1820,15 @@ async function run(name,launcher){
   // Release the previous Garage document before observing the replacement.
   // Do not run Garage startup (including another registration/update) until
   // activation has finished. The inert probe shares the origin and scope.
-  await page.goto("about:blank");
-  const probe=await page.goto(origin+"/__garage-activation?version="+version);
+  // Closing the actual page releases WebKit's cached document and frame
+  // clients. A same-page about:blank navigation can leave a suspended
+  // client in the back/forward cache while clients.claim() is activating.
+  // Keep the same browser context, origin, storage and worker registration.
+  await page.close();
+  page=await context.newPage();
+  attachPageDiagnostics(page);attachDialogs(page);
+  const probe=await navigate("fresh activation probe",()=>page.goto(origin+"/__garage-activation?version="+version));
+
   assert.equal(probe?.status(),200,"Activation probe must be served by the fixture");
   const fullyActivated=async({prefix,version})=>{
    const keys=(await caches.keys()).filter(k=>k.startsWith(prefix));

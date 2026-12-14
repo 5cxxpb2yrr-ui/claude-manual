@@ -400,15 +400,19 @@ async function verifyPredictiveInventory(browser,name){
    const v=a.vehicles[1],item=a.predictiveForVehicle(v).find(x=>x.id==="subaru_air_filter");
    a.openPredictiveService({...item,vehicleId:v.id,vehicleName:v.name});
    const row=a.historicalReceiptChoices.find(x=>x.orderNumber==="historical-fixture");if(!row)throw Error("Missing historical purchase choice");
+   const serviceDate=a.toolToday(),serviceMileage=Math.max(0,Number(v.odometer)-10);
+   a.newRepairForm.date=serviceDate;a.newRepairForm.mileage=serviceMileage;a.newRepairForm.cost=5;
    a.selectHistoricalReceipt(row);
-   if(a.newRepairForm.date!==""||a.newRepairForm.mileage!=="")throw Error("Historical service date and mileage must be entered explicitly");
+   if(a.newRepairForm.date!==serviceDate||a.newRepairForm.mileage!==serviceMileage||a.newRepairForm.cost!==5)throw Error("Historical purchase selection changed entered service details");
+   if(a.predictiveService.scheduleId!==item.id||a.predictiveService.vehicleId!==v.id)throw Error("Historical purchase selection changed recommendation identity");
+   if(await a.savePredictiveService())throw Error("Historical work confirmation must remain explicit");
    const before=JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders});
-   a.newRepairForm.date=a.toolToday();a.newRepairForm.mileage=v.odometer;a.historicalServiceVerified=true;
+   a.historicalServiceVerified=true;
    if(!await a.savePredictiveService())throw Error(a.predictiveServiceError);
    const log=a.logs.find(l=>l.historicalPurchaseLinks?.length),order=a.vendorOrders.find(o=>o.orderNumber==="historical-fixture");
-   return {unchanged:before===JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders}),links:log.historicalPurchaseLinks.length,remaining:a.historicalReceiptRemaining(order,order.lines[0]),cost:log.cost};
+   return {unchanged:before===JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders}),links:log.historicalPurchaseLinks.length,remaining:a.historicalReceiptRemaining(order,order.lines[0]),cost:log.cost,correctSchedule:log.scheduleId===item.id,correctDate:log.date===serviceDate,correctMileage:log.mileage===serviceMileage};
   });
-  assert.deepEqual(historicalService,{unchanged:true,links:1,remaining:0,cost:0});await saved(p);
+  assert.deepEqual(historicalService,{unchanged:true,links:1,remaining:0,cost:5,correctSchedule:true,correctDate:true,correctMileage:true});await saved(p);
   await p.reload();await saved(p);
   assert.equal(await app(p,a=>a.logs.filter(l=>l.historicalPurchaseLinks?.length).length),1);
   const component=await app(p,async a=>{

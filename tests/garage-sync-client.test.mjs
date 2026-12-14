@@ -31,3 +31,14 @@ test("foreign baseline, gaps, invalid cursors, failed validation and empty incom
  assert.equal(run(page([],{through:1,serverRevision:1,hasMore:true})).conflict.code,"invalid-delta");
  assert.equal(run(page([entry(other)]),{validateState:()=>["invalid"]}).conflict.code,"local-journal-conflict");
 });
+
+
+test("prepend journal replay proves the exact local layout without rewriting server replay rules",()=>{
+ const start={...state,logs:[{id:"old",serviceType:"Old service"}]},cp={...checkpoint,current:{...checkpoint.current,state:start}};
+ const fresh={id:"new",serviceType:"New service"},b={version:1,id:"prepend",sequence:1,reason:"Service recorded",reviewRequired:false,operations:[{kind:"create",collection:"logs",recordId:"new",after:fresh},{kind:"order",collection:"logs",before:["old"],after:["new","old"]}]};
+ const localState={...start,logs:[fresh,...start.logs]},input={checkpoint:cp,localState,pending:[b],page:page([]),deviceId:"phone",validateState:()=>[]};
+ const before=JSON.stringify(input),r=planClientPull(input);assert.equal(r.status,"candidate");assert.deepEqual(r.pending,[b]);assert.equal(r.localState.logs.length,2);assert.equal(JSON.stringify(input),before);
+ const changed=planClientPull({...input,localState:{...localState,logs:[{...fresh,serviceType:"Unjournaled edit"},...start.logs]}});assert.equal(changed.conflict.code,"local-state-diverged");assert.deepEqual(changed.conflict.differences,[{field:"logs",kind:"collection",localCount:2,replayedCount:2,localOnly:0,replayOnly:0,changed:1,orderDiffers:false}]);
+ const reordered=planClientPull({...input,localState:{...localState,logs:[fresh,{id:"untracked",serviceType:"Private record"}]}});assert.equal(reordered.conflict.code,"local-state-diverged");assert.equal(reordered.conflict.differences[0].localOnly,1);assert.equal(reordered.conflict.differences[0].replayOnly,1);assert.ok(!JSON.stringify(reordered).includes("Private record"));
+ const acknowledged=planClientPull({...input,page:page([entry(b,"phone")])});assert.equal(acknowledged.status,"candidate");assert.deepEqual(acknowledged.acknowledged,["prepend"]);assert.deepEqual(acknowledged.checkpoint.current.state.logs.map(x=>x.id),["old","new"]);
+});

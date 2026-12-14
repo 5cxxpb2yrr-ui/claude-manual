@@ -18,3 +18,8 @@ test("inventory conflicts are protected and attachment content is never included
 test("compatible page is advisory only",()=>{
  const result=reviewSyncPage({checkpoint,localState:state,pending:[],page,deviceId:"phone"});assert.equal(result.status,"compatible");assert.equal(result.revision,1);assert.deepEqual(result.rows,[]);
 });
+
+
+test("local divergence review exposes collection counts without exposing saved record contents",()=>{
+ const result=reviewSyncPage({checkpoint,localState:{...localState,logs:[{id:"private",notes:"PRIVATE-CONTENT"}]},pending:[own],page,deviceId:"phone"});assert.equal(result.code,"local-state-diverged");assert.equal(result.differences[0].field,"logs");assert.ok(!JSON.stringify(result.differences).includes("PRIVATE-CONTENT"));
+});

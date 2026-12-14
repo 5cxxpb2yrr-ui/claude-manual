@@ -19,18 +19,41 @@ export function planClientPull({checkpoint,localState,pending,page,deviceId,vali
   }
   // Reconstruct the local state from its last confirmed checkpoint. Unjournaled
   // differences (including nonportable attachments) must never be overwritten.
-  const replay=(start,batches)=>{
+  const replay=(start,batches,restoreLocalOrder=false)=>{
    let current=copy(start);
    for(const batch of batches){
     const result=planReconciliation(current,batch,{baseRevision:current.revision,deviceId,validateState});
     if(result.status!=="candidate")return {conflict:result.conflict||{code:"unexpected-local-receipt"},id:batch.id};
+    if(restoreLocalOrder){
+     // Reproduce the original local list layout only when the journal proves
+     // its complete before/after membership. Do not reinterpret server history.
+     for(const op of batch.operations.filter(o=>o.kind==="order")){
+      const before=current.state[op.collection]||[],after=result.next.state[op.collection]||[];
+      const byId=new Map(after.map(row=>[String(row.id),row]));
+      if(!equal(before.map(row=>String(row.id)),op.before)||byId.size!==after.length||op.after.length!==after.length||op.after.some(id=>!byId.has(id)))return {conflict:{code:"local-order-unverified"},id:batch.id};
+      result.next.state[op.collection]=op.after.map(id=>byId.get(id));
+     }
+    }
     current=result.next;
    }
    return {current};
   };
   const original=replay(checkpoint.current,queue);
   if(!original.current)return fail("local-journal-conflict",{id:original.id,reason:original.conflict.code});
-  if(!equal(comparable(original.current.state),comparable(localState)))return fail("local-state-diverged");
+  if(!equal(comparable(original.current.state),comparable(localState))){
+   const ordered=replay(checkpoint.current,queue,true);
+   // Strict full-state comparison still applies. A missing or altered record,
+   // attachment, setting, or unexplained order cannot be silently accepted.
+   if(!ordered.current||!equal(comparable(ordered.current.state),comparable(localState))){
+    const expected=comparable(ordered.current?.state||original.current.state),actual=comparable(localState);
+    const differences=[...new Set([...Object.keys(expected),...Object.keys(actual)])].filter(k=>!equal(expected[k],actual[k])).slice(0,20).map(k=>{
+     if(!Array.isArray(expected[k])||!Array.isArray(actual[k]))return {field:k,kind:"setting"};
+     const a=new Map(expected[k].map(row=>[String(row?.id),row])),b=new Map(actual[k].map(row=>[String(row?.id),row]));
+     return {field:k,kind:"collection",localCount:actual[k].length,replayedCount:expected[k].length,localOnly:[...b.keys()].filter(id=>!a.has(id)).length,replayOnly:[...a.keys()].filter(id=>!b.has(id)).length,changed:[...a.keys()].filter(id=>b.has(id)&&!equal(a.get(id),b.get(id))).length,orderDiffers:!equal([...a.keys()],[...b.keys()])};
+    });
+    return fail("local-state-diverged",{differences});
+   }
+  }
   let remote=copy(checkpoint.current);const acknowledged=[];
   for(const entry of page.entries){
    if(!entry||entry.revision!==remote.revision+1||entry.id!==entry.batch?.id||!valid(entry.baseRevision)||entry.baseRevision>remote.revision||typeof entry.deviceId!=="string"||!entry.deviceId)return fail("invalid-delta-entry");

@@ -35,7 +35,7 @@ export function describeConflicts({localState,pending,page,deviceId}){
 export function reviewSyncPage(input){
  const result=planClientPull({...input,validateState:validateSyncState});
  if(result.status==="candidate")return {status:"compatible",revision:result.checkpoint.current.revision,remaining:result.pending.length,hasMore:result.hasMore,rows:[]};
- return {status:"review-required",code:result.conflict.code,reason:result.conflict.reason??"",rows:describeConflicts(input)};
+ return {status:"review-required",code:result.conflict.code,reason:result.conflict.reason??"",differences:result.conflict.differences||[],rows:describeConflicts(input)};
 }
 async function readRawReviewSnapshot(db){
  return new Promise((resolve,reject)=>{

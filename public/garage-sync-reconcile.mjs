@@ -4,6 +4,16 @@ const copy=v=>JSON.parse(JSON.stringify(v));
 const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
 const eq=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+// Legacy inventory quantity can be persisted as a decimal string by an input.
+// Accept only a lossless number/string representation of the SAME quantity.
+// Never rebase a different stock count or relax any other field comparison.
+function sameInventoryQuantityRepresentation(a,b){
+ if(!a||!b||typeof a.quantity===typeof b.quantity)return false;
+ const n=typeof a.quantity==="number"?a.quantity:b.quantity;
+ const s=typeof a.quantity==="string"?a.quantity:b.quantity;
+ if(typeof n!=="number"||typeof s!=="string"||!Number.isFinite(n)||n<0||! /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(s)||String(n)!==s)return false;
+ return eq({...a,quantity:n},{...b,quantity:n});
+}
 const rowId=r=>r&&["string","number"].includes(typeof r.id)&&String(r.id).trim()?String(r.id):null;
 function indexed(rows){
  const map=new Map();for(const r of rows){const id=rowId(r);if(id===null||map.has(id))return null;map.set(id,r);}return map;
@@ -43,7 +53,7 @@ export function planReconciliation(current,batch,{baseRevision,deviceId,validate
    rows.push(copy(op.after));
   }else{
    if(dead||old===undefined)return fail("missing-or-deleted",{collection,recordId});
-   if(rowId(op.before)!==recordId||!eq(old,op.before))return fail("stale-record",{collection,recordId});
+   if(rowId(op.before)!==recordId||(!eq(old,op.before)&&!(collection==="inventory"&&kind==="update"&&sameInventoryQuantityRepresentation(old,op.before))))return fail("stale-record",{collection,recordId});
    if(collection==="inventoryLedger")return fail("immutable-ledger",{collection,recordId});
    const i=rows.findIndex(r=>rowId(r)===recordId);
    if(kind==="update"){

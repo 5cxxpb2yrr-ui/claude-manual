@@ -49,3 +49,11 @@ test("stale local journal reports the first batch and changed field names withou
  const input={checkpoint,localState:local,pending:[stale],page:page([]),deviceId:"phone",validateState:()=>[]},before=JSON.stringify(input);
  const result=planClientPull(input);assert.equal(result.status,"review-required");assert.equal(result.conflict.code,"local-journal-conflict");assert.equal(result.conflict.reason,"stale-record");assert.deepEqual(result.conflict.diagnostic,{sequence:6,revision:0,collection:"vehicles",recordId:"a",operation:"update",fields:["name","notes"],recordPresent:true,protected:false});assert.equal(JSON.stringify(input),before);assert.ok(!JSON.stringify(result).includes("PRIVATE-CONTENT"));
 });
+
+
+test("inventory quantity conflict reports only stock balances and never accepts a different numeric count",()=>{
+ const start={...state,inventory:[{id:"p",quantity:2,description:"PRIVATE-CONTENT"}],inventoryLedger:[{id:"l",itemId:"p",after:{onHand:2,reserved:0}}]},cp={...checkpoint,current:{...checkpoint.current,state:start}};
+ const op={kind:"update",collection:"inventory",recordId:"p",before:{...start.inventory[0],quantity:3},after:{...start.inventory[0],quantity:1}};
+ const pending=[{...own,operations:[op]}],localState={...start,inventory:[op.after]},input={checkpoint:cp,localState,pending,page:page([]),deviceId:"phone",validateState:()=>[]};
+ const before=JSON.stringify(input),result=planClientPull(input);assert.equal(result.conflict.reason,"stale-record");assert.equal(result.conflict.diagnostic.quantityEvidence.replayed.value,2);assert.equal(result.conflict.diagnostic.quantityEvidence.expected.value,3);assert.equal(result.conflict.diagnostic.quantityEvidence.operationAfter.value,1);assert.equal(result.conflict.diagnostic.quantityEvidence.saved.value,1);assert.equal(result.conflict.diagnostic.quantityEvidence.savedLedger.onHand.value,2);assert.ok(!JSON.stringify(result).includes("PRIVATE-CONTENT"));assert.equal(JSON.stringify(input),before);
+});

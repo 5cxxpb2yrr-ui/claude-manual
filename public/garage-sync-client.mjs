@@ -30,6 +30,12 @@ export function planClientPull({checkpoint,localState,pending,page,deviceId,vali
      const expected=op?.before;
      const fields=actual&&expected?[...new Set([...Object.keys(actual),...Object.keys(expected)])].filter(k=>!equal(actual[k],expected[k])).slice(0,24):[];
      const diagnostic={sequence:batch.sequence,revision:current.revision,collection:conflict.collection??null,recordId:conflict.recordId??null,operation:op?.kind??null,fields,recordPresent:!!actual,protected:["inventory","inventoryLedger","sourceDocuments"].includes(conflict.collection)};
+     if(conflict.collection==="inventory"&&fields.includes("quantity")&&op){
+      const saved=(localState.inventory||[]).find(row=>String(row?.id)===op.recordId);
+      const safeQuantity=value=>typeof value==="number"&&Number.isFinite(value)&&value>=0?{value,type:"number"}:typeof value==="string"&&value.length<=32&&/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)&&Number.isFinite(Number(value))?{value,type:"text"}:{value:null,type:value==null?"missing":"invalid"};
+      const ledgerEvidence=state=>{const rows=(state.inventoryLedger||[]).filter(row=>String(row?.itemId)===op.recordId);const last=rows.at(-1);return {entries:rows.length,onHand:safeQuantity(last?.after?.onHand),reserved:safeQuantity(last?.after?.reserved)};};
+      diagnostic.quantityEvidence={replayed:safeQuantity(actual?.quantity),expected:safeQuantity(expected?.quantity),operationAfter:safeQuantity(op.after?.quantity),saved:safeQuantity(saved?.quantity),replayedLedger:ledgerEvidence(current.state),savedLedger:ledgerEvidence(localState)};
+     }
      return {conflict,id:batch.id,diagnostic};
     }
     if(restoreLocalOrder){

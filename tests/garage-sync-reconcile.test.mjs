@@ -41,3 +41,13 @@ test("independent creates commute without losing either record",()=>{
  const first=plan(start,add("v3"),opts());const second=plan(first.next,add("v4"),opts("tablet"));
  assert.equal(second.status,"candidate");assert.deepEqual(second.next.state.vehicles.map(v=>v.id),["v1","v2","v3","v4"]);
 });
+
+
+test("only lossless inventory quantity representation differences can pass the stale-record guard",()=>{
+ const start=baseline();start.state.inventory=[{id:"p",quantity:2,description:"Part"}];
+ const operation={collection:"inventory",kind:"update",recordId:"p",before:{id:"p",quantity:"2",description:"Part"},after:{id:"p",quantity:1,description:"Part"}};
+ const input=batch("representation",[operation]),before=JSON.stringify(start);const result=plan(start,input,opts());assert.equal(result.status,"candidate");assert.equal(result.next.state.inventory[0].quantity,1);assert.equal(JSON.stringify(start),before);
+ for(const qty of ["3","2.0","02","",null,3])assert.equal(plan(start,batch("different",[{...operation,before:{...operation.before,quantity:qty}}]),opts()).conflict.code,"stale-record");
+ assert.equal(plan(start,batch("other-field",[{...operation,before:{...operation.before,description:"Different"}}]),opts()).conflict.code,"stale-record");
+ assert.equal(plan(start,input,opts("phone",0,()=>["ledger mismatch"])).conflict.code,"state-integrity");
+});

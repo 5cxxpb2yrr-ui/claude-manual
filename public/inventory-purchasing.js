@@ -103,7 +103,9 @@ function validateDraft(draft,orders=[],legacy=[]){
  if(!vendor||!orderNumber)throw Error("Enter vendor and order/receipt number to prevent duplicate imports.");
  if([...orders,...legacy].some(o=>norm(o.vendor)===norm(vendor)&&norm(o.orderNumber)===norm(orderNumber)))throw Error("This vendor order or receipt is already recorded. Open the existing order instead.");
  if(draft.receiptSource?.sha256&&orders.some(o=>o.receiptSource?.sha256===draft.receiptSource.sha256))throw Error("This exact receipt file is already recorded.");
+ const historical=draft.importMode==="historical";
  const selected=(draft.lines||[]).filter(l=>!draft.receiptSelection||l.receiptIncluded===true);
+ if(historical&&selected.some(l=>l.demandKey||l.consumableReportId||l.replenishmentStockId))throw Error("Historical purchases cannot cover current demand or resolve consumable reports.");
  if(!selected.length)throw Error(draft.receiptSelection?"Select at least one item belonging in MotorNote.":"Add at least one item.");
  const lines=selected.map((l,i)=>{
   const description=String(l.description||"").trim(),quantity=Number(l.quantity),unitCost=Number(l.unitCost);
@@ -118,7 +120,7 @@ function validateDraft(draft,orders=[],legacy=[]){
   evidence.receiptSource=clone(draft.receiptSource);
   const recognized=searchableReceiptText(draft.receiptText);if(recognized)evidence.receiptSearchText=recognized;
   if(draft.receiptTotals){
-   evidence.receiptTotals=Object.fromEntries(["subtotal","shipping","discount","tax","total"].map(key=>{
+   evidence.receiptTotals=Object.fromEntries(["subtotal","shipping","discount","tax","total",...(draft.receiptTotals.giftCard!=null?["giftCard","purchaseTotal"]:[])].map(key=>{
     const value=draft.receiptTotals[key];
     if(value==null)return [key,null];
     if(typeof value!=="number"||!Number.isFinite(value))throw Error("Invalid extracted receipt amount: "+key);
@@ -126,7 +128,7 @@ function validateDraft(draft,orders=[],legacy=[]){
    }));
   }
  }
- return {vendor,orderNumber,orderedDate:draft.orderedDate||"",expectedDate:draft.expectedDate||"",status:"Ordered",lines,...evidence};
+ return {vendor,orderNumber,orderedDate:draft.orderedDate||"",expectedDate:historical?"":draft.expectedDate||"",status:historical?"Historical":"Ordered",...(historical?{importMode:"historical"}:{}),lines,...evidence};
 }
 // Read-only review; canonical save validation remains authoritative.
 // Read-only invoice reconciliation. All calculations in integer cents.
@@ -159,11 +161,12 @@ function reviewDraft(draft,orders=[],legacy=[]){
  });
  const t=draft.receiptTotals;
  if(!complete)itemSubtotal=null;else itemSubtotal/=100;
+ if(draft.importMode==="historical")warnings.push("Historical purchase only: no receiving, stock, or installation changes.");
  if(t){
   if(draft.receiptSelection){warnings.push("Selected item subtotal excludes other invoice items. Invoice discounts and tax are not allocated to MotorNote items.");if(draft.receiptQuantityWarning)warnings.push(String(draft.receiptQuantityWarning).slice(0,300));}
   else if(t.subtotal!=null&&itemSubtotal!==null&&Math.round(t.subtotal*100)!==Math.round(itemSubtotal*100))warnings.push("Edited item subtotal differs from the extracted receipt subtotal.");
   if(t.total==null||t.tax==null||t.subtotal==null)warnings.push("Printed totals or tax are incomplete.");
-  else if(Math.round(t.total*100)!==["subtotal","shipping","discount","tax"].reduce((sum,k)=>sum+Math.round((t[k]??0)*100),0))warnings.push("Extracted receipt amounts do not reconcile.");
+  else if(Math.round(t.total*100)!==["subtotal","shipping","discount","tax","giftCard"].reduce((sum,k)=>sum+Math.round((t[k]??0)*100),0))warnings.push("Extracted receipt amounts do not reconcile.");
  }
  if((draft.receiptSource||String(draft.receiptText||"").trim())&&!t)warnings.push("No reconciled receipt totals extracted; verify against the original.");
  return {errors,warnings,itemSubtotal};

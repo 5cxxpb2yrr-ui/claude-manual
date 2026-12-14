@@ -425,6 +425,120 @@ async function verifyDocumentRecovery(browser,name){
   console.log(name,"document-aware recovery preserved original bytes, links, pending journal and portable export");
  }finally{await ctx.close();}
 }
+async function verifyPredictiveInventory(browser,name){
+ const ctx=await browser.newContext({viewport:{width:390,height:844}});
+ try{
+  const p=await ctx.newPage();await p.goto(origin+"/garage");await saved(p);
+  const fixture=await app(p,async a=>{
+   const active=a.vehicles[0],v=a.vehicles[1];if(!v)throw Error("Expected a second vehicle template");
+   const schedule=a.schedules.find(s=>s.vehicleId===v.id)||a.schedules.find(s=>!s.vehicleId);
+   if(!schedule)throw Error("Expected vehicle schedule");
+   a.activeVehicleId=active.id;v.odometer=schedule.intervalMiles*3;
+   a.logs.push({id:"predictive-fixture-history",vehicleId:v.id,vehicle:v.name,mileage:100,date:"2020-01-01",serviceType:schedule.serviceName,attachments:[],history:[]});
+   a.inventory.push({id:"predictive-fixture-part",description:"Fixture maintenance part",partNumber:"PRED-PART",quantity:2,reservedQuantity:0,unit:"each",unitCost:4,vehicleCompatibility:v.name},{id:"predictive-fixture-fluid",description:"Fixture maintenance fluid",partNumber:"PRED-FLUID",quantity:5,reservedQuantity:0,unit:"qt",unitCost:3,vehicleCompatibility:v.name});
+   if(!await a.saveToStorage("Predictive inventory fixture"))throw Error(a.lastSaveError);
+   a.currentTab="dashboard";
+   const item=a.missionPrediction(a.garageMission.next)[0];if(!item)throw Error("Expected predictive next best action");
+   return {vehicleId:v.id,vehicleName:v.name,activeId:active.id,itemId:item.id,serviceName:item.serviceName,mileage:v.odometer};
+  });await saved(p);await tab(p,"dashboard");
+  const card=p.locator('[data-garage-tab="dashboard"] [data-predictive-card]');
+  await card.waitFor({state:"visible"});
+  for(const label of ["Urgency Meter","NEXT DUE MI","REMAINING MI","ESTIMATED DUE","REMAINING DAYS","Prediction Basis","Confidence"])assert.match(await card.textContent(),new RegExp(label));
+  assert.match(await card.textContent(),/Overdue/);
+  await card.getByRole("button",{name:"Use / Assign Inventory"}).click();
+  assert.deepEqual(await app(p,a=>({id:a.predictiveService.vehicleId,vehicle:a.newRepairForm.vehicle,mileage:a.newRepairForm.mileage})),{id:fixture.vehicleId,vehicle:fixture.vehicleName,mileage:fixture.mileage});
+  const section=p.getByRole("region",{name:"Maintenance inventory"});await section.waitFor({state:"visible"});
+  await section.getByRole("button",{name:"+ Add inventory used",exact:true}).click();
+  const picker=p.getByRole("dialog",{name:"Select maintenance inventory"});await picker.waitFor({state:"visible"});
+  const search=picker.getByLabel("Search maintenance inventory");await search.fill("PRED-PART");
+  await picker.getByRole("button",{name:/Fixture maintenance part/}).click();
+  await search.fill("PRED-FLUID");await picker.getByRole("button",{name:/Fixture maintenance fluid/}).click();
+  await picker.getByLabel("Selected maintenance quantity").fill("1.5");
+  await picker.getByRole("button",{name:"Add selected (2)",exact:true}).click();
+  await picker.waitFor({state:"hidden"});await section.waitFor({state:"visible"});
+  assert.equal(await section.getByLabel("Maintenance quantity").count(),2);
+  const receipt=await app(p,a=>window.MotorNoteCapture.parseReceiptText("Order Summary\nOrder placed March 23, 2022 Order # 111-1111111-1111111\nOrder Summary\nItem(s) Subtotal: $17.88\nShipping &\nHandling: $0.00\nTotal before tax: $17.88\nEstimated tax to be collected: $1.25\nGift Card Amount: -$19.13\nGrand Total: $0.00\nCompatible with Echo/Scion xA/xB Reusable & Washable Replacement High Flow Drop-in Air Filter (Red)\nSold by: Auto Dynasty\nSupplied by: Other\n$17.88\nCustomer Service About Amazon"));
+  assert.equal(receipt.orderedDate,"2022-03-23");assert.equal(receipt.lines.length,1);assert.equal(receipt.lines[0].unitCost,17.88);assert.equal(receipt.lines[0].quantity,1);assert.equal(receipt.receiptTotals.giftCard,-19.13);assert.equal(receipt.receiptTotals.purchaseTotal,19.13);assert.equal(receipt.receiptTotals.total,0);assert.equal(receipt.receiptSelection,true);
+  const snapshot=()=>app(p,a=>({stock:a.inventory.filter(x=>String(x.id).startsWith("predictive-fixture-")).map(x=>[x.id,x.quantity]),logs:a.logs.filter(l=>String(l.id).startsWith("predictive-service-")).length,ledger:a.inventoryLedger.filter(e=>e.reference?.action==="predictive-maintenance-use").length}));
+  const before=await snapshot();assert.equal(before.logs,0);assert.deepEqual(before.stock.map(x=>x[1]),[2,5]);
+  await app(p,a=>{const save=a.saveToStorage;a.saveToStorage=async function(){a.saveToStorage=save;return false;};});
+  assert.equal(await app(p,a=>a.savePredictiveService()),false);assert.deepEqual(await snapshot(),before);
+  await ctx.setOffline(true);
+  assert.equal(await app(p,a=>a.savePredictiveService()),true);await saved(p);
+  const after=await snapshot();assert.deepEqual(after.stock.map(x=>x[1]),[1,3.5]);assert.equal(after.logs,1);assert.equal(after.ledger,2);
+  const evidence=await app(p,(a,f)=>{const log=a.logs.find(l=>String(l.id).startsWith("predictive-service-")),vehicle=a.vehicles.find(v=>v.id===f.vehicleId),prediction=a.predictiveForVehicle(vehicle).find(x=>x.id===f.itemId);return {vehicleId:log.vehicleId,serviceName:log.serviceType,cost:log.materialConsumedValue,parts:log.installedParts.length,last:prediction.lastPerformedMileage,status:prediction.status,issues:a.inventoryIntegrity.ledgerIssues.length};},fixture);
+  assert.deepEqual(evidence,{vehicleId:fixture.vehicleId,serviceName:fixture.serviceName,cost:8.5,parts:2,last:fixture.mileage,status:"Green",issues:0});
+  await ctx.setOffline(false);await p.reload();await saved(p);assert.deepEqual(await snapshot(),after);
+  const duplicate=await app(p,async(a,f)=>{const v=a.vehicles.find(v=>v.id===f.vehicleId);const item=a.predictiveForVehicle(v).find(x=>x.id===f.itemId);a.openPredictiveService({...item,vehicleId:v.id,vehicleName:v.name});return {saved:await a.savePredictiveService(),error:a.predictiveServiceError};},fixture);
+  assert.equal(duplicate.saved,false);assert.match(duplicate.error,/matching service record/);assert.deepEqual(await snapshot(),after);
+  await app(p,a=>{a.modals.newRepair=false;a.openVendorDraft();});
+  const mode=p.getByRole("region",{name:"Purchase recording mode"});await mode.waitFor({state:"visible"});
+  await mode.getByRole("button",{name:/Historical purchase/}).click();
+  const historical=await app(p,async a=>{
+   const before=JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,logs:a.logs});
+   Object.assign(a.vendorDraft,{vendor:"Amazon",orderNumber:"historical-fixture",orderedDate:"2022-03-23",lines:[{...a.newVendorLine(),description:"Fixture maintenance part",partNumber:"PRED-PART",quantity:1,unitCost:17.88,unit:"each",vehicleCompatibility:a.vehicles[1].name,inventoryId:"predictive-fixture-part"}]});
+   await a.saveVendorDraft();
+   const order=a.vendorOrders.find(o=>o.orderNumber==="historical-fixture");
+   return {status:order?.status,link:order?.lines[0].inventoryId,unchanged:before===JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,logs:a.logs}),open:a.vendorOrders.filter(o=>["Ordered","Partially received"].includes(o.status)).some(o=>o.orderNumber==="historical-fixture")};
+  });
+  assert.deepEqual(historical,{status:"Historical",link:"predictive-fixture-part",unchanged:true,open:false});await saved(p);
+  await p.reload();await saved(p);
+  assert.equal(await app(p,a=>a.vendorOrders.find(o=>o.orderNumber==="historical-fixture")?.status),"Historical");
+  const historicalService=await app(p,async a=>{
+   const v=a.vehicles[1],item=a.predictiveForVehicle(v).find(x=>x.id==="subaru_air_filter");
+   a.openPredictiveService({...item,vehicleId:v.id,vehicleName:v.name});
+   const row=a.historicalReceiptChoices.find(x=>x.orderNumber==="historical-fixture");if(!row)throw Error("Missing historical purchase choice");
+   const serviceDate=a.toolToday(),serviceMileage=Math.max(0,Number(v.odometer)-10);
+   a.newRepairForm.date=serviceDate;a.newRepairForm.mileage=serviceMileage;a.newRepairForm.cost=5;
+   a.selectHistoricalReceipt(row);
+   if(a.newRepairForm.date!==serviceDate||a.newRepairForm.mileage!==serviceMileage||a.newRepairForm.cost!==5)throw Error("Historical purchase selection changed entered service details");
+   if(a.predictiveService.scheduleId!==item.id||a.predictiveService.vehicleId!==v.id)throw Error("Historical purchase selection changed recommendation identity");
+   if(await a.savePredictiveService())throw Error("Historical work confirmation must remain explicit");
+   const before=JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders});
+   a.historicalServiceVerified=true;
+   if(!await a.savePredictiveService())throw Error(a.predictiveServiceError);
+   const log=a.logs.find(l=>l.historicalPurchaseLinks?.length),order=a.vendorOrders.find(o=>o.orderNumber==="historical-fixture");
+   return {unchanged:before===JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders}),links:log.historicalPurchaseLinks.length,remaining:a.historicalReceiptRemaining(order,order.lines[0]),cost:log.cost,correctSchedule:log.scheduleId===item.id,correctDate:log.date===serviceDate,correctMileage:log.mileage===serviceMileage};
+  });
+  assert.deepEqual(historicalService,{unchanged:true,links:1,remaining:0,cost:5,correctSchedule:true,correctDate:true,correctMileage:true});await saved(p);
+  await p.reload();await saved(p);
+  assert.equal(await app(p,a=>a.logs.filter(l=>l.historicalPurchaseLinks?.length).length),1);
+  const component=await app(p,async a=>{
+   const v=a.vehicles[1],base=a.schedules.find(s=>s.vehicleId===v.id&&s.id==="subaru_air_filter"),order=a.vendorOrders.find(o=>o.orderNumber==="historical-fixture");
+   const before=JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,logs:a.logs,orders:a.vendorOrders});
+   a.openInstalledComponent(order,order.lines[0]);
+   Object.assign(a.installedComponentDraft,{vehicleId:String(v.id),kind:"reusable",name:"Synthetic reusable filter",date:a.toolToday(),mileage:v.odometer,override:true,baseScheduleId:base.id,serviceName:"Inspect and clean fixture filter",intervalMiles:5000,intervalDays:180,intervalSource:"Synthetic test interval",verified:true});
+   const saved=await a.saveInstalledComponent();if(!saved)throw Error(a.installedComponentError);
+   const live=a.vehicles.find(x=>x.id===v.id),record=live.motorNoteInstalledComponentsV1[0],items=a.predictiveForVehicle(live);
+   return {id:record.id,scheduleId:record.schedule.id,base:base.id,vehicleId:v.id,unchanged:before===JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,logs:a.logs,orders:a.vendorOrders}),baseHidden:!items.some(x=>x.id===base.id),due:items.find(x=>x.id===record.schedule.id)?.nextDueMileage,expected:v.odometer+5000};
+  });
+  assert.equal(component.unchanged,true);assert.equal(component.baseHidden,true);assert.equal(component.due,component.expected);
+  await p.reload();await saved(p);
+  assert.equal(await app(p,(a,c)=>a.predictiveForVehicle(a.vehicles.find(v=>v.id===c.vehicleId)).find(x=>x.id===c.scheduleId)?.serviceName,component),"Inspect and clean fixture filter");
+  const completed=await app(p,async(a,c)=>{const v=a.vehicles.find(v=>v.id===c.vehicleId),item=a.predictiveForVehicle(v).find(x=>x.id===c.scheduleId);a.openPredictiveService({...item,vehicleId:v.id,vehicleName:v.name});a.newRepairForm.mileage=Number(v.odometer)+50;return await a.savePredictiveService();},component);
+  assert.equal(completed,true);await saved(p);
+  assert.equal(await app(p,(a,c)=>a.predictiveForVehicle(a.vehicles.find(v=>v.id===c.vehicleId)).find(x=>x.id===c.scheduleId)?.nextDueMileage,component),component.expected+50);
+  const stockReconciliation=await app(p,async a=>{
+   const v=a.vehicles[1];
+   a.modals.newRepair=false;
+   a.openVendorDraft();a.setVendorImportMode("historical");
+   Object.assign(a.vendorDraft,{vendor:"Fixture",orderNumber:"historical-stock-fixture",orderedDate:"2022-04-01",lines:[{...a.newVendorLine(),description:"Synthetic historical spare",partNumber:"HIST-SPARE",quantity:2,unitCost:10,unit:"each",vehicleCompatibility:v.name}]});
+   await a.saveVendorDraft();const order=a.vendorOrders.find(o=>o.orderNumber==="historical-stock-fixture");if(!order)throw Error(a.vendorError);
+   const beforeLogs=JSON.stringify(a.logs);
+   a.openHistoricalStock(order,order.lines[0]);Object.assign(a.historicalStockDraft,{quantity:1,verified:true});
+   if(!await a.saveHistoricalStock())throw Error(a.historicalStockError);
+   const live=a.vendorOrders.find(o=>o.id===order.id),line=live.lines[0],part=a.inventory.find(p=>p.id===line.inventoryId);
+   return {orderId:live.id,stockId:part.id,qty:part.quantity,cost:part.unitCost,status:live.status,received:line.receivedQuantity,remaining:a.historicalReceiptRemaining(live,line),logsUnchanged:beforeLogs===JSON.stringify(a.logs),issues:a.inventoryIntegrity.ledgerIssues.length};
+  });
+  assert.equal(stockReconciliation.qty,1);assert.equal(stockReconciliation.cost,10);assert.equal(stockReconciliation.status,"Historical");assert.equal(stockReconciliation.received,0);assert.equal(stockReconciliation.remaining,1);assert.equal(stockReconciliation.logsUnchanged,true);assert.equal(stockReconciliation.issues,0);
+  await p.reload();await saved(p);
+  const reconciliationPersisted=await app(p,async(a,c)=>{const order=a.vendorOrders.find(o=>o.id===c.orderId),line=order.lines[0];a.openHistoricalStock(order,line);Object.assign(a.historicalStockDraft,{quantity:1,verified:true});const repeated=await a.saveHistoricalStock();a.historicalStockDraft=null;return {repeated,quantity:a.inventory.find(p=>p.id===c.stockId).quantity,registration:line.historicalStockRegistration.quantity};},stockReconciliation);
+  assert.deepEqual(reconciliationPersisted,{repeated:false,quantity:1,registration:1});
+  console.log(name,"historical physical count, receipt allocation, duplicate prevention and persistence passed");
+  console.log(name,"installed component source association, no stock change, exact schedule override, reload and service recurrence passed");
+  console.log(name,"predictive Home card, cross-vehicle context, fractional inventory, rollback, offline completion, reload and duplicate protection passed");
+ }finally{await ctx.close();}
+}
 async function run(name,launcher){
  const browser=await launcher.launch({headless:true}),context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:name==="webkit",hasTouch:true,acceptDownloads:true}),errors=[],dialogs=[],external=[];
  let page=await context.newPage();
@@ -1635,6 +1749,16 @@ async function run(name,launcher){
  console.log(name,"universal search categories, exact inventory and purchase routing passed");
 
  
+ phase="contextual stock selection";
+ await app(page,a=>a.openEditPartModal(a.inventory.find(p=>p.partNumber==="RAGS-FIXTURE")));
+ await page.getByRole("button",{name:"Use Inventory",exact:true}).click();
+ const contextualUsage=page.getByRole("dialog",{name:"Record stock used"});
+ await contextualUsage.waitFor({state:"visible"});
+ assert.equal(await app(page,a=>String(a.usageDraft.id)),String(initial.stockId));
+ assert.equal(await contextualUsage.locator('[x-model="usageDraft.id"]').isVisible(),false);
+ assert.match(await contextualUsage.textContent(),/Fixture shop rags/);
+ await contextualUsage.getByRole("button",{name:"Close stock usage"}).click();
+ await contextualUsage.waitFor({state:"hidden"});
  phase="confirmed consumption";
  await context.setOffline(true);
  await page.getByRole("button",{name:"Capture",exact:true}).click();
@@ -2447,6 +2571,7 @@ async function run(name,launcher){
  assert.deepEqual(external,[],"Unexpected external requests");assert.deepEqual(errors,[],"Browser runtime errors");assert.deepEqual(runtimeDetails,[],"Browser runtime diagnostics");
  await verifyDocumentRecovery(browser,name);
  await verifyOwnerNeutralStartup(browser,name);
+ await verifyPredictiveInventory(browser,name);
  await verifyManualIsolation(browser,name);
  }catch(e){await mkdir("browser-diagnostics",{recursive:true});await page.screenshot({path:"browser-diagnostics/"+name+".png",fullPage:true}).catch(()=>{});await writeFile("browser-diagnostics/"+name+".json",JSON.stringify({error:String(e),errors,runtimeDetails,consoleDetails,navigationRetries,dialogs,external,url:page.url(),state:await app(page,a=>({saveState:a.saveState,lastSaveError:a.lastSaveError,projects:a.projects.map(p=>({id:p.id,title:p.title,attachments:(p.attachments||[]).map(x=>({id:x.id,storageKey:x.storageKey,name:x.name,hydrated:!!x.data}))}))})).catch(()=>null)},null,2));throw e;}
  finally{await context.close();await browser.close();}

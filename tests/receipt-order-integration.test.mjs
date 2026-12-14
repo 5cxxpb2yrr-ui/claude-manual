@@ -29,3 +29,20 @@ test("receipt totals require attached evidence and reject invalid numeric amount
  assert.equal(purchase.validateDraft(parsed).receiptTotals,undefined);
  assert.throws(()=>purchase.validateDraft({...parsed,receiptSource:{name:"fixture.pdf"},receiptTotals:{total:NaN}}),/Invalid extracted receipt amount/);
 });
+
+test("historical purchase retains evidence and stock identity without receiving or active demand",()=>{
+ const parsed=capture.parseAmazonText(text);
+ const draft={...parsed,importMode:"historical",receiptSource:{name:"fixture.pdf",sha256:"historical-synthetic"},lines:parsed.lines.map(l=>({...l,inventoryId:"existing-stock"}))};
+ const order={...purchase.validateDraft(draft),id:"historical"};
+ assert.equal(order.status,"Historical");
+ assert.equal(order.expectedDate,"");
+ assert.equal(order.lines[0].inventoryId,"existing-stock");
+ assert.equal(order.lines[0].receivedQuantity,0);
+ assert.deepEqual(order.receiptTotals,parsed.receiptTotals);
+ const stock=[{id:"existing-stock",quantity:2}];
+ assert.throws(()=>purchase.receive(order,stock,{"line-1":1}),/not open/);
+ assert.deepEqual(stock,[{id:"existing-stock",quantity:2}]);
+ assert.equal(purchase.removableOrder(order),false);
+ assert.throws(()=>purchase.validateDraft(draft,[order]),/already recorded/);
+ assert.throws(()=>purchase.validateDraft({...draft,lines:draft.lines.map(l=>({...l,demandKey:"project:fixture"}))}),/cannot cover current demand/);
+});

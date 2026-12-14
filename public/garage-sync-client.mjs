@@ -23,7 +23,15 @@ export function planClientPull({checkpoint,localState,pending,page,deviceId,vali
    let current=copy(start);
    for(const batch of batches){
     const result=planReconciliation(current,batch,{baseRevision:current.revision,deviceId,validateState});
-    if(result.status!=="candidate")return {conflict:result.conflict||{code:"unexpected-local-receipt"},id:batch.id};
+    if(result.status!=="candidate"){
+     const conflict=result.conflict||{code:"unexpected-local-receipt"};
+     const op=batch.operations.find(o=>o.collection===conflict.collection&&o.recordId===conflict.recordId);
+     const actual=op&&Array.isArray(current.state[op.collection])?current.state[op.collection].find(row=>String(row?.id)===op.recordId):undefined;
+     const expected=op?.before;
+     const fields=actual&&expected?[...new Set([...Object.keys(actual),...Object.keys(expected)])].filter(k=>!equal(actual[k],expected[k])).slice(0,24):[];
+     const diagnostic={sequence:batch.sequence,revision:current.revision,collection:conflict.collection??null,recordId:conflict.recordId??null,operation:op?.kind??null,fields,recordPresent:!!actual,protected:["inventory","inventoryLedger","sourceDocuments"].includes(conflict.collection)};
+     return {conflict,id:batch.id,diagnostic};
+    }
     if(restoreLocalOrder){
      // Reproduce the original local list layout only when the journal proves
      // its complete before/after membership. Do not reinterpret server history.
@@ -39,7 +47,7 @@ export function planClientPull({checkpoint,localState,pending,page,deviceId,vali
    return {current};
   };
   const original=replay(checkpoint.current,queue);
-  if(!original.current)return fail("local-journal-conflict",{id:original.id,reason:original.conflict.code});
+  if(!original.current)return fail("local-journal-conflict",{id:original.id,reason:original.conflict.code,diagnostic:original.diagnostic});
   if(!equal(comparable(original.current.state),comparable(localState))){
    const ordered=replay(checkpoint.current,queue,true);
    // Strict full-state comparison still applies. A missing or altered record,

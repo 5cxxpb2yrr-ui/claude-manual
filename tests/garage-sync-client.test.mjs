@@ -42,3 +42,10 @@ test("prepend journal replay proves the exact local layout without rewriting ser
  const reordered=planClientPull({...input,localState:{...localState,logs:[fresh,{id:"untracked",serviceType:"Private record"}]}});assert.equal(reordered.conflict.code,"local-state-diverged");assert.equal(reordered.conflict.differences[0].localOnly,1);assert.equal(reordered.conflict.differences[0].replayOnly,1);assert.ok(!JSON.stringify(reordered).includes("Private record"));
  const acknowledged=planClientPull({...input,page:page([entry(b,"phone")])});assert.equal(acknowledged.status,"candidate");assert.deepEqual(acknowledged.acknowledged,["prepend"]);assert.deepEqual(acknowledged.checkpoint.current.state.logs.map(x=>x.id),["old","new"]);
 });
+
+
+test("stale local journal reports the first batch and changed field names without record contents",()=>{
+ const stale={...own,sequence:6,operations:[{...own.operations[0],before:{id:"a",name:"Earlier private name",notes:"PRIVATE-CONTENT"}}]};
+ const input={checkpoint,localState:local,pending:[stale],page:page([]),deviceId:"phone",validateState:()=>[]},before=JSON.stringify(input);
+ const result=planClientPull(input);assert.equal(result.status,"review-required");assert.equal(result.conflict.code,"local-journal-conflict");assert.equal(result.conflict.reason,"stale-record");assert.deepEqual(result.conflict.diagnostic,{sequence:6,revision:0,collection:"vehicles",recordId:"a",operation:"update",fields:["name","notes"],recordPresent:true,protected:false});assert.equal(JSON.stringify(input),before);assert.ok(!JSON.stringify(result).includes("PRIVATE-CONTENT"));
+});

@@ -23,3 +23,8 @@ test("compatible page is advisory only",()=>{
 test("local divergence review exposes collection counts without exposing saved record contents",()=>{
  const result=reviewSyncPage({checkpoint,localState:{...localState,logs:[{id:"private",notes:"PRIVATE-CONTENT"}]},pending:[own],page,deviceId:"phone"});assert.equal(result.code,"local-state-diverged");assert.equal(result.differences[0].field,"logs");assert.ok(!JSON.stringify(result.differences).includes("PRIVATE-CONTENT"));
 });
+
+
+test("review exposes stale local journal diagnostics without a writable candidate",()=>{
+ const stale={...own,sequence:3,operations:[{...own.operations[0],before:{id:"v",name:"Private old name"}}]};const result=reviewSyncPage({checkpoint,localState,pending:[stale],page,deviceId:"phone"});assert.equal(result.code,"local-journal-conflict");assert.equal(result.reason,"stale-record");assert.equal(result.diagnostic.sequence,3);assert.equal(result.diagnostic.recordId,"v");assert.deepEqual(result.diagnostic.fields,["name"]);assert.ok(!JSON.stringify(result.diagnostic).includes("Private old name"));
+});

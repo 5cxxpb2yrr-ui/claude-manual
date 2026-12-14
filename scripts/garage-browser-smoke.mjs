@@ -396,6 +396,22 @@ async function verifyPredictiveInventory(browser,name){
   assert.deepEqual(historical,{status:"Historical",link:"predictive-fixture-part",unchanged:true,open:false});await saved(p);
   await p.reload();await saved(p);
   assert.equal(await app(p,a=>a.vendorOrders.find(o=>o.orderNumber==="historical-fixture")?.status),"Historical");
+  const component=await app(p,async a=>{
+   const v=a.vehicles[1],base=a.schedules.find(s=>s.vehicleId===v.id&&s.id==="subaru_air_filter"),order=a.vendorOrders.find(o=>o.orderNumber==="historical-fixture");
+   const before=JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,logs:a.logs,orders:a.vendorOrders});
+   a.openInstalledComponent(order,order.lines[0]);
+   Object.assign(a.installedComponentDraft,{vehicleId:String(v.id),kind:"reusable",name:"Synthetic reusable filter",date:a.toolToday(),mileage:v.odometer,override:true,baseScheduleId:base.id,serviceName:"Inspect and clean fixture filter",intervalMiles:5000,intervalDays:180,intervalSource:"Synthetic test interval",verified:true});
+   const saved=await a.saveInstalledComponent();if(!saved)throw Error(a.installedComponentError);
+   const live=a.vehicles.find(x=>x.id===v.id),record=live.motorNoteInstalledComponentsV1[0],items=a.predictiveForVehicle(live);
+   return {id:record.id,scheduleId:record.schedule.id,base:base.id,vehicleId:v.id,unchanged:before===JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,logs:a.logs,orders:a.vendorOrders}),baseHidden:!items.some(x=>x.id===base.id),due:items.find(x=>x.id===record.schedule.id)?.nextDueMileage,expected:v.odometer+5000};
+  });
+  assert.equal(component.unchanged,true);assert.equal(component.baseHidden,true);assert.equal(component.due,component.expected);
+  await p.reload();await saved(p);
+  assert.equal(await app(p,(a,c)=>a.predictiveForVehicle(a.vehicles.find(v=>v.id===c.vehicleId)).find(x=>x.id===c.scheduleId)?.serviceName,component),"Inspect and clean fixture filter");
+  const completed=await app(p,async(a,c)=>{const v=a.vehicles.find(v=>v.id===c.vehicleId),item=a.predictiveForVehicle(v).find(x=>x.id===c.scheduleId);a.openPredictiveService({...item,vehicleId:v.id,vehicleName:v.name});a.newRepairForm.mileage=Number(v.odometer)+50;return await a.savePredictiveService();},component);
+  assert.equal(completed,true);await saved(p);
+  assert.equal(await app(p,(a,c)=>a.predictiveForVehicle(a.vehicles.find(v=>v.id===c.vehicleId)).find(x=>x.id===c.scheduleId)?.nextDueMileage,component),component.expected+50);
+  console.log(name,"installed component source association, no stock change, exact schedule override, reload and service recurrence passed");
   console.log(name,"predictive Home card, cross-vehicle context, fractional inventory, rollback, offline completion, reload and duplicate protection passed");
  }finally{await ctx.close();}
 }

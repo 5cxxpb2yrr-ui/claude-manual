@@ -206,5 +206,31 @@ async function readJournalSummary(db){
  });
 }
 
-const api={portable,candidate,attachments,validData,inspect,restoreFingerprint,reviewCloudRestore,buildChangeBatch,persistJournaledState,summarizeJournal,readJournalSummary};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
+// Read-only detail for a single pending batch. Do not expose inline files, notes,
+// credentials or arbitrary nested record payloads in the diagnostic view.
+function describeJournalBatch(batch){
+ if(!batch||batch.version!==1||!Number.isSafeInteger(batch.sequence)||!Array.isArray(batch.operations))throw Error("Invalid journal batch.");
+ const visible=new Set(["quantity","reservedQuantity","unit","unitCost","status","date","mileage","partNumber","storageLocation","assignedVehicleId","vehicleId","name","title","description","displayDescription","onHand","reserved"]);
+ const display=v=>v===undefined?"Not present":v===null?"Not set":typeof v==="number"||typeof v==="boolean"?String(v):typeof v==="string"?v.slice(0,180):"Structured value";
+ const label=r=>String(r?.displayDescription||r?.description||r?.name||r?.title||r?.serviceType||r?.partNumber||"").slice(0,180);
+ return {id:batch.id,sequence:batch.sequence,createdAt:batch.createdAt,reason:String(batch.reason||"Saved change").slice(0,180),reviewRequired:batch.reviewRequired===true,count:batch.operations.length,operations:batch.operations.map((op,i)=>{
+  const row={index:i+1,kind:op.kind,collection:op.collection||op.field||"Settings",recordId:op.recordId||"",label:label(op.after)||label(op.before),changes:[],otherFields:[],protected:["inventory","inventoryLedger","sourceDocuments"].includes(op.collection)};
+  if(op.kind==="order"||op.kind==="replace-collection"){row.summary=(Array.isArray(op.before)?op.before.length:0)+" → "+(Array.isArray(op.after)?op.after.length:0)+" records";return row;}
+  if(op.kind==="setting"){row.changes=[{field:op.field,before:display(op.before),after:display(op.after)}];return row;}
+  const before=op.before||{},after=op.after||{};
+  const fields=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(k=>k!=="id"&&!equal(before[k],after[k]));
+  for(const k of fields){if(visible.has(k))row.changes.push({field:k,before:display(before[k]),after:display(after[k])});else if(op.collection==="inventoryLedger"&&["before","after","delta"].includes(k)){for(const q of ["onHand","reserved"]){if(before[k]?.[q]!==undefined||after[k]?.[q]!==undefined)row.changes.push({field:k+"."+q,before:display(before[k]?.[q]),after:display(after[k]?.[q])});}}else row.otherFields.push(k);}
+  return row;
+ })};
+}
+async function readJournalBatch(db,sequence){
+ if(!db||!Number.isSafeInteger(sequence)||sequence<1)throw Error("Select a journal batch.");
+ const {scanJournal}=await import("./garage-sync-journal.mjs");
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction("meta","readonly"),store=tx.objectStore("meta");let result,failure;
+  tx.oncomplete=()=>resolve(result);tx.onabort=()=>reject(failure||tx.error||Error("Journal detail read aborted."));
+  scanJournal(store,slots=>{try{const matches=slots.filter(slot=>slot.batch?.sequence===sequence);if(matches.length!==1)throw Error("Batch no longer pending. Refresh the journal.");result=describeJournalBatch(matches[0].batch);}catch(e){failure=e;tx.abort();}},e=>{failure=e;tx.abort();});
+ });
+}
+const api={portable,candidate,attachments,validData,inspect,restoreFingerprint,reviewCloudRestore,buildChangeBatch,persistJournaledState,summarizeJournal,readJournalSummary,describeJournalBatch,readJournalBatch};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

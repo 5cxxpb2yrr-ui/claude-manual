@@ -54,3 +54,10 @@ test("synchronization modal explicitly distinguishes local journal from remote t
  assert.ok(html.includes("Last successful synchronization: Not available"));
  assert.ok(html.includes("MotorNoteBackup.readJournalSummary(this.garageDB)"));
 });
+
+
+test("batch detail exposes before and after quantity and ledger evidence without raw attachments",()=>{
+ const batch={version:1,id:"detail",sequence:11,reason:"Stock use",operations:[{kind:"update",collection:"inventory",recordId:"p",before:{id:"p",description:"Filter",quantity:2,notes:"PRIVATE-BEFORE"},after:{id:"p",description:"Filter",quantity:1,notes:"PRIVATE-AFTER"}},{kind:"create",collection:"inventoryLedger",recordId:"l",after:{id:"l",before:{onHand:2,reserved:0},after:{onHand:1,reserved:0},delta:{onHand:-1,reserved:0}}},{kind:"order",collection:"inventoryLedger",before:[],after:["l"]}]};
+ const before=JSON.stringify(batch),detail=B.describeJournalBatch(batch);assert.equal(detail.sequence,11);assert.equal(detail.operations[0].label,"Filter");assert.deepEqual(detail.operations[0].changes,[{field:"quantity",before:"2",after:"1"}]);assert.deepEqual(detail.operations[0].otherFields,["notes"]);assert.ok(detail.operations[1].changes.some(c=>c.field==="after.onHand"&&c.after==="1"));assert.equal(detail.operations[2].summary,"0 → 1 records");assert.ok(!JSON.stringify(detail).includes("PRIVATE"));assert.equal(JSON.stringify(batch),before);
+});
+test("journal rows and conflict diagnostics open a read-only batch modal",()=>{const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");assert.ok(html.includes('aria-label="Journal batch details"'));assert.ok(html.includes("openSyncBatch(row.sequence)"));assert.ok(html.includes("openSyncBatch(syncConflictReport.diagnostic.sequence)"));});

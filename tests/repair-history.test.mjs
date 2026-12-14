@@ -28,3 +28,9 @@ test("confirmed schedule completion supersedes older imported air-filter history
  for(const id of ["maintenance-service-fixture","project-service-fixture"])assert.equal(H.reconcileMaintenance(sch,[old,{...recent,id}],car,[car,other],"2026-12-14").last.id,id);
  assert.equal(H.maintenanceEvidence(sch,{serviceType:"Replaced engine air filter"}),"complete");assert.equal(H.maintenanceEvidence(sch,{serviceType:"Engine air filter replacement recommended"}),"none");
 });
+
+
+test("August 2026 reminder baseline ignores older and invalid mileage evidence without mutating history",()=>{
+ const car={...vehicle,odometer:219634},v=[car,other],rows=[{id:"old",vehicleId:"s",date:"2022-04-11",mileage:180595},{id:"aug",vehicleId:"s",date:"2026-08-12",mileage:210000},{id:"later",vehicleId:"s",date:"2026-10-01",mileage:216000},{id:"wrong",vehicleId:"u",date:"2026-08-01",mileage:100},{id:"unverified",vehicleId:"s",date:"2026-08-01",mileage:100,importReviewRequired:true}];
+ const before=JSON.stringify(rows);assert.deepEqual(H.reminderBaseline(rows,car,v,"2026-12-14"),{start:"2026-08-01",mileage:210000,mileageDate:"2026-08-12"});assert.deepEqual(H.reminderBaseline([rows[0]],car,v,"2026-12-14"),{start:"2026-08-01",mileage:null,mileageDate:null});assert.equal(JSON.stringify(rows),before);
+});

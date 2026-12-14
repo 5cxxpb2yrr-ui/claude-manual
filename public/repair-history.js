@@ -89,5 +89,12 @@ function reconcileMaintenance(schedule,logs,vehicle,vehicles,asOf){
  const review=matching.filter(l=>!usable(l)).sort(sort);
  return {completed,partial,review,last:completed[0]||null};
 }
-const api={history,evidence,searchText,matchesVehicle,maintenanceEvidence,knownSample,reconcileMaintenance};root.MotorNoteHistory=api;if(typeof module!=="undefined")module.exports=api;
+// Owner-selected forward-only reminder epoch; historical records remain untouched.
+const reminderStart="2026-08-01";
+function reminderBaseline(logs,vehicle,vehicles,asOf){
+ const start=asOf<reminderStart?asOf:reminderStart;
+ const readings=arr(logs).filter(l=>l&&matchesVehicle(l,vehicle,vehicles)&&!knownSample(l)&&!l.importReviewRequired&&num(l.mileage)!==null&&num(l.mileage)<=num(vehicle.odometer)&&/^\d{4}-\d{2}-\d{2}$/.test(String(l.date||""))&&l.date>=start&&l.date<=asOf&&Number.isFinite(Date.parse(l.date))&&new Date(l.date+"T00:00:00Z").toISOString().slice(0,10)===l.date).sort((a,b)=>String(a.date).localeCompare(String(b.date))||Number(a.mileage)-Number(b.mileage));
+ return {start,mileage:readings.length?Number(readings[0].mileage):null,mileageDate:readings[0]?.date??null};
+}
+const api={history,evidence,searchText,matchesVehicle,maintenanceEvidence,knownSample,reconcileMaintenance,reminderStart,reminderBaseline};root.MotorNoteHistory=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

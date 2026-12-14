@@ -29,7 +29,7 @@ function build(input={}){
   else add("project:"+p.id,"Execute",overdue?88:p.status==="In Progress"?76:50,"Continue "+p.title,prefix+(p.next||"Review project tasks"),target);
  }
  for(const p of list(input.predictions)){
-  if(!p.hasHistory){add("unknown:"+p.vehicleId+":"+p.id,"Review",38,"Confirm service history: "+p.serviceName,(p.vehicleName||"Vehicle")+" · no matching service record",{tab:"predictive",vehicleId:p.vehicleId});continue;}
+  if(!p.hasHistory&&!p.reminderBaseline){add("unknown:"+p.vehicleId+":"+p.id,"Review",38,"Confirm service history: "+p.serviceName,(p.vehicleName||"Vehicle")+" · no matching service record",{tab:"predictive",vehicleId:p.vehicleId});continue;}
   if(!["Red","Orange","Yellow"].includes(p.status))continue;
   add("maintenance:"+p.vehicleId+":"+p.id,"Execute",p.status==="Red"?90:p.status==="Orange"?70:55,p.serviceName,(p.vehicleName||"Vehicle")+" · "+(p.status==="Red"?"Overdue": "Due soon")+(date(p.dueDateISO)?" · projected "+p.dueDateISO:""),{tab:"predictive",vehicleId:p.vehicleId});
  }

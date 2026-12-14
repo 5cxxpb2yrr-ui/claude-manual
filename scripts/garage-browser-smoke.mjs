@@ -434,7 +434,7 @@ async function verifyPredictiveInventory(browser,name){
    const schedule=a.schedules.find(s=>s.vehicleId===v.id)||a.schedules.find(s=>!s.vehicleId);
    if(!schedule)throw Error("Expected vehicle schedule");
    a.activeVehicleId=active.id;v.odometer=schedule.intervalMiles*3;
-   a.logs.push({id:"predictive-fixture-history",vehicleId:v.id,vehicle:v.name,mileage:100,date:"2020-01-01",serviceType:schedule.serviceName,attachments:[],history:[]});
+   a.logs.push({id:"predictive-fixture-history",vehicleId:v.id,vehicle:v.name,mileage:100,date:"2026-08-01",serviceType:schedule.serviceName,attachments:[],history:[]});
    a.inventory.push({id:"predictive-fixture-part",description:"Fixture maintenance part",partNumber:"PRED-PART",quantity:2,reservedQuantity:0,unit:"each",unitCost:4,vehicleCompatibility:v.name},{id:"predictive-fixture-fluid",description:"Fixture maintenance fluid",partNumber:"PRED-FLUID",quantity:5,reservedQuantity:0,unit:"qt",unitCost:3,vehicleCompatibility:v.name});
    if(!await a.saveToStorage("Predictive inventory fixture"))throw Error(a.lastSaveError);
    a.currentTab="dashboard";

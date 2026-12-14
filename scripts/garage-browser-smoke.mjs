@@ -396,6 +396,21 @@ async function verifyPredictiveInventory(browser,name){
   assert.deepEqual(historical,{status:"Historical",link:"predictive-fixture-part",unchanged:true,open:false});await saved(p);
   await p.reload();await saved(p);
   assert.equal(await app(p,a=>a.vendorOrders.find(o=>o.orderNumber==="historical-fixture")?.status),"Historical");
+  const historicalService=await app(p,async a=>{
+   const v=a.vehicles[1],item=a.predictiveForVehicle(v).find(x=>x.id==="subaru_air_filter");
+   a.openPredictiveService({...item,vehicleId:v.id,vehicleName:v.name});
+   const row=a.historicalReceiptChoices.find(x=>x.orderNumber==="historical-fixture");if(!row)throw Error("Missing historical purchase choice");
+   a.selectHistoricalReceipt(row);
+   if(a.newRepairForm.date!==""||a.newRepairForm.mileage!=="")throw Error("Historical service date and mileage must be entered explicitly");
+   const before=JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders});
+   a.newRepairForm.date=a.toolToday();a.newRepairForm.mileage=v.odometer;a.historicalServiceVerified=true;
+   if(!await a.savePredictiveService())throw Error(a.predictiveServiceError);
+   const log=a.logs.find(l=>l.historicalPurchaseLinks?.length),order=a.vendorOrders.find(o=>o.orderNumber==="historical-fixture");
+   return {unchanged:before===JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders}),links:log.historicalPurchaseLinks.length,remaining:a.historicalReceiptRemaining(order,order.lines[0]),cost:log.cost};
+  });
+  assert.deepEqual(historicalService,{unchanged:true,links:1,remaining:0,cost:0});await saved(p);
+  await p.reload();await saved(p);
+  assert.equal(await app(p,a=>a.logs.filter(l=>l.historicalPurchaseLinks?.length).length),1);
   const component=await app(p,async a=>{
    const v=a.vehicles[1],base=a.schedules.find(s=>s.vehicleId===v.id&&s.id==="subaru_air_filter"),order=a.vendorOrders.find(o=>o.orderNumber==="historical-fixture");
    const before=JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,logs:a.logs,orders:a.vendorOrders});

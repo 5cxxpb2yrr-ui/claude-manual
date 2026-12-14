@@ -426,6 +426,23 @@ async function verifyPredictiveInventory(browser,name){
   const completed=await app(p,async(a,c)=>{const v=a.vehicles.find(v=>v.id===c.vehicleId),item=a.predictiveForVehicle(v).find(x=>x.id===c.scheduleId);a.openPredictiveService({...item,vehicleId:v.id,vehicleName:v.name});a.newRepairForm.mileage=Number(v.odometer)+50;return await a.savePredictiveService();},component);
   assert.equal(completed,true);await saved(p);
   assert.equal(await app(p,(a,c)=>a.predictiveForVehicle(a.vehicles.find(v=>v.id===c.vehicleId)).find(x=>x.id===c.scheduleId)?.nextDueMileage,component),component.expected+50);
+  const stockReconciliation=await app(p,async a=>{
+   const v=a.vehicles[1];
+   a.modals.newRepair=false;
+   a.openVendorDraft();a.setVendorImportMode("historical");
+   Object.assign(a.vendorDraft,{vendor:"Fixture",orderNumber:"historical-stock-fixture",orderedDate:"2022-04-01",lines:[{...a.newVendorLine(),description:"Synthetic historical spare",partNumber:"HIST-SPARE",quantity:2,unitCost:10,unit:"each",vehicleCompatibility:v.name}]});
+   await a.saveVendorDraft();const order=a.vendorOrders.find(o=>o.orderNumber==="historical-stock-fixture");if(!order)throw Error(a.vendorError);
+   const beforeLogs=JSON.stringify(a.logs);
+   a.openHistoricalStock(order,order.lines[0]);Object.assign(a.historicalStockDraft,{quantity:1,verified:true});
+   if(!await a.saveHistoricalStock())throw Error(a.historicalStockError);
+   const live=a.vendorOrders.find(o=>o.id===order.id),line=live.lines[0],part=a.inventory.find(p=>p.id===line.inventoryId);
+   return {orderId:live.id,stockId:part.id,qty:part.quantity,cost:part.unitCost,status:live.status,received:line.receivedQuantity,remaining:a.historicalReceiptRemaining(live,line),logsUnchanged:beforeLogs===JSON.stringify(a.logs),issues:a.inventoryIntegrity.ledgerIssues.length};
+  });
+  assert.equal(stockReconciliation.qty,1);assert.equal(stockReconciliation.cost,10);assert.equal(stockReconciliation.status,"Historical");assert.equal(stockReconciliation.received,0);assert.equal(stockReconciliation.remaining,1);assert.equal(stockReconciliation.logsUnchanged,true);assert.equal(stockReconciliation.issues,0);
+  await p.reload();await saved(p);
+  const reconciliationPersisted=await app(p,async(a,c)=>{const order=a.vendorOrders.find(o=>o.id===c.orderId),line=order.lines[0];a.openHistoricalStock(order,line);Object.assign(a.historicalStockDraft,{quantity:1,verified:true});const repeated=await a.saveHistoricalStock();a.historicalStockDraft=null;return {repeated,quantity:a.inventory.find(p=>p.id===c.stockId).quantity,registration:line.historicalStockRegistration.quantity};},stockReconciliation);
+  assert.deepEqual(reconciliationPersisted,{repeated:false,quantity:1,registration:1});
+  console.log(name,"historical physical count, receipt allocation, duplicate prevention and persistence passed");
   console.log(name,"installed component source association, no stock change, exact schedule override, reload and service recurrence passed");
   console.log(name,"predictive Home card, cross-vehicle context, fractional inventory, rollback, offline completion, reload and duplicate protection passed");
  }finally{await ctx.close();}

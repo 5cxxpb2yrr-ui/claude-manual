@@ -18,3 +18,13 @@ test("history ignores purchased but uninstalled parts and never mutates records"
  const x=[{id:"a",vehicleId:"s",purchaseOrders:[{lines:[{partNumber:"P1",quantity:2}]}]}],before=JSON.stringify(x);
  assert.equal(H.history({logs:x,vehicle,vehicles}).parts.length,0);assert.equal(JSON.stringify(x),before);
 });
+
+
+test("confirmed schedule completion supersedes older imported air-filter history without requiring title wording",()=>{
+ const car={...vehicle,odometer:219634},sch={id:"air_filter",serviceName:"Engine Air Filter Replacement"},old={id:"history-import-fixture",vehicleId:"s",serviceType:"Oil and filter changed, Air filter replaced",date:"2022-04-11",mileage:180595,importedHistory:true};
+ const recent={id:"predictive-service-fixture",vehicleId:"s",scheduleId:"air_filter",serviceType:"Installed replacement filter",date:"2026-12-12",mileage:219000};
+ const result=H.reconcileMaintenance(sch,[old,recent],car,[car,other],"2026-12-14");assert.equal(result.last.id,recent.id);assert.equal(result.last.mileage+15000,234000);
+ for(const invalid of [{...recent,vehicleId:"u"},{...recent,mileage:220000},{...recent,date:"2026-12-15"},{...recent,importReviewRequired:true},{...recent,scheduleId:"cabin_filter"},{...recent,id:"purchase-fixture"},{...recent,importedHistory:true}])assert.equal(H.reconcileMaintenance(sch,[old,invalid],car,[car,other],"2026-12-14").last.id,old.id);
+ for(const id of ["maintenance-service-fixture","project-service-fixture"])assert.equal(H.reconcileMaintenance(sch,[old,{...recent,id}],car,[car,other],"2026-12-14").last.id,id);
+ assert.equal(H.maintenanceEvidence(sch,{serviceType:"Replaced engine air filter"}),"complete");assert.equal(H.maintenanceEvidence(sch,{serviceType:"Engine air filter replacement recommended"}),"none");
+});

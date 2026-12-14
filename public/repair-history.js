@@ -42,6 +42,9 @@ function history({logs=[],vehicle,vehicles=[],query="",predictions=[]}={}){
 }
 // Evidence is limited to explicit service actions, never notes or generic inspections.
 function maintenanceEvidence(schedule, log){
+ // A generated completion record has an explicit schedule identity; wording is secondary.
+ // Imported text, purchase receipts and unverified records cannot establish this identity.
+ if(log?.scheduleId!=null&&/^(?:predictive-service-|maintenance-service-|project-service-)/.test(String(log.id||""))&&!log.importedHistory){return String(log.scheduleId)===String(schedule.id)?"complete":"none";}
  const actions=String(log?.serviceType||"").toLowerCase().replace(/\(s\)/g,"s").replace(/(\d),(?=\d{3}\b)/g,"$1").split(/[,;\n]+/).map(words);
  const done=re=>actions.some(x=>re.test(x)&&!/\b(?:not|declined|recommended|due|needs?|pending|planned)\b/.test(x));
  const oil=done(/^(?:(?:synthetic|engine|motor) )?oil(?: and filter| filter)? (?:changed|change|replacement|replaced)$|^(?:synthetic )?oil change$/);
@@ -53,7 +56,7 @@ function maintenanceEvidence(schedule, log){
  case "oil":case "subaru_oil":full=oil||done(/^(?:engine |synthetic )?oil and filter (?:change|changed|replacement|replaced)$/);break;
  case "tires":full=tire&&brake;partial=tire||brake;break;
  case "subaru_tires":full=tire&&tireInspect;partial=tire||tireInspect;break;
- case "air_filter":case "subaru_air_filter":full=done(/^(?:engine )?air (?:filter|cleaner element) (?:replaced|replacement|changed|change)$/);break;
+ case "air_filter":case "subaru_air_filter":full=done(/^(?:(?:engine )?air (?:filter|cleaner element) (?:replaced|replacement|changed|change)|(?:replaced|changed) (?:engine )?air (?:filter|cleaner element))$/);break;
  case "cabin_filter":case "subaru_cabin_filter":full=done(/^cabin (?:air |a c )?filter (?:replaced|replacement|changed|change)$/);break;
  case "spark_plugs":case "subaru_spark_plugs":full=done(/^spark plugs? (?:replaced|replacement|changed|change)$/);break;
  case "trans_fluid":full=done(/^transmission fluid (?:flush|flushed|flushed changed|changed|change|replacement|replaced)$/);break;

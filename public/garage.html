@@ -668,7 +668,7 @@
 										</div>
 										<span
 											class="text-xs font-extrabold text-emerald-400 font-mono"
-											x-text="log?.cost > 0 ? (log?.cost==null ? 'Unknown cost' : String.fromCharCode(36) + Number(log.cost).toFixed(2)) : 'DIY'"
+											x-text="log?.cost==null||String(log.cost).trim()===''||!Number.isFinite(Number(log.cost))?'Unknown cost':Number(log.cost)>0?inventoryMoney(Number(log.cost)):'DIY'"
 										></span>
 									</div>
 								</template>
@@ -921,7 +921,7 @@
 										></span>
 										<span
 											class="text-xs font-extrabold text-emerald-400 font-mono"
-											x-text="log?.cost > 0 ? (log?.cost==null ? 'Unknown cost' : String.fromCharCode(36) + Number(log.cost).toFixed(2)) : 'DIY'"
+											x-text="log?.cost==null||String(log.cost).trim()===''||!Number.isFinite(Number(log.cost))?'Unknown cost':Number(log.cost)>0?inventoryMoney(Number(log.cost)):'DIY'"
 										></span>
 									</div>
 								</div>
@@ -2018,7 +2018,7 @@
 												>Cost</span
 											><span
 												class="font-mono text-emerald-400 font-bold"
-												x-text="String.fromCharCode(36) + selectedRepair?.cost?.toFixed(2)"
+												x-text="selectedRepair?.cost==null||String(selectedRepair.cost).trim()===''||!Number.isFinite(Number(selectedRepair.cost))?'Cost not recorded':inventoryMoney(Number(selectedRepair.cost))"
 											></span>
 										</div>
 									</div>
@@ -7495,7 +7495,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  const now=new Date().toISOString(),cost=this.projectActualCost(project);
  if(!Number.isFinite(cost)||cost<0)throw Error("Review recorded project expenses.");
  if(!existing.length&&this.logs.some(l=>String(l.id)==="project-service-"+project.id))throw Error("Service record ID conflict.");
- const log={id:'project-service-'+project.id,projectId:project.id,maintenancePlanId:plan?.id||null,...(String(plan?.scheduleId||"").startsWith("component-")?{scheduleId:plan.scheduleId}:{}),vehicleId:vehicle.id,vehicle:vehicle.name,mileage,date:f.date,serviceType:project.title||'Completed vehicle project',category:'Maintenance',cost,notes:String(f.notes||'').trim(),attachments:[],history:[],projectCategory:project.category||'General',procedureReferences:(project.procedures||[]).map(item=>({id:item.id,title:item.title,sourceLabel:item.sourceLabel,sourcePath:item.sourcePath})),projectAttachmentIds:(project.attachments||[]).map(item=>item.id),projectCostEntryIds:(project.costEntries||[]).map(item=>item.id),materialConsumedValue:this.projectMaterialCost(project),guidedExecution:project.guidedExecution?JSON.parse(JSON.stringify(project.guidedExecution)):null,installedParts:(project.partRequirements||[]).flatMap(req=>(req.consumptionHistory||[]).map(entry=>({...JSON.parse(JSON.stringify(entry)),description:req.description,partNumber:req.partNumber||'',requirementId:req.id})))};
+ const log={id:'project-service-'+project.id,projectId:project.id,maintenancePlanId:plan?.id||null,...(plan?.scheduleId!=null?{scheduleId:plan.scheduleId}:{}),vehicleId:vehicle.id,vehicle:vehicle.name,mileage,date:f.date,serviceType:project.title||'Completed vehicle project',category:'Maintenance',cost,notes:String(f.notes||'').trim(),attachments:[],history:[],projectCategory:project.category||'General',procedureReferences:(project.procedures||[]).map(item=>({id:item.id,title:item.title,sourceLabel:item.sourceLabel,sourcePath:item.sourcePath})),projectAttachmentIds:(project.attachments||[]).map(item=>item.id),projectCostEntryIds:(project.costEntries||[]).map(item=>item.id),materialConsumedValue:this.projectMaterialCost(project),guidedExecution:project.guidedExecution?JSON.parse(JSON.stringify(project.guidedExecution)):null,installedParts:(project.partRequirements||[]).flatMap(req=>(req.consumptionHistory||[]).map(entry=>({...JSON.parse(JSON.stringify(entry)),description:req.description,partNumber:req.partNumber||'',requirementId:req.id})))};
  const record=existing[0]||log;if(!existing.length)this.logs=[record,...priorLogs];
  Object.assign(project,{status:"Completed",completion:100,completedAt:project.completedAt||now,maintenanceLogId:record.id,actualCost:cost,updatedAt:now});
  if(mileage>Number(vehicle.odometer||0))vehicle.odometer=mileage;
@@ -8167,7 +8167,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  try{
  if(this.logs.some(l=>String(l.maintenancePlanId||"")===String(plan.id)||String(l.id)==="maintenance-service-"+plan.id))throw Error("A service record already exists for this plan; reconcile history.");
  const next=this.maintenanceStockPlan(plan,true),total=costs.reduce((a,b)=>a+b,0),now=new Date().toISOString();
- const log={id:"maintenance-service-"+plan.id,vehicleId:vehicle.id,vehicle:vehicle.name,mileage,date:f.date,serviceType:plan.title,category:"Maintenance",cost:total,notes:f.notes||"",attachments:[],history:[],maintenancePlanId:plan.id,...(String(plan.scheduleId||"").startsWith("component-")?{scheduleId:plan.scheduleId}:{})};
+ const log={id:"maintenance-service-"+plan.id,vehicleId:vehicle.id,vehicle:vehicle.name,mileage,date:f.date,serviceType:plan.title,category:"Maintenance",cost:total,notes:f.notes||"",attachments:[],history:[],maintenancePlanId:plan.id,...(plan.scheduleId!=null?{scheduleId:plan.scheduleId}:{})};
  this.inventory=next.inventory;this.logs=[log,...oldLogs];Object.assign(plan,{parts:next.parts,status:"Completed",completedAt:now,actualCost:total,completion:100,tasks:(plan.tasks||[]).map(t=>({...t,done:true}))});
  if(mileage>Number(vehicle.odometer||0))vehicle.odometer=mileage;
  if(!await this.saveToStorage("Maintenance completed",{maintenancePlanId:plan.id,serviceLogId:log.id}))throw Error(this.lastSaveError||"Maintenance save failed.");

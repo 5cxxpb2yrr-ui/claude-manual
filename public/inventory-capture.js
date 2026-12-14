@@ -245,7 +245,7 @@ function startLiveBarcode(video,{onResult=()=>{},onError=()=>{},onReady=()=>{},r
 
 function parseAmazonPrintOrder(text){
  const raw=String(text||"").slice(0,50000),flat=raw.replace(/\s+/g," ").trim();
- if(!/Return or replace items:/i.test(flat))return null;
+ if(!/Return or replace items:/i.test(flat)&&!(/\bOrder Summary\b/i.test(flat)&&/Sold by:/i.test(flat)&&/Supplied by:/i.test(flat)))return null;
  const order=flat.match(/Order\s*#\s*(\d{3}-\d{7}-\d{7})/i),placed=flat.match(/Order placed\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})/i);
  if(!order||!placed)throw Error("Amazon order number or date missing.");
  const date=new Date(placed[1]+" UTC");if(!Number.isFinite(date.getTime()))throw Error("Check order date.");
@@ -254,12 +254,13 @@ function parseAmazonPrintOrder(text){
  const subtotal=money("Item\\(s\\) Subtotal"),shipping=money("Shipping & Handling"),tax=money("Estimated tax to be collected"),total=money("Grand Total"),beforeTax=money("Total before tax");
  const discounts=[...flat.matchAll(/(?:Your Coupon Savings|Subscribe & Save|Promotion Applied)\s*:?\s*(-\$[\d,]+\.\d{2})/gi)].map(m=>cents(m[1]));
  const discount=discounts.length?discounts.reduce((n,v)=>n+v,0):null;
- if(subtotal===null||tax===null||total===null||subtotal+(shipping??0)+(discount??0)+tax!==total||(beforeTax!==null&&subtotal+(shipping??0)+(discount??0)!==beforeTax))throw Error("Amazon printed totals do not reconcile.");
+ const giftMatch=flat.match(/Gift Card Amount\s*:?\s*(-\$[\d,]+\.\d{2})/i),giftCard=giftMatch?cents(giftMatch[1]):null;
+ if(subtotal===null||tax===null||total===null||subtotal+(shipping??0)+(discount??0)+tax+(giftCard??0)!==total||(beforeTax!==null&&subtotal+(shipping??0)+(discount??0)!==beforeTax))throw Error("Amazon printed totals do not reconcile.");
  // Each print card terminates at its displayed price, even when several products share a shipment.
  const body=flat.slice(flat.search(/Grand Total\s*:?\s*\$[\d,]+\.\d{2}/i)).replace(/^Grand Total\s*:?\s*\$[\d,]+\.\d{2}\s*/i,"")
   // Print footers can split the URL, equals sign, and clock punctuation into separate text items.
   .replace(/https?:\/\/(?:www\.)?amazon\.com\/gp\/css\/summary\/print\.html[^\n]{0,650}?Page\s+\d+\s+of\s+\d+\s*/gi," ");
- const cards=[...body.matchAll(/(.{1,2500}?)\s+Sold by:\s*([^$]{1,400}?)\s*(?:Return or replace items:\s*[^$]{1,180}?)\s+(\$[\d,]+\.\d{2})/gi)];
+ const cards=[...body.matchAll(/(.{1,2500}?)\s+Sold by:\s*([^$]{1,400}?)\s*(?:(?:Return or replace items|Supplied by):\s*[^$]{1,180}?)\s+(\$[\d,]+\.\d{2})/gi)];
  if(!cards.length||cards.length>100||cards.length!==(body.match(/Sold by:/gi)||[]).length)throw Error("Amazon item cards could not all be identified.");
  const lines=cards.map(m=>{
   let name=m[1].trim();
@@ -283,7 +284,7 @@ function parseAmazonPrintOrder(text){
   else quantityWarning="Item quantities do not fully reconcile. Review the printed quantity badges before selecting items.";
  }
  const receiptQuantityWarning=quantityWarning;
- return {vendor:"Amazon",orderNumber:order[1],orderedDate:date.toISOString().slice(0,10),lines,receiptSelection:true,receiptQuantityWarning,receiptTotals:{subtotal:subtotal/100,shipping:shipping===null?null:shipping/100,discount:discount===null?null:discount/100,tax:tax/100,total:total/100},notice:[quantityWarning,"Select only items belonging in MotorNote. Full invoice totals are source evidence; discounts and tax are not allocated to selected items. Verify quantities, part numbers and fitment."].filter(Boolean).join(" ")};
+ return {vendor:"Amazon",orderNumber:order[1],orderedDate:date.toISOString().slice(0,10),lines,receiptSelection:true,receiptQuantityWarning,receiptTotals:{subtotal:subtotal/100,shipping:shipping===null?null:shipping/100,discount:discount===null?null:discount/100,tax:tax/100,total:total/100,...(giftCard!==null?{giftCard:giftCard/100,purchaseTotal:(total-giftCard)/100}:{})},notice:[quantityWarning,giftCard!==null?"Gift card is payment, not an item discount. Printed payable balance is separate from purchase value.":"","Select only items belonging in MotorNote. Full invoice totals are source evidence; discounts and tax are not allocated to selected items. Verify quantities, part numbers and fitment."].filter(Boolean).join(" ")};
 }
 // Historical Amazon print summaries omit return and tax details. Do not infer tax,
 // quantities or fitment from the product title. Reconcile every displayed item.

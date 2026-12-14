@@ -1246,6 +1246,22 @@ async function run(name,launcher){
  await detail.waitFor({state:"visible"});assert.equal(await detail.locator('[data-project-view="parts"]').isVisible(),true);
  await detail.getByRole("button",{name:"Close project",exact:true}).click();
  console.log(name,"project stock picker remains attached to Parts workspace");
+ phase="inventory-origin assignment and visible eligibility";
+ await app(page,async a=>{
+  const project={id:"assign-project-fixture",vehicleId:"scion-xb",title:"Assignment fixture",status:"Planned",partRequirements:[],tasks:[],purchaseOrders:[],costEntries:[],attachments:[]};
+  a.projects.push(project);
+  a.inventory.push({id:"assign-stock-fixture",description:"Assignment fixture stock",partNumber:"ASSIGN-FIX",quantity:2,reservedQuantity:0,unit:"each",unitCost:2,vehicleCompatibility:"Not verified"});
+  if(!await a.saveToStorage("Assignment fixture"))throw Error(a.lastSaveError);
+  a.openInventoryProjectAssignment("assign-stock-fixture");
+ });
+ const assignment=page.getByRole("dialog",{name:"Assign inventory to project"});await assignment.waitFor({state:"visible"});
+ await assignment.getByRole("button",{name:/Assignment fixture.*Confirm fitment/}).click();
+ await assignment.getByRole("checkbox").check();
+ const beforeAssignment=await app(page,a=>JSON.stringify(a.inventory));
+ await assignment.getByRole("button",{name:"Assign to selected project"}).click();await assignment.waitFor({state:"hidden"});await saved(page);
+ assert.equal(await app(page,a=>JSON.stringify(a.inventory)),beforeAssignment);
+ assert.equal(await app(page,a=>a.projects.find(p=>p.id==="assign-project-fixture").partRequirements[0].inventoryId),"assign-stock-fixture");
+ await detail.getByRole("button",{name:"Close project",exact:true}).click();
  phase="maintenance-linked project requirement review";
  const stockReviewBefore=await app(page,a=>JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger}));
  await app(page,async a=>{

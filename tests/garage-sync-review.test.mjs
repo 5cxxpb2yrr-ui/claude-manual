@@ -28,3 +28,12 @@ test("local divergence review exposes collection counts without exposing saved r
 test("review exposes stale local journal diagnostics without a writable candidate",()=>{
  const stale={...own,sequence:3,operations:[{...own.operations[0],before:{id:"v",name:"Private old name"}}]};const result=reviewSyncPage({checkpoint,localState,pending:[stale],page,deviceId:"phone"});assert.equal(result.code,"local-journal-conflict");assert.equal(result.reason,"stale-record");assert.equal(result.diagnostic.sequence,3);assert.equal(result.diagnostic.recordId,"v");assert.deepEqual(result.diagnostic.fields,["name"]);assert.ok(!JSON.stringify(result.diagnostic).includes("Private old name"));
 });
+
+
+test("stale inventory review traces saved-only ledger entries to pending batches without mutating state",()=>{
+ const item={id:"p",quantity:1},received={id:"receive",itemId:"p",type:"receive",before:{onHand:0},after:{onHand:1}},used={id:"consume",itemId:"p",type:"consume",before:{onHand:1},after:{onHand:0},notes:"PRIVATE-NOTE"},assigned={id:"assign",itemId:"p",type:"assign",before:{onHand:0},after:{onHand:0}};
+ const base={...state,inventory:[item],inventoryLedger:[received]},cp={sourceSnapshotId,current:{revision:10,state:base,tombstones:[],applied:[]}},saved={...base,inventory:[{id:"p",quantity:0,assignedVehicleId:"v"}],inventoryLedger:[received,used,assigned]};
+ const batch={version:1,id:"assign-batch",sequence:11,reviewRequired:false,reason:"Assign",operations:[{kind:"update",collection:"inventory",recordId:"p",before:{id:"p",quantity:0},after:saved.inventory[0]},{kind:"create",collection:"inventoryLedger",recordId:"assign",after:assigned}]};
+ const input={checkpoint:cp,localState:saved,pending:[batch],page:{status:"delta",sourceSnapshotId,after:10,through:10,serverRevision:10,next:10,hasMore:false,entries:[]},deviceId:"phone"},original=JSON.stringify(input);
+ const result=reviewSyncPage(input);assert.equal(result.code,"local-journal-conflict");const evidence=result.diagnostic.quantityEvidence;assert.deepEqual(evidence.entryDetails.map(e=>[e.id,e.status,e.pendingSequences]),[["consume","Saved only",[]],["assign","Saved only",[11]]]);assert.equal(evidence.entryDetails[0].saved.before.value,1);assert.equal(evidence.entryDetails[0].saved.after.value,0);assert.ok(!JSON.stringify(result).includes("PRIVATE-NOTE"));assert.equal(JSON.stringify(input),original);
+});

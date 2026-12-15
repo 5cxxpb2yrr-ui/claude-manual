@@ -37,12 +37,38 @@ export function planClientPull({checkpoint,localState,pending,page,deviceId,vali
       const replayedRows=(current.state.inventoryLedger||[]).filter(row=>String(row?.itemId)===op.recordId),savedRows=(localState.inventoryLedger||[]).filter(row=>String(row?.itemId)===op.recordId);
       const replayedById=new Map(replayedRows.map(row=>[String(row.id),row])),savedById=new Map(savedRows.map(row=>[String(row.id),row]));
       const safeText=value=>typeof value==="string"||typeof value==="number"?String(value).slice(0,160):"";
-      const matchingJournal=(id)=>queue.filter(b=>b.operations.some(o=>o.collection==="inventoryLedger"&&o.kind==="create"&&o.recordId===id)).map(b=>b.sequence);
-      const matchingCheckpoint=(id)=>(checkpoint.current.applied||[]).filter(a=>a.batch?.operations?.some(o=>o.collection==="inventoryLedger"&&o.kind==="create"&&o.recordId===id)).map(a=>a.revision);
+      const trace=new Map();
+      const collect=(operations,kind,position)=>{
+       for(const o of operations||[]){
+        if(o.collection!=="inventoryLedger"||o.kind!=="create")continue;
+        const sources=trace.get(o.recordId)||[];
+        sources.push({kind,position,payload:o.after});
+        trace.set(o.recordId,sources);
+       }
+      };
+      for(const b of queue)collect(b.operations,"pending",b.sequence);
+      for(const a of checkpoint.current.applied)collect(a.batch?.operations,"checkpoint",a.revision);
       const allIds=[...new Set([...savedById.keys(),...replayedById.keys()])];
-      const different=allIds.filter(id=>!equal(savedById.get(id),replayedById.get(id)));
+      const changesStock=row=>{
+       const before=safeQuantity(row?.before?.onHand).value,after=safeQuantity(row?.after?.onHand).value;
+       return before!==null&&after!==null&&Number(before)!==Number(after);
+      };
+      const stockDelta=id=>Number(changesStock(savedById.get(id))||changesStock(replayedById.get(id)));
+      const different=allIds.filter(id=>!equal(savedById.get(id),replayedById.get(id))).sort((a,b)=>stockDelta(b)-stockDelta(a));
       const rowSummary=row=>row?{type:safeText(row.type),timestamp:safeText(row.timestamp),before:safeQuantity(row.before?.onHand),after:safeQuantity(row.after?.onHand)}:null;
-      const entryDetails=different.slice(0,30).map(id=>({id:safeText(id),status:!replayedById.has(id)?"Saved only":!savedById.has(id)?"Replay only":"Different values",saved:rowSummary(savedById.get(id)),replayed:rowSummary(replayedById.get(id)),pendingSequences:matchingJournal(id).slice(0,10),checkpointRevisions:matchingCheckpoint(id).slice(0,10)}));
+      const entryDetails=different.slice(0,30).map(id=>{
+       const savedRow=savedById.get(id),replayedRow=replayedById.get(id),reference=savedRow??replayedRow;
+       const sources=trace.get(id)||[];
+       const summarize=(kind,format)=>sources.filter(s=>s.kind===kind).slice(0,10).map(s=>({
+        ...format(s.position),
+        exactPayload:equal(s.payload,reference)
+       }));
+       const pendingSources=summarize("pending",sequence=>({sequence,stage:sequence<batch.sequence?"Before conflict":sequence===batch.sequence?"Blocked batch":"After conflict"}));
+       const checkpointSources=summarize("checkpoint",revision=>({revision}));
+       return {id:safeText(id),status:!replayedRow?"Saved only":!savedRow?"Replay only":"Different values",stockChanging:!!stockDelta(id),
+        saved:rowSummary(savedRow),replayed:rowSummary(replayedRow),pendingSources,checkpointSources,
+        otherSources:Math.max(0,sources.length-pendingSources.length-checkpointSources.length)};
+      });
       diagnostic.quantityEvidence={replayed:safeQuantity(actual?.quantity),expected:safeQuantity(expected?.quantity),operationAfter:safeQuantity(op.after?.quantity),saved:safeQuantity(saved?.quantity),replayedLedger:ledgerEvidence(current.state),savedLedger:ledgerEvidence(localState),entryDetails,otherEntryDifferences:Math.max(0,different.length-entryDetails.length)};
      }
      return {conflict,id:batch.id,diagnostic};

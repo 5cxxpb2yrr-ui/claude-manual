@@ -39,3 +39,9 @@ Service Expense Reporting must print one grayscale Letter ledger (no duplicated 
 
 
 iPhone check after the matching protected preview passes: on a disposable profile, open a vehicle's Service Expense Reporting with enough synthetic history to span pages. Tap **Print / PDF Export**, check Letter margins, readable grayscale text, repeated headers and the final row. Save to Files, reopen the PDF, and confirm the report made no changes to the vehicle history. Do not clear or replace existing data to prepare this check.
+
+### Inventory synchronization release hold
+
+When stock reconstructed from sync differs from saved stock, use **Synchronization → Check for conflicts → Stock quantity evidence → Ledger entry differences**. This is read-only. Quantity-changing rows appear first. Each matching create identifies its queued batch or retained checkpoint receipt and whether the full entry matches, without displaying private payload fields. A same-ID mismatch or an exact receipt with missing replay state is evidence for investigation, not authorization to apply a correction. No match only means the evidence is absent from the inspected history.
+
+Keep the release on hold until the earlier stock movement is accounted for and actual sync succeeds on the affected device. Test any proposed repair with disposable profiles, confirming that original records stay intact, the reviewed movement applies exactly once, and a second sync after reload does not duplicate it. Do not set the stock quantity to the replay value, drop a batch, reset the baseline, or restore over existing records.

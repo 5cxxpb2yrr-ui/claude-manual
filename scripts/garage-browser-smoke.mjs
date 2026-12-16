@@ -1,6 +1,7 @@
 import {verifyDocumentVault,verifyCoveredDocumentHistory,verifyLiveDocumentMigration} from "./garage-document-vault-smoke.mjs";
 import {verifySyncSession} from "./garage-sync-session-smoke.mjs";
 import {verifyBaselineAdoption} from "./garage-sync-baseline-smoke.mjs";
+import {verifyInventoryDeletionRecovery} from "./garage-sync-deletion-smoke.mjs";
 import {verifyAtomicResolution} from "./garage-sync-resolution-smoke.mjs";
 import {verifyAtomicSync} from "./garage-sync-storage-smoke.mjs";
 import assert from "node:assert/strict";
@@ -581,6 +582,17 @@ async function run(name,launcher){
  phase="local synchronization baseline";await verifyBaselineAdoption(page);console.log(name,"matching baseline adoption, historical journal retention and future operation isolation passed");
  phase="verified local original vault";await verifyDocumentVault(page);await verifyCoveredDocumentHistory(page);await verifyLiveDocumentMigration(page);console.log(name,"document vault deduplication, reopen, corruption rejection and checkpoint preservation passed");
  phase="integrated synchronization session";await verifySyncSession(page);console.log(name,"two-device synchronization, lost receipt recovery, stale tab protection and conflict resolution passed");
+ phase="reviewed inventory deletion recovery";
+ const deletionContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
+ try{
+  const deletionPage=await deletionContext.newPage();
+  deletionPage.setDefaultTimeout(15000);
+  deletionPage.on("dialog",dialog=>dialog.accept());
+  await deletionContext.route("**/*",route=>route.request().url().startsWith(origin+"/")?route.continue():route.abort());
+  await deletionPage.goto(origin+"/garage");await saved(deletionPage);
+  await verifyInventoryDeletionRecovery(deletionPage,origin);
+  console.log(name,"inventory deletion review, verified backup, journal retention, reload and two-device sync passed");
+ }finally{await deletionContext.close();}
  phase="manual cart handoff";
  assert.deepEqual(await page.locator('nav[aria-label="MotorNote navigation"] span').allTextContents(),["Home","Projects","Capture","Inventory","Manuals"]);
  await page.locator('[x-model="newProjectForm.title"]').fill("Fixture cart import");

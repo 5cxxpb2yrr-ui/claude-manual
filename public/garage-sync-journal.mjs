@@ -11,9 +11,9 @@ export function decodeJournalSlot(key,row){
  if(v?.version!==2||v.kind!=="resolved-journal-slot"||!Array.isArray(v.history)||!v.history.length)return fail();
  let next=key.slice(JOURNAL_PREFIX.length);const ids=new Set();
  for(const h of v.history){
-  if(!validBatch(h?.batch)||h.batch.id!==next||ids.has(next)||!["keep-local","keep-server"].includes(h.decision)||!Number.isFinite(Date.parse(h.resolvedAt)))return fail();
+  if(!validBatch(h?.batch)||h.batch.id!==next||ids.has(next)||!["keep-local","keep-server","inventory-deletion-repair"].includes(h.decision)||!Number.isFinite(Date.parse(h.resolvedAt)))return fail();
   ids.add(next);next=h.replacementId;
-  if(h.decision==="keep-server"?next!==null:typeof next!=="string"||!next||ids.has(next))return fail();
+  if(h.decision==="keep-server"?next!==null:h.decision==="inventory-deletion-repair"&&next===null?false:typeof next!=="string"||!next||ids.has(next))return fail();
  }
  if(v.batch===null){
   if(next===null?v.acknowledgedId!==null:v.acknowledgedId!==next)return fail();

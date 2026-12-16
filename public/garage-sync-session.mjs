@@ -7,8 +7,8 @@ import {readReviewSnapshot} from "./garage-sync-review.mjs";
 import {applyClientDelta} from "./garage-sync-storage.mjs";
 import {planClientPull} from "./garage-sync-client.mjs";
 import {verifyBaselineBytes,adoptConfirmedBaseline} from "./garage-sync-local-baseline.mjs";
-import {planExplicitResolution} from "./garage-sync-resolution.mjs";
-import {applyExplicitResolution} from "./garage-sync-resolution-storage.mjs";
+import {planExplicitResolution,planDeletedInventoryRecovery} from "./garage-sync-resolution.mjs";
+import {applyExplicitResolution,applyDeletedInventoryRecovery} from "./garage-sync-resolution-storage.mjs";
 import {validateSyncState} from "./garage-sync-validator.mjs";
 const MAX=1024*1024,HASH=/^[a-f0-9]{64}$/;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -176,5 +176,21 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   if(plan.status==="resolution-candidate")await lifecycle.prepareIncoming(plan.localState);
   return applyExplicitResolution(db,{page,deviceId,validateState:validator,decision});
  }
- return {status,reviewBaseline,confirmBaseline,synchronize,resolutionOffer,resolve};
+ async function reviewDeletedInventory({recordId,expectedSequence,expectedMovementId}){
+  const snapshot=await readReviewSnapshot(db);if(!snapshot.checkpoint)return {status:"baseline-required"};
+  const page=await delta(snapshot.checkpoint.current.revision,undefined,snapshot.pending);
+  const reviewed={recordId,expectedSequence,expectedMovementId,expectedRevision:page.next,sourceSnapshotId:snapshot.checkpoint.sourceSnapshotId,savedAt:snapshot.localState.savedAt,pendingIds:snapshot.pending.map(b=>b.id).sort()};
+  const newId=crypto.randomUUID();
+  const plan=planDeletedInventoryRecovery({...snapshot,page,deviceId,validateState:validator},{...reviewed,confirmed:true,newId,sequence:Math.max(0,...snapshot.pending.map(b=>b.sequence))+1,createdAt:new Date().toISOString()});
+  if(plan.status!=="deleted-inventory-recovery-candidate")return {status:plan.status,conflict:plan.conflict};
+  const replacement=plan.pending.find(b=>b.id===newId);
+  return {status:plan.status,offer:{...reviewed,batchIds:plan.superseded.map(b=>b.id).sort(),batchSequences:plan.superseded.map(b=>b.sequence).sort((a,b)=>a-b),ledgerIds:replacement.operations.filter(o=>o.collection==="inventoryLedger"&&o.kind==="create").map(o=>o.recordId)}};
+ }
+ async function recoverDeletedInventory(reviewed,confirmed){
+  if(confirmed!==true||!reviewed)throw Error("Explicit inventory deletion approval required.");
+  const snapshot=await readReviewSnapshot(db);if(!snapshot.checkpoint)throw Error("Synchronization baseline required.");
+  const page=await delta(snapshot.checkpoint.current.revision,undefined,snapshot.pending);
+  return applyDeletedInventoryRecovery(db,{page,deviceId,reviewed,newId:crypto.randomUUID(),validateState:validator});
+ }
+ return {status,reviewBaseline,confirmBaseline,synchronize,resolutionOffer,resolve,reviewDeletedInventory,recoverDeletedInventory};
 }

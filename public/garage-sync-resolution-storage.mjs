@@ -1,6 +1,6 @@
 import {stageLiveDocumentState,verifiedTransactionState} from "./garage-live-document-adapter.mjs";
 // Atomic explicit resolution. The original journal batch is archived, never overwritten.
-import {planExplicitResolution} from "./garage-sync-resolution.mjs";
+import {planExplicitResolution,planDeletedInventoryRecovery} from "./garage-sync-resolution.mjs";
 import {CHECKPOINT_KEY} from "./garage-sync-storage.mjs";
 import {scanJournal,resolvedSlot} from "./garage-sync-journal.mjs";
 const PREFIX="sync-journal-v1:",SEQUENCE="sync-journal-sequence-v1";
@@ -64,7 +64,7 @@ export function readResolutionHistory(db){
   tx.onabort=()=>reject(failure||tx.error||Error("Resolution history read aborted"));
   tx.onerror=()=>reject(tx.error||Error("Resolution history read failed"));
   const add=v=>{
-   if(!v||v.version!==1||!v.batch?.id||!["keep-local","keep-server"].includes(v.decision)||!Number.isFinite(Date.parse(v.resolvedAt)))throw Error("Invalid resolution history");
+   if(!v||v.version!==1||!v.batch?.id||!["keep-local","keep-server","inventory-deletion-repair"].includes(v.decision)||!Number.isFinite(Date.parse(v.resolvedAt)))throw Error("Invalid resolution history");
    count++;recent.push({id:v.batch.id,decision:v.decision,recordId:v.recordId,revision:v.serverRevision,resolvedAt:v.resolvedAt,replacementId:v.replacementId});
    recent.sort((a,b)=>b.resolvedAt.localeCompare(a.resolvedAt));if(recent.length>20)recent.pop();
   };
@@ -80,5 +80,37 @@ export function readResolutionHistory(db){
     add(v);row.continue();
    }catch(e){abort(e);}};
   },abort);
+ });
+}
+
+// Repair only the journal; never write the live state or checkpoint.
+export async function applyDeletedInventoryRecovery(db,{page,deviceId,reviewed,newId,validateState}={}){
+ if(!reviewed||!db||typeof validateState!=="function")throw Error("Explicit inventory deletion review required.");
+ const staged=await stageLiveDocumentState(db);
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(["state","meta"],"readwrite"),state=tx.objectStore("state"),meta=tx.objectStore("meta");
+  let result,failure;
+  tx.oncomplete=()=>resolve(result);tx.onabort=()=>reject(failure||tx.error||Error("Inventory recovery transaction aborted."));
+  const current=state.get("current"),checkpoint=meta.get(CHECKPOINT_KEY),counter=meta.get(SEQUENCE);
+  const abort=e=>{failure=e;tx.abort();};
+  scanJournal(meta,slots=>{try{
+   const pending=slots.flatMap(slot=>slot.batch?[slot.batch]:[]),last=counter.result?.value,now=new Date().toISOString(),localState=verifiedTransactionState(staged,current.result?.value),cp=checkpoint.result?.value;
+   const ids=rows=>JSON.stringify(rows.map(b=>b.id).sort());
+   if(localState?.savedAt!==reviewed.savedAt||cp?.sourceSnapshotId!==reviewed.sourceSnapshotId||ids(pending)!==JSON.stringify(reviewed.pendingIds)){result={status:"review-required",conflict:{code:"inventory-recovery-review-changed"}};return;}
+   if(!Number.isSafeInteger(last)||last<Math.max(0,...pending.map(b=>b.sequence))||last>=Number.MAX_SAFE_INTEGER||slots.some(x=>x.batch?.id===newId||x.history.some(a=>a.batch.id===newId)||x.envelope?.acknowledgedId===newId))throw Error("Invalid recovery journal identity.");
+   const plan=planDeletedInventoryRecovery({checkpoint:cp,localState,pending,page,deviceId,validateState},{...reviewed,confirmed:true,newId,sequence:last+1,createdAt:now});
+   if(plan.status!=="deleted-inventory-recovery-candidate"){result=plan;return;}
+   if(ids(plan.superseded)!==JSON.stringify(reviewed.batchIds)){result={status:"review-required",conflict:{code:"inventory-recovery-review-changed"}};return;}
+   const replacement=plan.pending.find(b=>b.id===newId);
+   if(!replacement)throw Error("Replacement journal unavailable.");
+   const rows=plan.superseded.map((batch,index)=>{
+    const slot=slots.find(x=>x.batch?.id===batch.id),next=index===0?replacement:null;
+    if(!slot)throw Error("Original recovery batch unavailable.");
+    return resolvedSlot(slot,{version:1,batch,decision:"inventory-deletion-repair",sourceSnapshotId:cp.sourceSnapshotId,serverRevision:reviewed.expectedRevision,recordId:reviewed.recordId,resolvedAt:now,deviceId,replacementId:next?.id??null},next);
+   });
+   for(const row of rows)meta.put(row);
+   meta.put({key:SEQUENCE,value:last+1});
+   result={status:"inventory-recovery-saved",replacementId:newId,archivedIds:plan.superseded.map(b=>b.id)};
+  }catch(e){abort(e);}},abort);
  });
 }

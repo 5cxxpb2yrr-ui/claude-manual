@@ -34,3 +34,60 @@ export function planExplicitResolution(input,decision){
   return {status:"resolution-candidate",checkpoint:remote.checkpoint,localState:{...replay.next.state,...(localState.savedAt!==undefined?{savedAt:localState.savedAt}:{})},pending:[replacement],superseded:[archived]};
  }catch{return fail("resolution-review-required");}
 }
+
+
+ // Narrow, pure recovery candidate for an intentionally deleted inventory item.
+ // Never writes or changes the checkpoint. A later transactional caller must
+ // archive every superseded original and retain the reviewed replacement.
+ export function planDeletedInventoryRecovery(input,decision){
+  const fail=code=>({status:"review-required",conflict:{code}});
+  try{
+   const {checkpoint,localState,pending,page,deviceId,validateState}=input;
+   const id=decision?.recordId;
+   if(decision?.confirmed!==true||typeof id!=="string"||!id||!uuid.test(decision.newId||"")||!Number.isSafeInteger(decision.sequence)||!Number.isFinite(Date.parse(decision.createdAt)))return fail("explicit-confirmation-required");
+   if(!Array.isArray(pending)||!pending.length||decision.sequence<=Math.max(...pending.map(b=>b.sequence))||pending.some(b=>b.id===decision.newId)||checkpoint.current.applied.some(a=>a.id===decision.newId))return fail("invalid-new-operation");
+   if(page?.entries?.length!==0||page.hasMore||page.next!==page.serverRevision||page.next!==checkpoint.current.revision||decision.expectedRevision!==page.next)return fail("remote-review-required");
+   const initial=planClientPull(input),d=initial.conflict?.diagnostic;
+   if(initial.conflict?.code!=="local-journal-conflict"||initial.conflict.reason!=="stale-record"||d?.collection!=="inventory"||d.recordId!==id||d.fields.length!==1||d.fields[0]!=="quantity"||d.sequence!==decision.expectedSequence)return fail("not-deleted-inventory-conflict");
+   if(localState.inventory.some(r=>String(r.id)===id)||validateState(localState).length)return fail("saved-deletion-not-verified");
+   const baseline=checkpoint.current.state,baseItem=baseline.inventory.find(r=>String(r.id)===id);
+   if(!baseItem||baseItem.stockAllocations?.length||Number(baseItem.reservedQuantity||0)!==0)return fail("protected-stock-review");
+   const savedLedger=localState.inventoryLedger.filter(r=>String(r.itemId)===id);
+   if(savedLedger.at(-1)?.present!==false||savedLedger.at(-1)?.after?.onHand!==0||savedLedger.at(-1)?.after?.reserved!==0)return fail("missing-removal-evidence");
+   const ledgerIds=new Set(savedLedger.map(r=>String(r.id)));
+   const targetOnly=op=>{
+    if(op.collection==="inventory")return op.kind==="order"?equal(op.before.filter(x=>x!==id),op.after.filter(x=>x!==id)):op.recordId===id&&["update","delete"].includes(op.kind);
+    if(op.collection==="inventoryLedger")return op.kind==="order"?equal(op.before.filter(x=>!ledgerIds.has(x)),op.after.filter(x=>!ledgerIds.has(x))):op.kind==="create"&&ledgerIds.has(op.recordId)&&String(op.after?.itemId)===id&&equal(op.after,savedLedger.find(r=>String(r.id)===op.recordId));
+    return false;
+   };
+   const touches=op=>op.kind==="order"?!equal(op.before,op.after)&&targetOnly(op):op.collection==="inventory"&&op.recordId===id||op.collection==="inventoryLedger"&&ledgerIds.has(op.recordId);
+   const affected=[],retained=[];
+   for(const batch of pending){
+    if(batch.operations.some(touches)){
+     if(!batch.operations.every(targetOnly))return fail("mixed-batch-review");
+     affected.push(batch);
+    }else retained.push(batch);
+   }
+   if(!affected.some(b=>b.sequence===d.sequence)||!affected.some(b=>b.operations.some(o=>o.collection==="inventory"&&o.kind==="delete"&&o.recordId===id)))return fail("missing-deletion-journal");
+   let current=copy(checkpoint.current);
+   for(const batch of [...retained].sort((x,y)=>x.sequence-y.sequence)){
+    const step=planReconciliation(current,batch,{baseRevision:current.revision,deviceId,validateState});
+    if(step.status!=="candidate")return fail("unrelated-journal-review");
+    current=step.next;
+   }
+   const item=current.state.inventory.find(r=>String(r.id)===id);
+   if(!equal(item,baseItem))return fail("protected-stock-review");
+   const existing=new Map(current.state.inventoryLedger.map(r=>[String(r.id),r]));
+   if(savedLedger.some(r=>existing.has(String(r.id))&&!equal(existing.get(String(r.id)),r)))return fail("immutable-ledger-review");
+   const missing=savedLedger.filter(r=>!existing.has(String(r.id)));
+   const knownIds=new Set(affected.flatMap(b=>b.operations.filter(o=>o.collection==="inventoryLedger"&&o.kind==="create").map(o=>o.recordId)));
+   const unjournaled=missing.filter(r=>!knownIds.has(String(r.id)));
+   if(unjournaled.length!==1||unjournaled[0].type!=="stock-adjustment"||unjournaled[0].before?.reserved!==0||unjournaled[0].after?.reserved!==0||unjournaled[0].before?.onHand!==Number(item.quantity)||unjournaled[0].after?.onHand!==0||unjournaled[0].present!==true||checkpoint.current.applied.some(a=>a.batch?.operations?.some(o=>o.collection==="inventoryLedger"&&o.recordId===String(unjournaled[0].id))))return fail("missing-adjustment-not-proven");
+   if(decision.expectedMovementId!==String(unjournaled[0].id))return fail("review-changed");
+   const replacement={version:1,id:decision.newId,sequence:decision.sequence,createdAt:decision.createdAt,reason:"Reviewed deleted inventory recovery",reviewRequired:false,operations:[{kind:"delete",collection:"inventory",recordId:id,before:copy(item)},...missing.map(row=>({kind:"create",collection:"inventoryLedger",recordId:String(row.id),after:copy(row)}))]};
+   const candidatePending=[...retained,replacement];
+   const verified=planClientPull({...input,pending:candidatePending});
+   if(verified.status!=="candidate"||verified.acknowledged.length)return fail("full-state-replay-mismatch");
+   return {status:"deleted-inventory-recovery-candidate",recordId:id,movementId:decision.expectedMovementId,checkpoint:verified.checkpoint,localState:verified.localState,pending:candidatePending,superseded:affected.map(copy)};
+  }catch{return fail("inventory-recovery-review-required");}
+ }

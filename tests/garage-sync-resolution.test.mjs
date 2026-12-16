@@ -25,3 +25,22 @@ test("stale decisions, partial pages, unconfirmed choices and complex transactio
  assert.equal(plan({...input,pending:[{...own,operations:[...own.operations,{kind:"create",collection:"inventoryLedger"}]}]},choice).conflict.code,"protected-or-complex-change");
  assert.equal(plan(input,{...choice,choice:"keep-local",newId:"own"}).conflict.code,"invalid-new-operation");
 });
+
+
+test("deleted inventory recovery preserves saved history and proves complete replay",async()=>{
+ const {planDeletedInventoryRecovery}=await import("../public/garage-sync-resolution.mjs");
+ const {validateSyncState}=await import("../public/garage-sync-validator.mjs");
+ const sid="a".repeat(64),item={id:"p",description:"Washer fluid",quantity:1,reservedQuantity:0,unitCost:4};
+ const movement=(id,type,before,after,present)=>({id,itemId:"p",type,before:{onHand:before,reserved:0},after:{onHand:after,reserved:0},delta:{onHand:after-before,reserved:0},present});
+ const opened=movement("m1","opening-balance",0,1,true),adjust=movement("m2","stock-adjustment",1,0,true),assigned=movement("m3","consumable-assignment",0,0,true),removed=movement("m4","stock-removed",0,0,false);
+ const base={vehicles:[{id:"v",name:"Car"}],inventory:[item],inventoryLedger:[opened]},zero={...item,quantity:0},assignment={...zero,assignedVehicleId:"v"};
+ const saved={...base,inventory:[],inventoryLedger:[opened,adjust,assigned,removed]};
+ const batch=(id,sequence,operations)=>({version:1,id,sequence,reviewRequired:false,reason:"Inventory edit",operations});
+ const pending=[batch("assign",11,[{kind:"update",collection:"inventory",recordId:"p",before:zero,after:assignment},{kind:"create",collection:"inventoryLedger",recordId:"m3",after:assigned}]),batch("delete",12,[{kind:"delete",collection:"inventory",recordId:"p",before:assignment},{kind:"create",collection:"inventoryLedger",recordId:"m4",after:removed}])];
+ const input={checkpoint:{sourceSnapshotId:sid,current:{revision:10,state:base,tombstones:[],applied:[]}},localState:saved,pending,page:{status:"delta",sourceSnapshotId:sid,after:10,next:10,through:10,serverRevision:10,hasMore:false,entries:[]},deviceId:"phone",validateState:validateSyncState};
+ const decision={confirmed:true,recordId:"p",expectedMovementId:"m2",expectedSequence:11,expectedRevision:10,newId:"11111111-1111-4111-8111-111111111111",sequence:13,createdAt:"2026-12-16T12:00:00Z"};
+ const original=JSON.stringify(input),result=planDeletedInventoryRecovery(input,decision);
+ assert.equal(result.status,"deleted-inventory-recovery-candidate");assert.deepEqual(result.localState,saved);assert.deepEqual(result.superseded,pending);assert.equal(result.pending.length,1);assert.equal(JSON.stringify(input),original);
+ assert.equal(planDeletedInventoryRecovery(input,{...decision,confirmed:false}).status,"review-required");
+ assert.equal(planDeletedInventoryRecovery({...input,localState:{...saved,vehicles:[{id:"v",name:"Unrelated change"}]}},decision).status,"review-required");
+});

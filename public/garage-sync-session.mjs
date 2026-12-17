@@ -5,7 +5,7 @@ import {createAttachmentLifecycle} from "./garage-sync-attachment-lifecycle.mjs"
 // Explicit synchronization session. No background writes or automatic conflict choices.
 import {readReviewSnapshot} from "./garage-sync-review.mjs";
 import {applyClientDelta} from "./garage-sync-storage.mjs";
-import {planClientPull} from "./garage-sync-client.mjs";
+import {planClientPull,comparableSyncState} from "./garage-sync-client.mjs";
 import {verifyBaselineBytes,adoptConfirmedBaseline} from "./garage-sync-local-baseline.mjs";
 import {planExplicitResolution,planDeletedInventoryRecovery} from "./garage-sync-resolution.mjs";
 import {applyExplicitResolution,applyDeletedInventoryRecovery} from "./garage-sync-resolution-storage.mjs";
@@ -14,7 +14,7 @@ const MAX=1024*1024,HASH=/^[a-f0-9]{64}$/;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),n=>n.toString(16).padStart(2,"0")).join("");
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
-const comparable=x=>{const c={...x};delete c.savedAt;return JSON.stringify(canonical(c));};
+const comparable=x=>JSON.stringify(canonical(comparableSyncState(x)));
 export const sameSyncState=(a,b)=>!!a&&!!b&&comparable(a)===comparable(b);
 const safeState=state=>[...validateSyncState(state),...attachmentIssues(state)];
 const collections=["vehicles","logs","projects","inventory","inventoryLedger","vendorOrders","toolInventory","maintenancePlans","archivedMaintenance","sourceDocuments"];

@@ -1,3 +1,4 @@
+import {comparableSyncState} from "./garage-sync-client.mjs";
 import {stageLiveDocumentState,verifiedTransactionState} from "./garage-live-document-adapter.mjs";
 import {SYNC_BASELINE_MAX_BYTES,sizeLabel} from "./garage-sync-limits.mjs";
 // Local baseline adoption does not replace state or delete journal records.
@@ -6,7 +7,7 @@ import {scanJournal,BASELINE_COVERAGE_KEY} from "./garage-sync-journal.mjs";
 const HASH=/^[a-f0-9]{64}$/;
 const MAX=SYNC_BASELINE_MAX_BYTES;
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
-const comparable=x=>{const c={...x};delete c.savedAt;return JSON.stringify(canonical(c));};
+const comparable=x=>JSON.stringify(canonical(comparableSyncState(x)));
 export async function verifyBaselineBytes(bytes,snapshotId,validateState){
  if(!HASH.test(snapshotId||"")||typeof validateState!=="function"||!(bytes instanceof Uint8Array)||!bytes.length)throw Error("Invalid baseline download");
  if(bytes.length>MAX)throw Error("Baseline download is "+sizeLabel(bytes.length)+"; limit "+sizeLabel(MAX)+". Local records retained.");

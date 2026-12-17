@@ -3,7 +3,10 @@ import {planReconciliation} from "./garage-sync-reconcile.mjs";
 const copy=x=>JSON.parse(JSON.stringify(x));
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
 const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
-const comparable=state=>{const s=copy(state);delete s.savedAt;return s;};
+// The app omits sourceDocuments when empty. Compare only this optional,
+// empty collection semantically; every nonempty collection and record stays exact.
+export const comparableSyncState=state=>{const s={...state};delete s.savedAt;if(Array.isArray(s.sourceDocuments)&&s.sourceDocuments.length===0)delete s.sourceDocuments;return s;};
+const comparable=comparableSyncState;
 const valid=n=>Number.isSafeInteger(n)&&n>=0;
 const hash=/^[a-f0-9]{64}$/;
 export function planClientPull({checkpoint,localState,pending,page,deviceId,validateState}={}){

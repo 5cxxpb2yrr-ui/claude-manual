@@ -87,4 +87,18 @@ test("complete recovery preserves reordered logs, missing vendor order and legac
  assert.equal(recover({...input,localState:{...saved,logs:[{...l2,notes:"changed"},l1]}},{...decision,includeRemaining:true}).status,"review-required");
  assert.equal(recover({...input,localState:{...saved,vendorOrders:[o2]}},{...decision,includeRemaining:true}).status,"review-required");
  assert.equal(planReconciliation({...cp.current,revision:11},replacement,{baseRevision:10,deviceId:"phone",validateState:validateSyncState}).status,"review-required");
+ // Match the actual app serializer: saved empty collection is omitted,
+ // whereas an earlier checkpoint can still carry an explicit empty array.
+ const omitted={...saved};delete omitted.sourceDocuments;
+ const legacy={...cp,current:{...cp.current,state:{...base,sourceDocuments:[]}}};
+ const reverse=recover({...input,checkpoint:legacy,localState:omitted},{...decision,includeRemaining:true});
+ assert.equal(reverse.status,"deleted-inventory-recovery-candidate");
+ assert.equal(reverse.additional.find(x=>x.collection==="sourceDocuments").emptyEquivalent,true);
+ assert.ok(!reverse.pending[0].operations.some(o=>o.collection==="sourceDocuments"));
+ const {sourceDocuments:empty,...rest}=reverse.localState;assert.deepEqual(empty,[]);assert.deepEqual(rest,omitted);
+ const doc={id:"document-"+"b".repeat(64),text:"Keep this document"};
+ const withDocument={...legacy,current:{...legacy.current,state:{...legacy.current.state,sourceDocuments:[doc]}}};
+ const protectedResult=recover({...input,checkpoint:withDocument,localState:omitted},{...decision,includeRemaining:true});
+ assert.equal(protectedResult.conflict.code,"remaining-collection-review");
+ assert.deepEqual(protectedResult.conflict.differences,[{field:"sourceDocuments",kind:"shape",savedShape:"Omitted",replayedShape:"1 records"}]);
 });

@@ -1,7 +1,7 @@
 // Deliberately narrow explicit resolution: a single journaled vehicle name edit.
 // No database writes or network transfers; callers must archive the superseded batch
 // atomically with any eventual checkpoint update.
-import {planClientPull} from "./garage-sync-client.mjs";
+import {planClientPull,comparableSyncState} from "./garage-sync-client.mjs";
 import {planReconciliation} from "./garage-sync-reconcile.mjs";
 const copy=x=>JSON.parse(JSON.stringify(x));
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
@@ -100,7 +100,15 @@ export function planExplicitResolution(input,decision){
     for(const collection of ["logs","vendorOrders","sourceDocuments"]){
      const before=replayed[collection],after=localState[collection];
      if(equal(before,after))continue;
-     if(!Array.isArray(after)||(!Array.isArray(before)&&!(collection==="sourceDocuments"&&before==null)))return fail("remaining-collection-review");
+     // Older snapshots can contain an explicit empty array even when the
+     // current serializer omits the field. This is not a document deletion.
+     if(collection==="sourceDocuments"&&after===undefined&&Array.isArray(before)&&before.length===0){
+      additional.push({collection,addedIds:[],recordCount:0,orderChanged:false,initialized:false,emptyEquivalent:true});continue;
+     }
+     if(!Array.isArray(after)||(!Array.isArray(before)&&!(collection==="sourceDocuments"&&before===undefined))){
+      const shape=value=>value===undefined?"Omitted":value===null?"Null":Array.isArray(value)?value.length+" records":typeof value;
+      return {status:"review-required",conflict:{code:"remaining-collection-review",replayCode:"collection-representation-mismatch",differences:[{field:collection,kind:"shape",savedShape:shape(after),replayedShape:shape(before)}]}};
+     }
      const previous=before??[],oldMap=new Map(previous.map(row=>[String(row.id),row])),newMap=new Map(after.map(row=>[String(row.id),row]));
      if(oldMap.size!==previous.length||newMap.size!==after.length||previous.some(row=>!equal(row,newMap.get(String(row.id)))))return fail("remaining-record-review");
      const added=after.filter(row=>!oldMap.has(String(row.id)));
@@ -118,7 +126,7 @@ export function planExplicitResolution(input,decision){
    }
    const candidatePending=[...retained,replacement];
    const verified=planClientPull({...input,pending:candidatePending});
-   const comparable=x=>{const result=copy(x);delete result.savedAt;return result;};
+   const comparable=comparableSyncState;
    if(verified.status!=="candidate"||verified.acknowledged.length||!equal(comparable(verified.localState),comparable(localState))){
     const conflict=verified.conflict||{};
     return {status:"review-required",conflict:{code:"full-state-replay-mismatch",replayCode:conflict.code||"candidate-state-differs",replayReason:conflict.reason||"",differences:(conflict.differences||[]).slice(0,20),diagnostic:conflict.diagnostic?{sequence:conflict.diagnostic.sequence,collection:conflict.diagnostic.collection,fields:conflict.diagnostic.fields}:null}};

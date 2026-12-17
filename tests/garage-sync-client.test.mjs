@@ -57,3 +57,17 @@ test("inventory quantity conflict reports only stock balances and never accepts 
  const pending=[{...own,operations:[op]}],localState={...start,inventory:[op.after]},input={checkpoint:cp,localState,pending,page:page([]),deviceId:"phone",validateState:()=>[]};
  const before=JSON.stringify(input),result=planClientPull(input);assert.equal(result.conflict.reason,"stale-record");assert.equal(result.conflict.diagnostic.quantityEvidence.replayed.value,2);assert.equal(result.conflict.diagnostic.quantityEvidence.expected.value,3);assert.equal(result.conflict.diagnostic.quantityEvidence.operationAfter.value,1);assert.equal(result.conflict.diagnostic.quantityEvidence.saved.value,1);assert.equal(result.conflict.diagnostic.quantityEvidence.savedLedger.onHand.value,2);assert.ok(!JSON.stringify(result).includes("PRIVATE-CONTENT"));assert.equal(JSON.stringify(input),before);
 });
+
+test("only omitted and empty optional source-document collections compare equally",async()=>{
+ const {comparableSyncState}=await import("../public/garage-sync-client.mjs");
+ const {sameSyncState}=await import("../public/garage-sync-session.mjs");
+ const base={vehicles:[],logs:[],inventory:[],inventoryLedger:[]};
+ assert.deepEqual(comparableSyncState({...base,sourceDocuments:[]}),comparableSyncState(base));
+ assert.equal(sameSyncState(base,{...base,sourceDocuments:[]}),true);
+ for(const sourceDocuments of [null,{},[{id:"doc"}]])assert.equal(sameSyncState(base,{...base,sourceDocuments}),false);
+ assert.equal(sameSyncState(base,{...base,vendorOrders:[]}),false);
+ const cp={...checkpoint,current:{...checkpoint.current,state:{...state,sourceDocuments:[]}}};
+ const candidate=planClientPull({checkpoint:cp,localState:state,pending:[],page:page([]),deviceId:"phone",validateState:()=>[]});assert.equal(candidate.status,"candidate");
+ const nonempty={...cp,current:{...cp.current,state:{...state,sourceDocuments:[{id:"doc"}]}}};
+ assert.equal(planClientPull({checkpoint:nonempty,localState:state,pending:[],page:page([]),deviceId:"phone",validateState:()=>[]}).conflict.code,"local-state-diverged");
+});

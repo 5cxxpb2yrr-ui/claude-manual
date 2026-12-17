@@ -101,4 +101,20 @@ test("complete recovery preserves reordered logs, missing vendor order and legac
  const protectedResult=recover({...input,checkpoint:withDocument,localState:omitted},{...decision,includeRemaining:true});
  assert.equal(protectedResult.conflict.code,"remaining-collection-review");
  assert.deepEqual(protectedResult.conflict.differences,[{field:"sourceDocuments",kind:"shape",savedShape:"Omitted",replayedShape:"1 records"}]);
+ const restored=recover({...input,checkpoint:withDocument,localState:omitted},{...decision,includeRemaining:true,restoreMissingDocuments:true});
+ assert.equal(restored.status,"deleted-inventory-recovery-candidate");
+ assert.deepEqual(restored.restoredDocuments,[doc]);
+ assert.deepEqual(restored.localState,{...omitted,sourceDocuments:[doc]});
+ assert.ok(!restored.pending[0].operations.some(o=>o.collection==="sourceDocuments"));
+ assert.equal(restored.additional.find(x=>x.collection==="sourceDocuments").restoredIds[0],doc.id);
+ assert.equal(omitted.sourceDocuments,undefined);
+});
+test("restored originals require metadata, exact original bytes and matching checksums",async()=>{
+ const {verifyRecoveryDocuments}=await import("../public/garage-sync-recovery-documents.mjs");
+ const {createHash}=await import("node:crypto");
+ const text="Fixture document",data="Synthetic original",hash=createHash("sha256").update(data).digest("hex"),textHash=createHash("sha256").update(text).digest("hex");
+ const doc={id:"document-"+hash,text,textHash,links:[{kind:"purchase",id:"o1",label:"Fixture"}],source:{sha256:hash,size:Buffer.byteLength(data),type:"text/plain",name:"fixture.txt",base64:Buffer.from(data).toString("base64")}};
+ assert.match(await verifyRecoveryDocuments([doc]),/^[a-f0-9]{64}$/);
+ await assert.rejects(verifyRecoveryDocuments([{...doc,source:{...doc.source,base64:Buffer.from("X"+data.slice(1)).toString("base64")}}]));
+ await assert.rejects(verifyRecoveryDocuments([{...doc,links:[]}]));
 });

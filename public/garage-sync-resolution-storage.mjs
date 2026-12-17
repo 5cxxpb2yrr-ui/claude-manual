@@ -83,8 +83,9 @@ export function readResolutionHistory(db){
  });
 }
 
-// Repair only the journal; never write the live state or checkpoint.
-export async function applyDeletedInventoryRecovery(db,{page,deviceId,reviewed,newId,validateState}={}){
+// Repair the journal, and only when explicitly reviewed, restore missing documents.
+// The checkpoint and all other live records remain unchanged.
+export async function applyDeletedInventoryRecovery(db,{page,deviceId,reviewed,newId,validateState,verifiedDocuments=[]}={}){
  if(!reviewed||!db||typeof validateState!=="function")throw Error("Explicit inventory deletion review required.");
  const staged=await stageLiveDocumentState(db);
  return new Promise((resolve,reject)=>{
@@ -101,6 +102,8 @@ export async function applyDeletedInventoryRecovery(db,{page,deviceId,reviewed,n
    const plan=planDeletedInventoryRecovery({checkpoint:cp,localState,pending,page,deviceId,validateState},{...reviewed,confirmed:true,newId,sequence:last+1,createdAt:now});
    if(plan.status!=="deleted-inventory-recovery-candidate"){result=plan;return;}
    if(ids(plan.superseded)!==JSON.stringify(reviewed.batchIds)||JSON.stringify(plan.additional||[])!==JSON.stringify(reviewed.additional||[])){result={status:"review-required",conflict:{code:"inventory-recovery-review-changed"}};return;}
+   const docs=plan.restoredDocuments||[];
+   if(JSON.stringify(docs)!==JSON.stringify(verifiedDocuments)||docs.length&&(!reviewed.restoreMissingDocuments||!reviewed.documentFingerprint||staged.raw.sourceDocuments!==undefined)){result={status:"review-required",conflict:{code:"recovery-document-review-changed"}};return;}
    const replacement=plan.pending.find(b=>b.id===newId);
    if(!replacement)throw Error("Replacement journal unavailable.");
    const rows=plan.superseded.map((batch,index)=>{
@@ -110,7 +113,8 @@ export async function applyDeletedInventoryRecovery(db,{page,deviceId,reviewed,n
    });
    for(const row of rows)meta.put(row);
    meta.put({key:SEQUENCE,value:last+1});
-   result={status:"inventory-recovery-saved",replacementId:newId,archivedIds:plan.superseded.map(b=>b.id)};
+   if(docs.length)state.put({key:"current",value:{...staged.raw,sourceDocuments:docs,savedAt:new Date(Math.max(Date.now(),(Date.parse(staged.raw.savedAt)||0)+1)).toISOString()}});
+   result={status:"inventory-recovery-saved",restoredDocumentCount:docs.length,replacementId:newId,archivedIds:plan.superseded.map(b=>b.id)};
   }catch(e){abort(e);}},abort);
  });
 }

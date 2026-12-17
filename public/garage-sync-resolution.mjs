@@ -92,7 +92,7 @@ export function planExplicitResolution(input,decision){
    if(!equal(appended,savedIds)&&equal(savedIds.filter(id=>!missingIds.has(id)),oldIds)&&savedIds.length===appended.length&&new Set(savedIds).size===savedIds.length&&appended.every(id=>savedIds.includes(id))){
     replacement.operations.push({kind:"order",collection:"inventoryLedger",before:oldIds,after:savedIds});
    }
-   const additional=[];
+   const additional=[];let restoredDocuments=[],expectedState=localState;
    if(decision.includeRemaining===true){
     const provisional=planReconciliation(current,replacement,{baseRevision:current.revision,deviceId,validateState});
     if(provisional.status!=="candidate")return fail("inventory-recovery-preview-invalid");
@@ -104,6 +104,16 @@ export function planExplicitResolution(input,decision){
      // current serializer omits the field. This is not a document deletion.
      if(collection==="sourceDocuments"&&after===undefined&&Array.isArray(before)&&before.length===0){
       additional.push({collection,addedIds:[],recordCount:0,orderChanged:false,initialized:false,emptyEquivalent:true});continue;
+     }
+     // Restore only the documents already present in the verified replay.
+     // No new document operations, guessed contents, or explicit deletions are allowed.
+     if(collection==="sourceDocuments"&&after===undefined&&Array.isArray(before)&&before.length>0&&decision.restoreMissingDocuments===true){
+      if(before.length>30||before.some(row=>!row?.id||current.tombstones.some(x=>x.collection==="sourceDocuments"&&x.recordId===String(row.id)))||new Set(before.map(row=>String(row.id))).size!==before.length)return fail("document-restoration-review");
+      restoredDocuments=copy(before);
+      expectedState={...localState,sourceDocuments:restoredDocuments};
+      if(validateState(expectedState).length)return fail("document-restoration-invalid");
+      additional.push({collection,addedIds:[],recordCount:before.length,orderChanged:false,initialized:false,restoredIds:before.map(row=>String(row.id)),restoredLabels:before.map(row=>String(row.source?.name||row.title||row.label||row.id).slice(0,120))});
+      continue;
      }
      if(!Array.isArray(after)||(!Array.isArray(before)&&!(collection==="sourceDocuments"&&before===undefined))){
       const shape=value=>value===undefined?"Omitted":value===null?"Null":Array.isArray(value)?value.length+" records":typeof value;
@@ -125,12 +135,12 @@ export function planExplicitResolution(input,decision){
     if(additional.length)replacement.reason="Reviewed additive database recovery";
    }
    const candidatePending=[...retained,replacement];
-   const verified=planClientPull({...input,pending:candidatePending});
+   const verified=planClientPull({...input,localState:expectedState,pending:candidatePending});
    const comparable=comparableSyncState;
-   if(verified.status!=="candidate"||verified.acknowledged.length||!equal(comparable(verified.localState),comparable(localState))){
+   if(verified.status!=="candidate"||verified.acknowledged.length||!equal(comparable(verified.localState),comparable(expectedState))){
     const conflict=verified.conflict||{};
     return {status:"review-required",conflict:{code:"full-state-replay-mismatch",replayCode:conflict.code||"candidate-state-differs",replayReason:conflict.reason||"",differences:(conflict.differences||[]).slice(0,20),diagnostic:conflict.diagnostic?{sequence:conflict.diagnostic.sequence,collection:conflict.diagnostic.collection,fields:conflict.diagnostic.fields}:null}};
    }
-   return {status:"deleted-inventory-recovery-candidate",recordId:id,movementId:decision.expectedMovementId,checkpoint:verified.checkpoint,localState:verified.localState,pending:candidatePending,superseded:affected.map(copy),additional};
+   return {status:"deleted-inventory-recovery-candidate",recordId:id,movementId:decision.expectedMovementId,checkpoint:verified.checkpoint,localState:verified.localState,pending:candidatePending,superseded:affected.map(copy),additional,restoredDocuments};
   }catch{return fail("inventory-recovery-review-required");}
  }

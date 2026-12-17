@@ -71,17 +71,27 @@ export function planReconciliation(current,batch,{baseRevision,deviceId,validate
   // Existing relative order changes are manual-review only. Natural creates/deletes commute.
   const before=new Set(op.before),after=new Set(op.after);
   const retainedBefore=op.before.filter(x=>after.has(x)),retainedAfter=op.after.filter(x=>before.has(x));
-  if(!eq(retainedBefore,retainedAfter))return fail("reorder-review",{collection});
+  const reviewedAdditive=batch.reason==="Reviewed additive database recovery";
+  if(!eq(retainedBefore,retainedAfter)&&!(reviewedAdditive&&collection==="logs"))return fail("reorder-review",{collection});
   if(op.before.some(x=>!after.has(x)&&!touched.has(key(collection,x)))||op.after.some(x=>!before.has(x)&&!touched.has(key(collection,x))))return fail("unexplained-order",{collection});
   // Recovery may insert historical ledger creates in their proven positions.
   // This is not a general reorder: exact membership, existing relative order,
   // one deleted item, and exclusively that item's new ledger rows are required.
-  if(collection==="inventoryLedger"&&batch.reason==="Reviewed deleted inventory recovery"){
+  if(reviewedAdditive){
+   if(baseRevision!==current.revision||!eq([...old.keys()],op.before)||next.size!==op.after.length||op.after.some(id=>!next.has(id))||op.before.some(id=>!next.has(id))||collection!=="logs"&&!eq(op.after.filter(id=>old.has(id)),op.before))return fail("additive-recovery-order-review",{collection});
+   state[collection]=op.after.map(id=>next.get(id));
+  }else if(collection==="inventoryLedger"&&batch.reason==="Reviewed deleted inventory recovery"){
    const changes=batch.operations.filter(o=>o.kind!=="order"),deletes=changes.filter(o=>o.kind==="delete"&&o.collection==="inventory"),id=deletes[0]?.recordId;
    const creates=changes.filter(o=>o.kind==="create"&&o.collection==="inventoryLedger");
    if(deletes.length!==1||!creates.length||changes.length!==creates.length+1||orders.size!==1||creates.some(o=>String(o.after?.itemId)!==id)||!eq([...old.keys()],op.before)||next.size!==op.after.length||op.after.some(id=>!next.has(id))||!eq(op.after.filter(id=>old.has(id)),op.before)||op.before.some(id=>!next.has(id)))return fail("recovery-ledger-order-review",{collection});
    state[collection]=op.after.map(id=>next.get(id));
   }
+ }
+ if(batch.reason==="Reviewed additive database recovery"){
+  const changes=batch.operations.filter(o=>o.kind!=="order"),deletes=changes.filter(o=>o.kind==="delete"&&o.collection==="inventory"),id=deletes[0]?.recordId;
+  const ledgerCreates=changes.filter(o=>o.kind==="create"&&o.collection==="inventoryLedger");
+  const extraCreates=changes.filter(o=>o.kind==="create"&&["vendorOrders","sourceDocuments"].includes(o.collection));
+  if(baseRevision!==current.revision||deletes.length!==1||!ledgerCreates.length||changes.length!==1+ledgerCreates.length+extraCreates.length||ledgerCreates.some(o=>String(o.after?.itemId)!==id)||extraCreates.filter(o=>o.collection==="vendorOrders").length>1||extraCreates.filter(o=>o.collection==="sourceDocuments").length>30||![...orders.keys()].every(k=>["inventoryLedger","logs","vendorOrders","sourceDocuments"].includes(k)))return fail("additive-recovery-scope");
  }
  if(typeof validateState!=="function")return fail("validator-required");
  try{

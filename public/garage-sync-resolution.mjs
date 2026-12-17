@@ -92,6 +92,30 @@ export function planExplicitResolution(input,decision){
    if(!equal(appended,savedIds)&&equal(savedIds.filter(id=>!missingIds.has(id)),oldIds)&&savedIds.length===appended.length&&new Set(savedIds).size===savedIds.length&&appended.every(id=>savedIds.includes(id))){
     replacement.operations.push({kind:"order",collection:"inventoryLedger",before:oldIds,after:savedIds});
    }
+   const additional=[];
+   if(decision.includeRemaining===true){
+    const provisional=planReconciliation(current,replacement,{baseRevision:current.revision,deviceId,validateState});
+    if(provisional.status!=="candidate")return fail("inventory-recovery-preview-invalid");
+    const replayed=provisional.next.state;
+    for(const collection of ["logs","vendorOrders","sourceDocuments"]){
+     const before=replayed[collection],after=localState[collection];
+     if(equal(before,after))continue;
+     if(!Array.isArray(after)||(!Array.isArray(before)&&!(collection==="sourceDocuments"&&before==null)))return fail("remaining-collection-review");
+     const previous=before??[],oldMap=new Map(previous.map(row=>[String(row.id),row])),newMap=new Map(after.map(row=>[String(row.id),row]));
+     if(oldMap.size!==previous.length||newMap.size!==after.length||previous.some(row=>!equal(row,newMap.get(String(row.id)))))return fail("remaining-record-review");
+     const added=after.filter(row=>!oldMap.has(String(row.id)));
+     if(collection==="logs"&&added.length||collection==="vendorOrders"&&added.length>1||collection==="sourceDocuments"&&added.length>30)return fail("remaining-scope-review");
+     for(const row of added){
+      const recordId=String(row.id);
+      if(current.applied.some(a=>a.batch?.operations?.some(o=>o.collection===collection&&o.recordId===recordId))||pending.some(b=>b.operations.some(o=>o.collection===collection&&o.recordId===recordId))||current.tombstones.some(x=>x.collection===collection&&x.recordId===recordId))return fail("remaining-record-history-review");
+      replacement.operations.push({kind:"create",collection,recordId,after:copy(row)});
+     }
+     const beforeIds=previous.map(row=>String(row.id)),afterIds=after.map(row=>String(row.id));
+     if(!equal(beforeIds,afterIds)||!Array.isArray(before))replacement.operations.push({kind:"order",collection,before:beforeIds,after:afterIds});
+     additional.push({collection,addedIds:added.map(row=>String(row.id)),recordCount:after.length,orderChanged:!equal([...beforeIds,...added.map(row=>String(row.id))],afterIds),initialized:!Array.isArray(before)});
+    }
+    if(additional.length)replacement.reason="Reviewed additive database recovery";
+   }
    const candidatePending=[...retained,replacement];
    const verified=planClientPull({...input,pending:candidatePending});
    const comparable=x=>{const result=copy(x);delete result.savedAt;return result;};
@@ -99,6 +123,6 @@ export function planExplicitResolution(input,decision){
     const conflict=verified.conflict||{};
     return {status:"review-required",conflict:{code:"full-state-replay-mismatch",replayCode:conflict.code||"candidate-state-differs",replayReason:conflict.reason||"",differences:(conflict.differences||[]).slice(0,20),diagnostic:conflict.diagnostic?{sequence:conflict.diagnostic.sequence,collection:conflict.diagnostic.collection,fields:conflict.diagnostic.fields}:null}};
    }
-   return {status:"deleted-inventory-recovery-candidate",recordId:id,movementId:decision.expectedMovementId,checkpoint:verified.checkpoint,localState:verified.localState,pending:candidatePending,superseded:affected.map(copy)};
+   return {status:"deleted-inventory-recovery-candidate",recordId:id,movementId:decision.expectedMovementId,checkpoint:verified.checkpoint,localState:verified.localState,pending:candidatePending,superseded:affected.map(copy),additional};
   }catch{return fail("inventory-recovery-review-required");}
  }

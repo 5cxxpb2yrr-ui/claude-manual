@@ -176,15 +176,15 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   if(plan.status==="resolution-candidate")await lifecycle.prepareIncoming(plan.localState);
   return applyExplicitResolution(db,{page,deviceId,validateState:validator,decision});
  }
- async function reviewDeletedInventory({recordId,expectedSequence,expectedMovementId}){
+ async function reviewDeletedInventory({recordId,expectedSequence,expectedMovementId,includeRemaining=false}){
   const snapshot=await readReviewSnapshot(db);if(!snapshot.checkpoint)return {status:"baseline-required"};
   const page=await delta(snapshot.checkpoint.current.revision,undefined,snapshot.pending);
-  const reviewed={recordId,expectedSequence,expectedMovementId,expectedRevision:page.next,sourceSnapshotId:snapshot.checkpoint.sourceSnapshotId,savedAt:snapshot.localState.savedAt,pendingIds:snapshot.pending.map(b=>b.id).sort()};
+  const reviewed={recordId,expectedSequence,expectedMovementId,includeRemaining:includeRemaining===true,expectedRevision:page.next,sourceSnapshotId:snapshot.checkpoint.sourceSnapshotId,savedAt:snapshot.localState.savedAt,pendingIds:snapshot.pending.map(b=>b.id).sort()};
   const newId=crypto.randomUUID();
   const plan=planDeletedInventoryRecovery({...snapshot,page,deviceId,validateState:validator},{...reviewed,confirmed:true,newId,sequence:Math.max(0,...snapshot.pending.map(b=>b.sequence))+1,createdAt:new Date().toISOString()});
   if(plan.status!=="deleted-inventory-recovery-candidate")return {status:plan.status,conflict:plan.conflict};
   const replacement=plan.pending.find(b=>b.id===newId);
-  return {status:plan.status,offer:{...reviewed,batchIds:plan.superseded.map(b=>b.id).sort(),batchSequences:plan.superseded.map(b=>b.sequence).sort((a,b)=>a-b),ledgerIds:replacement.operations.filter(o=>o.collection==="inventoryLedger"&&o.kind==="create").map(o=>o.recordId)}};
+  return {status:plan.status,offer:{...reviewed,additional:plan.additional||[],batchIds:plan.superseded.map(b=>b.id).sort(),batchSequences:plan.superseded.map(b=>b.sequence).sort((a,b)=>a-b),ledgerIds:replacement.operations.filter(o=>o.collection==="inventoryLedger"&&o.kind==="create").map(o=>o.recordId)}};
  }
  async function recoverDeletedInventory(reviewed,confirmed){
   if(confirmed!==true||!reviewed)throw Error("Explicit inventory deletion approval required.");

@@ -67,3 +67,24 @@ test("deleted inventory recovery inserts missing ledger history without reorderi
  const mismatch=recover({...input,localState:{...saved,vehicles:[{id:"v",name:"Changed"}]}},decision);
  assert.equal(mismatch.conflict.code,"full-state-replay-mismatch");assert.equal(mismatch.conflict.replayCode,"local-state-diverged");assert.equal(mismatch.conflict.differences[0].field,"vehicles");
 });
+
+test("complete recovery preserves reordered logs, missing vendor order and legacy document collection",async()=>{
+ const {planDeletedInventoryRecovery:recover}=await import("../public/garage-sync-resolution.mjs");
+ const {validateSyncState}=await import("../public/garage-sync-validator.mjs");
+ const {planReconciliation}=await import("../public/garage-sync-reconcile.mjs");
+ const item={id:"p",description:"Washer fluid",quantity:1,reservedQuantity:0,unitCost:4},v={id:"v",name:"Car"},l1={id:"l1",vehicleId:"v"},l2={id:"l2",vehicleId:"v"},o1={id:"o1"},o2={id:"o2"};
+ const mv=(id,type,before,after,present)=>({id,itemId:"p",type,before:{onHand:before,reserved:0},after:{onHand:after,reserved:0},delta:{onHand:after-before,reserved:0},present});
+ const a=mv("m1","opening-balance",0,1,true),b=mv("m2","stock-adjustment",1,0,true),c=mv("m3","consumable-assignment",0,0,true),d=mv("m4","stock-removed",0,0,false),zero={...item,quantity:0},assigned={...zero,assignedVehicleId:"v"};
+ const base={vehicles:[v],logs:[l1,l2],vendorOrders:[o1],inventory:[item],inventoryLedger:[a]},saved={...base,logs:[l2,l1],vendorOrders:[o1,o2],sourceDocuments:[],inventory:[],inventoryLedger:[a,b,c,d]};
+ const batch=(id,sequence,operations)=>({version:1,id,sequence,reviewRequired:false,reason:"Inventory edit",operations});
+ const pending=[batch("assign",11,[{kind:"update",collection:"inventory",recordId:"p",before:zero,after:assigned},{kind:"create",collection:"inventoryLedger",recordId:"m3",after:c}]),batch("delete",12,[{kind:"delete",collection:"inventory",recordId:"p",before:assigned},{kind:"create",collection:"inventoryLedger",recordId:"m4",after:d}])];
+ const cp={sourceSnapshotId,current:{revision:10,state:base,tombstones:[],applied:[]}},page={status:"delta",sourceSnapshotId,after:10,next:10,through:10,serverRevision:10,hasMore:false,entries:[]};
+ const input={checkpoint:cp,localState:saved,pending,page,deviceId:"phone",validateState:validateSyncState},decision={confirmed:true,recordId:"p",expectedMovementId:"m2",expectedSequence:11,expectedRevision:10,newId:choice.newId,sequence:13,createdAt:choice.createdAt};
+ assert.equal(recover(input,decision).conflict.code,"full-state-replay-mismatch");
+ const before=JSON.stringify(input),result=recover(input,{...decision,includeRemaining:true});
+ assert.equal(result.status,"deleted-inventory-recovery-candidate");assert.deepEqual(result.localState,saved);assert.equal(JSON.stringify(input),before);assert.deepEqual(result.additional.map(x=>x.collection),["logs","vendorOrders","sourceDocuments"]);
+ const replacement=result.pending[0];assert.equal(replacement.reason,"Reviewed additive database recovery");assert.deepEqual(planReconciliation(cp.current,replacement,{baseRevision:10,deviceId:"phone",validateState:validateSyncState}).next.state,saved);
+ assert.equal(recover({...input,localState:{...saved,logs:[{...l2,notes:"changed"},l1]}},{...decision,includeRemaining:true}).status,"review-required");
+ assert.equal(recover({...input,localState:{...saved,vendorOrders:[o2]}},{...decision,includeRemaining:true}).status,"review-required");
+ assert.equal(planReconciliation({...cp.current,revision:11},replacement,{baseRevision:10,deviceId:"phone",validateState:validateSyncState}).status,"review-required");
+});

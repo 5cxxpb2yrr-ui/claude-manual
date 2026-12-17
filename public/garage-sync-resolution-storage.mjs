@@ -100,7 +100,7 @@ export async function applyDeletedInventoryRecovery(db,{page,deviceId,reviewed,n
    if(!Number.isSafeInteger(last)||last<Math.max(0,...pending.map(b=>b.sequence))||last>=Number.MAX_SAFE_INTEGER||slots.some(x=>x.batch?.id===newId||x.history.some(a=>a.batch.id===newId)||x.envelope?.acknowledgedId===newId))throw Error("Invalid recovery journal identity.");
    const plan=planDeletedInventoryRecovery({checkpoint:cp,localState,pending,page,deviceId,validateState},{...reviewed,confirmed:true,newId,sequence:last+1,createdAt:now});
    if(plan.status!=="deleted-inventory-recovery-candidate"){result=plan;return;}
-   if(ids(plan.superseded)!==JSON.stringify(reviewed.batchIds)){result={status:"review-required",conflict:{code:"inventory-recovery-review-changed"}};return;}
+   if(ids(plan.superseded)!==JSON.stringify(reviewed.batchIds)||JSON.stringify(plan.additional||[])!==JSON.stringify(reviewed.additional||[])){result={status:"review-required",conflict:{code:"inventory-recovery-review-changed"}};return;}
    const replacement=plan.pending.find(b=>b.id===newId);
    if(!replacement)throw Error("Replacement journal unavailable.");
    const rows=plan.superseded.map((batch,index)=>{

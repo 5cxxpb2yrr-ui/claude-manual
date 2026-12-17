@@ -85,9 +85,20 @@ export function planExplicitResolution(input,decision){
    if(unjournaled.length!==1||unjournaled[0].type!=="stock-adjustment"||unjournaled[0].before?.reserved!==0||unjournaled[0].after?.reserved!==0||unjournaled[0].before?.onHand!==Number(item.quantity)||unjournaled[0].after?.onHand!==0||unjournaled[0].present!==true||checkpoint.current.applied.some(a=>a.batch?.operations?.some(o=>o.collection==="inventoryLedger"&&o.recordId===String(unjournaled[0].id))))return fail("missing-adjustment-not-proven");
    if(decision.expectedMovementId!==String(unjournaled[0].id))return fail("review-changed");
    const replacement={version:1,id:decision.newId,sequence:decision.sequence,createdAt:decision.createdAt,reason:"Reviewed deleted inventory recovery",reviewRequired:false,operations:[{kind:"delete",collection:"inventory",recordId:id,before:copy(item)},...missing.map(row=>({kind:"create",collection:"inventoryLedger",recordId:String(row.id),after:copy(row)}))]};
+   // Preserve interleaved ledger history: only insert the recovered rows into
+   // their saved positions, never change the relative order of existing rows.
+   const oldIds=current.state.inventoryLedger.map(r=>String(r.id)),savedIds=localState.inventoryLedger.map(r=>String(r.id)),missingIds=new Set(missing.map(r=>String(r.id)));
+   const appended=[...oldIds,...missing.map(r=>String(r.id))];
+   if(!equal(appended,savedIds)&&equal(savedIds.filter(id=>!missingIds.has(id)),oldIds)&&savedIds.length===appended.length&&new Set(savedIds).size===savedIds.length&&appended.every(id=>savedIds.includes(id))){
+    replacement.operations.push({kind:"order",collection:"inventoryLedger",before:oldIds,after:savedIds});
+   }
    const candidatePending=[...retained,replacement];
    const verified=planClientPull({...input,pending:candidatePending});
-   if(verified.status!=="candidate"||verified.acknowledged.length)return fail("full-state-replay-mismatch");
+   const comparable=x=>{const result=copy(x);delete result.savedAt;return result;};
+   if(verified.status!=="candidate"||verified.acknowledged.length||!equal(comparable(verified.localState),comparable(localState))){
+    const conflict=verified.conflict||{};
+    return {status:"review-required",conflict:{code:"full-state-replay-mismatch",replayCode:conflict.code||"candidate-state-differs",replayReason:conflict.reason||"",differences:(conflict.differences||[]).slice(0,20),diagnostic:conflict.diagnostic?{sequence:conflict.diagnostic.sequence,collection:conflict.diagnostic.collection,fields:conflict.diagnostic.fields}:null}};
+   }
    return {status:"deleted-inventory-recovery-candidate",recordId:id,movementId:decision.expectedMovementId,checkpoint:verified.checkpoint,localState:verified.localState,pending:candidatePending,superseded:affected.map(copy)};
   }catch{return fail("inventory-recovery-review-required");}
  }

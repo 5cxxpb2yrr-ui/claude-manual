@@ -84,7 +84,21 @@ export function createDocumentCodec({upload,download}){
    }
   }
  }
- return {encodeBatch:(b,options)=>batch(b,r=>encode(r,options)),decodeBatch:b=>batch(b,decode),encodeState:(s,options)=>state(s,r=>encode(r,options)),decodeState:s=>state(s,decode),seedBatch};
+ // Verify immutable originals directly in binary form. Unrelated revisions
+ // must not expand them to base64 and upload them again.
+ async function verifyCompactState(state){
+  const checked=new Map();
+  for(const row of state.sourceDocuments||[]){
+   if(!row?.source)continue;
+   const s=row.source;check(s);
+   if(s.syncFileRef!==1||Object.hasOwn(s,"base64"))throw Error("Expected compact original document reference.");
+   if(checked.has(s.sha256)){if(checked.get(s.sha256)!==s.size)throw Error("Conflicting original document size.");continue;}
+   const bytes=await download({sha256:s.sha256,size:s.size}),d=await describeAttachmentBytes(new Blob([bytes]));
+   if(d.sha256!==s.sha256||d.size!==s.size)throw Error("Original document checksum mismatch.");
+   checked.set(s.sha256,s.size);
+  }
+ }
+ return {encodeBatch:(b,options)=>batch(b,r=>encode(r,options)),decodeBatch:b=>batch(b,decode),encodeState:(s,options)=>state(s,r=>encode(r,options)),decodeState:s=>state(s,decode),seedBatch,verifyCompactState};
 }
 export async function decodeDocumentPage(page,codec,{deviceId,pending,freshCodec}={}){
  if(!page||!Array.isArray(page.entries))return page;

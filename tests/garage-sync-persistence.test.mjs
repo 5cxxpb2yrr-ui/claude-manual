@@ -8,7 +8,7 @@ const opts=(deviceId="phone",baseRevision=0)=>({deviceId,baseRevision,validateSt
 const batch=(id,recordId,name)=>({version:1,id,reviewRequired:false,reason:"Edit",operations:[{kind:"update",collection:"vehicles",recordId,before:{id:recordId,name:recordId.toUpperCase()},after:{id:recordId,name}}]});
 function bucket(){
  const data=new Map();let seq=0;
- return {async get(k){const r=data.get(k);return r?{etag:r.etag,size:r.bytes.length,text:async()=>new TextDecoder().decode(r.bytes)}:null;},
+ return {async get(k){const r=data.get(k);return r?{etag:r.etag,size:r.bytes.length,text:async()=>new TextDecoder().decode(r.bytes),arrayBuffer:async()=>r.bytes.buffer.slice(r.bytes.byteOffset,r.bytes.byteOffset+r.bytes.byteLength)}:null;},
  async put(k,bytes,{onlyIf}){
  const old=data.get(k);if(onlyIf.etagDoesNotMatch==="*"&&old)return null;
  if(onlyIf.etagMatches!==undefined&&old?.etag!==onlyIf.etagMatches)return null;
@@ -44,4 +44,22 @@ test("tombstones persist and invalid inventory changes leave storage unchanged",
  const invalid={version:1,id:"bad",reviewRequired:false,reason:"Edit",operations:[{kind:"create",collection:"inventory",recordId:"p",after:{id:"p",quantity:-1}}]};
  assert.equal((await persistRevision(b,user,invalid,opts("phone",1))).conflict.code,"state-integrity");
  assert.deepEqual(await readRevision(b,user),before);
+});
+
+test("unrelated revisions verify compact document bytes without rewriting originals",async()=>{
+ const {createHash}=await import("node:crypto");
+ const b=bucket(),raw=Buffer.alloc(2214931,97),sha256=createHash("sha256").update(raw).digest("hex"),source={sha256,size:raw.length,type:"application/pdf",name:"fixture.pdf",base64:raw.toString("base64")};
+ const document={id:"doc",source},state={...baseline(),sourceDocuments:[document],vendorOrders:[{id:"order",receiptSource:{base64:"A".repeat(5900000)}}]};
+ await initializeRevision(b,user,state,validateState);
+ const initial=(await readRevision(b,user,{compact:true})).current.state.sourceDocuments;
+ let originalWrites=0;const put=b.put.bind(b);b.put=async(k,...args)=>{if(k.startsWith("sync-attachments/"))originalWrites++;return put(k,...args);};
+ const operation=batch("one","a","X");
+ const result=await persistRevision(b,user,operation,{...opts(),compactUnchangedDocuments:true});
+ assert.equal(result.status,"committed");
+ const saved=await readRevision(b,user,{compact:true});assert.deepEqual(saved.current.state.sourceDocuments,initial);assert.deepEqual(saved.current.state.vendorOrders,state.vendorOrders);assert.equal(originalWrites,0);
+ assert.equal((await persistRevision(b,user,operation,{...opts(),compactUnchangedDocuments:true})).status,"duplicate");
+ // Simulate a missing original. An unrelated revision must still fail closed.
+ const get=b.get.bind(b);b.get=async k=>k.startsWith("sync-attachments/")?null:get(k);
+ await assert.rejects(persistRevision(b,user,batch("two","b","Y"),{...opts("phone",1),compactUnchangedDocuments:true}),/Original document bytes unavailable/);
+ assert.equal((await readRevision(b,user,{compact:true})).current.revision,1);
 });

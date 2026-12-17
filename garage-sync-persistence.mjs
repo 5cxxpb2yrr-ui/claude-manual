@@ -34,12 +34,19 @@ export async function persistRevision(bucket,user,batch,options){
   const stored=await read(bucket,key);
   if(!stored)return {status:"baseline-required"};
   const codec=createStoredDocumentCodec(bucket,user),current=stored.value.current;
-  // Only hydrate live records and a matching retry receipt; historical batches remain compact.
-  const state=await codec.decodeState(current.state),applied=[];
+  // This opt-in is only for the Worker validator, which checks document
+  // identities and inventory/attachment integrity without needing inline bytes.
+  // Legacy inline documents and changes to documents retain full validation.
+  const docs=current.state.sourceDocuments;
+  const compactOnly=options.compactUnchangedDocuments===true&&
+   (docs===undefined||Array.isArray(docs)&&docs.every(row=>!row?.source||row.source.syncFileRef===1&&!Object.hasOwn(row.source,"base64")))&&
+   batch.operations.every(op=>op.collection!=="sourceDocuments");
+  if(compactOnly)await codec.verifyCompactState(current.state);
+  const state=compactOnly?current.state:await codec.decodeState(current.state),applied=[];
   for(const receipt of current.applied)applied.push(receipt.deviceId===options.deviceId&&receipt.id===batch.id?{...receipt,batch:await codec.decodeBatch(receipt.batch)}:receipt);
   const result=planReconciliation({...current,state,applied},batch,options);
   if(result.status!=="candidate")return result;
-  const compactState=await codec.encodeState(result.next.state),compactApplied=[];
+  const compactState=await codec.encodeState(result.next.state,{allowReference:compactOnly}),compactApplied=[];
   for(const receipt of result.next.applied)compactApplied.push({...receipt,batch:await codec.encodeBatch(receipt.batch,{allowReference:true})});
   const value={...stored.value,current:{...result.next,state:compactState,applied:compactApplied},history:[...stored.value.history,{revision:result.revision,deviceId:options.deviceId,batchId:batch.id,baseRevision:options.baseRevision}]};
   let bytes;try{bytes=encode(value);}catch(e){if(e.message!=="Revision storage limit")throw e;return {status:"review-required",conflict:{code:"revision-capacity",limitBytes:MAX},error:"Revision history has reached its "+sizeLabel(MAX)+" storage budget. Pending operations retained."};}

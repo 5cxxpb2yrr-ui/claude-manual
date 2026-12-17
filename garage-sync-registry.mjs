@@ -92,13 +92,17 @@ export async function serveSyncRegistry(request,env,user,path){
      if(files.length&&env.GARAGE_SYNC_ATTACHMENTS!=="enabled")return json(503,{error:"Attachment synchronization is disabled."});
      for(const f of files){const stored=await bucket.get("sync-attachments/v1/"+user+"/"+f.sha256);if(!stored||stored.size!==f.size||await digest(await stored.arrayBuffer())!==f.sha256)return json(409,{status:"attachment-not-verified"});}
     }
-    const result=await persistRevision(bucket,user,batch,{deviceId:device,baseRevision:input.baseRevision,validateState:state=>[...validateSyncState(state),...attachmentIssues(state)]});
+    const result=await persistRevision(bucket,user,batch,{deviceId:device,baseRevision:input.baseRevision,compactUnchangedDocuments:true,validateState:state=>[...validateSyncState(state),...attachmentIssues(state)]});
     const applied=["committed","duplicate"].includes(result.status);
     const code=applied?200:result.status==="retry-required"?503:409;
     return json(code,{...result,id:input.id,checksum:input.checksum,applied});
    }
    return json(405,{error:"Unsupported revision operation."});
-  }catch{return json(503,{error:"Revision storage unavailable; retain local operations."});}
+  }catch(error){
+   // Do not log user records, file names, credentials or raw exception bodies.
+   console.warn("Garage revision request failed",{operation:path,category:error?.name==="RangeError"?"resource-range":error?.name==="TypeError"?"type-error":"storage-or-validation"});
+   return json(503,{error:"Revision storage unavailable; retain local operations.",status:"revision-storage-unavailable"});
+  }
  }
  if(path==="sync/batches"&&request.method==="POST"){
   if(request.headers.get("origin")!==url.origin||request.headers.get("sec-fetch-site")==="cross-site")return json(403,{error:"Same-origin upload required."});

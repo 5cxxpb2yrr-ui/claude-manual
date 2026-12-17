@@ -47,7 +47,13 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
  async function call(path,body,extra={}){
   const response=await fetcher(root+path,{...opts,headers:{...headers,...(body!==undefined?{"content-type":"application/json"}:{}),...extra},...(body!==undefined?{method:"POST",body:typeof body==="string"?body:JSON.stringify(body)}:{})});
   if(response.status===401||response.status===403){const e=Error("Synchronization authorization unavailable. Reopen the protected app and sign in again. Local changes retained.");e.code="authorization-required";throw e;}
-  let value;try{value=await response.json();}catch{throw Error("Synchronization server returned an unexpected response ("+response.status+"). Check your protected-app login. Local changes retained.");}
+  if(response.status===502||response.status===503||response.status===504){
+   const operation=path.split("?")[0],ray=response.headers.get("cf-ray"),reference=ray&&/^[a-f0-9-]{1,64}$/i.test(ray)?" · Request "+ray:"";
+   let status="";try{const v=await response.json();if(typeof v.status==="string"&&/^[a-z-]{1,64}$/.test(v.status))status=" · "+v.status;}catch{}
+   const e=Error("Synchronization service unavailable (HTTP "+response.status+" · "+operation+status+reference+"). Local changes retained; retry checks verified receipts first.");
+   e.code="server-unavailable";throw e;
+  }
+  let value;try{value=await response.json();}catch{throw Error("Synchronization server returned an unexpected response ("+response.status+"). Local changes retained.");}
   if(!response.ok)throw Error(value.error||value.status||"Synchronization request failed ("+response.status+")");
   return value;
  }

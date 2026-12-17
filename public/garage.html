@@ -122,6 +122,15 @@
 			}
 		
  [x-cloak]{display:none!important}
+ /* Do not paint default vehicle data, predictions, or interactive controls before
+    the asynchronous saved-state initialization completes. Fail closed on errors. */
+ [data-startup-state]:not([data-startup-state="ready"]) > :not(template):not([data-startup-screen]):not([data-startup-recovery]){display:none!important}
+ [data-startup-state="ready"] > [data-startup-screen],[data-startup-state="failed"] > [data-startup-screen]{display:none!important}
+ [data-startup-screen]{display:flex;flex:1;min-height:60vh;min-height:60dvh;align-items:center;justify-content:center;padding:24px;text-align:center;background:#09090b;color:#e4e4e7}
+ [data-startup-screen] .startup-mark{display:inline-flex;width:52px;height:52px;align-items:center;justify-content:center;border:1px solid #b45309;border-radius:14px;background:#2c210f;color:#fbbf24;font-size:19px;font-weight:900;margin-bottom:16px}
+ [data-startup-screen] h1{font-size:20px;font-weight:800;margin:0 0 8px}
+ [data-startup-screen] p{font-size:14px;color:#a1a1aa;margin:0}
+
  .garage-header{padding-top:max(.625rem,env(safe-area-inset-top));background:#09090b}
  .garage-main{padding-bottom:calc(5rem + env(safe-area-inset-bottom));}
  .garage-section>summary{min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;list-style:none;}
@@ -252,9 +261,12 @@
 			class="w-full max-w-7xl mx-auto flex-1 flex flex-col relative shadow-2xl border-x border-zinc-900/80"
 			x-data="garageApp()"
 			x-init="initApp()"
-			@keydown.window.cmd.k.prevent="modals.smartSearch = true"
-			@keydown.window.ctrl.k.prevent="modals.smartSearch = true"
+			data-startup-state="loading"
+			:data-startup-state="startupReadFailed?'failed':startupReady?'ready':'loading'"
+			@keydown.window.cmd.k.prevent="if(startupReady)modals.smartSearch = true"
+			@keydown.window.ctrl.k.prevent="if(startupReady)modals.smartSearch = true"
 		>
+            <section data-startup-screen role="status" aria-live="polite"><div><span class="startup-mark" aria-hidden="true">MN</span><h1>MotorNote</h1><p>Opening saved garage records…</p></div></section>
 			<!-- Ambient Dynamic Background Lighting -->
 			<div
 				class="garage-ambient fixed top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-64 bg-amber-500/10 blur-[140px] pointer-events-none z-0"
@@ -3265,7 +3277,7 @@
 					garageDB: null,
 					consumableAssignmentDraft:null,consumableTransferDraft:null,consumableAssignmentError:"",historicalStockDraft:null,historicalStockBusy:false,historicalStockError:"",installedComponentDraft:null,installedComponentBusy:false,installedComponentError:"",historicalReceiptPicker:false,historicalReceiptSearch:"",historicalServiceRows:[],historicalServiceVerified:false,predictiveService:null,predictiveServiceRows:[],maintenanceStockPicker:false,maintenanceStockSearch:"",maintenanceStockSelections:{},maintenanceStockError:"",predictiveServiceBusy:false,predictiveServiceError:"",usageDraft:null,usageError:'',usageBusy:false,consumableDraft:null,consumableError:'',consumableBusy:false,consumableQuantity:'',
                     serviceImportRows: [], serviceImportError: '', serviceImportBusy: false, serviceImportSummary: '',
-                    saveState: 'saved', lastSaveError:'', backupBusy:false, startupReadFailed:false, backupInspectBusy:false,backupInspectReport:null,backupInspectError:'',backupExportStatus:'',backupExportError:'',r2BackupStatus:'',r2BackupError:'',r2BackupRows:null,r2BackupCursor:null,backupDeviceId:"",backupDeviceName:"",backupDeviceDraft:"",backupDeviceError:"",backupDeviceEditing:false,backupDevicesOpen:false,syncJournalOpen:false,syncBatchOpen:false,syncBatchBusy:false,syncBatchDetail:null,syncBatchError:"",syncJournalBusy:false,syncJournalOnline:false,syncJournalSummary:null,syncJournalMessage:"",syncConflictBusy:false,syncConflictReport:null,syncConflictMessage:"",syncInventoryRepairOffer:null,syncInventoryRepairBackupId:null,syncInventoryRepairFailure:null,syncWorking:false,syncReloadRequired:false,syncRemote:null,syncBaselineId:"",syncBaselineReview:null,syncBaselineDifference:null,syncBaselineConfirmed:false,syncBaselineAdopted:false,syncBaselineMessage:"",syncPreparing:false,syncOffer:null,syncChoice:"",syncHistory:null,syncActionMessage:"",syncLastSuccess:"",syncAutoEnabled:false,syncAutoReady:false,syncAutomaticRun:false,syncLockPending:false,syncAutoPaused:false,syncAutoPauseReason:"",syncAutoSetupError:"",syncLastActivity:0,syncOutcome:null,syncScheduler:null,backupDevicesBusy:false,backupDevicesRows:[],backupDevicesMessage:"",backupDeviceLastUpload:"",backupDeviceLastRestore:"",cloudRestoreOpen:false,cloudRestoreReview:null,cloudRestoreRaw:"",cloudRestoreError:"",cloudRestoreConfirmed:false,driveOAuthConfigured:false,driveOAuthConnected:false,driveFolderId:"",driveFolderName:"",driveBusy:false,driveMirrorMessage:"",driveMirrorError:"",lastR2BackupId:null,driveOAuthCallbackMessage:"",driveOAuthMessage:"Check connection to authorize Google Drive.",
+                    saveState: 'saved', lastSaveError:'', backupBusy:false, startupReady:false, startupReadFailed:false, backupInspectBusy:false,backupInspectReport:null,backupInspectError:'',backupExportStatus:'',backupExportError:'',r2BackupStatus:'',r2BackupError:'',r2BackupRows:null,r2BackupCursor:null,backupDeviceId:"",backupDeviceName:"",backupDeviceDraft:"",backupDeviceError:"",backupDeviceEditing:false,backupDevicesOpen:false,syncJournalOpen:false,syncBatchOpen:false,syncBatchBusy:false,syncBatchDetail:null,syncBatchError:"",syncJournalBusy:false,syncJournalOnline:false,syncJournalSummary:null,syncJournalMessage:"",syncConflictBusy:false,syncConflictReport:null,syncConflictMessage:"",syncInventoryRepairOffer:null,syncInventoryRepairBackupId:null,syncInventoryRepairFailure:null,syncWorking:false,syncReloadRequired:false,syncRemote:null,syncBaselineId:"",syncBaselineReview:null,syncBaselineDifference:null,syncBaselineConfirmed:false,syncBaselineAdopted:false,syncBaselineMessage:"",syncPreparing:false,syncOffer:null,syncChoice:"",syncHistory:null,syncActionMessage:"",syncLastSuccess:"",syncAutoEnabled:false,syncAutoReady:false,syncAutomaticRun:false,syncLockPending:false,syncAutoPaused:false,syncAutoPauseReason:"",syncAutoSetupError:"",syncLastActivity:0,syncOutcome:null,syncScheduler:null,backupDevicesBusy:false,backupDevicesRows:[],backupDevicesMessage:"",backupDeviceLastUpload:"",backupDeviceLastRestore:"",cloudRestoreOpen:false,cloudRestoreReview:null,cloudRestoreRaw:"",cloudRestoreError:"",cloudRestoreConfirmed:false,driveOAuthConfigured:false,driveOAuthConnected:false,driveFolderId:"",driveFolderName:"",driveBusy:false,driveMirrorMessage:"",driveMirrorError:"",lastR2BackupId:null,driveOAuthCallbackMessage:"",driveOAuthMessage:"Check connection to authorize Google Drive.",
 					lastSavedAt: null,
  appUpdateBusy:false,appUpdateMessage:"",appWorkerState:"Not checked",
 					databaseHealth: { status: 'checking', issues: [], warnings: [], counts: {}, indexedDB: false, schemaVersion: 0, lastCheckedAt: null },
@@ -6682,6 +6694,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 							// Integrity checks are read-only and must not delay the requested Garage view.
 							this.runDatabaseHealthCheck().catch(error => console.warn('Background database health check failed', error));
 							if (source === 'legacy-localstorage' && this.garageDB) localStorage.setItem('motornote_pro_migration_complete', new Date().toISOString());
+                            this.startupReady=true;
 						} catch (error) {
 							this.startupReadFailed=true;this.saveState='error';this.lastSaveError=error.message||'State initialization failed.';
  console.error('Garage initialization failed', error?.name || 'Error', error?.message || error, error?.stack || '');

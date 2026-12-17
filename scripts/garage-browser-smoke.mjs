@@ -198,7 +198,7 @@ async function verifyManualIsolation(browser,name){
  }finally{await ctx.close();}
 }
 async function verifyOwnerNeutralStartup(browser,name){
- const ctx=await browser.newContext({viewport:{width:390,height:844}});
+ const ctx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
  try{
   const p=await ctx.newPage();
   await p.goto(origin+"/garage");await saved(p);
@@ -217,7 +217,25 @@ async function verifyOwnerNeutralStartup(browser,name){
    a.maintenanceSetupVersion=0;
    if(!await a.saveToStorage("Synthetic privacy fixture"))throw Error("Fixture save failed");
   });await saved(p);
-  await p.reload();await saved(p);
+  // Deterministically hold the asynchronous IndexedDB initialization, not a
+  // timing-dependent screenshot. The normal app markup must remain inaccessible.
+  await p.route(origin+"/garage",async route=>{
+   const response=await route.fetch(),original=await response.text();
+   const body=original.replace("await this.openGarageDB();","await new Promise(resolve=>{window.__releaseStartup=resolve;});await this.openGarageDB();");
+   assert.notEqual(body,original);await route.fulfill({response,body});
+  });
+  await p.reload();
+  await p.waitForFunction(()=>typeof window.__releaseStartup==="function");
+  await p.locator("[data-startup-screen]").waitFor({state:"visible"});
+  assert.equal(await p.locator(".garage-header").isVisible(),false);
+  assert.equal(await p.locator("nav.mn-nav").isVisible(),false);
+  assert.equal(await p.locator("[data-garage-tab='dashboard']").isVisible(),false);
+  await p.evaluate(()=>window.__releaseStartup());
+  await p.locator("[data-startup-state='ready']").waitFor({state:"visible"});
+  await saved(p);await p.locator("[data-startup-screen]").waitFor({state:"hidden"});
+  assert.equal(await p.locator(".garage-header").isVisible(),true);
+  assert.match(await p.locator(".garage-header").innerText(),/123,456 mi/);
+  await p.unroute(origin+"/garage");
   const restored=await app(p,async a=>{const s=await a.loadGarageState();return {odometer:s.vehicles[0].odometer,vin:s.vehicles[0].vin,logs:s.logs.map(l=>l.id),projects:s.projects.map(x=>x.id),inventory:s.inventory.map(x=>[x.id,x.quantity]),version:s.maintenanceSetupVersion};});
   assert.deepEqual(restored,{odometer:123456,vin:"SYNTHETIC-TEST-VIN",logs:["privacy-log"],projects:["privacy-project"],inventory:[["privacy-stock",2]],version:2});
   console.log(name,"owner-neutral fresh startup and existing synthetic data preservation passed");

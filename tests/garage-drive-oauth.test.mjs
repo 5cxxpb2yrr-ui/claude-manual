@@ -78,3 +78,63 @@ test("authorized folder and Drive mirror use refreshed access and the exact owne
  const denied=await serveDriveOAuth(post("drive/mirror",{id}),env,other,"drive/mirror",{fetcher});assert.equal(denied.status,502);assert.equal(writes,1);
  assert.ok(![...map.values()].some(v=>typeof v==="string"&&v.includes("refresh")));
 });
+
+test("expired authorization can reconnect without losing the private app folder",async()=>{
+ const {env,map}=fixture();
+ const folder={id:"app_folder",name:"Backups",mimeType:"application/vnd.google-apps.folder",shared:false,trashed:false,capabilities:{canAddChildren:true}};
+ const authorize=async refresh=>{
+  const begin=await serveDriveOAuth(connect(),env,user,"drive/connect");
+  const state=new URL(begin.headers.get("location")).searchParams.get("state");
+  const cookie=begin.headers.get("set-cookie").split(";")[0];
+  const cb=new Request(root+"drive/callback?code=fixture&state="+encodeURIComponent(state),{headers:{cookie}});
+  const fetcher=async url=>url.endsWith("/token")?Response.json({access_token:"temporary",refresh_token:refresh,scope}):Response.json(folder);
+  return (await serveDriveOAuth(cb,env,user,"drive/callback",{fetcher})).headers.get("location");
+ };
+ const post=(path,fetcher)=>serveDriveOAuth(new Request(root+path,{method:"POST",headers:{origin,"content-type":"application/json"},body:'{"action":"create"}'}),env,user,path,{fetcher});
+ assert.match(await authorize("old"),/drive=connected/);
+ const choose=await post("drive/folder",async url=>Response.json(url.endsWith("/token")?{access_token:"temporary"}:{files:[folder]}));
+ assert.equal((await choose.json()).folderId,folder.id);
+ const before=[...map];
+ for(const path of ["drive/check","drive/mirror","drive/folder"]){
+  const expired=await post(path,async()=>Response.json({error:"invalid_grant"},{status:400}));
+  assert.equal(expired.status,409);
+  assert.equal((await expired.json()).reconnectRequired,true);
+ }
+ folder.shared=true;
+ assert.match(await authorize("bad"),/folder-verification/);
+ assert.deepEqual([...map],before);
+ folder.shared=false;
+ assert.match(await authorize("new"),/drive=connected/);
+ const check=await post("drive/check",async(url,opts)=>{
+  if(url.endsWith("/token")){
+   assert.equal(new URLSearchParams(opts.body).get("refresh_token"),"new");
+   return Response.json({access_token:"temporary"});
+  }
+  assert.ok(url.includes("/files/app_folder?"));
+  return Response.json(folder);
+ });
+ assert.equal((await check.json()).folderId,folder.id);
+});
+
+test("reload finds the latest device snapshot across pages and retries only the Drive copy",async()=>{
+ const {readFile}=await import("node:fs/promises");
+ const html=await readFile(new URL("../public/garage.html",import.meta.url),"utf8");
+ const methods=html.slice(html.indexOf("async mirrorR2Backup(id){"),html.indexOf("loadBackupDevice(){"));
+ const id="c".repeat(64);
+ const calls=[];
+ const fetcher=async(url,options)=>{
+  calls.push(url);
+  if(url.endsWith("/mirror")){
+   assert.deepEqual(JSON.parse(options.body),{id});
+   return Response.json({verified:true,checksum:id});
+  }
+  const row=(deviceId,id,date)=>({deviceId,id,uploadedAt:"2026-12-"+date+"T00:00:00Z"});
+  return Response.json(url.endsWith("?cursor=next")?{items:[row("mine",id,17)]}:{items:[row("other","a".repeat(64),18),row("mine","b".repeat(64),16)],cursor:"next"});
+ };
+ const app=Function("fetch","return ({"+methods+"})")(fetcher);
+ app.backupDeviceId="mine";app.driveFolderId="app_folder";
+ await app.recoverLatestDeviceBackup();
+ assert.equal(app.lastR2BackupId,id);
+ assert.equal(await app.mirrorR2Backup(app.lastR2BackupId),true);
+ assert.equal(calls.length,3);
+});

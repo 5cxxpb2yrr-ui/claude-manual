@@ -11,7 +11,10 @@ test("synchronization activation belongs only to the isolated protected preview"
   assert.equal(lines.length,1);assert.match(lines[0],/--config wrangler\.preview\.jsonc --name motornote-preview/);
  }
  assert.ok(!prod.r2_buckets.some(r=>r.binding==="GARAGE_BACKUPS"));
- assert.match(read("garage-sync-registry.mjs"),/motornote-preview\.phillipstg\.workers\.dev/);
+ assert.ok(!prod.r2_buckets.some(r=>r.binding==="GARAGE_PRODUCTION_BACKUPS"));
+ assert.equal(prod.vars?.GARAGE_RELEASE,undefined);
+ assert.match(read("garage-sync-registry.mjs"),/!garageEnvironment\(url,env\)/);
+ assert.match(read("garage-environment.mjs"),/motornote-preview\.phillipstg\.workers\.dev/);
  assert.match(read("public/garage.html"),/Prepare synchronization/);
  assert.match(read("public/garage.html"),/Adoption still requires explicit confirmation/);
 });

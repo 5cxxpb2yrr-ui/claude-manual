@@ -1,3 +1,4 @@
+import {garageEnvironment,productionReady} from "./garage-environment.mjs";
 import {serveSyncRegistry} from "./garage-sync-registry.mjs";
 import {serveDriveOAuth} from "./garage-drive-oauth.mjs";
 import {verifyCorpusAccess} from "./factory-corpus-gateway.mjs";
@@ -29,9 +30,14 @@ const deviceInfo=o=>devicePattern.test(o.customMetadata?.deviceId||"")&&validNam
 const collections=["vehicles","logs","projects","inventory","inventoryLedger","vendorOrders","toolInventory","maintenancePlans","archivedMaintenance"];
 export async function serveGarageBackup(request,env,{identify=owner}={}){
  const url=new URL(request.url),path=url.pathname.slice("/api/garage-backup/".length);
- // Only the stable preview origin is enabled in this increment.
- if(url.hostname!=="motornote-preview.phillipstg.workers.dev"||!env.GARAGE_BACKUPS)return reply(503,{error:"Cloud backup not configured on this origin."});
+ const environment=garageEnvironment(url,env);
+ if(!environment||environment==="preview"&&!env.GARAGE_BACKUPS||environment==="production"&&env.GARAGE_BACKUPS)return reply(503,{error:"Cloud backup not configured on this origin."});
  const user=await identify(request,env);if(!user||!idPattern.test(user))return reply(403,{error:"Sign in with your personal Access account."});
+ if(environment==="production"){
+  if(!await productionReady(env.GARAGE_PRODUCTION_BACKUPS,user,env))return reply(503,{error:"Production migration verification required."});
+  if(path==="sync/baseline/confirm")return reply(409,{error:"Production baseline already established."});
+  env={...env,GARAGE_BACKUPS:env.GARAGE_PRODUCTION_BACKUPS};
+ }
  if(path.startsWith("drive/"))return serveDriveOAuth(request,env,user,path);
  const bucket=env.GARAGE_BACKUPS,prefix="v1/"+user+"/";
  try{
@@ -69,7 +75,7 @@ export async function serveGarageBackup(request,env,{identify=owner}={}){
   if(!stored)return reply(502,{error:"Device contact verification failed."});
   return reply(200,{id,lastContactAt:stored.uploaded.toISOString()});
  }
- if(path==="status"&&request.method==="GET")return reply(200,{configured:true,maxBytes:LIMIT,environment:"preview"});
+ if(path==="status"&&request.method==="GET")return reply(200,{configured:true,maxBytes:LIMIT,environment});
  if(path==="snapshots"&&request.method==="GET"){
   const cursor=url.searchParams.get("cursor")||undefined;
   const list=await bucket.list({prefix,limit:100,cursor,include:["customMetadata"]});

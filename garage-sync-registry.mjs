@@ -1,3 +1,4 @@
+import {garageEnvironment} from "./garage-environment.mjs";
 import {createStoredDocumentCodec} from "./garage-sync-document-store.mjs";
 import {attachmentDescriptors,attachmentIssues} from "./public/garage-sync-attachment-state.mjs";
 import {serveSyncAttachment} from "./garage-sync-attachments.mjs";
@@ -36,7 +37,7 @@ async function bounded(req){
 export async function serveSyncRegistry(request,env,user,path){
  if(env.GARAGE_SYNC_STAGING!=="enabled")return json(503,{error:"Synchronization transport is disabled."});
  const bucket=env.GARAGE_BACKUPS,url=new URL(request.url);
- if(!bucket||!HASH.test(user||"")||url.hostname!=="motornote-preview.phillipstg.workers.dev")return json(403,{error:"Protected preview required."});
+ if(!bucket||!HASH.test(user||"")||!garageEnvironment(url,env))return json(403,{error:"Protected sync origin required."});
  const device=request.headers.get("x-backup-device-id");
  if(!UUID.test(device||""))return json(400,{error:"Invalid device identity."});
  if(!await bucket.get("devices/v1/"+user+"/"+device))return json(403,{error:"Device not registered."});

@@ -513,5 +513,39 @@ async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.Lif
  if(audit?.issues.length)throw Error("Factory sequence still incomplete: "+audit.issues.map(i=>i.message).join(" "));
  return {plan:next,changes};
 }
-const api={reconcileFactoryProgress,resolveFactoryDependencies,assertFactoryHistoryCompatible,refreshSavedFactorySteps,chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+
+/* Read-only preparation packet. It preserves evidence identities and never
+   converts candidates, external tips or source order into approved work. */
+function buildPreparationPacket(plan){
+ if(!plan||!configs[plan.vehicleId])return null;
+ const copy=value=>JSON.parse(JSON.stringify(value));
+ const arr=value=>Array.isArray(value)?value:[];
+ const docs=arr(plan.documents).filter(d=>d&&d.id&&d.title&&
+  new RegExp("^#/v/"+configs[plan.vehicleId].vi+"/0/[1-9]\\d*$").test(d.route||"")&&
+  d.sourcePath===d.route.slice(1));
+ const phases=buildGuidedPhases({...plan,documents:docs});
+ const overview=phases.filter(p=>!["scope","readiness"].includes(p.id)).map(p=>({
+  id:p.id,title:p.title,detail:p.detail,critical:p.critical,
+  documents:guidedPrimaryDocumentSequence(plan,p).filter(r=>docs.includes(r.doc)).map(({doc})=>({
+   id:doc.id,title:doc.title,sourcePath:doc.sourcePath,
+   steps:arr(doc.steps).map(s=>({number:s.number,title:s.title}))
+  }))
+ }));
+ const references=docs.map(d=>({id:d.id,title:d.title,sourceLabel:d.sourceLabel,sourcePath:d.sourcePath,
+  figures:arr(d.structuredSteps).filter(s=>s.source?.documentId===d.id&&s.source?.route===d.route)
+   .flatMap(s=>[s,...arr(s.substeps)].flatMap(x=>arr(x.images).filter(f=>typeof f==="string"&&f.trim()).map(f=>({step:s.title,src:f}))))
+ }));
+ const parts=arr(plan.parts).filter(x=>x&&x.name),materials=parts.filter(x=>x.relationship==="consumable");
+ const gaps=[];
+ if(!docs.length||docs.length!==arr(plan.documents).length||arr(plan.unavailable).length)gaps.push("Factory source coverage requires review.");
+ if(!parts.length)gaps.push("Parts and materials have not been established.");
+ if(!arr(plan.tools).length)gaps.push("Tool requirements have not been established.");
+ if(!arr(plan.specs).length)gaps.push("No torque evidence extracted; check applicability in the original source.");
+ if(!references.some(r=>r.figures.length))gaps.push("Illustration evidence not mapped; review original factory pages.");
+ return copy({version:1,vehicleId:plan.vehicleId,title:plan.title||plan.scope||"Repair",scope:plan.scope||"",
+  review:"candidate",executionEnabled:false,overview,parts:parts.filter(x=>x.relationship!=="consumable"),materials,
+  tools:arr(plan.tools),torques:arr(plan.specs).map(x=>({...x,review:"candidate",executionEnabled:false})),
+  warnings:arr(plan.warnings),references,gaps,externalReview:{status:"not-reviewed",findings:[]},printReview:{status:"not-generated"}});
+}
+const api={buildPreparationPacket,reconcileFactoryProgress,resolveFactoryDependencies,assertFactoryHistoryCompatible,refreshSavedFactorySteps,chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

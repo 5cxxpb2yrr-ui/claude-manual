@@ -1344,6 +1344,18 @@ async function run(name,launcher){
  await assertPrep();const timer=guided.locator("[data-guided-timer]");await timer.getByRole("button",{name:"Start timer",exact:true}).click();await saved(page);await timer.getByRole("button",{name:"Pause timer",exact:true}).waitFor();
  await complete("Confirm scope →");await page.getByText("Unified preparation checklist",{exact:true}).waitFor();assert.equal(await timer.getByRole("button",{name:"Pause timer",exact:true}).isVisible(),true);
  await assertPrep();assert.equal(await guided.getByRole("button",{name:"Ready to begin work →"}).isEnabled(),false);
+ const beforePrint=await app(page,a=>JSON.stringify({execution:a.selectedProject.guidedExecution,requirements:a.selectedProject.partRequirements,readiness:a.selectedProject.readinessChecks}));
+ const printPagePromise=page.context().waitForEvent("page");
+ await guided.getByRole("button",{name:"Open print review",exact:true}).click();
+ const printPage=await printPagePromise;
+ try{
+  await printPage.getByText(/REVIEW DRAFT — not an approved executable repair guide/).waitFor({state:"visible"});
+  await printPage.locator('img[src^="data:image/gif;base64,"]').first().waitFor({state:"visible"});
+  assert.equal(await printPage.locator('img[src^="http"]').count(),0);
+  assert.match(await printPage.locator("body").innerText(),/Synthetic cross-reference operation/);
+ }finally{await printPage.close();}
+ assert.equal(await app(page,a=>JSON.stringify({execution:a.selectedProject.guidedExecution,requirements:a.selectedProject.partRequirements,readiness:a.selectedProject.readinessChecks})),beforePrint);
+ console.log(name,"print review opens with embedded original fixture and preserves project state");
  const prepReserve=guided.locator("[data-guided-prep-reserve]:visible");
  const linkedPrepCard=guided.locator("[data-guided-prep-part]").filter({hasText:"FIX-1"});
  await linkedPrepCard.locator("[data-guided-prep-blocker]").waitFor({state:"visible"});

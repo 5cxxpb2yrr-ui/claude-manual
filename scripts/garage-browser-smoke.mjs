@@ -1474,10 +1474,16 @@ async function run(name,launcher){
  await durableCurrent.getByText("1. Synthetic cross-reference operation",{exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),beforeFigure);
  console.log(name,"exact substep illustration modal preserves progress");
- // Real browser controls: rolling substeps, notes, nested references, conditional disposition.
- assert.equal(await durableCurrent.getByRole("button",{name:"Done",exact:true}).isDisabled(),true);
+ // Real browser controls: one active instruction, a compact next preview, notes, nested references and conditional disposition.
+ const parentDone=durableCurrent.locator("[data-guided-step-button]");
+ assert.equal(await parentDone.isDisabled(),true,"Parent confirmation remains blocked until all applicable substeps and links are addressed");
+ assert.equal(await parentDone.isVisible(),false,"Do not display a duplicate Done button while a substep is active");
  const currentSub=durableCurrent.locator('[data-guided-substep-position="current"]'),nextSub=durableCurrent.locator('[data-guided-substep-position="next"]');
- assert.match(await currentSub.innerText(),/Current substep 1a/);assert.match(await nextSub.innerText(),/Next substep 1b/);
+ assert.match(await currentSub.innerText(),/Current substep 1a/);assert.match(await nextSub.innerText(),/Next instruction 1b/);
+ assert.equal(await currentSub.getByRole("button",{name:"Done",exact:true}).isEnabled(),true);
+ assert.equal(await currentSub.getByRole("button",{name:"Manual",exact:true}).isVisible(),true);
+ assert.equal(await nextSub.getByRole("button").count(),0,"Next instruction preview must not expose actionable controls");
+ assert.equal(await nextSub.locator("[data-guided-inline-image],[data-guided-substep-torque]").count(),0,"Next instruction preview must not expand technical detail");
  await currentSub.locator("[data-guided-substep-note]").click();
  const noteDialog=page.getByRole("dialog",{name:"Repair note",exact:true});
  await noteDialog.getByRole("textbox",{name:"Note",exact:true}).fill("Synthetic substep observation");

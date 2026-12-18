@@ -446,3 +446,45 @@ test("electrical reference grouping keeps distinct connectors and alternate page
  const refs=await planner.electricalReferences({vehicleId:"scion-xb",scope:"Generator replacement",fetcher:async()=>({ok:true,json:async()=>tree})});
  assert.deepEqual(refs.map(r=>r.page),[10,11,20]);assert.deepEqual(refs[0].alternateSources.map(r=>r.page),[12]);assert.deepEqual(refs[1].alternateSources.map(r=>r.page),[13]);
 });
+
+test("final straightforward instruction can explicitly record both identities in one atomic save",async()=>{
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner});
+ const doc={id:"d",title:"Fixture: Installation",route:"#/v/1/0/1",sourceLabel:"Fixture",steps:[{number:1,title:"INSTALL FIXTURE"}],structuredSteps:[{number:1,title:"INSTALL FIXTURE",source:{documentId:"d",route:"#/v/1/0/1"},substeps:[{label:"1a",detail:"First instruction"},{label:"1b",detail:"Last instruction"}]}]};
+ const project={id:"p",repairPlan:{documents:[doc]}},phase={id:"manual-work",documents:[doc]};
+ let saves=0,accept=true;
+ Object.assign(app,{selectedProject:project,guidedActivePhase:()=>phase,guidedPhysicalPhase:()=>true,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},projectGuidedWarnings:()=>[],guidedDocIndex:0,saveToStorage:async()=>{saves++;return accept;}});
+ const step=app.guidedDocumentSteps(doc)[0],subs=app.guidedSubstepRows(doc,step);
+ assert.equal(app.guidedCanFinishWithSubstep(project,doc,step,subs[0]),false);
+ assert.equal(await app.recordGuidedSubstep(doc,step,0,"addressed",undefined,true),false);
+ assert.equal(saves,0);
+ assert.equal(await app.recordGuidedSubstep(doc,step,0),true);
+ assert.equal(app.guidedCanFinishWithSubstep(project,doc,step,subs[1]),true);
+ const before=JSON.stringify(project);accept=false;
+ assert.equal(await app.recordGuidedSubstep(doc,step,1,"addressed",undefined,true),false);
+ assert.equal(JSON.stringify(project),before);
+ accept=true;const priorSaves=saves;
+ assert.equal(await app.recordGuidedSubstep(doc,step,1,"addressed",undefined,true),true);
+ assert.equal(saves,priorSaves+1);
+ assert.equal(Object.keys(project.guidedExecution.factorySubstepChecks).length,2);
+ assert.equal(Object.keys(project.guidedExecution.factoryStepChecks).length,1);
+ assert.equal(await app.recordGuidedSubstep(doc,step,1,"addressed",undefined,true),false);
+});
+test("combined confirmation never skips separate precaution, conditional or linked procedure review",()=>{
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner});
+ const doc={id:"d",route:"#/v/1/0/1",steps:[{number:1,title:"INSTALL FIXTURE"}],structuredSteps:[{number:1,title:"INSTALL FIXTURE",source:{documentId:"d",route:"#/v/1/0/1"},substeps:[{label:"1a",detail:"Install fixture"}]}]};
+ const project={id:"p",repairPlan:{documents:[doc]}},phase={id:"manual-work",documents:[doc]};
+ Object.assign(app,{selectedProject:project,guidedActivePhase:()=>phase,guidedPhysicalPhase:()=>true,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},projectGuidedWarnings:()=>[],guidedDocIndex:0});
+ const step=app.guidedDocumentSteps(doc)[0],check=()=>app.guidedCanFinishWithSubstep(project,doc,step,app.guidedSubstepRows(doc,step)[0]);
+ assert.equal(check(),true);
+ const structured=doc.structuredSteps[0];structured.resources={precautions:[{text:"Review precaution"}]};assert.equal(check(),false);
+ delete structured.resources;structured.references=[{page:2,route:"#/v/1/0/2"}];assert.equal(check(),false);
+ delete structured.references;structured.substeps[0].detail="If equipped, install fixture";assert.equal(check(),false);
+ structured.substeps[0].detail="Install fixture";structured.torqueAssociations=[{review:"candidate"}];assert.equal(check(),false);
+ delete structured.torqueAssociations;app.projectGuidedWarnings=()=>[{text:"Page warning"}];assert.equal(check(),false);
+ app.projectGuidedWarnings=()=>[];phase.id="isolate";assert.equal(check(),false);
+});
+test("only current substep renders expanded instruction and next substep is compact",()=>{
+ assert.match(html,/data-guided-substep-position[\s\S]*?<template x-if="pos===0">/);
+ assert.match(html,/x-if="pos===1"[\s\S]*?Next instruction/);
+ assert.match(html,/data-guided-step-actions x-show="!guidedNextSubstep/);
+});

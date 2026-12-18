@@ -5,6 +5,7 @@ import {verifyInventoryDeletionRecovery} from "./garage-sync-deletion-smoke.mjs"
 import {verifyAtomicResolution} from "./garage-sync-resolution-smoke.mjs";
 import {verifyAtomicSync} from "./garage-sync-storage-smoke.mjs";
 import assert from "node:assert/strict";
+import {verifyRepairDraftPdf,verifyOfflineRepairReview} from "./garage-repair-print-smoke.mjs";
 import {verifyMultipageServicePdf} from "./garage-service-print-smoke.mjs";
 import {createServer} from "node:http";
 import {createHash} from "node:crypto";
@@ -1354,7 +1355,18 @@ async function run(name,launcher){
   await printPage.locator('img[src^="data:image/gif;base64,"]').first().waitFor({state:"visible"});
   assert.equal(await printPage.locator('img[src^="http"]').count(),0);
   assert.match(await printPage.locator("body").innerText(),/Synthetic cross-reference operation/);
+  if(name==="chromium"){
+   // Take the ordered headings from the actual packet rendered by the Print review action.
+   const expectedSteps=await printPage.locator("article h4").allTextContents();
+   assert.ok(expectedSteps.length>=4,"PDF fixture must cover multiple work steps");
+   await verifyRepairDraftPdf(printPage,expectedSteps.map(s=>s.replace(/^☐\s*/,"")));
+  }
  }finally{await printPage.close();}
+ const downloadPromise=page.waitForEvent("download");
+ await guided.getByRole("button",{name:"Download offline review (HTML)",exact:true}).click();
+ const reviewDownload=await downloadPromise;
+ assert.equal(reviewDownload.suggestedFilename(),"MotorNote-repair-review.html");
+ await verifyOfflineRepairReview({browser,html:await readFile(await reviewDownload.path(),"utf8"),operation:/Synthetic cross-reference operation/});
  assert.equal(await app(page,a=>JSON.stringify({execution:a.selectedProject.guidedExecution,requirements:a.selectedProject.partRequirements,readiness:a.selectedProject.readinessChecks})),beforePacketPrint);
  console.log(name,"print review opens with embedded original fixture and preserves project state");
  }

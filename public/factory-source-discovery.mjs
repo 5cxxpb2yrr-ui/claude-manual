@@ -24,6 +24,20 @@ export function discoveryFacets(objective){
  requireThat(unique.length>0&&unique.length<=8,"Objective requires one to eight component facets");
  return unique;
 }
+// Supporting scope matches are deliberately narrower than broad keyword expansion.
+// These normalized scope shapes were checked against the pinned Scion revision.
+// They are navigation candidates only, never inferred operations or specifications.
+function supportingScope(vehicleId,facet,scope){
+ if(vehicleId!=="scion-xb")return null;
+ const key=scope.map(s=>words(s).join(" ")).join("|");
+ if(facet==="Alternator"){
+  if(key==="electrical|charging systems|charging 1nz fe|charging system")return "charging-system";
+  if(key==="electrical|charging systems|charging system 1nz fe service specifications|charging system 1nz fe"||key==="general information|oem general information|service specifications|charging system 1nz fe")return "service-specifications";
+  if(key==="general information|electrical|preparation|charging 1nz fe")return "preparation-tools";
+ }
+ if(facet==="Drive belt"&&key==="quick lookups|technical bulletins|technical service bulletins|other variant|accessory drive belts")return "bulletin-applicability-review";
+ return null;
+}
 export function rankScopeCandidates(vehicleId,objective,rows,{limit=12}={}){
  requireThat(vehicles.has(vehicleId),"Unknown vehicle");
  requireThat(Array.isArray(rows)&&Number.isInteger(limit)&&limit>=1&&limit<=24,"Invalid discovery bounds");
@@ -44,10 +58,12 @@ export function rankScopeCandidates(vehicleId,objective,rows,{limit=12}={}){
      if(score>best){best=score;matchedTerm=term;matchedSegment=i;}
     }
    }
+   const support=supportingScope(vehicleId,group.label,row.scope);
+   if(!best&&support){best=80;matchedTerm=support;matchedSegment=row.scope.length-1;}
    if(!best||!row.sourceIds.length)continue;
    group.matchedScopeCount++;
    const unique=[...new Set(row.sourceIds)];
-   group.candidates.push({scope:[...row.scope],matchedTerm,matchedSegment,score:best,sourceIds:unique.slice(0,limit),sourceCount:unique.length,sourceIdsTruncated:unique.length>limit,status:"review-required",executionEnabled:false});
+   group.candidates.push({scope:[...row.scope],matchedTerm,matchedSegment,score:best,matchKind:support?"supporting-scope":"component-match",supportingRole:support,variantReviewRequired:row.scope.some(s=>/^(other variant|different variant trim)$/.test(words(s).join(" "))),sourceIds:unique.slice(0,limit),sourceCount:unique.length,sourceIdsTruncated:unique.length>limit,status:"review-required",executionEnabled:false});
    // Bounded retained output per facet, even when the index has many hits.
    group.candidates.sort((a,b)=>b.score-a.score||a.sourceCount-b.sourceCount||JSON.stringify(a.scope).localeCompare(JSON.stringify(b.scope),"en"));
    if(group.candidates.length>limit)group.candidates.pop();
@@ -62,4 +78,42 @@ export async function discoverPacketSources({vehicleId,objective,limit=12},{adap
  requireThat(Number.isInteger(limit)&&limit>=1&&limit<=24,"Invalid discovery bounds");
  const rows=await adapter.loadScopeIndex(vehicleId);
  return {...rankScopeCandidates(vehicleId,objective,rows,{limit}),corpusRevision:CORPUS_REVISION};
+}
+
+// Vehicle knowledge map: exact factory taxonomy, not a second curated manual.
+// Every node contains unique source counts; leaves retain exact selectable IDs.
+// Explicit alternate-variant scopes are counted separately, never presumed applicable.
+export function buildVehicleKnowledgeMap(vehicleId,rows){
+ requireThat(vehicles.has(vehicleId)&&Array.isArray(rows),"Invalid vehicle knowledge scope");
+ const root={children:new Map(),all:new Set(),variant:new Set(),direct:new Set()};
+ const scopes=new Set();
+ for(const row of rows){
+  requireThat(Array.isArray(row?.scope)&&row.scope.length>0&&row.scope.length<=32&&row.scope.every(x=>typeof x==="string"&&x.trim()&&x.length<=1000)&&Array.isArray(row.sourceIds)&&row.sourceIds.every(id=>validId(vehicleId,id)),"Invalid or foreign knowledge index row");
+  const key=JSON.stringify(row.scope);
+  requireThat(!scopes.has(key),"Duplicate knowledge scope");scopes.add(key);
+  const ids=[...new Set(row.sourceIds)];
+  if(!ids.length)continue;
+  const alternate=row.scope.some(s=>/^(other variant|different variant trim)$/.test(words(s).join(" ")));
+  let node=root;
+  const add=n=>{for(const id of ids){n.all.add(id);if(alternate)n.variant.add(id);}};
+  add(node);
+  for(const label of row.scope){
+   if(!node.children.has(label))node.children.set(label,{children:new Map(),all:new Set(),variant:new Set(),direct:new Set()});
+   node=node.children.get(label);add(node);
+  }
+  for(const id of ids)node.direct.add(id);
+ }
+ const order=(a,b)=>a.localeCompare(b,"en")||(a<b?-1:a>b?1:0);
+ const sortIds=ids=>[...ids].sort((a,b)=>Number(a.split(":").at(-1))-Number(b.split(":").at(-1)));
+ const emit=(node,scope)=>({
+  scope,sourceCount:node.all.size,variantReviewSourceCount:node.variant.size,
+  directSourceIds:sortIds(node.direct),
+  children:[...node.children.keys()].sort(order).map(label=>emit(node.children.get(label),[...scope,label])),
+  status:"review-required",executionEnabled:false
+ });
+ return {vehicleId,corpusRevision:CORPUS_REVISION,...emit(root,[]),scopeCount:scopes.size,blockers:["Factory taxonomy is navigation evidence only. Unmarked sources still require vehicle applicability review; source counts do not establish repair completeness."]};
+}
+export async function loadVehicleKnowledgeMap(vehicleId,{adapter=createFactoryCorpusAdapter()}={}){
+ requireThat(vehicles.has(vehicleId),"Unknown vehicle");
+ return buildVehicleKnowledgeMap(vehicleId,await adapter.loadScopeIndex(vehicleId));
 }

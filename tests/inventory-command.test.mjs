@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 const garage=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
-test("command center uses actual stock, project requirements and open orders",()=>{
+test("command center uses actual stock, project requirements and open orders",async()=>{
  const source=garage.slice(garage.indexOf("inventoryMoney(value){"),garage.indexOf("get maintenancePlannerItems() {"));
  const module={exports:{}};
  new Function("module",readFileSync(new URL("../public/inventory-demand.js",import.meta.url),"utf8"))(module);
@@ -10,7 +10,10 @@ test("command center uses actual stock, project requirements and open orders",()
  new Function("module",readFileSync(new URL("../public/inventory-engine.js",import.meta.url),"utf8"))(inventoryModule);
  const availability=garage.match(/projectAvailableInventory\s*\(part\)\s*\{[^}]+\}/)?.[0];
  assert.ok(availability,"Application availability method must exist");
- const mock=new Function("window","return ({"+availability+","+source+"})")({MotorNoteDemandEngine:module.exports,MotorNoteInventoryEngine:inventoryModule.exports});
+ const reservation=garage.slice(garage.indexOf("inventoryReservedCount(id) {"),garage.indexOf("inventoryHasActiveLinks(id) {"));
+ const legacy=garage.slice(garage.indexOf("legacyMaintenanceHeld(id,excludePlan=null){"),garage.indexOf("projectExistingStockCandidates(project,req){"));
+ assert.ok(reservation.includes("this.legacyMaintenanceHeld"));assert.ok(legacy.includes("this.maintenancePlans"));
+ const mock=new Function("window","return ({"+availability+","+reservation+legacy+source+"})")({MotorNoteDemandEngine:module.exports,MotorNoteInventoryEngine:inventoryModule.exports});
  Object.assign(mock,{inventory:[{id:1,description:"Oil filter",partNumber:"A",vehicleCompatibility:"Subaru",quantity:3,reservedQuantity:1,unitCost:8},{id:2,description:"Oil filter",partNumber:"B",vehicleCompatibility:"Scion",quantity:1,unitCost:5}],vehicles:[{id:"s",name:"Subaru"}],toolInventory:[{id:1,name:"Ratchet"}],projects:[{id:"p",title:"Repair",vehicleId:"s",status:"Planned",partRequirements:[{id:"r1",description:"Sensor",quantity:1},{id:"r2",description:"Oil filter",quantity:3},{id:"r3",description:"Gasket",quantity:1},{id:"r4",description:"Used",status:"Used"}],purchaseOrders:[{id:"o",status:"Ordered",lines:[{requirementId:"r3",quantity:1}]}]}],maintenancePlans:[],predictiveForVehicle:()=>[],inventoryView:"value",inventorySearch:""});
  assert.equal(mock.inventoryCommandTiles.length,6);
  assert.equal(mock.inventoryCommandTiles.find(t=>t.id==="value").value,"$29.00");
@@ -26,4 +29,27 @@ test("command center uses actual stock, project requirements and open orders",()
  mock.projects[0].status="Completed";
  assert.equal(mock.inventoryProjectReview.length,0);
  assert.equal(mock.inventoryCommandNext.view,"orders");
+ mock.inventoryView="stock";mock.inventorySearch="";mock.inventoryArchiveFilter="active";
+ mock.inventory.push({id:3,description:"Used alternator",quantity:0,reservedQuantity:0,unitCost:30});
+ mock.projects[0].partRequirements.push({inventoryId:3,status:"Used",consumedQuantity:1});
+ assert.equal(mock.inventoryArchivedCount,1);assert.ok(!mock.inventoryVisibleStock.some(r=>r.item.id===3));
+ mock.inventoryArchiveFilter="archive";assert.deepEqual(mock.inventoryVisibleStock.map(r=>r.item.id),[3]);
+ mock.maintenancePlans=[{id:"legacy",status:"Planned",parts:[{inventoryId:3,reserved:true,quantity:1}]}];
+ assert.equal(mock.inventoryArchivedCount,0);assert.equal(mock.inventoryVisibleStock.length,0);
+ mock.maintenancePlans=[];mock.modals={newPart:true};mock.editingInventoryId=4;
+ mock.inventory.push({id:4,description:"Reference brake kit",partNumber:"REF-4",quantity:0,reservedQuantity:0,unitCost:0,productSpec:{asin:"B000TEST02"}});
+ const before=JSON.stringify(mock.inventory);mock.saveToStorage=async()=>false;
+ assert.equal(await mock.setInventoryPartArchived(4,true),false);assert.equal(JSON.stringify(mock.inventory),before);
+ mock.saveToStorage=async()=>true;
+ assert.equal(await mock.setInventoryPartArchived(4,true),true);assert.equal(mock.inventoryArchivedCount,2);
+ assert.equal(mock.inventory.find(p=>p.id===4).productSpec.asin,"B000TEST02");
+ assert.equal(mock.inventory.find(p=>p.id===4).quantity,0);
+ assert.deepEqual(mock.inventoryVisibleStock.map(r=>r.item.id),[3,4]);
+ mock.inventoryArchiveFilter="active";assert.ok(!mock.inventoryVisibleStock.some(r=>r.item.id===4));
+ mock.inventorySearch="REF-4";assert.equal(mock.inventoryVisibleStock[0].item.id,4);assert.equal(mock.inventoryVisibleStock[0].archived,true);
+ mock.inventorySearch="";mock.inventory.find(p=>p.id===4).quantity=1;assert.ok(mock.inventoryVisibleStock.some(r=>r.item.id===4));
+ assert.equal(await mock.setInventoryPartArchived(1,true),false);
+ mock.inventory.find(p=>p.id===4).quantity=0;
+ assert.equal(await mock.setInventoryPartArchived(4,false),true);assert.ok(mock.inventoryVisibleStock.some(r=>r.item.id===4));assert.equal(mock.inventoryArchivedCount,1);
+
 });

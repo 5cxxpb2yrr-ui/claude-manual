@@ -4,7 +4,14 @@ import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../public/garage.html',import.meta.url),'utf8');
 const start=html.indexOf(' inventoryRecordLinks(id){');
 const end=html.indexOf(' openInventoryRecordLink(link){',start);
-const method=Function('return ({'+html.slice(start,end)+'})')().inventoryRecordLinks;
+const libraryStart=html.indexOf(' get documentLibraryRows(){');
+const libraryEnd=html.indexOf(' reopenSharedDocument(id){',libraryStart);
+assert.ok(libraryStart>=0&&libraryEnd>libraryStart);
+const purchasing={exports:{}};
+new Function('module',readFileSync(new URL('../public/inventory-purchasing.js',import.meta.url),'utf8'))(purchasing);
+const methods=Function('window','return ({'+html.slice(libraryStart,libraryEnd)+html.slice(start,end)+'})')({MotorNotePurchasing:purchasing.exports});
+const fixture=state=>Object.assign(Object.create(methods),state);
+const method=function(id){return methods.inventoryRecordLinks.call(fixture(this),id);};
 test('component links resolve original set and purchase without modifying records',()=>{
  const inventory=[{id:1,description:'Set',componentConversion:{}},{id:2,description:'Sensor',componentSource:{parentId:1}},{id:3,description:'Other',componentSource:{parentId:1}}];
  const vendorOrders=[{id:9,vendor:'Amazon',lines:[{inventoryId:1}]},{id:10,vendor:'Other',lines:[{inventoryId:99}]}];
@@ -55,4 +62,23 @@ test('project vehicle, maintenance and service records resolve explicit ids',()=
  assert.deepEqual(methods.maintenanceProjectRecordLink.call(state,state.maintenancePlans[0]).target,{projectId:7,vehicleId:4});
  assert.equal(methods.maintenanceProjectRecordLink.call(state,state.maintenancePlans[1]),null);
  assert.deepEqual(methods.projectVehicleRecordLinks.call(state,{}),[]);
+});
+
+test('shared document links resolve exact record identity and consolidate legacy receipt duplicates',()=>{
+ const inventory=[{id:1,description:'Brake shoe'},{id:2,description:'Brake shoe'}];
+ const logs=[{id:'s1',vehicleId:'car',serviceType:'Brake service'}];
+ const vendorOrders=[{id:'o1',vendor:'Fixture',orderNumber:'SHARED-1',receiptSource:{name:'invoice.txt',sha256:'hash1'}},{id:'o2',vendor:'Fixture',orderNumber:'LEGACY-2',receiptSource:{name:'legacy.txt',sha256:'hash2'}}];
+ const sourceDocuments=[{id:'d1',name:'invoice.txt',source:{sha256:'hash1'},text:'KOE fixture brake kit',invoice:{vendor:'Fixture',orderNumber:'SHARED-1',date:'2026-01-01'},links:[{kind:'part',id:1,label:'Brake shoe'},{kind:'purchase',id:'o1',label:'Fixture SHARED-1'},{kind:'service',id:'s1',label:'Brake service'}]}];
+ const state=fixture({inventory,logs,vendorOrders,sourceDocuments,documentLibraryQuery:'KOE fixture',documentLibraryFilter:'All'});
+ const before=JSON.stringify(state);
+ assert.deepEqual(state.documentLibraryRows.map(d=>d.key).sort(),['receipt:o2','shared:d1']);
+ assert.deepEqual(state.filteredDocumentLibrary.map(d=>d.key),['shared:d1']);
+ assert.deepEqual(state.inventoryRecordLinks(1).map(l=>l.target),[{documentKey:'shared:d1'}]);
+ assert.deepEqual(state.inventoryRecordLinks(2),[]);
+ assert.deepEqual(state.sourceLinksForRecord('purchase','o1').map(l=>l.target),[{documentKey:'shared:d1'}]);
+ assert.deepEqual(state.sourceLinksForRecord('purchase','o2').map(l=>l.target),[{documentKey:'receipt:o2'}]);
+ assert.deepEqual(state.sourceLinksForRecord('service','s1').map(l=>l.target),[{documentKey:'shared:d1'}]);
+ assert.deepEqual(state.documentRecordTarget(sourceDocuments[0].links[2]),{logId:'s1',vehicleId:'car'});
+ assert.equal(state.documentRecordTarget({kind:'part',id:99}),null);
+ assert.equal(JSON.stringify(state),before);
 });

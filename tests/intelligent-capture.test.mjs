@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import "../public/inventory-capture.js";
+import "../public/amazon-product-specs.js";
 const classify=globalThis.MotorNoteCapture.classifyDocument;
 test("local document identification requires multiple independent signals",()=>{
  assert.equal(classify("Order number 123\nSubtotal $20\nQuantity 2"),"purchase");
@@ -16,7 +17,14 @@ test("document intake routes to existing forms without committing records",()=>{
  const route=html.slice(html.indexOf("reviewCapturedText(kind){"),html.indexOf("get moreTabActive()"));
  for(const token of ["this.openVendorDraft()","this.applyReviewedReceiptText()","this.openNewRepairModal()","this.newRepairForm.notes=this.intakeText","if(this.vendorDraft)","this.newRepairForm.notes||this.newRepairForm.serviceTitle"])assert.ok(route.includes(token),token);
  assert.doesNotMatch(route,/saveNewRepairFromForm|commitVendor|localStorage\.setItem/);
- assert.ok(html.includes("Identify document from text"));
+ assert.ok(html.includes("Universal import"));
+ assert.ok(html.includes('aria-label="Import type"'));
+ for(const type of ["part","service","purchase"])assert.ok(html.includes('<option value="'+type+'">'));
+ assert.ok(route.includes('else if(kind==="part")'));
+ assert.ok(route.includes("this.openNewPartModal()"));
+ assert.ok(route.includes("this.amazonSpecPaste=this.intakeText"));
+ assert.ok(route.includes("this.parseAmazonSpec()"));
+ assert.doesNotMatch(route,/saveAmazonSpec\(|saveNewPart\(|saveToStorage\(/);
  assert.ok(html.includes("dedicated filing not available yet"));
 });
 
@@ -42,7 +50,7 @@ test("copied order tables fail closed on ambiguous rows and mismatched totals",(
 test("universal document upload uses existing local readers and carries source only to review",()=>{
  const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
  const route=html.slice(html.indexOf("async readIntakeDocument(event){"),html.indexOf("get moreTabActive()"));
- for(const token of ["receiptFile(file)","extractPdfText(file,progress)","extractImageText(file,progress)","await file.text()","duplicateReceipt(this.intakeSource,this.vendorOrders)","this.vendorDraft.receiptSource=this.intakeSource","this.intakeBusy=false"])assert.ok(route.includes(token),token);
+ for(const token of ["receiptFile(file,{maxBytes:(this.garageDB?15:2)*1048576})","extractPdfText(file,progress)","extractImageText(file,progress)","await file.text()","this.parseUniversalDocument()","duplicateReceipt(this.intakeSource,this.vendorOrders)","this.vendorDraft.receiptSource=this.intakeSource","this.intakeBusy=false"])assert.ok(route.includes(token),token);
  assert.ok(html.includes('capture="environment" @change="readIntakeDocument($event)"'));
  assert.doesNotMatch(route,/saveNewRepairFromForm|commitVendor|localStorage\.setItem/);
 });
@@ -328,4 +336,160 @@ test("component inventory groups parents and children once and finds children by
  assert.equal(e.groupComponentStock(stock,"DOWN-1")[0].item.id,"kit");assert.equal(e.groupComponentStock(stock,"DOWN-1")[0].children.length,2);
  assert.equal(e.groupComponentStock(stock,"",true)[0].item.id,"kit");assert.equal(e.groupComponentStock(stock.slice(1),"UP-1")[0].item.id,"up");
  assert.equal(JSON.stringify(stock),before);
+});
+
+test("universal intake accepts larger original bytes only under the explicit bounded policy",async()=>{
+ const capture=globalThis.MotorNoteCapture;
+ const bytes=new Uint8Array(3*1048576);bytes[0]=65;bytes[bytes.length-1]=90;
+ const file=new File([bytes],"large-original.pdf",{type:"application/pdf"});
+ await assert.rejects(capture.receiptFile(file),/limit is 2 MB/);
+ const source=await capture.receiptFile(file,{maxBytes:15*1048576});
+ assert.equal(source.size,bytes.length);
+ assert.deepEqual(Buffer.from(source.base64,"base64"),Buffer.from(bytes));
+ assert.match(source.sha256,/^[a-f0-9]{64}$/);
+ await assert.rejects(capture.receiptFile(new File([],"empty.pdf",{type:"application/pdf"}),{maxBytes:15*1048576}),/empty or unreadable/);
+ await assert.rejects(capture.receiptFile(new File([new Uint8Array(16*1048576)],"oversized.pdf",{type:"application/pdf"}),{maxBytes:15*1048576}),/limit is 15 MB/);
+ await assert.rejects(capture.receiptFile(file,{maxBytes:16*1048576}),/Invalid document size limit/);
+});
+
+
+const historicalPrint=[
+ "Order Summary","Order placed June 2, 2014","Order # 111-2222222-3333333",
+ "Item(s) Subtotal: $70.00","Shipping &","Handling: $0.00","Total before tax: $70.00","Grand Total: $75.60",
+ "Due to data retention policies, Tax","information is not shown for orders","older than 10 years.",
+ "Autospecialty KOE999 Fixture Brake Kit","Sold by: Amazon.com","Supplied by: Other","$20.00",
+ "ACDelco 18E999 Fixture Cylinder","https://www.amazon.com/gp/css/summary/print.html?orderID","=","3333333&ref_=fixture 12/6/26, 12",":","49","Page 1 of 2",
+ "Sold by: Amazon.com","Supplied by: Other","$15.00",
+ "35 Fixture Household Pack","Sold by: Fixture seller","Supplied by: Other","$10.00",
+ "Wagner QuickStop Z999 Fixture Shoes","Sold by: Amazon.com","Supplied by: Other","$12.00",
+ "Raybestos H99999 Fixture Hardware","Sold by: Amazon.com","Supplied by: Other","$8.00",
+ "Fixture soap","Supplied by: Other","$5.00",
+ "Customer Service About Amazon Conditions of Use Privacy Notice","Page 2 of 2"
+].join("\n");
+test("historical Amazon invoices reconcile without inventing tax, quantities or part fitment",()=>{
+ const c=globalThis.MotorNoteCapture,p=c.parseReceiptText(historicalPrint);
+ assert.equal(p.lines.length,6);
+ assert.deepEqual(p.lines.map(l=>l.partNumber),["KOE999","18E999","","Z999","H99999",""]);
+ assert.ok(p.lines.every(l=>l.quantity===1&&!l.receiptQuantityExplicit&&!l.receiptIncluded&&l.vehicleCompatibility==="Not verified"));
+ assert.equal(p.lines[2].description,"35 Fixture Household Pack");
+ assert.equal(p.lines[1].description,"ACDelco 18E999 Fixture Cylinder");
+ assert.deepEqual(p.receiptTotals,{subtotal:70,shipping:0,discount:null,tax:null,total:75.6});
+ const review=c.parseDocumentCandidates(historicalPrint);
+ assert.equal(review.kind,"purchase");assert.equal(review.items.filter(i=>i.partEligible).length,4);
+ assert.ok(review.warnings.some(w=>w.includes("Tax not shown")));
+ const order=globalThis.MotorNotePurchasing.validateDraft({...p,lines:p.lines.map(l=>({...l,receiptIncluded:!!l.partNumber}))});
+ assert.equal(order.lines.length,4);assert.ok(order.lines.every(l=>l.receivedQuantity===0));
+});
+test("historical Amazon parsing rejects incomplete item cards and inconsistent printed totals",()=>{
+ const c=globalThis.MotorNoteCapture;
+ for(const bad of [historicalPrint.replace("$15.00","$16.00"),historicalPrint.replace("Total before tax: $70.00","Total before tax: $71.00"),historicalPrint.replace("Grand Total: $75.60","Grand Total: $69.99"),historicalPrint.replace("Supplied by: Other\n$15.00","$15.00")])assert.throws(()=>c.parseReceiptText(bad));
+});
+
+
+test("used project archive distinguishes consumed stock from references and replenishable items",()=>{
+ const archive=globalThis.MotorNoteInventoryEngine.projectUsedArchive;
+ const part={id:"alternator-fixture",quantity:0,reservedQuantity:0};
+ const project={id:"repair-fixture",title:"Replace alternator",status:"Completed",partRequirements:[{inventoryId:part.id,status:"Used",consumedQuantity:1}]};
+ const before=JSON.stringify([part,project]);
+ assert.deepEqual(archive(part,[project]),[{id:project.id,title:project.title}]);
+ assert.deepEqual(archive(part,[]),[]);
+ assert.deepEqual(archive({...part,quantity:1},[project]),[]);
+ assert.deepEqual(archive({...part,reservedQuantity:1},[project]),[]);
+ assert.deepEqual(archive({...part,reorderMinimum:1},[project]),[]);
+ assert.deepEqual(archive(part,[project,{status:"Active",partRequirements:[{inventoryId:part.id,status:"Required"}]}]),[]);
+ assert.deepEqual(archive(part,[project],[],[{status:"Ordered",lines:[{inventoryId:part.id,quantity:1,receivedQuantity:0}]}]),[]);
+ assert.deepEqual(archive({...part,componentConversion:{}},[project]),[]);
+ assert.deepEqual(archive(part,[{...project,partRequirements:[{inventoryId:part.id,status:"Used"}]}]),[]);
+ const ledger=[{itemId:part.id,present:true,reference:{action:"consume",itemId:part.id,projectId:project.id},delta:{onHand:-1},after:{onHand:0}}];
+ assert.equal(archive(part,[{...project,partRequirements:[]}],ledger).length,1);
+ assert.equal(JSON.stringify([part,project]),before);
+});
+
+
+test("Amazon direct listing links produce unverified ASIN references and optional pasted specification enrichment",async()=>{
+ const c=globalThis.MotorNoteCapture,s=globalThis.MotorNoteAmazonSpecs;
+ const direct="https://www.amazon.com/dp/B000TEST02",variant="https://www.amazon.com/Fixture-Brakes/gp/aw/d/B000TEST02?ref=example";
+ const p=c.parseDocumentCandidates(direct);
+ assert.equal(p.kind,"part");assert.equal(p.product.linkOnly,true);assert.equal(p.product.asin,"B000TEST02");assert.equal(p.product.partNumber,"");assert.equal(p.product.description,"B000TEST02");assert.equal(p.items[0].quantity,null);assert.equal(p.items[0].unitCost,null);assert.equal(p.receipt,null);
+ assert.equal((await c.documentIdentity(direct)).id,(await c.documentIdentity(variant)).id);
+ const rich=c.parseDocumentCandidates(direct+"\nManufacturer: Fixture Brake\nManufacturer Part Number: FIX-42\nASIN: B000TEST02");
+ assert.equal(rich.product.partNumber,"FIX-42");assert.equal(rich.product.manufacturer,"Fixture Brake");assert.equal(rich.product.linkOnly,undefined);
+ assert.deepEqual(s.matches(p.product,[{id:1,partNumber:"FIX-42",productSpec:{asin:"B000TEST02"}}]).map(x=>x.id),[1]);
+ for(const invalid of ["https://www.amazon.com/gp/your-account/order-details?orderID=111-2222222-3333333","https://amzn.to/example","https://amazon.com.example.com/dp/B000TEST02","http://amazon.com/dp/B000TEST02",direct+"\nASIN: B000TEST03",direct+"\nhttps://www.amazon.com/dp/B000TEST03"])assert.throws(()=>c.parseDocumentCandidates(invalid));
+ assert.equal(c.parseDocumentCandidates(historicalPrint).kind,"purchase");
+});
+
+
+test("copied Markdown invoice tables support retailer SKUs without creating false manufacturer identities",()=>{
+ const c=globalThis.MotorNoteCapture;
+ const md=orderTable.split("\n").map(l=>l.includes("|")?"| "+l+" |":l);
+ md.splice(4,0,"| --- | :--- | ---: | ---: | ---: |");
+ const result=c.parseReceiptText(md.join("\n").replace("Part number","SKU"));
+ assert.equal(result.lines.length,2);assert.equal(result.lines[0].partNumber,"");assert.equal(result.lines[0].retailerItemCode,"BP-123");
+ assert.equal(result.receiptTotals.total,59);
+ assert.ok(c.parseDocumentCandidates(md.join("\n").replace("Part number","SKU")).items.every(l=>!l.partEligible));
+});
+test("invoice selection reconciles cents without allocating unknown tax, shipping or discounts",()=>{
+ const reconcile=globalThis.MotorNotePurchasing.reconcileInvoiceSelection;
+ const lines=[{quantity:1,unitCost:75.78},{quantity:1,unitCost:81.50},{quantity:1,unitCost:151.63}];
+ const totals={subtotal:308.91,shipping:0,discount:null,tax:null,total:323.52};
+ const before=JSON.stringify({lines,totals});
+ const r=reconcile(lines,totals,[true,true,false]);
+ assert.equal(r.selectedSubtotal,157.28);assert.equal(r.excludedSubtotal,151.63);assert.equal(r.unallocatedDifference,14.61);
+ assert.equal(r.tax,null);assert.equal(r.status,"partial");assert.equal(r.selectedCount,2);
+ const known=reconcile([{quantity:2,unitCost:20},{quantity:1,unitCost:10}],{subtotal:50,shipping:5,discount:-3,tax:4,total:56},[true,false]);
+ assert.equal(known.status,"reconciled");assert.equal(known.selectedSubtotal,40);assert.equal(known.unallocatedDifference,0);
+ assert.equal(reconcile(lines,{...totals,subtotal:309}).status,"review");
+ assert.equal(reconcile([{quantity:1,unitCost:null}],totals).status,"incomplete");
+ assert.equal(JSON.stringify({lines,totals}),before);
+});
+
+
+test("Amazon copied order cards group repeated ASINs, identify title-derived part numbers and ignore image and seller links",()=>{
+ const c=globalThis.MotorNoteCapture,s=globalThis.MotorNoteAmazonSpecs;
+ const automotive=[
+ ["B00AN5RX70","PowerStop Z17 Replacement Brake Pad & Rotor Kit Front KOE109 | Scion xB 2004-06","Autospecialty KOE109 1-Click OE Replacement Brake Kit","KOE109"],
+ ["B000NSND2G","ACDelco Professional 18E824 (19157871) Rear Passenger Side Drum Brake Wheel Cylinder","ACDelco 18E824 Professional Rear Passenger Side Drum Brake Wheel Cylinder","18E824"],
+ ["B004JAXEOQ","Wagner QuickStop Brake Z832 Drum Brake Shoe | Compatible with 2004-2006 Scion xB","Wagner QuickStop Z832 Brake Shoe Set, Rear","Z832"],
+ ["B000IYKXDW","Raybestos R-Line Automotive Replacement Rear Parking Brake Hardware Kit for Select Scion, Toyota (H17387)","Raybestos H17387 Professional Grade Drum Brake Hardware Kit","H17387"],
+ ["B000NSND3A","ACDelco Professional 18E825 (19157872) Rear Driver Side Drum Brake Wheel Cylinder","ACDelco 18E825 Professional Rear Driver Side Drum Brake Wheel Cylinder","18E825"]];
+ const other=Array.from({length:10},(_,i)=>["B000OTHER"+i,"image","Fixture household product "+i,""]);
+ const text=[...automotive,...other].map(([asin,title,original],i)=>"["+title+"](https://www.amazon.com/dp/"+asin+"?ref_=ppx_printOD_image_mob_b_fed_asin_title_"+i+"_0) ([image](https://m.media-amazon.com/images/I/fixture.jpg))\n\n["+original+"](https://www.amazon.com/dp/"+asin+"?ref_=ppx_printOD_title_mob_b_fed_asin_title_"+i+"_0)\n\nSold by: [Fixture](https://www.amazon.com/gp/aag/main?seller=TEST)\n\nSupplied by: Other").join("\n\n###\n\n");
+ const r=c.parseDocumentCandidates(text);
+ assert.equal(r.kind,"part");assert.equal(r.receipt,null);assert.equal(r.listingProducts,15);assert.equal(r.items.length,15);
+ assert.deepEqual(r.items.filter(i=>i.automotiveSuggestion).map(i=>[i.productSpec.asin,i.partNumber]),automotive.map(x=>[x[0],x[3]]));
+ assert.ok(r.items.every(i=>i.quantity===null&&i.unitCost===null));assert.equal(r.items[0].description,automotive[0][2]);assert.equal(r.items[0].productSpec.listingTitles.length,2);
+ const single=c.parseDocumentCandidates("[https://www.amazon.com/dp/B000IYKXDW](https://www.amazon.com/dp/B000IYKXDW)");
+ assert.equal(single.items.length,1);assert.equal(single.product.asin,"B000IYKXDW");assert.equal(single.product.linkOnly,true);assert.equal(single.product.partNumber,"");
+ const prior={id:1,description:"Existing brake hardware",partNumber:"H17387",quantity:3,unitCost:12,vehicleCompatibility:"Scion xB",productSpec:{brand:"Raybestos",weight:"1 lb",rawText:"Prior specifications"}};
+ const updated=s.mergeListingReference(prior,r.items[3].productSpec);
+ assert.equal(updated.productSpec.asin,"B000IYKXDW");assert.equal(updated.productSpec.weight,"1 lb");assert.equal(updated.quantity,3);assert.equal(updated.unitCost,12);assert.equal(updated.description,prior.description);
+ assert.throws(()=>s.mergeListingReference({...prior,productSpec:{asin:"B000WRONG1"}},r.items[3].productSpec));
+ const conflict=c.parseDocumentCandidates("[Wagner Z832](https://www.amazon.com/dp/B004JAXEOQ)\n[Wagner Z833](https://www.amazon.com/dp/B004JAXEOQ)");
+ assert.equal(conflict.items[0].partEligible,false);assert.equal(conflict.items[0].identityConflict,true);
+});
+
+
+test("inventory live scanner is wired to the deployed local decoder, with explicit photo fallback",()=>{
+ const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+ const worker=readFileSync(new URL("../worker.js",import.meta.url),"utf8");
+ const sw=readFileSync(new URL("../scripts/garage-sw.template.js",import.meta.url),"utf8");
+ assert.ok(worker.includes('"zxing.min.js":"text/javascript; charset=utf-8"'));
+ assert.ok(sw.includes('"/garage-ui-v1/zxing.min.js"'));
+ assert.ok(html.includes('@click="openBarcodeInventory(true)"'));
+ assert.ok(html.includes('x-ref="inventoryBarcodeVideo" autoplay muted playsinline'));
+ assert.ok(html.includes('Scan from photo instead'));
+ assert.ok(html.includes('if(!modals.newPart&&inventoryBarcodeLive)stopInventoryBarcode()'));
+ assert.equal(typeof globalThis.MotorNoteCapture.startLiveBarcode,"function");
+});
+
+test("Universal Import recognizes supported non-Amazon URLs without inventing identity",()=>{
+ const c=globalThis.MotorNoteCapture;
+ const url="https://www.powerstop.com/product/fixture";
+ const p=c.parseDocumentCandidates(url);
+ assert.equal(p.kind,"part");assert.equal(p.product.provider,"Public product page");
+ assert.equal(p.product.sourceUrl,url);assert.equal(p.product.linkOnly,true);
+ assert.equal(p.product.partNumber,"");assert.equal(p.items[0].quantity,null);
+ assert.equal(p.items[0].unitCost,null);
+ for(const invalid of ["https://www.powerstop.com.example.org/product/fixture","https://www.powerstop.com/account/orders","http://www.powerstop.com/product/fixture","https://127.0.0.1/product","https://user:secret@www.powerstop.com/product/fixture"])assert.throws(()=>c.parseDocumentCandidates(invalid));
 });

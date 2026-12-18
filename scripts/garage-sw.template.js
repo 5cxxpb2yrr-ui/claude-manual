@@ -7,6 +7,7 @@ const ASSETS = [
   "/garage",
   "/garage-ui-v1/garage.css",
   "/garage-ui-v1/alpine.min.js",
+  "/garage-ui-v1/zxing.min.js",
   "/repair-workspace.js",
   "/repair-planner.js",
   "/inventory-engine.js",
@@ -19,10 +20,31 @@ const ASSETS = [
   "/inventory-purchasing.js",
   "/inventory-capture.js",
   "/inventory-prices.js",
+  "/amazon-product-specs.js",
   "/factory-corpus-adapter.mjs",
   "/factory-candidate-store.mjs",
-  "/factory-reconciliation.mjs"
+  "/factory-reconciliation.mjs",
+  "/garage-live-document-adapter.mjs",
+  "/garage-live-document-storage.mjs",
+  "/garage-document-vault.mjs",
+  "/garage-sync-document-codec.mjs",
+  "/garage-sync-attachments.mjs"
 ];
+const MODULE_ENTRYPOINTS = [
+  "/factory-corpus-adapter.mjs",
+  "/factory-candidate-store.mjs",
+  "/factory-reconciliation.mjs",
+  "/garage-live-document-adapter.mjs",
+  "/garage-document-vault.mjs"
+];
+const MODULE_IMPORTS = {
+  "/factory-candidate-store.mjs": ["/factory-corpus-adapter.mjs"],
+  "/factory-reconciliation.mjs": ["/factory-corpus-adapter.mjs"],
+  "/garage-live-document-adapter.mjs": ["/garage-document-vault.mjs", "/garage-live-document-storage.mjs"],
+  "/garage-live-document-storage.mjs": ["/garage-document-vault.mjs"],
+  "/garage-document-vault.mjs": ["/garage-sync-document-codec.mjs", "/garage-sync-attachments.mjs"],
+  "/garage-sync-document-codec.mjs": ["/garage-sync-attachments.mjs"]
+};
 const allowed = new Set(ASSETS);
 const DIGESTS = __GARAGE_ASSET_DIGESTS__;
 const OFFLINE_QUERY = "?garage-offline=" + VERSION;
@@ -36,9 +58,10 @@ async function verifiedBytes(response,path) {
 function pinnedDocument(html) {
  for(const path of ASSETS.slice(1)) {
   if(path.endsWith(".mjs")){
-   const original='import("'+path+'")';
-   if(!html.includes(original))throw Error("Garage module reference mismatch: "+path);
-   html=html.split(original).join('import("'+path+OFFLINE_QUERY+'")');
+   if(!MODULE_ENTRYPOINTS.includes(path))continue;
+   const candidates=[path,"."+path].map(specifier=>'import("'+specifier+'")');
+   if(!candidates.some(original=>html.includes(original)))throw Error("Garage module reference mismatch: "+path);
+   for(const original of candidates)html=html.split(original).join('import("'+path+OFFLINE_QUERY+'")');
    continue;
   }
   const attr=path.endsWith(".css")?"href":"src",original=attr+'="'+path+'"';
@@ -67,12 +90,16 @@ self.addEventListener("install", event => {
      headers.set("cache-control","no-store");
      const html=pinnedDocument(await response.text());
      await cache.put(absolute(path),new Response(html,{status:200,headers}));
-    }else if(path==="/factory-candidate-store.mjs"||path==="/factory-reconciliation.mjs"){
-     const source=await response.text(),original='"./factory-corpus-adapter.mjs"';
-     if(source.split(original).length!==2)throw Error("Factory module dependency mismatch");
+    }else if(Object.hasOwn(MODULE_IMPORTS,path)){
+     let source=await response.text();
+     for(const dependency of MODULE_IMPORTS[path]){
+      const specifier="."+dependency,original='"'+specifier+'"';
+      if(!allowed.has(dependency)||source.split(original).length!==2)throw Error("Garage module dependency mismatch: "+path+" -> "+dependency);
+      source=source.replace(original,'"'+specifier+OFFLINE_QUERY+'"');
+     }
      const headers=new Headers(response.headers);
      for(const name of ["content-length","content-encoding","etag","last-modified"])headers.delete(name);
-     await cache.put(absolute(path)+OFFLINE_QUERY,new Response(source.replace(original,'"./factory-corpus-adapter.mjs'+OFFLINE_QUERY+'"'),{status:200,headers}));
+     await cache.put(absolute(path)+OFFLINE_QUERY,new Response(source,{status:200,headers}));
     }else await cache.put(absolute(path)+OFFLINE_QUERY,response);
    }
   } catch (error) { await caches.delete(CACHE); throw error; }

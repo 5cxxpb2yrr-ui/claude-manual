@@ -1557,6 +1557,9 @@ async function run(name,launcher){
  assert.equal(await guided.getByRole("button",{name:"Record completed service →",exact:true}).count(),0);
  const unusedBefore=await app(page,a=>JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders}));
  await completionReview.getByRole("button",{name:"Record unused remainder — explain why",exact:true}).click();await saved(page);
+ await completionReview.getByText("Unused remainder: Fixture retained after inspection",{exact:true}).waitFor({state:"hidden"});
+ await completionReview.locator('[data-guided-completion-category="parts"]').click();
+ await completionReview.getByRole("button",{name:"Show reconciled materials",exact:true}).click();
  await completionReview.getByText("Unused remainder: Fixture retained after inspection",{exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders})),unusedBefore);
  assert.equal(await app(page,async a=>(await a.loadGarageState()).projects.find(p=>p.id===a.selectedProject.id).partRequirements.find(r=>r.id==="completion-material-fixture").unusedDisposition.reason),"Fixture retained after inspection");

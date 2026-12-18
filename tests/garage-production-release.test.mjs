@@ -33,11 +33,39 @@ test("production requires exact origin, dedicated binding and migrated owner his
  for(const origin of [previewOrigin,productionOrigin+":8443","https://alias-claude-manual.phillipstg.workers.dev"])
   assert.equal((await call(env,origin)).status,503);
  assert.equal((await (await call(env)).json()).environment,"production");
- assert.equal((await call(env,productionOrigin,"sync/baseline/confirm","POST")).status,409);
+ assert.equal((await call(env,productionOrigin,"sync/baseline/confirm","POST")).status,400); // no registered device
  assert.equal((await call(env,productionOrigin,"sync/revisions")).status,400);
 });
 test("production OAuth callback stays on the production origin",async()=>{
  const r=await call({...env,GOOGLE_DRIVE_CLIENT_SECRET:"fixture".repeat(4),GOOGLE_DRIVE_ENCRYPTION_KEY:baseline},productionOrigin,"drive/connect","POST");
  assert.equal(r.status,303);
  assert.equal(new URL(r.headers.get("location")).searchParams.get("redirect_uri"),productionOrigin+"/api/garage-backup/drive/callback");
+});
+
+test("production permits only read-only confirmation of the migrated baseline",async()=>{
+ const device="00000000-0000-4000-8000-000000000001",deviceKey="devices/v1/"+owner+"/"+device;
+ const headKey="sync-revisions/v1/"+owner+"/head.json";
+ const head={version:1,source:{snapshotId:baseline},current:{revision:2,applied:[{},{}],tombstones:[]},history:[{revision:1},{revision:2}]};
+ let headReads=0,writes=0,missingAfterGate=false;
+ const store={get:async key=>{
+  if(key===deviceKey)return {};
+  if(key.startsWith("devices/"))return null;
+  assert.equal(key,headKey);headReads++;
+  if(missingAfterGate&&headReads>1)return null;
+  return {text:async()=>JSON.stringify(head)};
+ },put:async()=>{writes++;throw Error("Production confirmation must not write");}};
+ const vars={...env,GARAGE_PRODUCTION_BACKUPS:store};
+ const confirm=(payload={snapshotId:baseline,confirmation:"INITIALIZE FROM THIS BACKUP"},overrides={})=>serveGarageBackup(new Request(productionOrigin+"/api/garage-backup/sync/baseline/confirm",{
+  method:"POST",headers:{origin:productionOrigin,"content-type":"application/json","x-backup-device-id":device,...overrides},body:JSON.stringify(payload)
+ }),vars,{identify:async()=>owner});
+ const valid=await confirm();assert.equal(valid.status,200);
+ assert.deepEqual(await valid.json(),{status:"already-initialized",snapshotId:baseline,revision:2});
+ assert.equal((await confirm({snapshotId:"c".repeat(64),confirmation:"INITIALIZE FROM THIS BACKUP"})).status,409);
+ assert.equal((await confirm({snapshotId:baseline,confirmation:""})).status,400);
+ assert.equal((await confirm(undefined,{origin:previewOrigin})).status,403);
+ assert.equal((await confirm(undefined,{"sec-fetch-site":"cross-site"})).status,403);
+ assert.equal((await confirm(undefined,{"x-backup-device-id":"00000000-0000-4000-8000-000000000002"})).status,403);
+ headReads=0;missingAfterGate=true;
+ assert.equal((await confirm()).status,503);
+ assert.equal(writes,0);
 });

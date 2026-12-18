@@ -10,16 +10,21 @@ export function garageEnvironment(url,env){
 
 // Production accepts only an already migrated owner. Never initialize a new
 // baseline from the empty browser storage of a different origin.
-export async function productionReady(bucket,user,env){
+export async function productionRevisionReceipt(bucket,user,env){
  const floor=Number(env.GARAGE_MIN_REVISION);
- if(!Number.isSafeInteger(floor)||floor<1||!/^[a-f0-9]{64}$/.test(env.GARAGE_BASELINE_SHA256||""))return false;
+ if(!Number.isSafeInteger(floor)||floor<1||!/^[a-f0-9]{64}$/.test(env.GARAGE_BASELINE_SHA256||""))return null;
  try{
   const object=await bucket.get("sync-revisions/v1/"+user+"/head.json");
-  if(!object)return false;
+  if(!object)return null;
   const head=JSON.parse(await object.text()),revision=head.current?.revision;
-  return head.version===1&&head.source?.snapshotId===env.GARAGE_BASELINE_SHA256&&
+  const valid=head.version===1&&head.source?.snapshotId===env.GARAGE_BASELINE_SHA256&&
    Number.isSafeInteger(revision)&&revision>=floor&&Array.isArray(head.history)&&head.history.length===revision&&
    head.history.every((entry,i)=>entry.revision===i+1)&&Array.isArray(head.current.tombstones)&&
    Array.isArray(head.current.applied)&&head.current.applied.length===revision;
- }catch{return false;}
+  return valid?{snapshotId:head.source.snapshotId,revision}:null;
+ }catch{return null;}
+}
+
+export async function productionReady(bucket,user,env){
+ return !!await productionRevisionReceipt(bucket,user,env);
 }

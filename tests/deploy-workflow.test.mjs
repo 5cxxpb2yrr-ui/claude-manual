@@ -93,3 +93,20 @@ test('superseded roadmap CI cancels while main and production remain protected',
   assert.ok(concurrency.includes("cancel-in-progress: ${{ (github.head_ref || github.ref_name) == 'feat/v25-v28-roadmap' }}"));
   assert.match(workflow, /if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/);
 });
+
+
+test("activation is explicit, private, dry-run first, and cannot leak into default deployments",()=>{
+ const production=workflow.slice(workflow.indexOf("  deploy:"),workflow.indexOf("  deploy-preview:"));
+ assert.match(workflow,/default: disabled/);
+ assert.match(workflow,/options:\s+\- disabled\s+\- verified-migration/);
+ assert.ok(production.includes("secrets.MOTORNOTE_PRODUCTION_MIGRATION_AUDIT"));
+ assert.ok(production.includes("secrets.GOOGLE_DRIVE_CLIENT_SECRET"));
+ assert.ok(production.includes("secrets.GOOGLE_DRIVE_ENCRYPTION_KEY"));
+ assert.ok(production.includes("Disabled deploy refused"));
+ const activation=production.slice(production.indexOf("verified-migration)"));
+ assert.ok(activation.indexOf("node scripts/prepare-production-config.mjs")<activation.indexOf("deploy --dry-run --config .motornote-production.generated.json"));
+ assert.ok(activation.indexOf("deploy --dry-run --config .motornote-production.generated.json")<activation.indexOf("deploy --config .motornote-production.generated.json --secrets-file"));
+ assert.ok(production.includes("rm -f .motornote-production.generated.json .motornote-production.secrets.json"));
+ assert.ok(workflow.includes("node scripts/prepare-production-config.mjs --fixture"));
+ assert.ok(!workflow.slice(workflow.indexOf("  deploy-preview:")).includes(".motornote-production.generated.json"));
+});

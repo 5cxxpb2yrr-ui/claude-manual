@@ -35,7 +35,6 @@ export async function serveGarageBackup(request,env,{identify=owner}={}){
  const user=await identify(request,env);if(!user||!idPattern.test(user))return reply(403,{error:"Sign in with your personal Access account."});
  if(environment==="production"){
   if(!await productionReady(env.GARAGE_PRODUCTION_BACKUPS,user,env))return reply(503,{error:"Production migration verification required."});
-  if(path==="sync/baseline/confirm")return reply(409,{error:"Production baseline already established."});
   env={...env,GARAGE_BACKUPS:env.GARAGE_PRODUCTION_BACKUPS};
  }
  if(path.startsWith("drive/"))return serveDriveOAuth(request,env,user,path);

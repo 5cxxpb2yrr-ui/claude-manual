@@ -1,4 +1,4 @@
-import {garageEnvironment} from "./garage-environment.mjs";
+import {garageEnvironment,productionRevisionReceipt} from "./garage-environment.mjs";
 import {createStoredDocumentCodec} from "./garage-sync-document-store.mjs";
 import {attachmentDescriptors,attachmentIssues} from "./public/garage-sync-attachment-state.mjs";
 import {serveSyncAttachment} from "./garage-sync-attachments.mjs";
@@ -68,6 +68,13 @@ export async function serveSyncRegistry(request,env,user,path){
     if((request.headers.get("content-type")||"").split(";")[0].trim().toLowerCase()!=="application/json")return json(415,{error:"JSON request required."});
     let input;try{const bytes=await bounded(request);if(bytes.length>4096)return json(413,{error:"Confirmation too large."});input=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));}catch{return json(400,{error:"Invalid confirmation."});}
     if(!object(input)||!HASH.test(input.snapshotId||"")||input.confirmation!=="INITIALIZE FROM THIS BACKUP")return json(400,{error:"Explicit backup confirmation required."});
+    // Production confirmation is a read-only receipt, never an initialization.
+    if(garageEnvironment(url,env)==="production"){
+     const receipt=await productionRevisionReceipt(bucket,user,env);
+     if(!receipt)return json(503,{error:"Production migration verification required."});
+     if(input.snapshotId!==receipt.snapshotId)return json(409,{status:"baseline-exists",revision:receipt.revision});
+     return json(200,{status:"already-initialized",...receipt});
+    }
     const result=await confirmBaseline(bucket,user,input.snapshotId,device,{attachmentsEnabled:env.GARAGE_SYNC_ATTACHMENTS==="enabled"});
     return json(result.status==="initialized"?201:result.status==="already-initialized"?200:result.status==="not-found"?404:result.status==="retry-required"?503:409,result);
    }

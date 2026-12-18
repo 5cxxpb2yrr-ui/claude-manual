@@ -13,6 +13,15 @@ on:
       - preview/repair-cart-scion-dedupe-20261125
       - preview/scion-torque-sibling-fix-20261125
   workflow_dispatch:
+    inputs:
+      production_mode:
+        description: 'Production synchronization mode (activation requires separate approval and private verified audit)'
+        type: choice
+        required: true
+        default: disabled
+        options:
+          - disabled
+          - verified-migration
 
 permissions:
   contents: read
@@ -108,6 +117,14 @@ jobs:
       - name: Validate Wrangler deployment bundle
         run: npx --yes wrangler@4 deploy --dry-run --outdir .wrangler/deploy-check
 
+      - name: Dry-run production activation with synthetic migration evidence
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f .motornote-production.generated.json .motornote-production.secrets.json' EXIT
+          node scripts/prepare-production-config.mjs --fixture
+          npx --yes wrangler@4 deploy --dry-run --config .motornote-production.generated.json --outdir .wrangler/activation-check
+
   deploy:
     name: Deploy production Worker
     needs: validate
@@ -134,6 +151,10 @@ jobs:
           MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET: ${{ secrets.MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET }}
           FACTORY_ACCESS_ISSUER: ${{ vars.FACTORY_ACCESS_ISSUER }}
           FACTORY_ACCESS_AUD: ${{ vars.FACTORY_ACCESS_AUD }}
+          MOTORNOTE_PRODUCTION_MODE: ${{ inputs.production_mode }}
+          MOTORNOTE_PRODUCTION_MIGRATION_AUDIT: ${{ secrets.MOTORNOTE_PRODUCTION_MIGRATION_AUDIT }}
+          GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_ENCRYPTION_KEY: ${{ secrets.GOOGLE_DRIVE_ENCRYPTION_KEY }}
         run: |
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN secret"; exit 1; }
@@ -141,11 +162,29 @@ jobs:
           test -n "$MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID" && test -n "$MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET" || { echo "::error::Production Access service credentials required"; exit 1; }
           [[ "$FACTORY_ACCESS_ISSUER" =~ ^https://[a-z0-9-]+\.cloudflareaccess\.com$ ]] || { echo "::error::Production Access issuer required"; exit 1; }
           [[ "$FACTORY_ACCESS_AUD" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Production Access audience required"; exit 1; }
-          npx --yes wrangler@4 deploy --config wrangler.jsonc --var "FACTORY_ACCESS_ISSUER:$FACTORY_ACCESS_ISSUER" --var "FACTORY_ACCESS_AUD:$FACTORY_ACCESS_AUD" --var 'FACTORY_ACCESS_DIAGNOSTICS:false'
-          BASE="https://claude-manual.phillipstg.workers.dev"
+          umask 077
           CHECK_DIR="$(mktemp -d)"
-          trap 'rm -rf "$CHECK_DIR"' EXIT
+          trap 'rm -rf "$CHECK_DIR"; rm -f .motornote-production.generated.json .motornote-production.secrets.json' EXIT
           chmod 700 "$CHECK_DIR"
+          case "$MOTORNOTE_PRODUCTION_MODE" in
+            disabled)
+              # Do not silently deactivate an already activated production origin.
+              curl --fail --silent --show-error --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/claude-manual/settings" -o "$CHECK_DIR/current-settings"
+              node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(a.success!==true||!Array.isArray(a.result?.bindings)||a.result.bindings.some(b=>["GARAGE_PRODUCTION_BACKUPS","GARAGE_RELEASE"].includes(b.name))){console.error("Disabled deploy refused: current production state is unknown or already activated.");process.exit(1)}' "$CHECK_DIR/current-settings"
+              npx --yes wrangler@4 deploy --config wrangler.jsonc --var "FACTORY_ACCESS_ISSUER:$FACTORY_ACCESS_ISSUER" --var "FACTORY_ACCESS_AUD:$FACTORY_ACCESS_AUD" --var 'FACTORY_ACCESS_DIAGNOSTICS:false'
+              ;;
+            verified-migration)
+              # Operator must privately supply current verified audit evidence and
+              # separate Drive credentials; the script never prints these values.
+              node scripts/prepare-production-config.mjs
+              node -e 'const s=JSON.parse(require("fs").readFileSync(".motornote-production.secrets.json","utf8"));console.log("::add-mask::"+s.GARAGE_BASELINE_SHA256)'
+              npx --yes wrangler@4 deploy --dry-run --config .motornote-production.generated.json --outdir "$CHECK_DIR/activation-check" --var "FACTORY_ACCESS_ISSUER:$FACTORY_ACCESS_ISSUER" --var "FACTORY_ACCESS_AUD:$FACTORY_ACCESS_AUD" --var 'FACTORY_ACCESS_DIAGNOSTICS:false'
+              npx --yes wrangler@4 deploy --config .motornote-production.generated.json --secrets-file .motornote-production.secrets.json --var "FACTORY_ACCESS_ISSUER:$FACTORY_ACCESS_ISSUER" --var "FACTORY_ACCESS_AUD:$FACTORY_ACCESS_AUD" --var 'FACTORY_ACCESS_DIAGNOSTICS:false'
+              ;;
+            *) echo "::error::Explicit production deployment mode required"; exit 1 ;;
+          esac
+          BASE="https://claude-manual.phillipstg.workers.dev"
           ACCESS_HEADERS=(-H "CF-Access-Client-Id: $MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET")
           for path in '/api/factory-corpus/manifest.json' '/api/factory-corpus/subaru-crosstrek/evidence-0058.json' '/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/images/G11246458.png' '/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/images/G12399174.png'; do
             status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 90 -D "$CHECK_DIR/headers" -o "$CHECK_DIR/object" -w '%{http_code}' "$BASE$path")
@@ -161,7 +200,11 @@ jobs:
               *) echo "::error::Anonymous production access not blocked ($status): $path"; exit 1 ;;
             esac
           done
-
+          status=$(curl --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' "$BASE/api/garage-backup/status")
+          case "$status" in
+            302|303|307|308|401|403) echo "Anonymous cloud backup access denied" ;;
+            *) echo "::error::Anonymous cloud backup access not blocked ($status)"; exit 1 ;;
+          esac
 
   deploy-preview:
     name: Deploy isolated preview Worker

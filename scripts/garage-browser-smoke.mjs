@@ -88,6 +88,12 @@ const server=createServer(async(req,res)=>{
   if(!bytes){res.writeHead(404).end();return;}
   res.writeHead(200,{"Content-Type":"application/json","Content-Length":bytes.length,"Cache-Control":"private, no-store","X-Backup-Sha256":restoreMatch[1]}).end(bytes);return;
  }
+ if(req.url==="/api/product-lookup/url"){
+  if(req.method!=="POST"){res.writeHead(405).end();return;}
+  const chunks=[];for await(const chunk of req)chunks.push(chunk);const payload=JSON.parse(Buffer.concat(chunks).toString()),fixtureUrl="https://www.powerstop.com/product/spec-fixture";
+  if(payload.url!==fixtureUrl){res.writeHead(404).end();return;}
+  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({schemaVersion:1,provider:"Public product page",sourceUrl:fixtureUrl,requestedUrl:fixtureUrl,redirectChain:[fixtureUrl],title:"Fixture public product",description:"Fixture public product",brand:"Fixture",partNumber:"SPEC-FIXTURE",barcode:"",attributes:[{name:"Diameter",value:"42 mm"}],listingRetrievedAt:"2026-12-19T00:00:00.000Z"}));return;
+ }
  if(req.url==="/api/product-lookup/amazon/B000BAT002"){
   res.writeHead(503,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({error:"Fixture lookup unavailable"}));return;
  }
@@ -2349,13 +2355,12 @@ async function run(name,launcher){
  await savedPublic.getByText("Fixture manufacturer specifications",{exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").publicProductSpecs[0].sourceUrl),"https://manufacturer.example/spec-fixture");
  const publicUrl="https://www.powerstop.com/product/spec-fixture";
- await page.route("**/api/product-lookup/url",route=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({schemaVersion:1,provider:"Public product page",sourceUrl:publicUrl,requestedUrl:publicUrl,redirectChain:[publicUrl],title:"Fixture public product",description:"Fixture public product",brand:"Fixture",partNumber:"SPEC-FIXTURE",barcode:"",attributes:[{name:"Diameter",value:"42 mm"}],listingRetrievedAt:"2026-12-19T00:00:00.000Z"})}));
+
  await app(page,a=>{a.setInventoryEditorTab("product");a.amazonSpecOpen=true;});
  await specPanel.getByRole("textbox",{name:"Product source link",exact:true}).fill(publicUrl);
  await specPanel.getByRole("button",{name:"Retrieve product details",exact:true}).click();
  await specPanel.getByText("42 mm",{exact:true}).first().waitFor({state:"visible"});
  await specPanel.getByRole("button",{name:"Save specifications to this part",exact:true}).click();await saved(page);
- await page.unroute("**/api/product-lookup/url");
  assert.deepEqual(await partInfo(),imported);
  await page.reload();await saved(page);
  assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").publicProductSpecs.length),2);

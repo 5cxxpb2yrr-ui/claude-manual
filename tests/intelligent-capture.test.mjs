@@ -478,7 +478,11 @@ test("inventory live scanner is wired to the deployed local decoder, with explic
  assert.ok(sw.includes('"/garage-ui-v1/zxing.min.js"'));
  assert.ok(html.includes('@click="openBarcodeInventory(true)"'));
  assert.ok(html.includes('x-ref="inventoryBarcodeVideo" autoplay muted playsinline'));
- assert.ok(html.includes('Scan from photo instead'));
+ const camera=html.match(/<input\b[^>]*aria-label="Take barcode photo"[^>]*>/)?.[0],photo=html.match(/<input\b[^>]*aria-label="Choose barcode photo"[^>]*>/)?.[0];
+ assert.ok(camera&&photo,"Both photo choices must be available");
+ assert.match(camera,/capture="environment"/);
+ assert.doesNotMatch(photo,/\bcapture\s*=/);
+ for(const input of [camera,photo]){assert.match(input,/accept="image\/\*"/);assert.match(input,/@change="scanInventoryBarcode\(\$event\)"/);}
  assert.ok(html.includes('if(!modals.newPart&&inventoryBarcodeLive)stopInventoryBarcode()'));
  assert.equal(typeof globalThis.MotorNoteCapture.startLiveBarcode,"function");
 });

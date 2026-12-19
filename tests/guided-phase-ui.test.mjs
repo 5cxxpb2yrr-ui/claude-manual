@@ -58,3 +58,39 @@ test("final guided action opens existing service review only when canonical comp
  delete project.partRequirements;delete project.tasks;app.vehicles=[];
  assert.match(app.guidedCompletionReasons(project)[0],/linked vehicle/);
 });
+
+test("Scion oil mission confirms mileage, saves checkpoint evidence and preserves older guided work",async()=>{
+ const priorWindow=globalThis.window;
+ globalThis.window={MotorNoteRepairPlanner:{scionOilMissionProfile:p=>p?.vehicleId==="scion-xb"?{}:null}};
+ try{
+  const project={id:"oil",vehicleId:"scion-xb",status:"Planned",repairPlan:{vehicleId:"scion-xb",scope:"Engine oil and filter replacement"}};
+  let phase={id:"scope"},save=true;
+  const app={...controls,selectedProject:project,vehicles:[{id:"scion-xb",odometer:219634}],guidedActivePhase:()=>phase,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},projectGuidedPhaseDone:()=>false,projectReadiness:()=>({ready:true,items:[]}),guidedOpenFindings:()=>[],saveGuidedEvidence,saveToStorage:async()=>save};
+  assert.match(app.guidedPhaseBlocker(project,phase),/odometer/);
+  assert.equal(await app.saveGuidedEvidence("oil-preflight",{mileage:"219633"}),false);
+  assert.equal(await app.saveGuidedEvidence("oil-preflight",{mileage:"219634.5"}),false);
+  save=false;
+  assert.equal(await app.saveGuidedEvidence("oil-preflight",{mileage:"219650"}),false);
+  assert.equal(project.guidedExecution,undefined);
+  save=true;
+  assert.equal(await app.saveGuidedEvidence("oil-preflight",{mileage:"219650"}),true);
+  assert.equal(app.vehicles[0].odometer,219634);
+  assert.equal(app.guidedPhaseBlocker(project,phase),"");
+  phase={id:"readiness"};
+  assert.match(app.guidedPhaseBlocker(project,phase),/checkpoint/);
+  assert.equal(await app.saveGuidedEvidence("oil-checkpoint",{id:"leaks",checked:true}),false);
+  assert.equal(await app.saveGuidedEvidence("oil-checkpoint",{id:"support-review",checked:true}),true);
+  assert.equal(app.guidedPhaseBlocker(project,phase),"");
+  phase={id:"verify"};
+  for(const row of app.guidedOilCheckpointRows(project,phase))assert.equal(await app.saveGuidedEvidence("oil-checkpoint",{id:row.id,checked:true}),true);
+  assert.equal(app.guidedPhaseBlocker(project,phase),"");
+  save=false;
+  assert.equal(await app.saveGuidedEvidence("oil-checkpoint",{id:"level",checked:false}),false);
+  assert.ok(project.guidedExecution.oilCheckpoints.level.confirmedAt);
+  save=true;
+  assert.equal(await app.saveGuidedEvidence("oil-checkpoint",{id:"level",checked:false}),true);
+  assert.match(app.guidedPhaseBlocker(project,phase),/checkpoint/);
+  const older={...project,guidedExecution:{completed:{scope:"previous"}}};
+  assert.equal(app.guidedPhaseBlocker(older,phase),"");
+ }finally{if(priorWindow===undefined)delete globalThis.window;else globalThis.window=priorWindow;}
+});

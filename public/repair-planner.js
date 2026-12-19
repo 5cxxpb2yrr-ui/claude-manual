@@ -513,5 +513,97 @@ async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.Lif
  if(audit?.issues.length)throw Error("Factory sequence still incomplete: "+audit.issues.map(i=>i.message).join(" "));
  return {plan:next,changes};
 }
-const api={reconcileFactoryProgress,resolveFactoryDependencies,assertFactoryHistoryCompatible,refreshSavedFactorySteps,chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
+
+/* Read-only preparation packet. It preserves evidence identities and never
+   converts candidates, external tips or source order into approved work. */
+function buildPreparationPacket(plan){
+ if(!plan||!configs[plan.vehicleId])return null;
+ const copy=value=>JSON.parse(JSON.stringify(value));
+ const arr=value=>Array.isArray(value)?value:[];
+ const docs=arr(plan.documents).filter(d=>d&&d.id&&d.title&&
+  new RegExp("^#/v/"+configs[plan.vehicleId].vi+"/0/[1-9]\\d*$").test(d.route||"")&&
+  d.sourcePath===d.route.slice(1));
+ const phases=buildGuidedPhases({...plan,documents:docs});
+ const overview=phases.filter(p=>!["scope","readiness"].includes(p.id)).map(p=>({
+  id:p.id,title:p.title,detail:p.detail,critical:p.critical,
+  documents:guidedPrimaryDocumentSequence(plan,p).filter(r=>docs.includes(r.doc)).map(({doc})=>({
+   id:doc.id,title:doc.title,sourcePath:doc.sourcePath,
+   steps:arr(doc.steps).map(s=>{
+    const matches=arr(doc.structuredSteps).filter(x=>Number(x.number)===Number(s.number)&&x.title===s.title&&x.source?.documentId===doc.id&&x.source?.route===doc.route);
+    const detail=matches.length===1?matches[0]:null;
+    return {number:s.number,title:s.title,detail:detail?.detail||"",substeps:arr(detail?.substeps).map(x=>({label:x.label,detail:x.detail})),sourceReview:detail?"candidate":"original-page-review"};
+   })
+  }))
+ }));
+ const references=docs.map(d=>({id:d.id,title:d.title,sourceLabel:d.sourceLabel,sourcePath:d.sourcePath,
+  figures:arr(d.structuredSteps).filter(s=>s.source?.documentId===d.id&&s.source?.route===d.route)
+   .flatMap(s=>[s,...arr(s.substeps)].flatMap(x=>arr(x.images).filter(f=>typeof f==="string"&&f.trim()).map(f=>({step:s.title,number:s.number,src:f}))))
+ }));
+ const parts=arr(plan.parts).filter(x=>x&&x.name),materials=parts.filter(x=>x.relationship==="consumable");
+ const gaps=[];
+ if(!docs.length||docs.length!==arr(plan.documents).length||arr(plan.unavailable).length)gaps.push("Factory source coverage requires review.");
+ if(!parts.length)gaps.push("Parts and materials have not been established.");
+ if(!arr(plan.tools).length)gaps.push("Tool requirements have not been established.");
+ if(!arr(plan.specs).length)gaps.push("No torque evidence extracted; check applicability in the original source.");
+ if(!references.some(r=>r.figures.length))gaps.push("Illustration evidence not mapped; review original factory pages.");
+ return copy({version:1,vehicleId:plan.vehicleId,title:plan.title||plan.scope||"Repair",scope:plan.scope||"",
+  review:"candidate",executionEnabled:false,overview,parts:parts.filter(x=>x.relationship!=="consumable"),materials,
+  tools:arr(plan.tools),torques:arr(plan.specs).map(x=>({...x,review:"candidate",executionEnabled:false})),
+  warnings:arr(plan.warnings),references,gaps,jobProfile:scionOilMissionProfile(plan),externalReview:supplementalGuideReview(plan),printReview:{status:"not-generated"}});
+}
+
+/* Curated, vehicle-scoped findings only; review actual configuration and factory
+   evidence before applying any finding. No web requests or new work records. */
+function scionOilMissionProfile(plan){
+ if(plan?.vehicleId!=="scion-xb")return null;
+ const scope=norm(plan.scope||plan.title||"");
+ if(!/\b(?:engine oil|oil change|oil filter)\b/.test(scope)||/\b(?:transmission|differential|cvt|gear oil|oil pump|oil pressure|oil pan replacement)\b/.test(scope))return null;
+ return {vehicle:"2006 Scion xB · 1NZ-FE 1.5L",review:"candidate",executionEnabled:false,
+  specs:[{label:"Oil grade",value:"SAE 5W-30"},{label:"Refill with filter",value:"3.9 US qt / 3.7 L (reference)"},{label:"Filter",value:"Spin-on · Toyota 90915-YZZN1 catalog reference"},{label:"Drain plug",value:"28 ft-lb / 37.5 N·m"},{label:"Filter torque",value:"13 ft-lb / 17.2 N·m"}],
+  materials:["Engine oil (SAE 5W-30; verify label and quantity)","Spin-on oil filter (confirm fitment)","New drain plug gasket","Used-oil container and absorbent wipes"],
+  checkpoints:["Confirm current odometer, service due status and inventory fitment.","Review original factory lift/support guidance before going under the vehicle; never rely on a jack alone.","Review drain plug and oil filter removal, then confirm old filter gasket is not left on the mounting surface.","Review installation and refill procedure; use the dipstick to confirm the actual level, not a fixed quantity counter.","Verify leaks and oil level, reset maintenance reminder using the applicable owner's manual, and arrange used oil/filter recycling."],
+  notice:"Reference only. Verify actual 1NZ-FE configuration, factory diagrams, fasteners and fill level; no generated lifting-point geometry or cartridge instructions."};
+}
+
+function supplementalGuideReview(plan){
+ const findings=[];
+ const scope=norm([plan.scope,plan.title,...(plan.sections||[])].join(" "));
+ const add=(kind,title,url,summary)=>findings.push({kind,title,url,summary,review:"candidate",executionEnabled:false,reviewedAt:"2026-12-18"});
+ if(scionOilMissionProfile(plan)){
+  add("factory-manual-mirror","2006 Scion xB — oil and filter replacement","https://charm.li/Scion/2006/xB%20L4-1.5L%20%281NZ-FE%29/Repair%20and%20Diagnosis/Maintenance/Filters/Oil%20Filter/Service%20and%20Repair/","Spin-on filter; filter 17.2 N·m (13 ft-lb), drain plug 37.5 N·m (28 ft-lb), and a new drain gasket. Confirm original manual conditions and actual fasteners.");
+  add("factory-capacity","2006 Scion xB — engine oil capacities","https://charm.li/Scion/2006/xB%20L4-1.5L%20%281NZ-FE%29/Repair%20and%20Diagnosis/Maintenance/Fluids/Engine%20Oil/Specifications/Capacity%20Specifications/","Reference refill with filter 3.9 US qt (3.7 L); final level verified by dipstick.");
+  add("manufacturer-catalog","Toyota oil-filter application catalog","https://www.toyotapartsandservice.com/wp-content/uploads/2024/10/06_OilFilters2024_hi.pdf#page=3","2004–2006 Scion xB 1NZ-FE lists spin-on filter 90915-YZZN1. Confirm actual part fitment and supersession before purchase.");
+  add("professional-guide","1A Auto — 2004–2006 Scion xB oil change","https://www.1aauto.com/how-to-change-oil-2004-2006-scion-xb/video/57722","Visual walkthrough; 5W-30, drain pan, 14 mm wrench candidate, filter tool, torque wrench, funnel and PPE. Use the factory source for lifting and torque.");
+  return {status:"supplemental-review-required",findings};
+ }
+ if(plan?.vehicleId!=="subaru-crosstrek")return {status:"not-reviewed",findings};
+ if(/\b(?:rear oxygen|downstream|bank 1 sensor 2|p0141)\b/.test(scope)){
+  add("manufacturer-bulletin","Subaru 09-115-24R (revised April 2025)","https://static.nhtsa.gov/odi/tsbs/2025/MC-11017437-0001.pdf","Revised downstream sensor design for specified DTCs including P0141. Review VIN applicability and sensor identification; a code alone does not justify replacement.");
+  add("component-manufacturer","NGK/NTK oxygen sensor installation","https://ngksparkplugs.com/en/resources/oxygen-sensor-installation","Review sensor handling, supplied thread coating and harness routing. Confirm the actual sensor manufacturer's instructions and factory torque.");
+ }
+ if(/\b(?:engine oil|oil change|oil filter)\b/.test(scope)&&!/\b(?:transmission|differential|cvt|gear oil)\b/.test(scope)){
+  add("professional-guide","1A Auto — 2018–2023 Crosstrek 2.0L","https://www.1aauto.com/how-to-change-oil-2018-2023-subaru-crosstrek-2l-h4/video/68775","Visual walkthrough and tool/material checklist; confirm specific engine and vehicle configuration.");
+  add("independent-guide","The Weekend Mechanic — Crosstrek 2.0L non-hybrid","https://theweekendmechanic.com/2018-subaru-crosstrek-oil-change/","Illustrated access and oil-change workflow. Compare all capacities, intervals, and fastener specifications to factory sources.");
+  add("conflict","Drain plug tool size varies between guides","https://theweekendmechanic.com/2018-subaru-crosstrek-oil-change/","The two guides list different socket sizes (14 mm vs 17 mm). Identify the actual fastener before work. No size is adopted automatically.");
+ }
+ return {status:findings.length?"supplemental-review-required":"not-reviewed",findings};
+}
+/* Printable review draft. All user/source text is escaped. Only locally resolved
+   raster bytes may be embedded; external illustrations and scripts are excluded. */
+function renderRepairPacketHtml(packet,images={}){
+ if(!packet||packet.version!==1)throw Error("Repair packet unavailable.");
+ const e=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+ const list=(rows,format)=>rows.length?"<ul>"+rows.map(r=>"<li>"+format(r)+"</li>").join("")+"</ul>":"<p>Not established — review applicability.</p>";
+ const usedFigures=new Set();
+ const fig=(source,f)=>{const key=JSON.stringify([source.id,f.src,f.number,f.step]);usedFigures.add(key);const data=images[JSON.stringify([source.id,f.src])];return typeof data==="string"&&/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(data)?
+  '<figure><img alt="Original factory illustration" src="'+data+'"><figcaption>'+e(source.sourceLabel+" · "+f.step)+'</figcaption></figure>':'<p class="gap">Illustration not embedded: '+e(source.sourceLabel+" · "+f.step)+'</p>';};
+ const part=r=>e(r.name+" · "+(r.quantity??"Confirm quantity")+(r.partNumber?" · "+r.partNumber:"")+(r.source?" · "+r.source:""));
+ const overview=packet.overview.map(p=>'<section><h2>'+e(p.title)+'</h2><p>'+e(p.detail)+'</p>'+p.documents.map(d=>{
+  const source=packet.references.find(r=>r.id===d.id);
+  return '<h3>'+e(d.title)+'</h3><p class="source">'+e(source?.sourceLabel||d.sourcePath)+'</p>'+ (d.steps.length?d.steps.map(s=>'<article><h4>☐ '+e(s.number+". "+s.title)+'</h4>'+ (s.detail?'<p>'+e(s.detail)+'</p>':'<p class="gap">Read original factory page for full instructions.</p>')+ s.substeps.map(x=>'<p>☐ '+e(x.label+" "+x.detail)+'</p>').join("")+(source?source.figures.filter(f=>f.step===s.title&&Number(f.number)===Number(s.number)).map(f=>fig(source,f)).join(""):"")+'</article>').join(""):'<p class="gap">No numbered instructions mapped. Review complete source.</p>');}).join("")+'</section>').join("");
+ const job=packet.jobProfile?'<h2>Vehicle-specific job review</h2><p>'+e(packet.jobProfile.vehicle)+'</p><p>'+e(packet.jobProfile.notice)+'</p>'+list(packet.jobProfile.specs,r=>e(r.label+" — "+r.value))+'<h3>Materials to verify</h3>'+list(packet.jobProfile.materials,e)+'<h3>Work checkpoints — review only</h3>'+list(packet.jobProfile.checkpoints,e):"";
+ const appendix=packet.references.flatMap(source=>source.figures.filter(f=>!usedFigures.has(JSON.stringify([source.id,f.src,f.number,f.step]))).map(f=>fig(source,f))).join("");
+ return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; img-src data:; style-src &apos;unsafe-inline&apos;"><title>'+e(packet.title)+' — repair review</title><style>@page{size:letter;margin:.65in}*{box-sizing:border-box}body{font:12pt/1.5 system-ui,sans-serif;color:#111;background:white;max-width:8.5in;margin:auto;padding:24px}h1{font-size:22pt;line-height:1.15}h2{font-size:16pt;border-bottom:1px solid #555;margin-top:1.4em}h3,h4{break-after:avoid}p{white-space:pre-wrap;overflow-wrap:anywhere}li{margin-bottom:.3em}figure{margin:12px 0;break-inside:avoid}img{display:block;max-width:100%;max-height:3in;object-fit:contain}figcaption,.source{font-size:10pt}.gap{border-left:3px solid #555;padding-left:8px}article{margin-bottom:1em}section{break-before:auto}.notice{border:2px solid #111;padding:10px;font-weight:bold}@media print{body{padding:0;max-width:none}.screen-only{display:none}}</style></head><body><h1>'+e(packet.title)+'</h1><p>'+e(configs[packet.vehicleId]?.name||packet.vehicleId)+'</p><p class="notice">REVIEW DRAFT — not an approved executable repair guide. Verify exact vehicle, procedure order, applicability and specifications in the original factory sources. Missing evidence remains unresolved.</p><p class="screen-only">Use your browser Print command to print or save as PDF. Images shown below are embedded; missing illustrations are listed.</p>'+job+'<h2>Preparation</h2><h3>Parts</h3>'+list(packet.parts,part)+'<h3>Materials</h3>'+list(packet.materials,part)+'<h3>Tools</h3>'+list(packet.tools,r=>e(r.name))+'<h3>Torque evidence — candidates only</h3>'+list(packet.torques,r=>e(r.text+" · "+r.source))+'<h3>Precautions and evidence gaps</h3>'+list(packet.warnings,r=>e(r.text+" · "+r.source))+list(packet.gaps,e)+'<h3>Supplemental guide review</h3>'+list(packet.externalReview.findings,r=>e(r.title+" — "+r.summary+" ("+r.url+")"))+'<h2>Work overview and source instructions</h2>'+overview+(appendix?'<h2>Additional factory illustrations — review source context</h2>'+appendix:'')+'<h2>Completion notes</h2><p>Service date: ____________________    Mileage: ____________________</p><p>Actual parts used / inspection results: __________________________________________</p><p>________________________________________________________________________</p><p>Original factory sources:</p>'+list(packet.references,r=>e(r.title+" · "+r.sourceLabel+" · "+r.sourcePath))+'</body></html>';
+}
+const api={buildPreparationPacket,scionOilMissionProfile,supplementalGuideReview,renderRepairPacketHtml,reconcileFactoryProgress,resolveFactoryDependencies,assertFactoryHistoryCompatible,refreshSavedFactorySteps,chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

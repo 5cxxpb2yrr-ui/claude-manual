@@ -1599,6 +1599,27 @@ async function run(name,launcher){
  await durableCurrent.getByText("1. Synthetic cross-reference operation",{exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),beforeFigure);
  console.log(name,"exact substep illustration modal preserves progress");
+ await durableCurrent.getByRole("button",{name:"Record parts, fluids & torque",exact:true}).click();
+ const operationRecords=page.getByRole("dialog",{name:"Operation records",exact:true});
+ await operationRecords.getByText("Synthetic cross-reference operation · instruction 1a",{exact:true}).waitFor({state:"visible"});
+ const materialChoice=operationRecords.locator('input[name="operation-material"]').first();
+ await materialChoice.check();
+ await operationRecords.getByRole("spinbutton",{name:"Actual operation quantity"}).fill("1");
+ await operationRecords.getByRole("checkbox",{name:"I actually used this quantity during this operation."}).check();
+ await operationRecords.getByRole("button",{name:"Record use & deduct stock",exact:true}).click();await saved(page);await balance(page,1,1);
+ await operationRecords.getByText("Saved actual use. Inventory updated.",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await operationRecords.locator('input[name="operation-material"]:checked').count(),0);
+ await operationRecords.getByRole("textbox",{name:"Operation fastener"}).fill("Synthetic fastener");
+ await operationRecords.getByRole("textbox",{name:"Applied operation torque"}).fill("17 N·m");
+ await operationRecords.getByRole("checkbox",{name:"I verified the original source and applied this specification to the stated fastener."}).check();
+ await operationRecords.getByRole("button",{name:"Record applied torque",exact:true}).click();await saved(page);
+ await operationRecords.getByText("✓ Synthetic fastener · 17 N·m",{exact:true}).waitFor({state:"visible"});
+ await operationRecords.getByRole("button",{name:"Return to operation",exact:true}).click();
+ await operationRecords.waitFor({state:"hidden"});
+ await durableCurrent.getByText("1 material use record(s) · 1 applied torque record(s)",{exact:true}).waitFor({state:"visible"});
+ const operationEvidence=await app(page,async(a,id)=>{const p=(await a.loadGarageState()).projects.find(p=>p.id===id);return {material:p.partRequirements.flatMap(r=>r.consumptionHistory||[]).find(e=>e.operationContext),torque:p.guidedExecution.torqueChecks.find(e=>e.operationContext)};},ids.p);
+ assert.equal(operationEvidence.material.quantity,1);assert.equal(operationEvidence.material.operationContext.substepLabel,"1a");assert.equal(operationEvidence.torque.specification,"17 N·m");assert.deepEqual(operationEvidence.torque.operationContext,operationEvidence.material.operationContext);
+ console.log(name,"operation-specific stock and torque evidence saved with exact substep");
  // Real browser controls: one active instruction, a compact next preview, notes, nested references and conditional disposition.
  assert.equal(await durableCurrent.getByRole("button",{name:"Done",exact:true}).count(),0,"Only the fixed action bar can confirm the current operation");
  const currentSub=durableCurrent.locator('[data-guided-substep-position="current"]'),nextSub=durableCurrent.locator('[data-guided-substep-position="next"]');
@@ -1645,7 +1666,7 @@ async function run(name,launcher){
  assert.equal(await guided.locator("[data-guided-stage-toggle]").isVisible(),false);
  await guided.locator("[data-guided-secondary-tools]").getByText("Work tools & records",{exact:true}).waitFor({state:"visible"});
  await guided.locator("[data-guided-secondary-tools]").getByText("Work tools & records",{exact:true}).click();await guided.getByText("Record applied torque (if applicable)",{exact:true}).waitFor();await guided.locator("[data-guided-docs]").waitFor({state:"visible"});await page.getByText("Phase resources & installation",{exact:true}).click();
- await chooseModal(page.locator('select[x-model="guidedDraft.installId"]'),ids.r);await page.locator('[x-model="guidedDraft.installQty"]').fill("2");await page.getByRole("button",{name:"Record installed & consume reservation"}).click();
+ await chooseModal(page.locator('select[x-model="guidedDraft.installId"]'),ids.r);await page.locator('[x-model="guidedDraft.installQty"]').fill("1");await page.getByRole("button",{name:"Record installed & consume reservation"}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).inventory.find(x=>x.partNumber==="FIX-1")?.quantity===0,selector);await saved(page);await balance(page,0,0);
  if(await guided.locator("[data-guided-stage-toggle]").isVisible()&&await guided.locator("[data-guided-stage-toggle]").getAttribute("aria-expanded")!=="true")await guided.locator("[data-guided-stage-toggle]").click();
  await complete("Confirm work complete →");await page.getByRole("heading",{name:"Verify repair and record outcome",exact:true}).waitFor();await assertPrep();assert.equal(await guided.getByRole("button",{name:"Confirm final inspection →",exact:true}).isDisabled(),true);await guided.locator("[data-guided-deferred]").getByRole("button",{name:"Record verification result",exact:true}).click();await saved(page);assert.equal(await guided.getByRole("button",{name:"Confirm final inspection →",exact:true}).isEnabled(),true);await complete("Confirm final inspection →");await page.getByText("Final inspection recorded",{exact:true}).waitFor();
@@ -1676,7 +1697,7 @@ async function run(name,launcher){
  const recordService=guided.getByRole("button",{name:"Record completed service →",exact:true});assert.equal(await recordService.count(),1);assert.equal(await recordService.getAttribute("data-guided-tone"),"done");assert.equal(await guided.getByRole("button",{name:"Return to project",exact:true}).count(),0);
  await recordService.click();await page.locator('[x-model="projectCompletionForm.verified"]').check();await page.getByRole("button",{name:"Confirm completion & create service record"}).click();
  await page.waitForFunction(({sel,id})=>window.Alpine.$data(document.querySelector(sel)).logs.some(l=>l.projectId===id),{sel:selector,id:ids.p});await saved(page);
- const log=await app(page,(a,id)=>JSON.parse(JSON.stringify(a.logs.find(l=>l.projectId===id))),ids.p);assert.equal(log.materialConsumedValue,16);assert.equal(log.installedParts[0].quantity,2);assert.equal(log.guidedExecution.status,"completed");assert.equal(Object.values(log.guidedExecution.factoryDeferredChecks||{})[0]?.result,"Synthetic verification passed");
+ const log=await app(page,(a,id)=>JSON.parse(JSON.stringify(a.logs.find(l=>l.projectId===id))),ids.p);assert.equal(log.materialConsumedValue,16);assert.equal(log.installedParts.reduce((n,p)=>n+p.quantity,0),2);assert.equal(log.installedParts.find(p=>p.operationContext).operationContext.substepLabel,"1a");assert.equal(log.guidedExecution.torqueChecks.find(e=>e.operationContext).operationContext.substepLabel,"1a");assert.equal(log.guidedExecution.status,"completed");assert.equal(Object.values(log.guidedExecution.factoryDeferredChecks||{})[0]?.result,"Synthetic verification passed");
  console.log(name,"guided execution and history passed");
  phase="attachment upload";
  const uploaded=await app(page,async(a,id)=>{

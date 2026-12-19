@@ -507,3 +507,26 @@ test("focused action follows current substep and never bypasses parent gates",as
  assert.equal(await app.confirmGuidedFocus(project),false);
  app.guidedSaving=false;assert.equal(await app.confirmGuidedFocus(project),true);assert.equal(calls[1][0],"parent");
 });
+
+test("operation records use the existing stock transaction, reject stale context and preserve fractional fluid units",async()=>{
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner}),doc={id:"d",title:"Install",sourceLabel:"Factory #1",route:"#/v/1/0/1",steps:[{number:1,title:"INSTALL FIXTURE"}],structuredSteps:[{title:"INSTALL FIXTURE",number:1,source:{documentId:"d",route:"#/v/1/0/1"},substeps:[{label:"1a",detail:"Install fixture"}]}]},phase={id:"manual-work",documents:[doc]},p={id:"p",status:"Planned",repairPlan:{documents:[doc]},partRequirements:[{id:"r",description:"Oil fixture",inventoryId:"s",quantity:4,unit:"qt",reserved:true}]};
+ const stockStart=html.indexOf("projectRemainingPart(req) {"),stockEnd=html.indexOf("async removeProjectPart(project,id)",stockStart);
+ const evidenceStart=html.indexOf("async saveGuidedEvidence(kind,extra={})"),evidenceEnd=html.indexOf(" async recordGuidedInstall(){",evidenceStart);
+ Object.assign(app,new Function("alert","return ({"+html.slice(stockStart,stockEnd)+"})")(()=>{}),new Function("return ({"+html.slice(evidenceStart,evidenceEnd)+"})")(),{projects:[p],selectedProject:p,inventory:[{id:"s",quantity:5,reservedQuantity:4,unit:"qt",unitCost:8}],guidedActivePhase:()=>phase,projectGuidedPhases:()=>[phase],guidedPhysicalPhase:()=>true,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},guidedDocIndex:0,guidedDocumentSequence:()=>[{doc}],guidedCanFinishWithSubstep:()=>false,guidedReconnectBlocker:()=>"",guidedLinkedBlocker:()=>"",legacyMaintenanceHeld:()=>0,saveToStorage:async()=>false});
+ assert.equal(app.openGuidedOperation(),true);
+ const d=app.guidedOperationDraft,ctx=JSON.parse(JSON.stringify(d.context));assert.equal(ctx.substepLabel,"1a");
+ d.requirementId="r";d.quantity="2.5";d.materialVerified=true;
+ assert.equal(await app.recordGuidedOperationMaterial(),false);assert.equal(app.inventory[0].quantity,5);assert.equal(p.partRequirements[0].consumptionHistory,undefined);
+ app.saveToStorage=async()=>true;
+ d.context.stepKey="stale";assert.equal(await app.recordGuidedOperationMaterial(),false);d.context=ctx;
+ assert.equal(await app.recordGuidedOperationMaterial(),true);assert.equal(app.inventory[0].quantity,2.5);assert.equal(app.inventory[0].reservedQuantity,1.5);
+ assert.equal(await app.recordGuidedOperationMaterial(),false);assert.equal(app.inventory[0].quantity,2.5);
+ assert.equal(p.partRequirements[0].consumptionHistory[0].unit,"qt");assert.deepEqual(p.partRequirements[0].consumptionHistory[0].operationContext,ctx);
+ d.torqueTarget="Fixture bolt";d.torqueSpec="17 N·m";d.torqueVerified=true;
+ app.saveToStorage=async()=>false;assert.equal(await app.recordGuidedOperationTorque(),false);assert.equal(p.guidedExecution,undefined);
+ app.saveToStorage=async()=>true;assert.equal(await app.recordGuidedOperationTorque(),true);
+ assert.deepEqual(p.guidedExecution.torqueChecks[0].operationContext,ctx);assert.equal(p.guidedExecution.torqueChecks[0].source,"Factory #1 · Install");
+ assert.equal(await app.recordGuidedOperationTorque(),false);assert.equal(p.guidedExecution.torqueChecks.length,1);
+ assert.equal(app.guidedOperationRecords(p,ctx).materials.length,1);assert.equal(app.guidedOperationRecords(p,ctx).torques.length,1);
+ assert.equal(app.guidedOperationRecords(p,{...ctx,substepKey:"other"}).materials.length,0);
+});

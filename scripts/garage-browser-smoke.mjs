@@ -560,7 +560,7 @@ async function verifyPredictiveInventory(browser,name){
    const v=a.vehicles[1];a.currentTab="maintenance";
    const make=(id,description,quantity,unit,unitCost)=>({id,description,partNumber:id,quantity,reservedQuantity:0,unit,unitCost,vehicleCompatibility:v.name});
    a.inventory.push(make("completion-filter","Fixture completion filter",2,"each",6),make("completion-oil","Fixture completion oil",5,"qt",4),make("completion-washer","Fixture completion washer",2,"each",1));
-   const plan={id:"completion-picker-plan",vehicleId:v.id,title:"Fixture planned oil service",status:"In Progress",parts:[{inventoryId:"completion-filter",quantity:1,reserved:true,description:"Fixture completion filter"},{inventoryId:"completion-washer",quantity:1,reserved:true,description:"Fixture completion washer"}],tasks:[]};
+   const plan={id:"completion-picker-plan",vehicleId:v.id,title:"Fixture planned oil service",status:"In Progress",estimatedMin:0,estimatedMax:0,parts:[{inventoryId:"completion-filter",quantity:1,reserved:true,description:"Fixture completion filter"},{inventoryId:"completion-washer",quantity:1,reserved:true,description:"Fixture completion washer"}],tasks:[]};
    a.maintenancePlans.push(plan,{id:"completion-other-plan",vehicleId:v.id,title:"Other reserved service",status:"Parts Reserved",parts:[{inventoryId:"completion-oil",quantity:2,reserved:true}],tasks:[]});
    if(!await a.saveToStorage("Completion picker fixture"))throw Error(a.lastSaveError);
    a.openCompleteMaintenance(plan);
@@ -601,6 +601,25 @@ async function verifyPredictiveInventory(browser,name){
   await ctx.setOffline(false);await p.reload();await saved(p);assert.deepEqual(await completionSnapshot(),recorded);
   assert.equal(await app(p,a=>{a.openCompleteMaintenance(a.maintenancePlans.find(x=>x.id==="completion-picker-plan"));return a.modals.completeMaintenance;}),false);
   console.log(name,"planned service inventory modal cancellation, reservation exclusion, fractional use, rollback, offline save and reload passed");
+
+  // Scion-only launch creates one linked project and resumes it on repeated taps.
+  const mission=await app(p,async a=>{
+   const v=a.vehicles.find(v=>v.id==="scion-xb");if(!v)throw Error("Missing Scion fixture");
+   const recommendation={id:"fixture-scion-oil-mission",vehicleId:v.id,serviceName:"Engine Oil & Filter Replacement",status:"Orange"};
+   if(!a.isScionOilMission(recommendation)||a.isScionOilMission({...recommendation,vehicleId:"subaru-crosstrek"})||a.isScionOilMission({...recommendation,serviceName:"Transmission oil change"}))throw Error("Incorrect mission applicability");
+   // The actual protected corpus is checked by deployment; this fixture isolates the schedule-to-project route.
+   const prepare=a.prepareExistingGuided;let calls=0,scope="";
+   a.prepareExistingGuided=async function(project){calls++;scope=a.existingGuidedScope;return false;};
+   try{
+    if(!await a.openScionOilMission(recommendation))throw Error("Mission launcher did not open");
+    const id=a.selectedProject.id,planId=a.selectedProject.maintenancePlanId;
+    if(!await a.openScionOilMission(recommendation))throw Error("Mission launcher did not resume");
+    return {id,planId,same:a.selectedProject.id===id,projectCount:a.projects.filter(x=>x.maintenanceScheduleId===recommendation.id).length,planCount:a.maintenancePlans.filter(x=>x.scheduleId===recommendation.id).length,vehicle:a.selectedProject.vehicleId,view:a.projectDetailView,scope,calls};
+   }finally{a.prepareExistingGuided=prepare;}
+  });
+  assert.equal(mission.same,true);assert.equal(mission.projectCount,1);assert.equal(mission.planCount,1);assert.equal(mission.vehicle,"scion-xb");assert.equal(mission.view,"work");assert.equal(mission.scope,"Engine oil and filter replacement");assert.equal(mission.calls,2);
+  console.log(name,"Scion contextual guided launch, schedule linkage and repeat-open protection passed");
+
 
   console.log(name,"historical physical count, receipt allocation, duplicate prevention and persistence passed");
   console.log(name,"installed component source association, no stock change, exact schedule override, reload and service recurrence passed");

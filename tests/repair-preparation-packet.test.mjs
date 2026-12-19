@@ -43,3 +43,18 @@ test("print review escapes source text, embeds only raster data and labels unava
  assert.match(html,/09-115-24R/);assert.match(html,/Fixture operation/);
  assert.match(planner.renderRepairPacketHtml(packet,{[ `["d","images/fixture.png"]` ]:"data:image/svg+xml;base64,AAAA"}),/Illustration not embedded/);
 });
+
+test("Scion oil mission is vehicle and scope bound, with reference-only specifications and print coverage",()=>{
+ const scion={...plan,vehicleId:"scion-xb",scope:"Engine Oil & Filter Replacement",documents:[{...doc,title:"Oil Filter: Replacement",route:"#/v/1/0/123",sourcePath:"/v/1/0/123"}]};
+ const packet=buildPreparationPacket(scion);
+ assert.equal(packet.jobProfile.executionEnabled,false);
+ assert.match(packet.jobProfile.specs.find(s=>s.label==="Oil grade").value,/5W-30/);
+ assert.match(packet.jobProfile.specs.find(s=>s.label==="Filter").value,/90915-YZZN1/);
+ assert.match(packet.jobProfile.specs.find(s=>s.label==="Drain plug").value,/28 ft-lb/);
+ assert.equal(packet.externalReview.findings.length,4);
+ assert.ok(packet.externalReview.findings.every(f=>f.executionEnabled===false));
+ assert.match(planner.renderRepairPacketHtml(packet),/Vehicle-specific job review/);
+ assert.match(planner.renderRepairPacketHtml(packet),/5W-30/);
+ assert.equal(planner.scionOilMissionProfile({...scion,scope:"CVT oil change"}),null);
+ assert.equal(planner.scionOilMissionProfile({...scion,vehicleId:"subaru-crosstrek"}),null);
+});

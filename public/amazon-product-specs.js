@@ -42,6 +42,35 @@ function parse(text,url="",title=""){
  warnings.push("Product specifications do not establish vehicle fitment, physical stock, purchase cost or receipt.");
  return {schemaVersion:1,provider:"Amazon",asin,sourceUrl:asin?"https://www.amazon.com/dp/"+asin:"",description,partNumber,manufacturer:data.manufacturer||"",brand:data.brand||"",modelNumber:data.modelNumber||"",manufacturerPartNumber:data.manufacturerPartNumber||"",oemPartNumber:data.oemPartNumber||"",position:data.position||"",weight:data.weight||"",dimensions:data.dimensions||"",listingReviews:data.reviews||"",listingRank:data.rank||"",dateFirstAvailable:data.dateFirstAvailable||"",fitmentStatus:"unverified",warnings,unmapped,rawText:raw};
 }
+
+// Generic pasted product evidence. Keep the original text and arbitrary labeled
+// attributes; never interpret retailer SKUs or descriptions as manufacturer IDs.
+function parseImport(text,url="",title=""){
+ const raw=clean(text),link=clean(url);let u=null;
+ if(link){try{u=new URL(link);}catch{throw Error("Enter a valid HTTPS product or specification link.");}if(u.protocol!=="https:"||u.username||u.password||u.port)throw Error("Enter a public HTTPS product or specification link.");}
+ if((u&&["amazon.com","www.amazon.com","m.amazon.com","smile.amazon.com"].includes(u.hostname))||(!u&&/^\s*(?:\|\s*|\d+\.\s*)?ASIN\s*(?::|\|)\s*[A-Z0-9]{10}\b/im.test(raw)))return parse(raw,link,title);
+ if(!raw||raw.length>20000)throw Error("Paste product specifications (maximum 20,000 characters).");
+ const attributes=[],seen=new Set(),ids={},warnings=[];
+ const aliases={"manufacturer":"manufacturer","brand":"brand","product title":"title","product name":"title","title":"title","manufacturer part number":"partNumber","mpn":"partNumber","part number":"partNumber","part #":"partNumber","model number":"modelNumber","model":"modelNumber","item model number":"modelNumber","upc":"barcode","ean":"barcode","gtin":"barcode","upc / gtin":"barcode","barcode":"barcode"};
+ for(const original of raw.split(/\r?\n/)){
+  const line=clean(original).replace(/^[-*]\s+/,"");if(!line||/^[-|:\s]+$/.test(line))continue;
+  const cells=line.startsWith("|")?line.slice(1).replace(/\|$/,"").split("|"):line.includes("\t")?line.split(/\t+/):null,colon=line.match(/^([^:]{1,100}):\s*(.+)$/);
+  const name=clean(cells?cells[0]:colon?.[1]),value=clean(cells?cells.slice(1).join(" "):colon?.[2]);if(!name||!value||name.length>100||value.length>2000||/^[-: ]+$/.test(value))continue;
+  const key=JSON.stringify([name.toLowerCase(),value]);if(!seen.has(key)&&attributes.length<100){seen.add(key);attributes.push({name,value});}
+  const k=aliases[label(name)];if(!k)continue;
+  if(ids[k]&&identity(ids[k])!==identity(value)){
+   if(["partNumber","barcode","modelNumber","brand","manufacturer"].includes(k))throw Error("Conflicting "+name+" values; review the source.");warnings.push("Multiple product titles — verify the selected identity.");continue;
+  }
+  ids[k]=value;
+ }
+ const partNumber=ids.partNumber||ids.modelNumber||"",barcode=ids.barcode||"",description=clean(title)||ids.title||[ids.brand||ids.manufacturer,partNumber].filter(Boolean).join(" ")||barcode;
+ if(!description||description.length>250)throw Error("Enter a product title (maximum 250 characters).");
+ if(partNumber.length>120||String(ids.brand||"").length>150||String(ids.manufacturer||"").length>150)throw Error("Product identity field is too long.");
+ if(barcode){const digits=[...barcode].map(Number);if(!/^\d{8}$|^\d{12,14}$/.test(barcode)||digits.some(Number.isNaN)||digits.reduce((n,d,i)=>n+d*((digits.length-1-i)%2?3:1),0)%10!==0)throw Error("Enter a valid UPC/EAN/GTIN.");}
+ warnings.push("Manually copied specifications are source evidence only; verify identity and fitment. No stock, purchase or cost is recorded.");
+ return {schemaVersion:1,provider:"Manual specifications",sourceUrl:u?.href||"",sourceKey:"manual:"+identity(partNumber)+":"+barcode+":"+identity(description),title:description,description,partNumber,barcode,brand:ids.brand||"",manufacturer:ids.manufacturer||"",modelNumber:ids.modelNumber||"",attributes,rawText:raw,productDescription:"",fitmentStatus:"unverified",warnings,linkOnly:false,listingReference:false};
+}
+
 // Copied Amazon order-history hyperlinks are references, not receipts.
 function parseListingLinks(text){
  const groups=new Map();
@@ -89,7 +118,7 @@ function mergeListingReference(part,spec){
 }
 function matchEvidence(spec,part){
  if(!part||part.componentConversion)return "";
- if(spec.provider==="Public product page"){
+ if(spec.provider==="Public product page"||spec.provider==="Manual specifications"){
   const number=identity(spec.partNumber),storedNumber=identity(part.partNumber),code=String(spec.barcode||""),storedCode=String(part.barcode||part.barcodeProductSpec?.barcode||part.publicProductSpecs?.find(x=>x.barcode)?.barcode||"");
   const exactCode=code&&storedCode===code,exactNumber=number&&storedNumber===number;
   if(!exactCode&&!exactNumber)return "";
@@ -181,7 +210,17 @@ async function retrieveListing(url,fetcher=root.fetch){
  return {...spec, imageUrl:typeof data.imageUrl==="string"?data.imageUrl:"",listingRetrievedAt:data.retrievedAt,listingEvidence:"Amazon public product page",listingReference:false,linkOnly:false};
 }
 function matches(spec,parts=[]){return parts.filter(p=>!!matchEvidence(spec,p));}
-function applyToPart(part,spec,{existing=false,retailerConfirmed=false}={}){
+function applyToPart(part,spec,{existing=false,retailerConfirmed=false,manualConfirmed=false}={}){
+ if(spec?.provider==="Manual specifications"){
+  if(spec.schemaVersion!==1||!spec.description||!spec.rawText||!spec.sourceKey)throw Error("Review copied specifications first.");
+  const identified=!!(spec.partNumber||spec.barcode),match=matchEvidence(spec,part);
+  if(!identified&&(!existing||!manualConfirmed))throw Error("Include a manufacturer part/model number or GTIN, or confirm specifications for an existing part.");
+  if(existing&&identified&&(!match||match.startsWith("Conflicting")))throw Error("Product identity differs from the saved inventory record.");
+  const reviewed={...spec,manualReviewedAt:new Date().toISOString(),importedAt:new Date().toISOString()},saved=(part.publicProductSpecs||[]).filter(p=>spec.sourceUrl?p.sourceUrl!==spec.sourceUrl:!(!p.sourceUrl&&p.sourceKey===spec.sourceKey));
+  const fields={publicProductSpecs:[...saved,reviewed]};
+  if(existing)return {...part,...fields};
+  return {...part,...fields,description:spec.description,partNumber:spec.partNumber||"",barcode:spec.barcode||"",vendor:spec.brand||spec.manufacturer||(spec.sourceUrl?new URL(spec.sourceUrl).hostname:""),quantity:0,unitCost:0,vehicleCompatibility:""};
+ }
  if(spec?.provider==="Public product page"){
   const retailerOnly=spec.retailerIdentityOnly===true&&!!spec.catalogReviewedAt&&!!spec.sku&&!!spec.retailerProductId;
   if(spec.schemaVersion!==1||spec.linkOnly||(!spec.listingRetrievedAt&&!spec.manualReviewedAt&&!retailerOnly)||!spec.description||(!spec.partNumber&&!spec.barcode&&!retailerOnly))throw Error("Retrieve or manually review product identity first.");
@@ -202,5 +241,5 @@ function applyToPart(part,spec,{existing=false,retailerConfirmed=false}={}){
  if(existing)return {...part,...fields};
  return {...part,...fields,description:spec.description,partNumber:spec.partNumber,vendor:"Amazon",quantity:0,unitCost:0,vehicleCompatibility:""};
 }
-const api={researchedCatalogReference,amazonAsin,parse,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,isAutomotive,isSetListing,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
+const api={researchedCatalogReference,amazonAsin,parse,parseImport,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,isAutomotive,isSetListing,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof window!=="undefined"?window:globalThis);

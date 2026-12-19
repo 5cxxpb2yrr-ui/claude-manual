@@ -2336,6 +2336,32 @@ async function run(name,launcher){
  assert.deepEqual(await partInfo(),imported,"Existing metadata import must not duplicate inventory");
  await app(page,a=>{a.modals.newPart=false;});
  console.log(name,"universal import review, zero-stock reference, duplicate matching and reload/search passed");
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();a.amazonSpecOpen=true;});
+ await specPanel.getByRole("textbox",{name:"Product source link",exact:true}).fill("https://manufacturer.example/spec-fixture");
+ await specPanel.getByRole("textbox",{name:"Product title",exact:true}).fill("Fixture manufacturer specifications");
+ await specPanel.getByRole("textbox",{name:"Product specifications",exact:true}).fill("Brand: Fixture\nMPN: SPEC-FIXTURE\nMaterial: Fixture alloy\nThickness: 5 mm");
+ await specPanel.getByRole("button",{name:"Review specifications",exact:true}).click();
+ await specPanel.getByText("5 mm",{exact:true}).waitFor({state:"visible"});
+ await specPanel.getByRole("button",{name:/Use existing part:/}).click();
+ await specPanel.getByRole("button",{name:"Save specifications to this part",exact:true}).click();await saved(page);
+ assert.deepEqual(await partInfo(),imported);
+ const savedPublic=page.locator("[data-saved-public-product]:visible");
+ await savedPublic.getByText("Fixture manufacturer specifications",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").publicProductSpecs[0].sourceUrl),"https://manufacturer.example/spec-fixture");
+ const publicUrl="https://www.powerstop.com/product/spec-fixture";
+ await page.route("**/api/product-lookup/url",route=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({schemaVersion:1,provider:"Public product page",sourceUrl:publicUrl,requestedUrl:publicUrl,redirectChain:[publicUrl],title:"Fixture public product",description:"Fixture public product",brand:"Fixture",partNumber:"SPEC-FIXTURE",barcode:"",attributes:[{name:"Diameter",value:"42 mm"}],listingRetrievedAt:"2026-12-19T00:00:00.000Z"})}));
+ await app(page,a=>{a.setInventoryEditorTab("product");a.amazonSpecOpen=true;});
+ await specPanel.getByRole("textbox",{name:"Product source link",exact:true}).fill(publicUrl);
+ await specPanel.getByRole("button",{name:"Retrieve product details",exact:true}).click();
+ await specPanel.getByText("42 mm",{exact:true}).first().waitFor({state:"visible"});
+ await specPanel.getByRole("button",{name:"Save specifications to this part",exact:true}).click();await saved(page);
+ await page.unroute("**/api/product-lookup/url");
+ assert.deepEqual(await partInfo(),imported);
+ await page.reload();await saved(page);
+ assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").publicProductSpecs.length),2);
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"generic pasted and retrieved specifications preserve existing quantity and cost");
+
 
  await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventoryArchiveFilter="active";a.inventorySearch="";a.openEditPartModal(a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE"));});
  await page.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Records",exact:true}).click();

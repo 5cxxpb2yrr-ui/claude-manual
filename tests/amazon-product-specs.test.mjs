@@ -49,3 +49,21 @@ test("metadata enrichment preserves stock, provenance and fitment; new reference
  assert.equal(newRecord.quantity,0);assert.equal(newRecord.unitCost,0);assert.equal(newRecord.vehicleCompatibility,"");
  assert.equal(newRecord.vendor,"Amazon");assert.equal(newRecord.productSpec.fitmentStatus,"unverified");
 });
+
+test("generic product specifications preserve technical attributes and source without Amazon identity",()=>{
+ const raw="Brand: Fixture\nMPN: GEN-42\nThread: M18 x 1.5\nOperating voltage: 24 V\n| Temperature range | -20 to 80 C |\nNotes: Verify seal material";
+ const s=api.parseImport(raw,"https://manufacturer.example/products/gen-42","Fixture sensor");
+ assert.equal(s.provider,"Manual specifications");assert.equal(s.sourceUrl,"https://manufacturer.example/products/gen-42");assert.equal(s.partNumber,"GEN-42");assert.equal(s.rawText,raw);assert.equal(s.attributes.find(a=>a.name==="Operating voltage").value,"24 V");
+ const stock={id:"p",description:"Fixture existing",partNumber:"GEN-42",brand:"Fixture",quantity:7,unitCost:16,vehicleCompatibility:"Verified vehicle",reservedQuantity:3};
+ assert.deepEqual(api.matches(s,[stock]),[stock]);
+ const enriched=api.applyToPart(stock,s,{existing:true});assert.equal(enriched.publicProductSpecs[0].rawText,raw);for(const key of Object.keys(stock))assert.deepEqual(enriched[key],stock[key]);
+ const created=api.applyToPart({id:"new",reservedQuantity:0},s);assert.equal(created.quantity,0);assert.equal(created.unitCost,0);assert.equal(created.vehicleCompatibility,"");
+ assert.throws(()=>api.applyToPart({...stock,partNumber:"other"},s,{existing:true}));
+ assert.throws(()=>api.parseImport("MPN: A\nMPN: B","","Fixture"),/Conflicting/);
+ assert.throws(()=>api.parseImport(raw,"javascript:alert(1)","Fixture"),/HTTPS/);
+ const local=api.parseImport("Viscosity: 5W-30\nCapacity: 5 qt","","Fixture oil");
+ assert.equal(local.sourceUrl,"");assert.throws(()=>api.applyToPart(stock,local,{existing:true}),/confirm/);
+ assert.equal(api.applyToPart(stock,local,{existing:true,manualConfirmed:true}).publicProductSpecs[0].rawText,local.rawText);
+ assert.throws(()=>api.applyToPart({},local),/manufacturer part/);
+ assert.equal(api.parseImport(pasted,url,"Wagner").provider,"Amazon");
+});

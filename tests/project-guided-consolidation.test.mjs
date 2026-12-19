@@ -486,5 +486,24 @@ test("combined confirmation never skips separate precaution, conditional or link
 test("only current substep renders expanded instruction and next substep is compact",()=>{
  assert.match(html,/data-guided-substep-position[\s\S]*?<template x-if="pos===0">/);
  assert.match(html,/x-if="pos===1"[\s\S]*?Next instruction/);
- assert.match(html,/data-guided-step-actions x-show="!guidedNextSubstep/);
+ assert.match(html,/<footer[\s\S]*?data-guided-focus-actions[\s\S]*?data-guided-focus-done/);
+ assert.doesNotMatch(html,/data-guided-substep-confirm|data-guided-step-button/);
+});
+
+test("focused action follows current substep and never bypasses parent gates",async()=>{
+ const app=makeSteps(()=>true,{MotorNoteRepairPlanner:planner}),doc={id:"d",route:"#/v/1/0/1",steps:[{number:1,title:"INSTALL FIXTURE"}],structuredSteps:[{title:"INSTALL FIXTURE",number:1,source:{documentId:"d",route:"#/v/1/0/1"},substeps:[{label:"1a",detail:"Install fixture",resources:{tools:[{id:"t",name:"Torque wrench",source:{documentId:"d",route:"#/v/1/0/1"},evidence:"Use torque wrench"},{id:"x",name:"Wrong vehicle tool",source:{documentId:"other",route:"#/v/1/0/2"},evidence:"Wrong source"}]}}]}]};
+ const project={id:"p",repairPlan:{documents:[doc]}},phase={id:"manual-work",documents:[doc]},calls=[];
+ Object.assign(app,{selectedProject:project,guidedActivePhase:()=>phase,guidedPhysicalPhase:()=>true,guidedCanRecord:()=>true,guidedRecord:p=>p.guidedExecution||{},guidedDocIndex:0,guidedDocumentSequence:()=>[{doc}],guidedCanFinishWithSubstep:()=>false,guidedReconnectBlocker:()=>"",guidedLinkedBlocker:()=>"Linked work required",recordGuidedSubstep:(...args)=>{calls.push(["sub",...args]);return true;},recordGuidedDocumentStep:(...args)=>{calls.push(["parent",...args]);return true;}});
+ const action=app.guidedFocusAction(project);
+ assert.equal(action.sub.label,"1a");assert.equal(action.disabled,false);
+ assert.deepEqual(app.guidedOperationTools(doc,action.step,action.sub).map(t=>t.name),["Torque wrench"]);
+ assert.deepEqual(app.guidedOperationTools(doc,action.step),[]);
+ assert.equal(await app.confirmGuidedFocus(project),true);assert.equal(calls[0][0],"sub");
+ assert.equal(await app.confirmGuidedFocus({...project}),false);
+ app.guidedNextSubstep=()=>null;
+ assert.equal(app.guidedFocusAction(project).disabled,true);
+ assert.equal(await app.confirmGuidedFocus(project),false);
+ app.guidedLinkedBlocker=()=>"";app.guidedSaving=true;
+ assert.equal(await app.confirmGuidedFocus(project),false);
+ app.guidedSaving=false;assert.equal(await app.confirmGuidedFocus(project),true);assert.equal(calls[1][0],"parent");
 });

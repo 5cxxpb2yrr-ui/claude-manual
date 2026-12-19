@@ -589,6 +589,7 @@ async function chooseModal(source,value){
 }
 
 async function run(name,launcher){
+ pickerCancelChecked=false;
  const browser=await launcher.launch({headless:true}),context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:name==="webkit",hasTouch:true,acceptDownloads:true}),errors=[],dialogs=[],external=[];
  let page=await context.newPage();
  const runtimeDetails=[],consoleDetails=[];
@@ -1249,7 +1250,7 @@ async function run(name,launcher){
  assert.equal(await itemSummary.count(),1,"Exactly one direct item editor summary");
  await itemSummary.click();
  assert.equal(await itemEditor.evaluate(el=>el.open),true,"Item editor opens on tap");
- await itemEditor.locator('[x-model="line.vehicleCompatibility"]').waitFor({state:"visible"});
+ await itemEditor.locator('select[x-model="line.vehicleCompatibility"] + .mn-picker-trigger').waitFor({state:"visible"});
  await chooseModal(page.locator('select[x-model="line.vehicleCompatibility"]'),"2006 Scion xB");
  await chooseModal(page.locator('select[x-model="line.demandKey"]'),"project:"+ids.p+":"+ids.r);
  await page.getByRole("button",{name:"Record order (no stock added)"}).click();
@@ -1865,7 +1866,7 @@ async function run(name,launcher){
  const contextualUsage=page.getByRole("dialog",{name:"Record stock used"});
  await contextualUsage.waitFor({state:"visible"});
  assert.equal(await app(page,a=>String(a.usageDraft.id)),String(initial.stockId));
- assert.equal(await contextualUsage.locator('[x-model="usageDraft.id"]').isVisible(),false);
+ assert.equal(await contextualUsage.locator('select[x-model="usageDraft.id"] + .mn-picker-trigger').isVisible(),false,"Contextual stock selection must remain locked");
  assert.match(await contextualUsage.textContent(),/Fixture shop rags/);
  await contextualUsage.getByRole("button",{name:"Close stock usage"}).click();
  await contextualUsage.waitFor({state:"hidden"});

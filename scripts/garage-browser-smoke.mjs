@@ -2556,7 +2556,7 @@ async function run(name,launcher){
  const barcodePanel=page.locator('section[aria-label="Inventory barcode"]:visible');
  await barcodePanel.waitFor({state:"visible"});
  // Force the actual local decoder path with a known valid EAN-13 label.
- const decoded=await app(page,async a=>{
+ const decodedFixture=await app(page,async a=>{
   const code="5901234123457",canvas=document.createElement("canvas");
   const L=["0001101","0011001","0010011","0111101","0100011","0110001","0101111","0111011","0110111","0001011"];
   const invert=s=>s.replace(/[01]/g,x=>x==="0"?"1":"0");
@@ -2571,9 +2571,28 @@ async function run(name,launcher){
    if(result!==code)throw Error("Live frame decoder returned "+result);
   }
   const file=new File([await new Promise(resolve=>canvas.toBlob(resolve,"image/png"))],"fixture.png",{type:"image/png"});
-  const original=window.BarcodeDetector;try{window.BarcodeDetector=undefined;return await window.MotorNoteCapture.scanImage(file);}finally{window.BarcodeDetector=original;}
+  const original=window.BarcodeDetector;try{window.BarcodeDetector=undefined;return {decoded:await window.MotorNoteCapture.scanImage(file),image:canvas.toDataURL("image/png").split(",")[1]};}finally{window.BarcodeDetector=original;}
  });
+ const {decoded,image}=decodedFixture;
  assert.equal(decoded,"5901234123457");
+ const photoChoices=barcodePanel.getByRole("group",{name:"Scan barcode from a photo"});
+ const cameraPhoto=photoChoices.getByLabel("Take barcode photo",{exact:true}),libraryPhoto=photoChoices.getByLabel("Choose barcode photo",{exact:true});
+ assert.equal(await cameraPhoto.getAttribute("capture"),"environment");
+ assert.equal(await libraryPhoto.getAttribute("capture"),null);
+ assert.equal(await libraryPhoto.getAttribute("accept"),"image/*");
+ assert.equal(await cameraPhoto.getAttribute("accept"),"image/*");
+ await app(page,a=>{a.barcodeAutoLookup=false;});
+ const barcodeFile={name:"fixture-barcode.png",mimeType:"image/png",buffer:Buffer.from(image,"base64")};
+ for(const input of [libraryPhoto,cameraPhoto]){
+  await input.setInputFiles(barcodeFile);
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Inventory barcode number"]').value==="5901234123457");
+  await page.waitForFunction(sel=>!window.Alpine.$data(document.querySelector(sel)).captureBusy,selector);
+  assert.equal(await app(page,a=>a.barcodeProduct),null);
+  assert.equal(await app(page,a=>a.inventory.filter(p=>p.barcode==="5901234123457").length),0);
+  await barcodePanel.getByRole("textbox",{name:"Inventory barcode number"}).fill("");
+ }
+ await app(page,a=>{a.barcodeAutoLookup=true;});
+ console.log(name,"camera photo and library photo inputs independently decode without saving stock");
  const live=await app(page,async a=>{
   const c=window.MotorNoteCapture;let stops=0,frames=0,ready=0;
   const track={stop(){stops++},addEventListener(){},removeEventListener(){}};

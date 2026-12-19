@@ -287,7 +287,7 @@ async function verifyOwnerNeutralStartup(browser,name){
   assert.ok(await editor.getByLabel("Due date",{exact:true}).inputValue());
   await editor.getByLabel("Due date",{exact:true}).fill("");
   await editor.getByText("More options",{exact:true}).click();
-  await editor.getByLabel("Priority",{exact:true}).selectOption("high");
+  await chooseModal(editor.locator('select[x-model="reminderDraft.priority"]'),"high");
   await editor.getByRole("button",{name:"Save reminder",exact:true}).click();
   await editor.waitFor({state:"hidden"});await saved(p);
   const projected=await app(p,a=>a.garageMission.groups.find(g=>g.name==="Execute").rows.find(r=>r.title==="Synthetic UI observation"));
@@ -309,13 +309,13 @@ async function verifyOwnerNeutralStartup(browser,name){
   await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
   // Done is a single action, not a maintenance-complete action.
   await editor.getByRole("button",{name:"Done",exact:true}).click();await saved(p);
-  await inbox.getByLabel("Show").selectOption("resolved");
+  await chooseModal(inbox.locator('select[x-model="reminderListFilter"]'),"resolved");
   const resolvedSearch=await app(p,a=>a.searchGarageRecords('type:reminder status:resolved "Check before diagnosing"').map(r=>({id:r.data.id,group:r.group,target:r.target})));
   assert.equal(resolvedSearch.length,1);assert.equal(resolvedSearch[0].group,"Reminders");
   assert.equal(resolvedSearch[0].target.reminderId,resolvedSearch[0].id);
   await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
   await editor.getByRole("button",{name:"Reopen reminder",exact:true}).click();await saved(p);
-  await inbox.getByLabel("Show").selectOption("open");
+  await chooseModal(inbox.locator('select[x-model="reminderListFilter"]'),"open");
   await inbox.getByRole("button",{name:/Synthetic edited observation/}).waitFor({state:"visible"});
   await inbox.getByRole("button",{name:"Close reminders"}).click();
   await p.reload();await saved(p);
@@ -559,6 +559,35 @@ async function verifyPredictiveInventory(browser,name){
   console.log(name,"predictive Home card, cross-vehicle context, fractional inventory, rollback, offline completion, reload and duplicate protection passed");
  }finally{await ctx.close();}
 }
+
+let pickerCancelChecked=false;
+async function chooseModal(source,value){
+ const page=source.page();
+ const trigger=source.locator("xpath=following-sibling::*[1]");
+ assert.equal(await trigger.getAttribute("aria-haspopup"),"dialog");
+ assert.equal(await source.isVisible(),false,"Native dropdown must not be visible");
+ await trigger.click();
+ const dialog=page.locator("#mn-selection-modal[open]");
+ await dialog.waitFor({state:"visible"});
+ if(!pickerCancelChecked){
+  const original=await source.inputValue();
+  await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
+  await dialog.waitFor({state:"hidden"});
+  assert.equal(await source.inputValue(),original,"Cancel must preserve the selection");
+  await trigger.click();
+  await dialog.waitFor({state:"visible"});
+  pickerCancelChecked=true;
+ }
+ const target=dialog.locator("[data-picker-value="+JSON.stringify(String(value))+"]").first();
+ const search=dialog.getByRole("searchbox",{name:"Search choices"});
+ if(await search.isVisible()){
+  const label=await source.evaluate((select,v)=>Array.from(select.options).find(o=>o.value===String(v))?.label,String(value));
+  if(label)await search.fill(label);
+ }
+ await target.click();
+ await dialog.waitFor({state:"hidden"});
+}
+
 async function run(name,launcher){
  const browser=await launcher.launch({headless:true}),context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:name==="webkit",hasTouch:true,acceptDownloads:true}),errors=[],dialogs=[],external=[];
  let page=await context.newPage();
@@ -1221,8 +1250,8 @@ async function run(name,launcher){
  await itemSummary.click();
  assert.equal(await itemEditor.evaluate(el=>el.open),true,"Item editor opens on tap");
  await itemEditor.locator('[x-model="line.vehicleCompatibility"]').waitFor({state:"visible"});
- await page.locator('[x-model="line.vehicleCompatibility"]').selectOption("2006 Scion xB");
- await page.locator('[x-model="line.demandKey"]').selectOption("project:"+ids.p+":"+ids.r);
+ await chooseModal(page.locator('select[x-model="line.vehicleCompatibility"]'),"2006 Scion xB");
+ await chooseModal(page.locator('select[x-model="line.demandKey"]'),"project:"+ids.p+":"+ids.r);
  await page.getByRole("button",{name:"Record order (no stock added)"}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).vendorOrders.length===1,selector);await saved(page);await balance(page,0,0);
  const verifyDocument=()=>app(page,a=>{const order=a.vendorOrders.find(o=>o.orderNumber==="TEST-001"),hits=a.searchGarageRecords("capture-unique-ZQ781");return {total:order?.receiptTotals?.total,text:order?.receiptSearchText,source:order?.receiptSource?.name,hit:hits.find(h=>h.type==="Vendor Receipt")?.target.orderId,orderId:order?.id};});
@@ -1398,7 +1427,7 @@ async function run(name,launcher){
  await missingCard.locator("[data-guided-prep-add]").click();
  await addModal.locator('[x-model\\.number="newPartForm.quantity"]').fill("2");
  await addModal.locator('[x-model\\.number="newPartForm.unitCost"]').fill("5");
- await addModal.locator('[x-model="newPartForm.vehicleCompatibility"]').selectOption("2006 Scion xB");
+ await chooseModal(addModal.locator('select[x-model="newPartForm.vehicleCompatibility"]'),"2006 Scion xB");
  const beforeCapture=await app(page,a=>JSON.stringify({inventory:a.inventory,requirements:a.selectedProject.partRequirements,orders:a.vendorOrders,ledger:a.inventoryLedger}));
  await app(page,a=>{const save=a.saveToStorage;a.saveToStorage=async function(){a.saveToStorage=save;return false;};});
  await addModal.getByRole("button",{name:"Save & link to requirement",exact:true}).click();
@@ -1548,7 +1577,7 @@ async function run(name,launcher){
  assert.equal(await guided.locator("[data-guided-stage-toggle]").isVisible(),false);
  await guided.locator("[data-guided-secondary-tools]").getByText("Work tools & records",{exact:true}).waitFor({state:"visible"});
  await guided.locator("[data-guided-secondary-tools]").getByText("Work tools & records",{exact:true}).click();await guided.getByText("Record applied torque (if applicable)",{exact:true}).waitFor();await guided.locator("[data-guided-docs]").waitFor({state:"visible"});await page.getByText("Phase resources & installation",{exact:true}).click();
- await page.locator('[x-model="guidedDraft.installId"]').selectOption(ids.r);await page.locator('[x-model="guidedDraft.installQty"]').fill("2");await page.getByRole("button",{name:"Record installed & consume reservation"}).click();
+ await chooseModal(page.locator('select[x-model="guidedDraft.installId"]'),ids.r);await page.locator('[x-model="guidedDraft.installQty"]').fill("2");await page.getByRole("button",{name:"Record installed & consume reservation"}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).inventory.find(x=>x.partNumber==="FIX-1")?.quantity===0,selector);await saved(page);await balance(page,0,0);
  if(await guided.locator("[data-guided-stage-toggle]").isVisible()&&await guided.locator("[data-guided-stage-toggle]").getAttribute("aria-expanded")!=="true")await guided.locator("[data-guided-stage-toggle]").click();
  await complete("Confirm work complete →");await page.getByRole("heading",{name:"Verify repair and record outcome",exact:true}).waitFor();await assertPrep();assert.equal(await guided.getByRole("button",{name:"Confirm final inspection →",exact:true}).isDisabled(),true);await guided.locator("[data-guided-deferred]").getByRole("button",{name:"Record verification result",exact:true}).click();await saved(page);assert.equal(await guided.getByRole("button",{name:"Confirm final inspection →",exact:true}).isEnabled(),true);await complete("Confirm final inspection →");await page.getByText("Final inspection recorded",{exact:true}).waitFor();
@@ -1736,7 +1765,7 @@ async function run(name,launcher){
  await page.getByRole("button",{name:/Report low \/ empty consumable/}).click();
  const consumable=page.getByRole("dialog",{name:"Consumable replenishment"});
  await consumable.getByRole("textbox",{name:"Consumable name"}).fill("Fixture washer fluid");
- await consumable.locator('[x-model="consumableDraft.level"]').selectOption("empty");
+ await chooseModal(consumable.locator('select[x-model="consumableDraft.level"]'),"empty");
  await consumable.getByRole("button",{name:"Save report",exact:true}).click();
  await consumable.waitFor({state:"hidden"});await saved(page);
  assert.equal(await app(page,a=>window.MotorNoteConsumables.readVehicles(a.vehicles).length),1);
@@ -1846,7 +1875,7 @@ async function run(name,launcher){
  await page.getByRole("button",{name:"Record stock used",exact:true}).click();
  const usage=page.getByRole("dialog",{name:"Record stock used"});
  const usageId=await app(page,a=>String(a.inventory.find(p=>p.partNumber==="RAGS-FIXTURE").id));
- await usage.locator('[x-model="usageDraft.id"]').selectOption(usageId);
+ await chooseModal(usage.locator('select[x-model="usageDraft.id"]'),usageId);
  await usage.locator('[x-model="usageDraft.reason"]').fill("Fixture cleanup");
  await usage.locator('[x-model="usageDraft.quantity"]').fill("2");
  await usage.getByRole("button",{name:"Confirm stock used"}).click();
@@ -2200,7 +2229,7 @@ async function run(name,launcher){
  const captureMenu=page.getByRole("dialog",{name:"Capture menu",exact:true});
  await captureMenu.getByText("Universal import",{exact:true}).click();
  await captureMenu.getByText("Manual import options",{exact:true}).click();
- await captureMenu.getByRole("combobox",{name:"Import type",exact:true}).selectOption("part");
+ await chooseModal(captureMenu.locator('select[x-model="intakeType"]'),"part");
  await captureMenu.getByRole("textbox",{name:"Document text",exact:true}).fill(productText);
  await captureMenu.getByRole("button",{name:"Review import →",exact:true}).click();
  const specPanel=page.locator("[data-amazon-spec-import]");
@@ -2558,7 +2587,7 @@ async function run(name,launcher){
  const assignmentBefore=await app(page,(a,id)=>{a.currentTab="inventory";a.inventoryView="consumable-stock";const p=a.inventory.find(x=>x.id===id);return JSON.parse(JSON.stringify({part:p,vehicle:a.vehicles[0],count:a.inventory.length}));},after.row.id);
  const consumableCard=page.locator("[data-consumable-stock] article").filter({hasText:assignmentBefore.part.description});
  await consumableCard.getByRole("button",{name:"Assign / move",exact:true}).click();
- await consumableCard.getByLabel("Assigned vehicle",{exact:true}).selectOption(String(assignmentBefore.vehicle.id));
+ await chooseModal(consumableCard.locator('select[aria-label="Assigned vehicle"]'),String(assignmentBefore.vehicle.id));
  await consumableCard.getByLabel("Storage location",{exact:true}).fill("GARAGE/OIL");
  await consumableCard.getByRole("button",{name:"Save assignment",exact:true}).click();
  await page.getByText("Assignment saved. Stock unchanged.",{exact:true}).waitFor({state:"visible"});
@@ -2582,7 +2611,7 @@ async function run(name,launcher){
  const measuredCard=page.locator("[data-consumable-stock] article").filter({hasText:assignmentBefore.part.description});
  await measuredCard.getByRole("button",{name:"Use on vehicle",exact:true}).click();
  const measuredUsage=page.getByRole("dialog",{name:"Record stock used"});
- await measuredUsage.getByLabel("Usage method",{exact:true}).selectOption("fluid");
+ await chooseModal(measuredUsage.locator('select[aria-label="Usage method"]'),"fluid");
  await measuredUsage.getByLabel("Actual fluid used",{exact:true}).fill("0.5");
  await measuredUsage.getByLabel("Full stock units remaining",{exact:true}).fill("0");
  await measuredUsage.getByText("Confirm actual volume and remaining packages",{exact:true}).click();
@@ -2598,7 +2627,7 @@ async function run(name,launcher){
  await saved(page);
  const dist=page.locator("[data-consumable-stock] article").filter({hasText:"Fixture distributed shop oil"});
  await dist.getByRole("button",{name:"Transfer quantity",exact:true}).click();
- await dist.getByLabel("Destination vehicle",{exact:true}).selectOption(String(assignmentBefore.vehicle.id));
+ await chooseModal(dist.locator('select[aria-label="Destination vehicle"]'),String(assignmentBefore.vehicle.id));
  await dist.getByLabel("Destination location",{exact:true}).fill("TRUNK");
  await dist.getByLabel("Quantity to transfer",{exact:true}).fill("2");
  await dist.getByRole("button",{name:"Confirm transfer",exact:true}).click();
@@ -2607,7 +2636,7 @@ async function run(name,launcher){
  assert.equal(distributed.part.quantity,4);assert.equal(distributed.part.unitCost,12);assert.deepEqual(distributed.pools.map(p=>p.quantity),[2,2]);
  await dist.getByRole("button",{name:"Use on vehicle",exact:true}).click();
  const distUse=page.getByRole("dialog",{name:"Record stock used"});
- await distUse.getByLabel("Source stock location",{exact:true}).selectOption(distributed.pools[1].key);
+ await chooseModal(distUse.locator('select[aria-label="Source stock location"]'),distributed.pools[1].key);
  await distUse.getByText("I confirm this product is suitable for this vehicle and the quantity was actually used.",{exact:true}).click();
  await distUse.getByLabel("Actual quantity used",{exact:false}).fill("1");
  await distUse.getByLabel("Reason",{exact:true}).fill("Fixture distributed usage");

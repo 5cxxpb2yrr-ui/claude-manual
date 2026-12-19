@@ -554,6 +554,54 @@ async function verifyPredictiveInventory(browser,name){
   await p.reload();await saved(p);
   const reconciliationPersisted=await app(p,async(a,c)=>{const order=a.vendorOrders.find(o=>o.id===c.orderId),line=order.lines[0];a.openHistoricalStock(order,line);Object.assign(a.historicalStockDraft,{quantity:1,verified:true});const repeated=await a.saveHistoricalStock();a.historicalStockDraft=null;return {repeated,quantity:a.inventory.find(p=>p.id===c.stockId).quantity,registration:line.historicalStockRegistration.quantity};},stockReconciliation);
   assert.deepEqual(reconciliationPersisted,{repeated:false,quantity:1,registration:1});
+
+  // Planned-service completion is a separate UI from the predictive Home form.
+  await app(p,async a=>{
+   const v=a.vehicles[1];a.currentTab="maintenance";
+   const make=(id,description,quantity,unit,unitCost)=>({id,description,partNumber:id,quantity,reservedQuantity:0,unit,unitCost,vehicleCompatibility:v.name});
+   a.inventory.push(make("completion-filter","Fixture completion filter",2,"each",6),make("completion-oil","Fixture completion oil",5,"qt",4),make("completion-washer","Fixture completion washer",2,"each",1));
+   const plan={id:"completion-picker-plan",vehicleId:v.id,title:"Fixture planned oil service",status:"In Progress",parts:[{inventoryId:"completion-filter",quantity:1,reserved:true,description:"Fixture completion filter"},{inventoryId:"completion-washer",quantity:1,reserved:true,description:"Fixture completion washer"}],tasks:[]};
+   a.maintenancePlans.push(plan,{id:"completion-other-plan",vehicleId:v.id,title:"Other reserved service",status:"Parts Reserved",parts:[{inventoryId:"completion-oil",quantity:2,reserved:true}],tasks:[]});
+   if(!await a.saveToStorage("Completion picker fixture"))throw Error(a.lastSaveError);
+   a.openCompleteMaintenance(plan);
+  });await saved(p);
+  const completion=p.getByRole("dialog",{name:"Complete service",exact:true});
+  const completionPicker=p.getByRole("dialog",{name:"Select service parts and materials"});
+  const completionSnapshot=()=>app(p,a=>({stock:a.inventory.filter(x=>String(x.id).startsWith("completion-")).map(x=>[x.id,x.quantity]),plan:a.maintenancePlans.find(x=>x.id==="completion-picker-plan"),logs:a.logs.filter(x=>x.maintenancePlanId==="completion-picker-plan"),ledger:a.inventoryLedger.filter(e=>e.reference?.action==="maintenance-plan-use").length}));
+  const originalCompletion=await completionSnapshot();
+  await completion.getByRole("button",{name:"Choose inventory used"}).click();
+  await completionPicker.getByLabel("Search service inventory").fill("completion-oil");
+  await completionPicker.getByRole("button",{name:/Fixture completion oil/}).click();
+  await completionPicker.getByRole("button",{name:"Cancel",exact:true}).click();
+  assert.deepEqual(await completionSnapshot(),originalCompletion,"Cancel must not mutate plan, stock, or ledger");
+  assert.equal(await app(p,a=>a.completeMaintenanceForm.parts.length),2);
+  await completion.getByRole("button",{name:"Choose inventory used"}).click();
+  await completionPicker.getByRole("button",{name:"Remove Fixture completion washer"}).click();
+  await completionPicker.getByLabel("Search service inventory").fill("completion-oil");
+  await completionPicker.getByRole("button",{name:/Fixture completion oil/}).click();
+  await completionPicker.getByLabel("Quantity for Fixture completion oil").fill("4");
+  await completionPicker.getByRole("button",{name:"Use selected (2)",exact:true}).click();
+  assert.match(await completionPicker.getByRole("alert").textContent(),/available stock/);
+  await completionPicker.getByLabel("Quantity for Fixture completion oil").fill("1.5");
+  await completionPicker.getByRole("button",{name:"Use selected (2)",exact:true}).click();
+  await completionPicker.waitFor({state:"hidden"});
+  assert.deepEqual(await completionSnapshot(),originalCompletion,"Applying picker is draft-only");
+  await completion.getByRole("checkbox",{name:/I completed the service/}).check();
+  await app(p,a=>{const save=a.saveToStorage;a.saveToStorage=async function(){a.saveToStorage=save;return false;};});
+  assert.equal(await app(p,a=>a.completeMaintenancePlan()),false);
+  assert.deepEqual(await completionSnapshot(),originalCompletion,"Failed save must roll back all records");
+  await ctx.setOffline(true);
+  await completion.getByRole("button",{name:"Complete & Record Service"}).click();
+  await completion.waitFor({state:"hidden"});await saved(p);
+  const recorded=await completionSnapshot();
+  assert.deepEqual(recorded.stock.map(x=>x[1]),[1,3.5,2]);assert.equal(recorded.logs.length,1);assert.equal(recorded.logs[0].cost,0);
+  assert.equal(recorded.logs[0].installedParts.length,2);assert.equal(recorded.logs[0].materialConsumedValue,12);
+  assert.equal(recorded.plan.status,"Completed");assert.equal(recorded.plan.parts.find(r=>r.inventoryId==="completion-washer").status,"Cancelled");
+  assert.equal(recorded.ledger,2);
+  await ctx.setOffline(false);await p.reload();await saved(p);assert.deepEqual(await completionSnapshot(),recorded);
+  assert.equal(await app(p,a=>{a.openCompleteMaintenance(a.maintenancePlans.find(x=>x.id==="completion-picker-plan"));return a.modals.completeMaintenance;}),false);
+  console.log(name,"planned service inventory modal cancellation, reservation exclusion, fractional use, rollback, offline save and reload passed");
+
   console.log(name,"historical physical count, receipt allocation, duplicate prevention and persistence passed");
   console.log(name,"installed component source association, no stock change, exact schedule override, reload and service recurrence passed");
   console.log(name,"predictive Home card, cross-vehicle context, fractional inventory, rollback, offline completion, reload and duplicate protection passed");

@@ -839,12 +839,32 @@
 				</div>
 
 				<!-- COMPLETE MAINTENANCE MODAL -->
-				<div x-show="modals.completeMaintenance" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4" x-transition.opacity>
-					<div class="w-full max-w-md bg-zinc-900 border border-emerald-500/30 rounded-2xl p-6 shadow-2xl space-y-4" @click.away="modals.completeMaintenance=false">
-						<h3 class="text-base font-bold text-white">Complete Service</h3><p class="text-xs text-zinc-400" x-text="selectedMaintenancePlan ? selectedMaintenancePlan.title : ''"></p>
-						<div class="grid grid-cols-2 gap-3 text-xs"><div><label class="text-zinc-400">Mileage</label><input type="number" x-model.number="completeMaintenanceForm.mileage" class="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></div><div><label class="text-zinc-400">Date</label><input type="date" x-model="completeMaintenanceForm.date" class="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></div><div><label class="text-zinc-400">Parts</label><input type="number" x-model.number="completeMaintenanceForm.partsCost" class="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></div><div><label class="text-zinc-400">Labor</label><input type="number" x-model.number="completeMaintenanceForm.labor" class="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></div><div><label class="text-zinc-400">Other</label><input type="number" x-model.number="completeMaintenanceForm.other" class="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></div></div>
-						<textarea x-model="completeMaintenanceForm.notes" rows="3" placeholder="Service notes" class="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-3 text-xs text-white"></textarea>
-						<p class="text-xs text-zinc-400">Enter actual cash expenses only. Reserved stock is deducted separately; do not count already-recorded purchases again.</p><label class="flex gap-2 text-xs"><input type="checkbox" x-model="completeMaintenanceForm.verified">I completed the service and used the reserved parts listed on this plan.</label><button @click="completeMaintenancePlan()" :disabled="maintenanceMutationBusy||!completeMaintenanceForm.verified" class="w-full py-3 bg-emerald-500 text-zinc-950 font-black rounded-xl">Complete & Record Service</button>
+				<div x-show="modals.completeMaintenance" role="dialog" aria-modal="true" aria-label="Complete service" data-complete-maintenance class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3" x-transition.opacity>
+					<div class="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain bg-zinc-900 border border-emerald-500/30 rounded-2xl p-4 shadow-2xl space-y-4" @click.away="if(!$refs.maintenanceCompletionPicker.open&&!maintenanceMutationBusy)modals.completeMaintenance=false">
+						<div class="flex justify-between items-center gap-2"><h3 class="text-base font-bold text-white">Complete Service</h3><button type="button" :disabled="maintenanceMutationBusy" @click="modals.completeMaintenance=false" class="garage-tap text-zinc-300 px-2">Close</button></div><p class="text-sm text-zinc-400" x-text="selectedMaintenancePlan ? selectedMaintenancePlan.title : ''"></p>
+						<div class="grid grid-cols-2 gap-3 text-xs"><label class="text-zinc-400 min-w-0">Mileage<input type="number" x-model.number="completeMaintenanceForm.mileage" class="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></label><label class="text-zinc-400 min-w-0">Date<input type="date" x-model="completeMaintenanceForm.date" class="w-full min-w-0 mt-1 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></label></div>
+						<section aria-label="Parts and materials used" class="rounded-xl border border-blue-400/40 bg-zinc-950 p-3 space-y-2">
+						 <h4 class="font-bold text-white">Parts &amp; materials used</h4>
+						 <button type="button" :disabled="maintenanceMutationBusy" @click="openMaintenanceCompletionPicker()" class="garage-tap w-full rounded-xl border border-blue-400/60 px-3 text-blue-300 font-bold flex items-center justify-between gap-2"><span>Choose inventory used</span><span aria-hidden="true">⌄</span></button>
+						 <p x-show="!(completeMaintenanceForm.parts||[]).length" class="text-xs text-zinc-400">No inventory selected.</p>
+						 <template x-for="row in (completeMaintenanceForm.parts||[])" :key="row.inventoryId"><div class="text-sm flex items-start justify-between gap-2 border-t border-zinc-800 pt-2"><div class="min-w-0"><strong class="block break-words" x-text="row.description"></strong><small class="text-zinc-400 break-all" x-text="row.partNumber||''"></small></div><span class="shrink-0 text-emerald-300" x-text="row.quantity+' '+row.unit"></span></div></template>
+						 <p class="text-xs text-zinc-400">Stock is deducted only when the service is recorded.</p>
+						</section>
+						<section aria-label="Additional cash expenses" class="space-y-2"><h4 class="font-bold text-white">Additional cash expenses</h4><div class="grid grid-cols-2 gap-3 text-xs"><label class="text-zinc-400">Additional parts cost ($)<input type="number" min="0" step="0.01" x-model.number="completeMaintenanceForm.partsCost" class="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></label><label class="text-zinc-400">Labor ($)<input type="number" min="0" step="0.01" x-model.number="completeMaintenanceForm.labor" class="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></label><label class="text-zinc-400">Other ($)<input type="number" min="0" step="0.01" x-model.number="completeMaintenanceForm.other" class="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white"></label></div><p class="text-xs text-zinc-400">Only new cash expenses. Do not count stock or previously recorded purchases again.</p></section>
+						<textarea aria-label="Service notes" x-model="completeMaintenanceForm.notes" rows="2" placeholder="Service notes" class="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-3 text-xs text-white"></textarea>
+						<label class="flex gap-2 text-sm"><input type="checkbox" x-model="completeMaintenanceForm.verified">I completed the service and confirm the inventory and quantities shown above.</label><p role="alert" x-show="maintenanceCompletionError" x-text="maintenanceCompletionError" class="text-sm text-rose-300"></p><button @click="completeMaintenancePlan()" :disabled="maintenanceMutationBusy||!completeMaintenanceForm.verified" class="garage-tap w-full py-3 bg-emerald-500 text-zinc-950 font-black rounded-xl">Complete &amp; Record Service</button>
+						<dialog x-ref="maintenanceCompletionPicker" aria-label="Select service parts and materials" aria-modal="true" class="mn-picker-dialog" @cancel.prevent="closeMaintenanceCompletionPicker()" @click.self="closeMaintenanceCompletionPicker()">
+						 <div class="mn-picker-panel">
+						  <header class="mn-picker-head"><h2>Parts &amp; materials used</h2><button type="button" @click="closeMaintenanceCompletionPicker()" class="mn-picker-exit">Cancel</button></header>
+						  <input type="search" aria-label="Search service inventory" x-model="maintenanceCompletionSearch" placeholder="Search name or part number" class="mn-picker-search">
+						  <div class="mn-picker-list">
+						   <template x-if="maintenanceCompletionDraft.length"><section class="space-y-2"><h3 class="font-bold text-blue-300">Selected inventory</h3><template x-for="row in maintenanceCompletionDraft" :key="row.inventoryId"><div class="rounded-xl border border-blue-400/50 p-3 space-y-2"><div class="flex items-start justify-between gap-2"><div class="min-w-0"><strong class="block break-words" x-text="row.description"></strong><small class="text-zinc-400" x-text="row.partNumber||''"></small></div><button type="button" class="garage-tap text-rose-300 px-2" :aria-label="'Remove '+row.description" @click="maintenanceCompletionDraft=maintenanceCompletionDraft.filter(r=>r.inventoryId!==row.inventoryId)">Remove</button></div><label class="block text-sm">Quantity (<span x-text="row.unit"></span>)<input type="number" min="0" step="any" inputmode="decimal" :aria-label="'Quantity for '+row.description" x-model="row.quantity" class="w-full p-2 rounded-lg bg-zinc-950 border border-zinc-700"></label><label x-show="maintenanceCompletionEligibility(inventory.find(p=>String(p.id)===row.inventoryId),selectedMaintenancePlan).confirm" class="flex gap-2 text-sm"><input type="checkbox" x-model="row.fitmentConfirmed">Confirm fitment for this vehicle</label><p class="text-xs text-rose-300" x-text="maintenanceCompletionEligibility(inventory.find(p=>String(p.id)===row.inventoryId),selectedMaintenancePlan).reason"></p></div></template></section></template>
+						   <h3 class="font-bold text-zinc-300">Available inventory</h3><p x-show="!maintenanceCompletionChoices.length" class="text-sm text-zinc-400">No matching compatible stock.</p>
+						   <template x-for="part in maintenanceCompletionChoices" :key="part.id"><button type="button" @click="selectMaintenanceCompletionPart(part)" class="mn-picker-option"><strong class="block" x-text="part.displayDescription||part.description"></strong><small class="block text-zinc-400" x-text="part.partNumber||'No part number'"></small><small class="block text-emerald-300" x-text="maintenanceCompletionEligibility(part,selectedMaintenancePlan).available+' '+(part.unit||'each')+' available'"></small></button></template>
+						  </div>
+						  <footer class="p-3 border-t border-zinc-700 space-y-2"><p role="alert" x-show="maintenanceCompletionPickerError" x-text="maintenanceCompletionPickerError" class="text-rose-300 text-sm"></p><button type="button" @click="applyMaintenanceCompletionPicker()" class="garage-tap w-full rounded-xl bg-blue-600 text-white font-bold" x-text="'Use selected ('+maintenanceCompletionDraft.length+')'"></button></footer>
+						 </div>
+						</dialog>
 					</div>
 				</div>
 
@@ -3654,7 +3674,8 @@
 					volumeCountDraft:null,volumeCountBusy:false,volumeCountError:"",packageMeasureDraft:null,barcodeAutoLookup:true,barcodeProductSelection:null,barcodeLegacyBusy:false,barcodeProduct:null,barcodeProductBusy:false,barcodeProductStatus:"",barcodeProductRun:0,inventoryBarcodeLive:false,inventoryBarcodeStatus:"",inventoryBarcodeSession:null,inventoryBarcodeGeneration:0,inventoryBarcodeNotice:"",editingInventoryId:null,inventoryEditorTab:"stock",projectStockBusy:false,inventorySaving:false,inventoryError:"",newPartForm: { partNumber: '', vendor: '', description: '', quantity: 1, unitCost: 10.00 },
 					maintenancePlanForm: { scheduleId: '', vehicleId: '', title: '', priority: 'Medium', targetMileage: 0, targetDate: '', estimatedMin: 0, estimatedMax: 0, notes: '', parts: [] },
 					selectedMaintenancePlan: null,
-					completeMaintenanceForm: { mileage: 0, date: '', partsCost: 0, labor: 0, other: 0, notes: '' },
+					completeMaintenanceForm: { mileage: 0, date: '', partsCost: 0, labor: 0, other: 0, notes: '', parts: [] },
+ maintenanceCompletionDraft:[],maintenanceCompletionSearch:'',maintenanceCompletionPickerError:'',maintenanceCompletionError:'',
 					projectCompletionForm: { mileage: 0, date: '', notes: '', verified: false },
 					maintenancePartDraft: { inventoryId: '', quantity: 1 },
 					tempVehicleForm: { name: '', engine: '', vin: '', oilType: '', oilCapacity: '' },
@@ -8288,11 +8309,58 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  try{plan.status="In Progress";plan.startedAt=plan.startedAt||new Date().toISOString();if(!await this.saveToStorage())throw Error(this.lastSaveError||"Could not start maintenance.");return true;}
  catch(e){for(const k of Object.keys(plan))if(!Object.hasOwn(before,k))delete plan[k];Object.assign(plan,before);alert(e.message);return false;}finally{this.maintenanceMutationBusy=false;}
  },
+ maintenanceCompletionInactive(req){return req.used||/^(used|installed|cancelled|canceled)$/i.test(req.status||"");},
+ maintenanceCompletionEligibility(part,plan){
+  const v=this.vehicles.find(v=>String(v.id)===String(plan?.vehicleId)),norm=x=>String(x||"").trim().toLowerCase(),fit=norm(part?.vehicleCompatibility);
+  if(!part||!v||part.manualArchive||part.componentConversion)return {available:0,reason:"Stock missing, archived or converted.",confirm:false};
+  if(part.stockAllocations?.length)return {available:0,reason:"Distributed stock: transfer to primary first.",confirm:false};
+  if(part.assignedVehicleId&&String(part.assignedVehicleId)!==String(v.id))return {available:0,reason:"Assigned to another vehicle.",confirm:false};
+  if(fit&&fit!=="not verified"&&fit!=="universal"&&fit!==norm(v.name)&&fit!==norm(v.id))return {available:0,reason:"Fitment recorded for another vehicle.",confirm:false};
+  const on=Number(part.quantity),held=Number(part.reservedQuantity||0);let other=0;
+  try{other=this.legacyMaintenanceHeld(part.id,plan.id);}catch(e){return {available:0,reason:e.message,confirm:false};}
+  const available=on-held-other;
+  if(!Number.isFinite(available)||!Number.isFinite(held)||held<0||available<=0)return {available:0,reason:"No available stock after other reservations.",confirm:false};
+  return {available,reason:"",confirm:!fit||fit==="not verified"};
+ },
+ maintenanceCompletionInitialParts(plan){
+  const rows=new Map();
+  for(const req of plan.parts||[]){if(this.maintenanceCompletionInactive(req))continue;const id=String(req.inventoryId),p=this.inventory.find(x=>String(x.id)===id),existing=rows.get(id);
+   if(existing){existing.quantity=Number(existing.quantity)+Number(req.quantity);continue;}
+   rows.set(id,{inventoryId:id,description:p?.displayDescription||p?.description||req.description||"Unknown part",partNumber:p?.partNumber||req.partNumber||"",unit:p?.unit||req.unit||"each",quantity:req.quantity,fitmentConfirmed:String(req.fitmentConfirmedForVehicle||"")===String(plan.vehicleId)});
+  }return [...rows.values()];
+ },
+ openMaintenanceCompletionPicker(){
+  if(this.maintenanceMutationBusy||!this.selectedMaintenancePlan)return;
+  this.maintenanceCompletionDraft=(this.completeMaintenanceForm.parts||[]).map(r=>({...r}));this.maintenanceCompletionSearch="";this.maintenanceCompletionPickerError="";this.$refs.maintenanceCompletionPicker.showModal();
+ },
+ closeMaintenanceCompletionPicker(){this.$refs.maintenanceCompletionPicker.close();this.maintenanceCompletionDraft=[];this.maintenanceCompletionPickerError="";},
+ get maintenanceCompletionChoices(){
+  const plan=this.selectedMaintenancePlan;if(!plan)return [];const q=String(this.maintenanceCompletionSearch||"").trim().toLowerCase();
+  return this.inventory.filter(p=>!this.maintenanceCompletionDraft.some(r=>r.inventoryId===String(p.id))&&!this.maintenanceCompletionEligibility(p,plan).reason&&(!q||[p.description,p.displayDescription,p.partNumber,p.vendor,p.barcode].some(x=>String(x||"").toLowerCase().includes(q))));
+ },
+ selectMaintenanceCompletionPart(part){
+  const e=this.maintenanceCompletionEligibility(part,this.selectedMaintenancePlan),id=String(part.id);if(e.reason||this.maintenanceCompletionDraft.some(r=>r.inventoryId===id))return;
+  this.maintenanceCompletionDraft.push({inventoryId:id,description:part.displayDescription||part.description,partNumber:part.partNumber||"",unit:part.unit||"each",quantity:Math.min(1,e.available),fitmentConfirmed:false});
+ },
+ validateMaintenanceCompletionParts(plan,rows){
+  const seen=new Set(),selected=[];
+  for(const row of rows){const id=String(row.inventoryId),matches=this.inventory.filter(p=>String(p.id)===id),p=matches[0],e=this.maintenanceCompletionEligibility(p,plan),qty=Number(row.quantity),unit=p?.unit||"each",cost=Number(p?.unitCost||0);
+   if(matches.length!==1||e.reason||seen.has(id))throw Error(e.reason||"Review duplicate or missing inventory.");
+   if(e.confirm&&row.fitmentConfirmed!==true)throw Error("Confirm fitment for "+(p.displayDescription||p.description)+".");
+   if(!Number.isFinite(qty)||qty<=0||qty>e.available||(["each","ea","piece","pieces"].includes(unit.toLowerCase())&&!Number.isInteger(qty))||!Number.isFinite(cost)||cost<0||String(row.unit)!==String(unit))throw Error("Review quantity, unit and available stock for "+p.description+".");
+   seen.add(id);selected.push({inventoryId:p.id,description:p.description,partNumber:p.partNumber||"",quantity:qty,unit,unitCost:cost,reserved:true,...(e.confirm?{fitmentConfirmedForVehicle:plan.vehicleId}:{})});
+  }
+  return selected;
+ },
+ applyMaintenanceCompletionPicker(){
+  try{this.validateMaintenanceCompletionParts(this.selectedMaintenancePlan,this.maintenanceCompletionDraft);this.completeMaintenanceForm.parts=this.maintenanceCompletionDraft.map(r=>({...r,quantity:Number(r.quantity)}));this.completeMaintenanceForm.verified=false;this.maintenanceCompletionError="";this.closeMaintenanceCompletionPicker();}
+  catch(e){this.maintenanceCompletionPickerError=e.message;}
+ },
  openCompleteMaintenance(plan){
  if(!plan||/^(completed|cancelled|canceled|archived)$/i.test(plan.status||""))return;
  const linked=this.maintenanceLinkedProject(plan);if(linked){this.currentTab="projects";this.openProjectDetail(linked);return;}
  this.selectedMaintenancePlan=plan;const vehicle=this.vehicles.find(v=>String(v.id)===String(plan.vehicleId));
- this.completeMaintenanceForm={mileage:vehicle?.odometer||0,date:this.toolToday(),partsCost:0,labor:0,other:0,notes:plan.notes||"",verified:false};this.modals.completeMaintenance=true;
+ this.completeMaintenanceForm={mileage:vehicle?.odometer||0,date:this.toolToday(),partsCost:0,labor:0,other:0,notes:plan.notes||"",verified:false,parts:this.maintenanceCompletionInitialParts(plan)};this.maintenanceCompletionError="";this.modals.completeMaintenance=true;
  },
  async completeMaintenancePlan(){
  const plan=this.selectedMaintenancePlan,f=this.completeMaintenanceForm;
@@ -8303,13 +8371,17 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  const prior={...plan},oldStock=this.inventory,oldLogs=this.logs,oldMileage=vehicle.odometer;this.maintenanceMutationBusy=true;this.inventorySaving=true;
  try{
  if(this.logs.some(l=>String(l.maintenancePlanId||"")===String(plan.id)||String(l.id)==="maintenance-service-"+plan.id))throw Error("A service record already exists for this plan; reconcile history.");
- const next=this.maintenanceStockPlan(plan,true),total=costs.reduce((a,b)=>a+b,0),now=new Date().toISOString();
- const log={id:"maintenance-service-"+plan.id,vehicleId:vehicle.id,vehicle:vehicle.name,mileage,date:f.date,serviceType:plan.title,category:"Maintenance",cost:total,notes:f.notes||"",attachments:[],history:[],maintenancePlanId:plan.id,...(plan.scheduleId!=null?{scheduleId:plan.scheduleId}:{})};
+ const selected=Array.isArray(f.parts)?this.validateMaintenanceCompletionParts(plan,f.parts):null;
+ if(selected?.length&&this.inventoryIntegrity?.ledgerIssues?.length)throw Error("Resolve inventory integrity issues before recording stock use.");
+ const effective=selected?{...plan,parts:[...(plan.parts||[]).filter(r=>this.maintenanceCompletionInactive(r)),...(plan.parts||[]).filter(r=>!this.maintenanceCompletionInactive(r)&&!selected.some(x=>String(x.inventoryId)===String(r.inventoryId))).map(r=>({...r,reserved:false,status:"Cancelled"})),...selected]}:plan;
+ const next=this.maintenanceStockPlan(effective,true),total=costs.reduce((a,b)=>a+b,0),now=new Date().toISOString();
+ const installedParts=(selected||[]).map(r=>({itemId:r.inventoryId,description:r.description,partNumber:r.partNumber,quantity:r.quantity,unit:r.unit,unitCost:r.unitCost,materialCost:r.quantity*r.unitCost,timestamp:now}));
+ const log={id:"maintenance-service-"+plan.id,vehicleId:vehicle.id,vehicle:vehicle.name,mileage,date:f.date,serviceType:plan.title,category:"Maintenance",cost:total,notes:f.notes||"",attachments:[],history:[],maintenancePlanId:plan.id,...(selected?{installedParts,materialConsumedValue:installedParts.reduce((n,r)=>n+r.materialCost,0)}:{}),...(plan.scheduleId!=null?{scheduleId:plan.scheduleId}:{})};
  this.inventory=next.inventory;this.logs=[log,...oldLogs];Object.assign(plan,{parts:next.parts,status:"Completed",completedAt:now,actualCost:total,completion:100,tasks:(plan.tasks||[]).map(t=>({...t,done:true}))});
  if(mileage>Number(vehicle.odometer||0))vehicle.odometer=mileage;
- if(!await this.saveToStorage("Maintenance completed",{maintenancePlanId:plan.id,serviceLogId:log.id}))throw Error(this.lastSaveError||"Maintenance save failed.");
+ if(!await this.saveToStorage("Maintenance completed",{action:"maintenance-plan-use",maintenancePlanId:plan.id,serviceLogId:log.id,items:installedParts}))throw Error(this.lastSaveError||"Maintenance save failed.");
  this.modals.completeMaintenance=false;this.selectedMaintenancePlan=null;return true;
- }catch(e){this.inventory=oldStock;this.logs=oldLogs;vehicle.odometer=oldMileage;for(const k of Object.keys(plan))if(!Object.hasOwn(prior,k))delete plan[k];Object.assign(plan,prior);alert(e.message);return false;}
+ }catch(e){this.inventory=oldStock;this.logs=oldLogs;vehicle.odometer=oldMileage;for(const k of Object.keys(plan))if(!Object.hasOwn(prior,k))delete plan[k];Object.assign(plan,prior);this.maintenanceCompletionError=e.message;return false;}
  finally{this.maintenanceMutationBusy=false;this.inventorySaving=false;}
  },
  async cancelMaintenancePlan(plan){

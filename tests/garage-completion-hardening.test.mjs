@@ -61,3 +61,13 @@ test("finish review places actionable requirements first and retains one sticky 
  assert.doesNotMatch(review,/@click="guidedFinishService\(selectedProject\)"/);
  assert.match(garage,/x-text="guidedPrimaryLabel\(selectedProject,guidedActivePhase\(selectedProject\)\)"/);
 });
+
+test("service review prefills confirmed repair mileage without mutating vehicle",()=>{
+ const app=fixture(),p=app.projects[0];p.guidedExecution={status:"completed",preflight:{vehicleId:"v",mileage:123,confirmedAt:"2026-12-18T12:00:00Z"}};
+ app.projectReadyToComplete=()=>true;
+ app.openProjectCompletion(p);
+ assert.equal(app.projectCompletionForm.mileage,123);
+ assert.equal(app.vehicles[0].odometer,100);
+ p.guidedExecution.preflight.vehicleId="other";app.openProjectCompletion(p);
+ assert.equal(app.projectCompletionForm.mileage,100);
+});

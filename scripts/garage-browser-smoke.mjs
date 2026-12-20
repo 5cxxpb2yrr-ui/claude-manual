@@ -2366,6 +2366,38 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").publicProductSpecs.length),2);
  await app(page,a=>{a.modals.newPart=false;});
  console.log(name,"generic pasted and retrieved specifications preserve existing quantity and cost");
+ phase="unified part identification source chooser";
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();});
+ const partChooser=page.getByRole("group",{name:"Part identification methods",exact:true}),partDialog=page.getByRole("dialog",{name:"Inventory item",exact:true}),partStock=partDialog.locator('[data-inventory-section="stock"]');
+ await partChooser.waitFor({state:"visible"});assert.equal(await partStock.isVisible(),false);
+ await partChooser.getByRole("button",{name:"Enter manually",exact:true}).click();await partStock.waitFor({state:"visible"});
+ await partDialog.getByRole("button",{name:"Change method",exact:true}).click();
+ await partChooser.getByRole("button",{name:"Scan barcode",exact:true}).click();
+ await partDialog.getByRole("region",{name:"Inventory barcode",exact:true}).waitFor({state:"visible"});
+ await partDialog.getByRole("button",{name:"Change method",exact:true}).click();
+ await partChooser.getByRole("button",{name:"Product link / specs",exact:true}).click();
+ await specPanel.getByRole("textbox",{name:"Product source link",exact:true}).waitFor({state:"visible"});
+ await partDialog.getByRole("button",{name:"Change method",exact:true}).click();
+ await partChooser.getByRole("button",{name:"Photo / datasheet",exact:true}).click();
+ const specFile=specPanel.locator("[data-part-spec-file]");
+ assert.equal(await specFile.getByLabel("Take specification photo",{exact:true}).getAttribute("capture"),"environment");
+ assert.equal(await specFile.getByLabel("Choose specification photo",{exact:true}).getAttribute("capture"),null);
+ const rawSpec="Brand: Fixture\nMPN: SPEC-FIXTURE\nMaterial: Steel\nLength: 18 mm";
+ const beforeFile=await app(page,a=>JSON.stringify({inventory:a.inventory,docs:a.sourceDocuments,ledger:a.inventoryLedger}));
+ await specFile.getByLabel("Choose specification datasheet",{exact:true}).setInputFiles({name:"fixture-datasheet.txt",mimeType:"text/plain",buffer:Buffer.from(rawSpec)});
+ await specFile.getByText("fixture-datasheet.txt",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await specPanel.getByRole("textbox",{name:"Product specifications",exact:true}).inputValue(),rawSpec);
+ assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,docs:a.sourceDocuments,ledger:a.inventoryLedger})),beforeFile,"File reading must not commit records");
+ await specPanel.getByRole("textbox",{name:"Product title",exact:true}).fill("Fixture datasheet");
+ await specPanel.getByRole("button",{name:"Review specifications",exact:true}).click();
+ await specPanel.getByText("18 mm",{exact:true}).waitFor({state:"visible"});
+ await specPanel.getByRole("button",{name:/Use existing part:/}).click();
+ await specPanel.getByRole("button",{name:"Save specifications to this part",exact:true}).click();await saved(page);
+ assert.deepEqual(await partInfo(),imported);
+ await page.reload();await saved(page);
+ assert.equal(await app(page,a=>{const p=a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE");return p.publicProductSpecs.length===3&&a.sourceDocuments.some(d=>d.source?.name==="fixture-datasheet.txt"&&d.source.base64&&d.links.some(l=>l.kind==="part"&&String(l.id)===String(p.id)));}),true);
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"unified part method chooser and original datasheet persistence passed");
 
 
  await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventoryArchiveFilter="active";a.inventorySearch="";a.openEditPartModal(a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE"));});

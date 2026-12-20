@@ -67,3 +67,27 @@ test("generic product specifications preserve technical attributes and source wi
  assert.throws(()=>api.applyToPart({},local),/manufacturer part/);
  assert.equal(api.parseImport(pasted,url,"Wagner").provider,"Amazon");
 });
+
+test("freeform photographed motor-oil label resolves OCR grade and corroborated container capacity without inventing a part number",()=>{
+ const raw="KIRKLAND\nFULL SYNTHETIC\nSAE OW-20\nMOTOR OIL\ndexos\"1\nGM APPROVED-GEN 3\n5 US OT (4.73 L / 1.25°GAL)\n9 US QT";
+ const l=api.labelRecognition(raw);
+ assert.equal(l.brand,"Kirkland Signature");
+ assert.equal(l.grade,"0W-20");
+ assert.equal(l.formulation,"Full synthetic");
+ assert.deepEqual(l.measure,{amount:5,unit:"qt"});
+ assert.equal(l.attributes.find(a=>a.name==="Approval").value,"dexos1 Gen 3");
+ const s=api.labelImport(l.text,"",l.title);
+ assert.equal(s.partNumber,"");assert.equal(s.barcode,"");assert.ok(s.labelIdentity);
+ assert.throws(()=>api.applyToPart({},s),/Confirm/);
+ const created=api.applyToPart({id:"photo" },s,{manualConfirmed:true});
+ assert.equal(created.inventoryClass,"consumable");assert.equal(created.consumableCategory,"engine-oil");
+ assert.equal(created.quantity,0);assert.equal(created.unitCost,0);assert.equal(created.vehicleCompatibility,"");
+ assert.deepEqual(created.packageMeasure,{amount:5,unit:"qt",basis:"one-stock-unit",confirmed:true});
+ assert.deepEqual(api.matches(s,[created]),[created]);
+ const prior={...created,quantity:2,unitCost:14,vehicleCompatibility:"verified separately"};
+ const updated=api.applyToPart(prior,s,{existing:true,manualConfirmed:true});
+ assert.equal(updated.quantity,2);assert.equal(updated.unitCost,14);assert.equal(updated.vehicleCompatibility,"verified separately");
+ assert.equal(api.labelRecognition("KIRKLAND FULL SYNTHETIC SAE 0W-20 MOTOR OIL SAE 5W-30 5 QT").grade,"");
+ assert.equal(api.labelRecognition("KIRKLAND FULL SYNTHETIC SAE 0W-20 MOTOR OIL 5 QT 9 QT").measure,null);
+ assert.equal(api.labelRecognition("MOTOR OIL FILTER SAE 0W-20").recognized,false);
+});

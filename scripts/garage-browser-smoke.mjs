@@ -2398,6 +2398,21 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>{const p=a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE");return p.publicProductSpecs.length===3&&a.sourceDocuments.some(d=>d.source?.name==="fixture-datasheet.txt"&&d.source.base64&&d.links.some(l=>l.kind==="part"&&String(l.id)===String(p.id)));}),true);
  await app(page,a=>{a.modals.newPart=false;});
  console.log(name,"unified part method chooser and original datasheet persistence passed");
+ phase="photo label identity without barcode";
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();});
+ await partChooser.getByRole("button",{name:"Photo / datasheet",exact:true}).click();
+ await app(page,a=>{const c=window.MotorNoteCapture,old=c.extractProductLabelText;c.extractProductLabelText=async()=>{c.extractProductLabelText=old;return {text:"Brand: Fixture Oils\nFULL SYNTHETIC\nSAE OW-20\nMOTOR OIL\n5 US OT (4.73 L / 1.25°GAL)\ndexos\"1\nGM APPROVED-GEN 3",passes:5};};});
+ await specFile.getByLabel("Choose specification photo",{exact:true}).setInputFiles({name:"fixture-oil-label.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jkS0AAAAASUVORK5CYII=","base64")});
+ await specPanel.getByText("0W-20",{exact:true}).waitFor({state:"visible"});
+ const saveLabel=specPanel.getByRole("button",{name:"Save reference-only part",exact:true});
+ assert.equal(await saveLabel.isEnabled(),false);
+ await specPanel.getByRole("checkbox",{name:/I confirm the brand, formulation/}).check();
+ await saveLabel.click();await saved(page);
+ await page.reload();await saved(page);
+ assert.equal(await app(page,a=>{const p=a.inventory.find(p=>p.description.includes("Fixture Oils")&&p.description.includes("0W-20"));return !!p&&p.quantity===0&&p.unitCost===0&&p.barcode===""&&p.partNumber===""&&p.inventoryClass==="consumable"&&p.packageMeasure.amount===5&&a.sourceDocuments.some(d=>d.source?.name==="fixture-oil-label.png"&&d.links.some(l=>l.kind==="part"&&String(l.id)===String(p.id)));}),true);
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"photo label review, no fabricated identity, zero-stock consumable, package volume and original photo persisted");
+
 
 
  await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventoryArchiveFilter="active";a.inventorySearch="";a.openEditPartModal(a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE"));});

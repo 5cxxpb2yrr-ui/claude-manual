@@ -493,7 +493,7 @@ async function loadOcr(){
 async function createReceiptOcr(progress=()=>{}){
  const engine=await loadOcr(),base=new URL(OCR_BASE,root.location.origin).href;
  const worker=await engine.createWorker("eng",1,{workerPath:base+"worker.min.js",corePath:base+"tesseract-core-lstm.wasm.js",langPath:base.slice(0,-1),workerBlobURL:false,logger:m=>progress(m.status+(Number.isFinite(m.progress)?" "+Math.round(m.progress*100)+"%":""))});
- return {async read(image){const r=await worker.recognize(image);return {text:String(r.data.text||""),confidence:Number.isFinite(r.data.confidence)?r.data.confidence:null};},close:()=>worker.terminate()};
+ return {async read(image,mode){if(mode!==undefined)await worker.setParameters({tessedit_pageseg_mode:String(mode)});const r=await worker.recognize(image);return {text:String(r.data.text||""),confidence:Number.isFinite(r.data.confidence)?r.data.confidence:null};},close:()=>worker.terminate()};
 }
 async function extractImageText(file,progress=()=>{}){
  const url=root.URL.createObjectURL(file);let canvas,ocr;
@@ -505,6 +505,29 @@ async function extractImageText(file,progress=()=>{}){
  ocr=await createReceiptOcr(progress);const result=await ocr.read(canvas);if(!result.text.trim())throw Error("No readable text. Try a clearer photo.");return result;
  }finally{if(canvas){canvas.width=0;canvas.height=0;}root.URL.revokeObjectURL(url);if(ocr)await ocr.close();}
 }
+
+async function extractProductLabelText(file,progress=()=>{}){
+ const url=root.URL.createObjectURL(file),canvas=root.document.createElement("canvas");let ocr;
+ try{
+  const img=await new Promise((resolve,reject)=>{const i=new root.Image();i.onload=()=>resolve(i);i.onerror=()=>reject(Error("Image cannot be decoded. Try JPEG or PNG."));i.src=url;});
+  const w=img.naturalWidth,h=img.naturalHeight,results=[];
+  // Sparse text and block layouts complement each other on packaging. A broad central crop
+  // magnifies a label surrounded by blank space without assuming a particular product design.
+  const passes=[[0,0,1,1,11,1],[0,0,1,1,6,1],[0,0,1,1,3,1],[.12,.25,.76,.65,11,2.5],[.12,.25,.76,.65,6,2.5],[.15,.30,.70,.54,6,3]];
+  ocr=await createReceiptOcr(progress);
+  for(let n=0;n<passes.length;n++){
+   const [x,y,bw,bh,mode,zoom]=passes[n],sw=w*bw,sh=h*bh,scale=Math.min(zoom,2600/Math.max(sw,sh),Math.sqrt(5000000/(sw*sh)));
+   canvas.width=Math.max(1,Math.round(sw*scale));canvas.height=Math.max(1,Math.round(sh*scale));
+   const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,w*x,h*y,sw,sh,0,0,canvas.width,canvas.height);
+   if(n>=3){const pixels=ctx.getImageData(0,0,canvas.width,canvas.height),data=pixels.data;let lo=255,hi=0;for(let i=0;i<data.length;i+=4){const v=Math.round(.299*data[i]+.587*data[i+1]+.114*data[i+2]);data[i]=data[i+1]=data[i+2]=v;lo=Math.min(lo,v);hi=Math.max(hi,v);}if(hi>lo){for(let i=0;i<data.length;i+=4){const v=Math.round((data[i]-lo)*255/(hi-lo));data[i]=data[i+1]=data[i+2]=v;}}ctx.putImageData(pixels,0,0);}
+   progress("Reading label · pass "+(n+1)+" of "+passes.length);
+   const r=await ocr.read(canvas,mode);if(r.text.trim())results.push(r.text.trim());
+  }
+  if(!results.length)throw Error("No readable label text. Try a close-up of the label or paste specifications.");
+  return {text:results.join("\n\n"),passes:results.length};
+ }finally{canvas.width=0;canvas.height=0;root.URL.revokeObjectURL(url);if(ocr)await ocr.close();}
+}
+
 async function extractPdfText(file,progress=()=>{}){
  const pdf=await import("/api/receipt-pdf/4.10.38/pdf.mjs");
  pdf.GlobalWorkerOptions.workerSrc="/api/receipt-pdf/4.10.38/pdf.worker.mjs";
@@ -685,5 +708,5 @@ function findDocumentDuplicate(docs,identity,receipt){
  return (docs||[]).find(d=>d.id===identity.id||d.textHash===identity.textHash||(receipt&&d.invoice&&norm(d.invoice.vendor)===norm(receipt.vendor)&&norm(d.invoice.orderNumber)===norm(receipt.orderNumber)));
 }
 
-const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,validGTIN,matches,classifyProduct,parsePackageMeasure,validatePackageMeasure,nominalPackageVolume,volumeObservationBasis,measureRemainingVolume,measuredVolumeStatus,measuredFluidUse,legacyBarcodeCandidates,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,extractProductLabelText,barcode,validGTIN,matches,classifyProduct,parsePackageMeasure,validatePackageMeasure,nominalPackageVolume,volumeObservationBasis,measureRemainingVolume,measuredVolumeStatus,measuredFluidUse,legacyBarcodeCandidates,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

@@ -2728,6 +2728,7 @@ async function run(name,launcher){
  phase="enrich already linked barcode without stock mutation";
  const beforeRefresh=await app(page,(a,id)=>{const p=a.inventory.find(p=>p.id===id);a.openEditPartModal(p);return JSON.parse(JSON.stringify({record:p,ledger:a.inventoryLedger,count:a.inventory.length,docs:a.sourceDocuments.length}));},after.row.id);
  await page.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Product",exact:true}).click();
+ await page.getByRole("group",{name:"Part identification methods",exact:true}).getByRole("button",{name:"Scan barcode",exact:true}).click();
  await page.getByRole("button",{name:"Look up product details online",exact:true}).click();
  await page.getByRole("button",{name:"Enrich existing inventory",exact:true}).click();
  await page.getByText("Product information saved to existing inventory. Stock and cost unchanged.",{exact:true}).waitFor({state:"visible"});

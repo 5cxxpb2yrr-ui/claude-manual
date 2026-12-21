@@ -2415,7 +2415,8 @@ async function run(name,launcher){
  phase="noisy coolant label review";
  await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();});
  await partChooser.getByRole("button",{name:"Photo / datasheet",exact:true}).click();
- await app(page,a=>{const c=window.MotorNoteCapture,old=c.extractProductLabelText;c.extractProductLabelText=async()=>{c.extractProductLabelText=old;return {text:"\"= HONDA' | HYUNDAY | NISSAN | SUBARU\nSEE BACKFOR ROOT DETALS\nEREX\nASIAN VEHICLE\nPree\nOLANT\nDILUTED ANTIER\nB1 canon (3.78L)\n* HONDA'| HYUNDAI | NISSAN | SUBARU |\n»\\Y/ Valvoline\nASIAN VEHICLE —\nANTIFREEZE AER 50/50\ncootmnr + () [EREED\nB1GAUON (378) wwe\nTEREX\nASIAN VEHICLE\nREAD BACK PANE\n50/50\nDO NOT ADD\n\"= HONDA AHR [NEA | SUBARU\nBACK FOR ADDITIONAL DETALS\nIER\n+7 valvoline\nASIAN VEHICLE\nBORATE FREE FORMULA\nPREDILUTED A\nNTIF\nOLANT\nB1 cao (3.78L)\nHONDA | HYUNDAI | NISSAN | SUBARU\n| Valvoline\nBR GALLON (3781)\n| ASIAN VEHICLE —\ni ANTIFREEZE fg 50/50 ee\n$1 COOLANT pred Hh",passes:7};};});
+ await specFile.getByRole("checkbox",{name:"Detailed photo scan (all 7 passes)",exact:true}).check();
+ await app(page,a=>{const c=window.MotorNoteCapture,old=c.extractProductLabelText;c.extractProductLabelText=async(_file,_progress,options)=>{c.extractProductLabelText=old;if(!options?.detailed)throw Error("Detailed scan was not requested");return {text:"\"= HONDA' | HYUNDAY | NISSAN | SUBARU\nSEE BACKFOR ROOT DETALS\nEREX\nASIAN VEHICLE\nPree\nOLANT\nDILUTED ANTIER\nB1 canon (3.78L)\n* HONDA'| HYUNDAI | NISSAN | SUBARU |\n»\\Y/ Valvoline\nASIAN VEHICLE —\nANTIFREEZE AER 50/50\ncootmnr + () [EREED\nB1GAUON (378) wwe\nTEREX\nASIAN VEHICLE\nREAD BACK PANE\n50/50\nDO NOT ADD\n\"= HONDA AHR [NEA | SUBARU\nBACK FOR ADDITIONAL DETALS\nIER\n+7 valvoline\nASIAN VEHICLE\nBORATE FREE FORMULA\nPREDILUTED A\nNTIF\nOLANT\nB1 cao (3.78L)\nHONDA | HYUNDAI | NISSAN | SUBARU\n| Valvoline\nBR GALLON (3781)\n| ASIAN VEHICLE —\ni ANTIFREEZE fg 50/50 ee\n$1 COOLANT pred Hh",passes:7};};});
  await specFile.getByLabel("Choose specification photo",{exact:true}).setInputFiles({name:"fixture-coolant-label.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGOUDDjBwMDAxMDAwMDAAAANxwE1L2upOAAAAABJRU5ErkJggg==","base64")});
  await specPanel.getByText("50/50 prediluted",{exact:true}).waitFor({state:"visible"});
  await specPanel.getByText("1 US gal / 3.78 L",{exact:true}).waitFor({state:"visible"});
@@ -2428,11 +2429,14 @@ async function run(name,launcher){
  phase="rear label barcode identity without package capacity";
  await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();});
  await partChooser.getByRole("button",{name:"Photo / datasheet",exact:true}).click();
- await app(page,a=>{const c=window.MotorNoteCapture,old=c.extractProductLabelText;c.extractProductLabelText=async()=>{c.extractProductLabelText=old;return {text:"ZEREX by Valvoline\nASIAN VEHICLE ANTIFREEZE COOLANT 50/50\nHonda Subaru\nPART NO: 861398",barcode:"074130017573",passes:3,earlyStop:true};};});
+ await app(page,a=>{const c=window.MotorNoteCapture,old=c.extractProductLabelText;c.extractProductLabelText=async(_file,_progress,options)=>{c.extractProductLabelText=old;if(options?.detailed)throw Error("Quick scan is no longer the default");return {text:"ZEREX by Valvoline\nASIAN VEHICLE ANTIFREEZE COOLANT 50/50\nHonda Subaru\nPART NO: 861398",barcode:"074130017573",passes:3,earlyStop:true};};});
  await specFile.getByLabel("Choose specification photo",{exact:true}).setInputFiles({name:"fixture-rear-label.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAF0lEQVR4nGPUCNjHwMDAwMDAxAADCBYAIcoBPKnMAoIAAAAASUVORK5CYII=","base64")});
  await specPanel.getByText("GTIN: 074130017573",{exact:true}).waitFor({state:"visible"});
- assert.equal(await specPanel.getByText(/Quick scan complete · 3 of 7 passes/).isVisible(),true);
- assert.equal(await specPanel.getByRole("img",{name:"Uploaded product label"}).isVisible(),true);
+
+ await specFile.getByRole("status").filter({hasText:/Quick scan complete · 3 of 7 passes/}).waitFor({state:"visible"});
+ const uploadedLabel=specPanel.getByRole("img",{name:"Uploaded product label"});
+ await uploadedLabel.waitFor({state:"visible"});
+ assert.match(await uploadedLabel.getAttribute("src"),/^data:image\/png;base64,/);
  assert.equal(await saveLabel.isEnabled(),false);
  await specPanel.getByRole("checkbox",{name:/I confirm this product and the identifier/}).check();
  assert.equal(await saveLabel.isEnabled(),true);

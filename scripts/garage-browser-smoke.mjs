@@ -2416,7 +2416,7 @@ async function run(name,launcher){
  await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();});
  await partChooser.getByRole("button",{name:"Photo / datasheet",exact:true}).click();
  await app(page,a=>{const c=window.MotorNoteCapture,old=c.extractProductLabelText;c.extractProductLabelText=async()=>{c.extractProductLabelText=old;return {text:"\"= HONDA' | HYUNDAY | NISSAN | SUBARU\nSEE BACKFOR ROOT DETALS\nEREX\nASIAN VEHICLE\nPree\nOLANT\nDILUTED ANTIER\nB1 canon (3.78L)\n* HONDA'| HYUNDAI | NISSAN | SUBARU |\n»\\Y/ Valvoline\nASIAN VEHICLE —\nANTIFREEZE AER 50/50\ncootmnr + () [EREED\nB1GAUON (378) wwe\nTEREX\nASIAN VEHICLE\nREAD BACK PANE\n50/50\nDO NOT ADD\n\"= HONDA AHR [NEA | SUBARU\nBACK FOR ADDITIONAL DETALS\nIER\n+7 valvoline\nASIAN VEHICLE\nBORATE FREE FORMULA\nPREDILUTED A\nNTIF\nOLANT\nB1 cao (3.78L)\nHONDA | HYUNDAI | NISSAN | SUBARU\n| Valvoline\nBR GALLON (3781)\n| ASIAN VEHICLE —\ni ANTIFREEZE fg 50/50 ee\n$1 COOLANT pred Hh",passes:7};};});
- await specFile.getByLabel("Choose specification photo",{exact:true}).setInputFiles({name:"fixture-coolant-label.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jkS0AAAAASUVORK5CYII=","base64")});
+ await specFile.getByLabel("Choose specification photo",{exact:true}).setInputFiles({name:"fixture-coolant-label.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGOUDDjBwMDAxMDAwMDAAAANxwE1L2upOAAAAABJRU5ErkJggg==","base64")});
  await specPanel.getByText("50/50 prediluted",{exact:true}).waitFor({state:"visible"});
  await specPanel.getByText("1 US gal / 3.78 L",{exact:true}).waitFor({state:"visible"});
  assert.equal(await saveLabel.isEnabled(),false);

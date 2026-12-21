@@ -91,3 +91,27 @@ test("freeform photographed motor-oil label resolves OCR grade and corroborated 
  assert.equal(api.labelRecognition("KIRKLAND FULL SYNTHETIC SAE 0W-20 MOTOR OIL 5 QT 9 QT").measure,null);
  assert.equal(api.labelRecognition("MOTOR OIL FILTER SAE 0W-20").recognized,false);
 });
+
+test("noisy Zerex coolant photo OCR identifies variant and package without inferring vehicle fitment",()=>{
+ const raw="\"= HONDA' | HYUNDAY | NISSAN | SUBARU\nSEE BACKFOR ROOT DETALS\nEREX\nASIAN VEHICLE\nPree\nOLANT\nDILUTED ANTIER\nB1 canon (3.78L)\n* HONDA'| HYUNDAI | NISSAN | SUBARU |\n»\\Y/ Valvoline\nASIAN VEHICLE —\nANTIFREEZE AER 50/50\ncootmnr + () [EREED\nB1GAUON (378) wwe\nTEREX\nASIAN VEHICLE\nREAD BACK PANE\n50/50\nDO NOT ADD\n\"= HONDA AHR [NEA | SUBARU\nBACK FOR ADDITIONAL DETALS\nIER\n+7 valvoline\nASIAN VEHICLE\nBORATE FREE FORMULA\nPREDILUTED A\nNTIF\nOLANT\nB1 cao (3.78L)\nHONDA | HYUNDAI | NISSAN | SUBARU\n| Valvoline\nBR GALLON (3781)\n| ASIAN VEHICLE —\ni ANTIFREEZE fg 50/50 ee\n$1 COOLANT pred Hh";
+ const result=api.labelRecognition(raw),attrs=Object.fromEntries(result.attributes.map(a=>[a.name,a.value]));
+ assert.equal(result.brand,"ZEREX");assert.equal(result.category,"coolant");
+ assert.equal(attrs["Manufacturer brand"],"Valvoline");assert.equal(attrs["Product line"],"Asian Vehicle");
+ assert.equal(attrs["Concentration"],"50/50 prediluted");assert.equal(attrs["Vehicle makes listed (label claim)"],"Honda, Hyundai, Nissan, Subaru");
+ assert.equal(attrs["Formula"],"Borate free");assert.equal(attrs["Package capacity"],"1 US gal / 3.78 L");
+ assert.equal(attrs["Coolant color"],undefined);assert.equal(attrs["Guarantee shown"],undefined);
+ const spec=api.labelImport(result.text,"",result.title);assert.equal(spec.labelIdentity.category,"coolant");assert.deepEqual(spec.labelIdentity.measure,{amount:1,unit:"gal"});
+ assert.throws(()=>api.applyToPart({},spec),/Confirm/);
+ const p=api.applyToPart({id:"coolant"},spec,{manualConfirmed:true});
+ assert.equal(p.inventoryClass,"consumable");assert.equal(p.consumableCategory,"coolant");assert.equal(p.quantity,0);assert.equal(p.vehicleCompatibility,"");assert.equal(p.partNumber,"");assert.equal(p.barcode,"");
+ assert.deepEqual(api.matches(spec,[p]),[p]);
+ const other=api.labelRecognition("ZEREX Valvoline ASIAN VEHICLE ANTIFREEZE COOLANT 50/50 TOYOTA 1 GALLON"),otherSpec=api.labelImport(other.text,"",other.title);
+ assert.notEqual(otherSpec.labelIdentity.key,spec.labelIdentity.key);assert.equal(api.matches(otherSpec,[p]).length,0);
+ assert.throws(()=>api.applyToPart(p,otherSpec,{existing:true,manualConfirmed:true}),/differs/);
+ const conflict=api.labelRecognition("ZEREX Valvoline ASIAN VEHICLE ANTIFREEZE COOLANT 50/50 CONCENTRATE SUBARU 1 GALLON");assert.equal(api.labelImport(conflict.text,"",conflict.title).labelIdentity,undefined);
+ assert.equal(api.labelRecognition("Valvoline BRAKE FLUID DOT 4 12 FL OZ").category,"brake-fluid");
+ assert.equal(api.labelRecognition("Castrol TRANSMISSION FLUID DEXRON VI 1 QT").category,"transmission-fluid");
+ assert.equal(api.labelRecognition("Valvoline GEAR OIL SAE 75W-90 GL-5 1 QT").category,"gear-oil");
+ assert.equal(api.labelRecognition("Valvoline POWER STEERING FLUID 1 QT").category,"power-steering-fluid");
+ assert.equal(api.labelRecognition("Prestone WINDSHIELD WASHER FLUID 1 GALLON").category,"washer-fluid");
+});

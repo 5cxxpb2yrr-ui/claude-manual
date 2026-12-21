@@ -513,7 +513,7 @@ async function extractProductLabelText(file,progress=()=>{}){
   const w=img.naturalWidth,h=img.naturalHeight,results=[];
   // Sparse text and block layouts complement each other on packaging. A broad central crop
   // magnifies a label surrounded by blank space without assuming a particular product design.
-  const passes=[[0,0,1,1,11,1],[0,0,1,1,6,1],[0,0,1,1,3,1],[.12,.25,.76,.65,11,2.5],[.12,.25,.76,.65,6,2.5],[.15,.30,.70,.54,6,3]];
+  const passes=[[0,0,1,1,11,1],[0,0,1,1,6,1],[0,0,1,1,3,1],[.12,.25,.76,.65,11,2.5],[.12,.25,.76,.65,6,2.5],[.15,.30,.70,.54,6,3],[.10,.40,.76,.49,11,2]];
   ocr=await createReceiptOcr(progress);
   for(let n=0;n<passes.length;n++){
    const [x,y,bw,bh,mode,zoom]=passes[n],sw=w*bw,sh=h*bh,scale=Math.min(zoom,2600/Math.max(sw,sh),Math.sqrt(5000000/(sw*sh)));

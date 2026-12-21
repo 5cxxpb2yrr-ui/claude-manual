@@ -2412,6 +2412,20 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>{const p=a.inventory.find(p=>p.description.includes("Fixture Oils")&&p.description.includes("0W-20"));return !!p&&p.quantity===0&&p.unitCost===0&&p.barcode===""&&p.partNumber===""&&p.inventoryClass==="consumable"&&p.packageMeasure.amount===5&&a.sourceDocuments.some(d=>d.source?.name==="fixture-oil-label.png"&&d.links.some(l=>l.kind==="part"&&String(l.id)===String(p.id)));}),true);
  await app(page,a=>{a.modals.newPart=false;});
  console.log(name,"photo label review, no fabricated identity, zero-stock consumable, package volume and original photo persisted");
+ phase="noisy coolant label review";
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();});
+ await partChooser.getByRole("button",{name:"Photo / datasheet",exact:true}).click();
+ await app(page,a=>{const c=window.MotorNoteCapture,old=c.extractProductLabelText;c.extractProductLabelText=async()=>{c.extractProductLabelText=old;return {text:"\"= HONDA' | HYUNDAY | NISSAN | SUBARU\nSEE BACKFOR ROOT DETALS\nEREX\nASIAN VEHICLE\nPree\nOLANT\nDILUTED ANTIER\nB1 canon (3.78L)\n* HONDA'| HYUNDAI | NISSAN | SUBARU |\n»\\Y/ Valvoline\nASIAN VEHICLE —\nANTIFREEZE AER 50/50\ncootmnr + () [EREED\nB1GAUON (378) wwe\nTEREX\nASIAN VEHICLE\nREAD BACK PANE\n50/50\nDO NOT ADD\n\"= HONDA AHR [NEA | SUBARU\nBACK FOR ADDITIONAL DETALS\nIER\n+7 valvoline\nASIAN VEHICLE\nBORATE FREE FORMULA\nPREDILUTED A\nNTIF\nOLANT\nB1 cao (3.78L)\nHONDA | HYUNDAI | NISSAN | SUBARU\n| Valvoline\nBR GALLON (3781)\n| ASIAN VEHICLE —\ni ANTIFREEZE fg 50/50 ee\n$1 COOLANT pred Hh",passes:7};};});
+ await specFile.getByLabel("Choose specification photo",{exact:true}).setInputFiles({name:"fixture-coolant-label.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jkS0AAAAASUVORK5CYII=","base64")});
+ await specPanel.getByText("50/50 prediluted",{exact:true}).waitFor({state:"visible"});
+ await specPanel.getByText("1 US gal / 3.78 L",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await saveLabel.isEnabled(),false);
+ await specPanel.getByRole("checkbox",{name:/I confirm the brand, exact product variant/}).check();
+ await saveLabel.click();await saved(page);await page.reload();await saved(page);
+ assert.equal(await app(page,a=>{const p=a.inventory.find(p=>p.description.includes("ZEREX Asian Vehicle"));return !!p&&p.quantity===0&&p.unitCost===0&&p.barcode===""&&p.partNumber===""&&p.vehicleCompatibility===""&&p.consumableCategory==="coolant"&&p.packageMeasure.amount===1&&p.packageMeasure.unit==="gal"&&a.sourceDocuments.some(d=>d.source?.name==="fixture-coolant-label.png"&&d.links.some(l=>l.kind==="part"&&String(l.id)===String(p.id)));}),true);
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"noisy coolant label structured review, original photo and unverified fitment persisted");
+
 
 
 

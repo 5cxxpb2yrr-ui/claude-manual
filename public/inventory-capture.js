@@ -181,31 +181,62 @@ async function receiptFile(file,{maxBytes=2*1024*1024}={}){
  return {name:String(file.name||"receipt"),type,size:bytes.length,sha256:hash,base64:root.btoa(binary)};
 }
 function duplicateReceipt(receipt,orders=[]){return !!receipt?.sha256&&orders.some(o=>o.receiptSource?.sha256===receipt.sha256);}
-async function scanImage(file){
+// Product photos often contain a small retail code near an edge or a corner.
+// Overlapping scans preserve quiet zones and keep memory bounded on mobile Safari.
+function barcodePhotoRegions(){
+ return [[.43,.43,.57,.57],[0,.43,.57,.57],[.43,0,.57,.57],[0,0,.57,.57],[.18,.18,.64,.64],[0,.30,1,.70],[0,0,1,1]];
+}
+async function scanImage(file,{preferGTIN=false}={}){
  if(!file||file.size<=0||file.size>15*1048576||!String(file.type||"").startsWith("image/"))throw Error("Choose a readable barcode photo up to 15 MB.");
- if(typeof root.BarcodeDetector==="function"&&typeof root.createImageBitmap==="function"){
-  const bitmap=await root.createImageBitmap(file).catch(()=>null);
-  if(bitmap){try{let results=null;try{results=await new root.BarcodeDetector().detect(bitmap);}catch{}if(results){const values=[...new Set(results.map(r=>barcode(r.rawValue)))];if(values.length>1)throw Error("Multiple barcodes found. Capture a single label.");if(values.length===1)return values[0];}}finally{bitmap.close?.();}}
- }
- // Safari-compatible same-origin ZXing bundle. Decode one photographed label locally.
- if(typeof root.ZXing?.BrowserMultiFormatReader!=="function")throw Error("Local barcode decoder unavailable. Enter the barcode manually.");
- const url=root.URL.createObjectURL(file);const reader=new root.ZXing.BrowserMultiFormatReader();
+ const native=typeof root.BarcodeDetector==="function"?(()=>{try{return new root.BarcodeDetector();}catch{return null;}})():null;
+ const z=root.ZXing,values=new Map();
+ const add=code=>{if(!code)return;const v=barcode(code),key=barcodeKey(v);if(!values.has(key))values.set(key,preferGTIN&&validGTIN(v)&&v.length===13&&v.startsWith("0")?v.slice(1):v);};
+ const pick=(final=false)=>{
+  const all=[...values.values()],gtins=all.filter(validGTIN),eligible=preferGTIN&&gtins.length?gtins:all;
+  if(eligible.length>1&&(final||!preferGTIN||gtins.length>1))throw Error("Multiple barcodes found. Capture a single label.");
+  if(eligible.length===1&&(final||!preferGTIN||gtins.length))return eligible[0];
+  return null;
+ };
+ const detect=async source=>{if(!native)return;let results=[];try{results=await native.detect(source);}catch{}for(const r of results||[])add(r.rawValue);};
+ const url=root.URL.createObjectURL(file);let canvas,reader;
  try{
   const image=await new Promise((resolve,reject)=>{const img=new root.Image();img.onload=()=>resolve(img);img.onerror=()=>reject(Error("Photo could not be decoded. Try JPEG or PNG."));img.src=url;});
-  if(image.naturalWidth*image.naturalHeight>40e6)throw Error("Photo is too large. Retake a closer barcode photo.");
-  const result=await reader.decodeFromImageElement(image).catch(()=>null);
-  if(!result)throw Error("No barcode found. Capture one sharp label or enter its printed number.");
-  return barcode(result.getText());
- }finally{reader.reset();root.URL.revokeObjectURL(url);}
+  const w=image.naturalWidth,h=image.naturalHeight;
+  if(!w||!h||w*h>40e6)throw Error("Photo is too large. Retake a closer barcode photo.");
+  await detect(image);let code=pick();if(code)return code;
+  if(typeof z?.BrowserMultiFormatReader==="function"){
+   reader=new z.BrowserMultiFormatReader();
+   const result=await reader.decodeFromImageElement(image).catch(()=>null);if(result)add(result.getText());code=pick();if(code)return code;
+  }
+  if(!native&&typeof z?.MultiFormatReader!=="function")throw Error("Local barcode decoder unavailable. Enter the barcode manually.");
+  canvas=root.document.createElement("canvas");
+  const hints=new Map();
+  if(z?.DecodeHintType)hints.set(z.DecodeHintType.TRY_HARDER,true);
+  if(preferGTIN&&z?.DecodeHintType&&z?.BarcodeFormat)hints.set(z.DecodeHintType.POSSIBLE_FORMATS,[z.BarcodeFormat.UPC_A,z.BarcodeFormat.UPC_E,z.BarcodeFormat.EAN_13,z.BarcodeFormat.EAN_8]);
+  const local=typeof z?.MultiFormatReader==="function"?new z.MultiFormatReader():null;
+  // Overlapping regional passes enlarge small labels without exceeding the canvas budget.
+  for(const [x,y,bw,bh] of barcodePhotoRegions()){
+   const sw=w*bw,sh=h*bh,scale=Math.min(2,1600/Math.max(sw,sh),Math.sqrt(2400000/(sw*sh)));
+   const cw=Math.max(1,Math.round(sw*scale)),ch=Math.max(1,Math.round(sh*scale));
+   canvas.width=cw;canvas.height=ch;
+   const ctx=canvas.getContext("2d",{willReadFrequently:true});ctx.fillStyle="#fff";ctx.fillRect(0,0,cw,ch);ctx.drawImage(image,w*x,h*y,sw,sh,0,0,cw,ch);
+   await detect(canvas);
+   if(local){try{add(decodeBarcodeFrame(canvas,local,hints));}catch{/* Try the next region if this decoder cannot read it. */}}
+   // Inspect every region to guard against choosing one of several distinct retail barcodes.
+   pick();
+  }
+  code=pick(true);if(code)return code;
+  throw Error("No barcode found after checking the full photo and label areas. Enter the printed barcode number or try a closer photo.");
+ }finally{if(canvas){canvas.width=0;canvas.height=0;}reader?.reset();root.URL.revokeObjectURL(url);}
 }
 
 // Live camera frames are decoded locally. No photos are taken or uploaded.
-function decodeBarcodeFrame(canvas,reader){
+function decodeBarcodeFrame(canvas,reader,hints){
  const z=root.ZXing;if(!z?.RGBLuminanceSource||!z?.HybridBinarizer||!z?.BinaryBitmap)throw Error("Local barcode decoder unavailable.");
  const w=canvas.width,h=canvas.height,data=canvas.getContext("2d",{willReadFrequently:true}).getImageData(0,0,w,h).data;
  const gray=new Uint8ClampedArray(w*h);
  for(let i=0,j=0;i<gray.length;i++,j+=4)gray[i]=(data[j]+2*data[j+1]+data[j+2])>>2;
- try{return barcode(reader.decode(new z.BinaryBitmap(new z.HybridBinarizer(new z.RGBLuminanceSource(gray,w,h)))).getText());}
+ try{return barcode(reader.decode(new z.BinaryBitmap(new z.HybridBinarizer(new z.RGBLuminanceSource(gray,w,h))),hints).getText());}
  catch(e){if(["NotFoundException","ChecksumException","FormatException"].some(k=>typeof z[k]==="function"&&e instanceof z[k]))return null;throw e;}
  finally{reader.reset();}
 }

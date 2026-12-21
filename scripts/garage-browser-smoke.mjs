@@ -2663,7 +2663,20 @@ async function run(name,launcher){
    if(result!==code)throw Error("Live frame decoder returned "+result);
   }
   const file=new File([await new Promise(resolve=>canvas.toBlob(resolve,"image/png"))],"fixture.png",{type:"image/png"});
-  const original=window.BarcodeDetector;try{window.BarcodeDetector=undefined;return {decoded:await window.MotorNoteCapture.scanImage(file),image:canvas.toDataURL("image/png").split(",")[1]};}finally{window.BarcodeDetector=original;}
+  const original=window.BarcodeDetector;try{window.BarcodeDetector=undefined;
+   const decoded=await window.MotorNoteCapture.scanImage(file);
+   // A small retail code on the bottom-right of a full-size packaging photo.
+   const photo=document.createElement("canvas");photo.width=1536;photo.height=2048;
+   const p=photo.getContext("2d");p.fillStyle="#242a31";p.fillRect(0,0,1536,2048);p.fillStyle="#c9cbd0";p.fillRect(250,250,1040,1500);p.fillStyle="#154b90";p.fillRect(360,700,820,900);p.drawImage(canvas,920,1420,230,80);
+   const photoFile=new File([await new Promise(resolve=>photo.toBlob(resolve,"image/png"))],"full-package.png",{type:"image/png"});
+   const decoder=window.ZXing.BrowserMultiFormatReader.prototype,fullDecode=decoder.decodeFromImageElement;
+   let fullAttempts=0;
+   try{decoder.decodeFromImageElement=async()=>{fullAttempts++;throw Error("Fixture: full image scan missed small label");};
+    const regional=await window.MotorNoteCapture.scanImage(photoFile,{preferGTIN:true});
+    if(regional!==code||fullAttempts!==1)throw Error("Regional photo decoder returned "+regional);
+   }finally{decoder.decodeFromImageElement=fullDecode;photo.width=photo.height=0;}
+   return {decoded,image:canvas.toDataURL("image/png").split(",")[1]};
+  }finally{window.BarcodeDetector=original;}
  });
  const {decoded,image}=decodedFixture;
  assert.equal(decoded,"5901234123457");

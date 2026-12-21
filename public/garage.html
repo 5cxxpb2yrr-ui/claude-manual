@@ -6003,7 +6003,7 @@ matchVendorBarcode(i){
 },
 async scanVendorBarcode(event,i){
  const file=event.target.files?.[0],draft=this.vendorDraft,line=draft?.lines[i];event.target.value="";if(!file||!line||this.captureBusy||this.vendorBusy)return;this.captureBusy=true;this.vendorError="";
- try{const code=await window.MotorNoteCapture.scanImage(file);if(this.vendorDraft===draft&&draft.lines[i]===line){line.barcode=code;this.matchVendorBarcode(i);}}catch(e){this.vendorError=e.message;}finally{this.captureBusy=false;}
+ try{const code=await window.MotorNoteCapture.scanImage(file,{preferGTIN:true});if(this.vendorDraft===draft&&draft.lines[i]===line){line.barcode=code;this.matchVendorBarcode(i);}}catch(e){this.vendorError=e.message;}finally{this.captureBusy=false;}
 },
 downloadVendorReceipt(order){
  const r=order?.receiptSource;if(!r?.base64)return;
@@ -7961,7 +7961,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  async scanInventoryBarcode(event){
  const file=event.target.files?.[0];event.target.value="";if(!file||this.captureBusy||this.inventorySaving||this.vendorBusy)return;
  const form=this.newPartForm;this.captureBusy=true;this.inventoryError="";
- let code=null;try{code=await window.MotorNoteCapture.scanImage(file);}
+ let code=null;try{code=await window.MotorNoteCapture.scanImage(file,{preferGTIN:true});}
  catch(e){if(this.modals.newPart&&this.newPartForm===form)this.inventoryError=e.message;}finally{this.captureBusy=false;}
  if(code&&this.modals.newPart&&this.newPartForm===form)await this.handleScannedInventoryBarcode(code);
  },

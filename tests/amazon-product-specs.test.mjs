@@ -115,3 +115,16 @@ test("noisy Zerex coolant photo OCR identifies variant and package without infer
  assert.equal(api.labelRecognition("Valvoline POWER STEERING FLUID 1 QT").category,"power-steering-fluid");
  assert.equal(api.labelRecognition("Prestone WINDSHIELD WASHER FLUID 1 GALLON").category,"washer-fluid");
 });
+
+test("rear coolant label with decoded retail barcode and explicit part number saves without package capacity",()=>{
+ const raw="ZEREX by Valvoline\nASIAN VEHICLE ANTIFREEZE COOLANT 50/50\nHonda Subaru\nSilicate and borate free\nPART NO: 861398\nLOT 1208";
+ const review=api.photoLabelReview(raw,"074130017573");
+ assert.equal(review.barcode,"074130017573");assert.equal(review.partNumber,"861398");assert.equal(review.complete,true);assert.equal(review.measure,null);
+ const spec=api.labelImport(review.text,"",review.title);assert.equal(spec.barcode,"074130017573");assert.equal(spec.partNumber,"861398");assert.equal(spec.labelIdentity,undefined);
+ const p=api.applyToPart({id:"rear-label"},spec,{manualConfirmed:true});
+ assert.equal(p.barcode,"074130017573");assert.equal(p.partNumber,"861398");assert.equal(p.quantity,0);assert.equal(p.vehicleCompatibility,"");assert.equal(p.packageMeasure,undefined);assert.equal(p.consumableCategory,"coolant");
+ assert.equal(api.matchEvidence(spec,{barcode:"0074130017573"}),"Exact barcode");
+ assert.equal(api.photoLabelReview(raw+"\nPART NO: 861399","074130017574").partNumber,"");
+ assert.equal(api.photoLabelReview(raw,"074130017574").barcode,"");
+ assert.equal(api.photoLabelReview("LOT 861398, 074130017573","").partNumber,"");
+});

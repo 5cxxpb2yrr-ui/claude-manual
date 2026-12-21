@@ -2425,6 +2425,22 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>{const p=a.inventory.find(p=>p.description.includes("ZEREX Asian Vehicle"));return !!p&&p.quantity===0&&p.unitCost===0&&p.barcode===""&&p.partNumber===""&&p.vehicleCompatibility===""&&p.consumableCategory==="coolant"&&p.packageMeasure.amount===1&&p.packageMeasure.unit==="gal"&&a.sourceDocuments.some(d=>d.source?.name==="fixture-coolant-label.png"&&d.links.some(l=>l.kind==="part"&&String(l.id)===String(p.id)));}),true);
  await app(page,a=>{a.modals.newPart=false;});
  console.log(name,"noisy coolant label structured review, original photo and unverified fitment persisted");
+ phase="rear label barcode identity without package capacity";
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();});
+ await partChooser.getByRole("button",{name:"Photo / datasheet",exact:true}).click();
+ await app(page,a=>{const c=window.MotorNoteCapture,old=c.extractProductLabelText;c.extractProductLabelText=async()=>{c.extractProductLabelText=old;return {text:"ZEREX by Valvoline\nASIAN VEHICLE ANTIFREEZE COOLANT 50/50\nHonda Subaru\nPART NO: 861398",barcode:"074130017573",passes:3,earlyStop:true};};});
+ await specFile.getByLabel("Choose specification photo",{exact:true}).setInputFiles({name:"fixture-rear-label.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAF0lEQVR4nGPUCNjHwMDAwMDAxAADCBYAIcoBPKnMAoIAAAAASUVORK5CYII=","base64")});
+ await specPanel.getByText("GTIN: 074130017573",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await specPanel.getByText(/Quick scan complete · 3 of 7 passes/).isVisible(),true);
+ assert.equal(await specPanel.getByRole("img",{name:"Uploaded product label"}).isVisible(),true);
+ assert.equal(await saveLabel.isEnabled(),false);
+ await specPanel.getByRole("checkbox",{name:/I confirm this product and the identifier/}).check();
+ assert.equal(await saveLabel.isEnabled(),true);
+ await saveLabel.click();await saved(page);await page.reload();await saved(page);
+ assert.equal(await app(page,a=>{const p=a.inventory.find(p=>p.barcode==="074130017573");return !!p&&p.partNumber==="861398"&&p.quantity===0&&p.unitCost===0&&p.vehicleCompatibility===""&&p.consumableCategory==="coolant"&&!p.packageMeasure&&a.sourceDocuments.some(d=>d.source?.name==="fixture-rear-label.png"&&d.links.some(l=>l.kind==="part"&&String(l.id)===String(p.id)));}),true);
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"rear label identifiers unlock confirmed reference save without inventing package volume");
+
 
 
 

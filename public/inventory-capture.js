@@ -537,25 +537,30 @@ async function extractImageText(file,progress=()=>{}){
  }finally{if(canvas){canvas.width=0;canvas.height=0;}root.URL.revokeObjectURL(url);if(ocr)await ocr.close();}
 }
 
-async function extractProductLabelText(file,progress=()=>{}){
+async function extractProductLabelText(file,progress=()=>{},{detailed=false}={}){
  const url=root.URL.createObjectURL(file),canvas=root.document.createElement("canvas");let ocr;
  try{
   const img=await new Promise((resolve,reject)=>{const i=new root.Image();i.onload=()=>resolve(i);i.onerror=()=>reject(Error("Image cannot be decoded. Try JPEG or PNG."));i.src=url;});
-  const w=img.naturalWidth,h=img.naturalHeight,results=[];
+  const w=img.naturalWidth,h=img.naturalHeight,results=[];let barcode="",previous="",stable=0;
+  progress("Checking photo for a retail barcode…");try{const code=await scanImage(file,{preferGTIN:true});if(validGTIN(code))barcode=code;}catch{/* OCR and manual review remain available. */}
   // Sparse text and block layouts complement each other on packaging. A broad central crop
   // magnifies a label surrounded by blank space without assuming a particular product design.
-  const passes=[[0,0,1,1,11,1],[0,0,1,1,6,1],[0,0,1,1,3,1],[.12,.25,.76,.65,11,2.5],[.12,.25,.76,.65,6,2.5],[.15,.30,.70,.54,6,3],[.10,.40,.76,.49,11,2]];
+  const passes=[[0,0,1,1,11,1],[.12,.25,.76,.65,6,2.5],[.10,.40,.76,.49,11,2],[0,0,1,1,6,1],[0,0,1,1,3,1],[.12,.25,.76,.65,11,2.5],[.15,.30,.70,.54,6,3]];
   ocr=await createReceiptOcr(progress);
   for(let n=0;n<passes.length;n++){
    const [x,y,bw,bh,mode,zoom]=passes[n],sw=w*bw,sh=h*bh,scale=Math.min(zoom,2600/Math.max(sw,sh),Math.sqrt(5000000/(sw*sh)));
    canvas.width=Math.max(1,Math.round(sw*scale));canvas.height=Math.max(1,Math.round(sh*scale));
    const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,w*x,h*y,sw,sh,0,0,canvas.width,canvas.height);
-   if(n>=3){const pixels=ctx.getImageData(0,0,canvas.width,canvas.height),data=pixels.data;let lo=255,hi=0;for(let i=0;i<data.length;i+=4){const v=Math.round(.299*data[i]+.587*data[i+1]+.114*data[i+2]);data[i]=data[i+1]=data[i+2]=v;lo=Math.min(lo,v);hi=Math.max(hi,v);}if(hi>lo){for(let i=0;i<data.length;i+=4){const v=Math.round((data[i]-lo)*255/(hi-lo));data[i]=data[i+1]=data[i+2]=v;}}ctx.putImageData(pixels,0,0);}
+   if(zoom>1){const pixels=ctx.getImageData(0,0,canvas.width,canvas.height),data=pixels.data;let lo=255,hi=0;for(let i=0;i<data.length;i+=4){const v=Math.round(.299*data[i]+.587*data[i+1]+.114*data[i+2]);data[i]=data[i+1]=data[i+2]=v;lo=Math.min(lo,v);hi=Math.max(hi,v);}if(hi>lo){for(let i=0;i<data.length;i+=4){const v=Math.round((data[i]-lo)*255/(hi-lo));data[i]=data[i+1]=data[i+2]=v;}}ctx.putImageData(pixels,0,0);}
    progress("Reading label · pass "+(n+1)+" of "+passes.length);
    const r=await ocr.read(canvas,mode);if(r.text.trim())results.push(r.text.trim());
+   const evidence=root.MotorNoteAmazonSpecs?.photoLabelReview(results.join("\n\n"),barcode),single=root.MotorNoteAmazonSpecs?.photoLabelReview(r.text,barcode);
+   const corroborated=single?.complete&&single.brand===evidence?.brand&&(single.variant||single.grade)===(evidence?.variant||evidence?.grade)&&single.formulation===evidence?.formulation;
+   stable=evidence?.complete&&corroborated&&evidence.signature===previous?stable+1:0;previous=evidence?.signature||"";
+   if(!detailed&&n>=2&&stable>=1)return {text:results.join("\n\n"),barcode,passes:n+1,earlyStop:true};
   }
-  if(!results.length)throw Error("No readable label text. Try a close-up of the label or paste specifications.");
-  return {text:results.join("\n\n"),passes:results.length};
+  if(!results.length&&!barcode)throw Error("No readable label text. Try a close-up of the label or paste specifications.");
+  return {text:results.join("\n\n"),barcode,passes:passes.length,earlyStop:false};
  }finally{canvas.width=0;canvas.height=0;root.URL.revokeObjectURL(url);if(ocr)await ocr.close();}
 }
 

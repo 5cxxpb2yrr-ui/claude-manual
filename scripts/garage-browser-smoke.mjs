@@ -2312,7 +2312,7 @@ async function run(name,launcher){
  await setCard.locator("summary").click();
  assert.equal(await setCard.locator("[data-component-child]").count(),2);assert.equal(await setCard.getByText("Upstream air/fuel ratio sensor",{exact:true}).isVisible(),true);
  assert.equal(await page.locator("[data-component-child]").count(),2);
- await page.getByPlaceholder("Search parts, numbers, vendors…").fill("Downstream oxygen sensor");
+ await page.getByRole("textbox",{name:"Search inventory",exact:true}).fill("Downstream oxygen sensor");
  assert.equal(await setCard.getByText("Downstream oxygen sensor",{exact:true}).isVisible(),true);
  console.log(name,"nested set cards retain component search and aggregated balances");
 

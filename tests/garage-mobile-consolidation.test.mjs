@@ -58,13 +58,26 @@ test("universal search has a single header entry point and Capture is for record
 });
 
 
-test("V20.4 dashboard keeps maintenance status and evidence in their primary cards",()=>{
+test("Vehicle dashboard keeps maintenance status and health evidence in their dedicated tap-open detail panels",()=>{
  const dashboard=html.slice(html.indexOf("<!-- 1. DASHBOARD TAB -->"),html.indexOf("<!-- 2. ADVANCED ANALYTICS DASHBOARD TAB -->"));
- const snapshot=dashboard.slice(dashboard.indexOf("<!-- Active Vehicle Snapshot"),dashboard.indexOf("<!-- Next Scheduled Maintenance -->"));
- assert.ok(snapshot.indexOf("Health Evidence")<snapshot.lastIndexOf("</details>"));
- assert.ok(snapshot.includes("dynamicHealth.reasons"));
- assert.ok(snapshot.includes("openRepairDetail(log)"));
- assert.ok(snapshot.includes("openProjectDetail(item.project)"));
+ const modalStart=dashboard.indexOf('<dialog x-ref="vehicleDialog"'),modalEnd=dashboard.indexOf('</dialog>',modalStart);
+ assert.ok(modalStart>0&&modalEnd>modalStart);
+ const cards=dashboard.slice(dashboard.indexOf('aria-label="Active vehicle dashboard"'),modalStart);
+ const modal=dashboard.slice(modalStart,modalEnd);
+ const healthStart=modal.indexOf('aria-label="Health estimate details"'),scheduleStart=modal.indexOf('aria-label="Schedule details"'),projectsStart=modal.indexOf('aria-label="Project details"');
+ assert.ok(healthStart>0&&scheduleStart>healthStart&&projectsStart>scheduleStart);
+ const health=modal.slice(healthStart,scheduleStart),schedule=modal.slice(scheduleStart,projectsStart);
+ assert.match(cards,/showVehiclePanel\('Vehicle health',area.name\)/);
+ assert.match(cards,/showVehiclePanel\('Scheduled maintenance'\)/);
+ assert.match(cards,/showVehiclePanel\('Vehicle projects'\)/);
+ assert.match(cards,/showVehiclePanel\('Recent service'\)/);
+ assert.ok(health.includes("Health Evidence"));
+ assert.ok(health.includes("dynamicHealth.reasons"));
+ assert.ok(health.includes("$refs.vehicleDialog.close();openRepairDetail(log)"));
+ assert.ok(health.includes("$refs.vehicleDialog.close();openProjectDetail(item.project)"));
+ assert.ok(health.includes("not a mechanical diagnosis"));
+ assert.ok(schedule.includes("nextScheduledMaintenance.serviceName"));
+ assert.ok(schedule.includes("$refs.vehicleDialog.close();currentTab = 'predictive'"));
  assert.equal((dashboard.match(/predictiveStatus\.label/g)||[]).length,1);
  assert.equal((dashboard.match(/currentTab = 'predictive'/g)||[]).length,1);
  assert.ok(dashboard.includes("Next best action"));
@@ -155,4 +168,22 @@ test("V22 legacy reset fails closed without touching storage",()=>{
  const reset=Function("indexedDB","localStorage","location",body);
  const forbidden=new Proxy({}, {get(){throw Error("Reset must not access storage or navigation");}});
  assert.equal(reset(forbidden,forbidden,forbidden),false);
+});
+
+test("Vehicle model photos use exact model-year references and preparation photos require an explicit inventory link",()=>{
+ const methods=html.slice(html.indexOf(" vehicleReferencePhoto(vehicle){"),html.indexOf(" productResultPhoto(value){"));
+ const photo=Function("return ({"+methods+"}).vehicleReferencePhoto")();
+ assert.match(photo({name:"2006 Scion xB"}).url,/2006_Scion_xB/);
+ assert.equal(photo({name:"2019 Subaru Crosstrek Limited"}).license,"CC BY-SA 4.0");
+ assert.equal(photo({name:"2018 Subaru Crosstrek"}),null);
+ assert.equal(photo(null),null);
+ const prep=html.slice(html.indexOf(" linkedPreparationPhoto(project,requirementId){"),html.indexOf(" inventoryPrimaryPhoto(p){"));
+ const linked=Function("return ({"+prep+"}).linkedPreparationPhoto")();
+ const context={inventory:[{id:"confirmed",photo:"fixture-photo"},{id:"other",photo:"not-linked"}],inventoryPrimaryPhoto:p=>p?.photo||""};
+ const project={partRequirements:[{id:"part",inventoryId:"confirmed"},{id:"unmatched",description:"Similar part"}]};
+ assert.equal(linked.call(context,project,"part"),"fixture-photo");
+ assert.equal(linked.call(context,project,"unmatched"),"");
+ assert.equal(linked.call(context,project,null),"");
+ assert.match(html,/alt="Linked inventory product photo"/);
+ assert.match(html,/Model reference, not your actual vehicle/);
 });

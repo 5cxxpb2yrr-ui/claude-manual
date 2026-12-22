@@ -454,7 +454,9 @@ async function verifyDocumentRecovery(browser,name){
 async function verifyPredictiveInventory(browser,name){
  const ctx=await browser.newContext({viewport:{width:390,height:844}});
  try{
-  const p=await ctx.newPage();await p.goto(origin+"/garage");await saved(p);
+  const p=await ctx.newPage();
+  await p.route(/^https:\/\/(?:upload|thumb)\.wikimedia\.org\/wikipedia\/commons\/thumb\//,route=>route.fulfill({status:200,contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAF0lEQVR4nGPUCNjHwMDAwMDAxAADCBYAIcoBPKnMAoIAAAAASUVORK5CYII=","base64")}));
+  await p.goto(origin+"/garage");await saved(p);
   const fixture=await app(p,async a=>{
    const active=a.vehicles[0],v=a.vehicles[1];if(!v)throw Error("Expected a second vehicle template");
    const schedule=a.schedules.find(s=>s.vehicleId===v.id)||a.schedules.find(s=>!s.vehicleId);
@@ -469,6 +471,11 @@ async function verifyPredictiveInventory(browser,name){
   });await saved(p);await tab(p,"dashboard");
   const vehicleDashboard=p.getByRole("region",{name:"Active vehicle dashboard"});
   await vehicleDashboard.waitFor({state:"visible"});
+  const modelPhotos=await app(p,a=>({scion:a.vehicleReferencePhoto({name:"2006 Scion xB"}),subaru:a.vehicleReferencePhoto({name:"2019 Subaru Crosstrek Limited"}),other:a.vehicleReferencePhoto({name:"2020 Subaru Crosstrek"})}));
+  assert.match(modelPhotos.scion.url,/2006_Scion_xB/);assert.match(modelPhotos.subaru.url,/2019_Subaru_Corsstrek/);assert.equal(modelPhotos.other,null);
+  const modelImage=vehicleDashboard.locator(".mn-vehicle-hero").getByRole("img",{name:"Vehicle model reference photo"});
+  await modelImage.waitFor({state:"visible"});await modelImage.evaluate(img=>img.scrollIntoView());await p.waitForFunction(()=>document.querySelector(".mn-vehicle-hero img")?.naturalWidth>0);
+  assert.equal(await modelImage.getAttribute("referrerpolicy"),"no-referrer");
   const dashboardState=()=>app(p,a=>JSON.stringify({activeId:a.activeVehicleId,vehicles:a.vehicles,logs:a.logs,inventory:a.inventory,projects:a.projects,ledger:a.inventoryLedger}));
   const beforeDashboard=await dashboardState();
   const viewport=p.viewportSize();
@@ -481,6 +488,7 @@ async function verifyPredictiveInventory(browser,name){
   const healthDialog=p.getByRole("dialog",{name:"Vehicle health",exact:true});
   await healthDialog.waitFor({state:"visible"});await healthDialog.getByText("Engine health estimate",{exact:true}).waitFor({state:"visible"});
   assert.match(await healthDialog.textContent(),/not a mechanical diagnosis/);
+  await healthDialog.getByText("Model reference, not your actual vehicle.",{exact:false}).waitFor({state:"visible"});
   await healthDialog.getByRole("button",{name:"Close vehicle details"}).click();await healthDialog.waitFor({state:"hidden"});
   await vehicleDashboard.getByRole("button",{name:/Next scheduled maintenance/}).click();
   const scheduleDialog=p.getByRole("dialog",{name:"Scheduled maintenance",exact:true});await scheduleDialog.waitFor({state:"visible"});

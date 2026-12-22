@@ -199,3 +199,22 @@ test("Compact inventory is a square image gallery and opens modal details rather
  assert.match(html,/data-compact-consumable-controls/);
  assert.match(html,/aria-label="Inventory item quick actions"/);
 });
+
+test("Vehicle reference images never bind a remote URL and explicitly save a bounded local raster cache",()=>{
+ const dashboard=html.slice(html.indexOf('aria-label="Active vehicle dashboard"'),html.indexOf("<!-- 2. ADVANCED ANALYTICS DASHBOARD TAB -->"));
+ assert.doesNotMatch(dashboard,/:src="vehicleReferencePhoto\(activeVehicle\)\.url"/);
+ assert.match(dashboard,/:src="cachedVehicleReferencePhoto\(activeVehicle\)"/);
+ assert.match(dashboard,/@click="downloadVehicleReferencePhoto\(activeVehicle\)"/);
+ const download=html.slice(html.indexOf(" async downloadVehicleReferencePhoto(vehicle){"),html.indexOf(" vehicleReferencePhoto(vehicle){"));
+ assert.match(download,/maxBytes=256\*1024/);
+ assert.match(download,/credentials:"omit",referrerPolicy:"no-referrer",redirect:"error"/);
+ assert.match(download,/localStorage\.setItem\(key,data\)/);
+ assert.match(download,/length>maxBytes/);
+ const helpers=html.slice(html.indexOf(" vehicleReferencePhotoKey(vehicle){"),html.indexOf(" productResultPhoto(value){"));
+ const obj=Function("localStorage","return ({"+helpers+"})")({getItem:key=>key.includes("2006_Scion_xB")?"data:image/png;base64,AAAA":""});
+ assert.equal(obj.cachedVehicleReferencePhoto({name:"2006 Scion xB"}),"data:image/png;base64,AAAA");
+ assert.equal(obj.cachedVehicleReferencePhoto({name:"2019 Subaru Crosstrek"}),"");
+ assert.equal(obj.cachedVehicleReferencePhoto({name:"Unknown"}),"");
+ const invalid=Function("localStorage","return ({"+helpers+"})")({getItem:()=>"https://example.com/photo.jpg"});
+ assert.equal(invalid.cachedVehicleReferencePhoto({name:"2006 Scion xB"}),"");
+});

@@ -455,7 +455,8 @@ async function verifyPredictiveInventory(browser,name){
  const ctx=await browser.newContext({viewport:{width:390,height:844}});
  try{
   const p=await ctx.newPage();
-  await p.route(/^https:\/\/(?:upload|thumb)\.wikimedia\.org\/wikipedia\/commons\/thumb\//,route=>route.fulfill({status:200,contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAF0lEQVR4nGPUCNjHwMDAwMDAxAADCBYAIcoBPKnMAoIAAAAASUVORK5CYII=","base64")}));
+  let referencePhotoRequests=0;
+  await p.route(/^https:\/\/(?:upload|thumb)\.wikimedia\.org\/wikipedia\/commons\/thumb\//,route=>{referencePhotoRequests++;return route.fulfill({status:200,contentType:"image/png",headers:{"access-control-allow-origin":"*"},body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAF0lEQVR4nGPUCNjHwMDAwMDAxAADCBYAIcoBPKnMAoIAAAAASUVORK5CYII=","base64")});});
   await p.goto(origin+"/garage");await saved(p);
   const fixture=await app(p,async a=>{
    const active=a.vehicles[0],v=a.vehicles[1];if(!v)throw Error("Expected a second vehicle template");
@@ -474,8 +475,7 @@ async function verifyPredictiveInventory(browser,name){
   const modelPhotos=await app(p,a=>({scion:a.vehicleReferencePhoto({name:"2006 Scion xB"}),subaru:a.vehicleReferencePhoto({name:"2019 Subaru Crosstrek Limited"}),other:a.vehicleReferencePhoto({name:"2020 Subaru Crosstrek"})}));
   assert.match(modelPhotos.scion.url,/2006_Scion_xB/);assert.match(modelPhotos.subaru.url,/2019_Subaru_Corsstrek/);assert.equal(modelPhotos.other,null);
   const modelImage=vehicleDashboard.locator(".mn-vehicle-hero").getByRole("img",{name:"Vehicle model reference photo"});
-  await modelImage.waitFor({state:"visible"});await modelImage.evaluate(img=>img.scrollIntoView());await p.waitForFunction(()=>document.querySelector(".mn-vehicle-hero img")?.naturalWidth>0);
-  assert.equal(await modelImage.getAttribute("referrerpolicy"),"no-referrer");
+  assert.equal(await modelImage.count(),0,"Fresh dashboard must not request model photos");assert.equal(referencePhotoRequests,0);
   const dashboardState=()=>app(p,a=>JSON.stringify({activeId:a.activeVehicleId,vehicles:a.vehicles,logs:a.logs,inventory:a.inventory,projects:a.projects,ledger:a.inventoryLedger}));
   const beforeDashboard=await dashboardState();
   const viewport=p.viewportSize();
@@ -489,7 +489,16 @@ async function verifyPredictiveInventory(browser,name){
   await healthDialog.waitFor({state:"visible"});await healthDialog.getByText("Engine health estimate",{exact:true}).waitFor({state:"visible"});
   assert.match(await healthDialog.textContent(),/not a mechanical diagnosis/);
   await healthDialog.getByText("Model reference, not your actual vehicle.",{exact:false}).waitFor({state:"visible"});
+  assert.equal(referencePhotoRequests,0,"Opening health details must not contact an external source");
+  await healthDialog.getByRole("button",{name:"Save model photo for offline use",exact:true}).click();
+  await healthDialog.getByRole("status").filter({hasText:"Model photo saved on this device for offline use."}).waitFor({state:"visible"});
+  assert.equal(referencePhotoRequests,1);
   await healthDialog.getByRole("button",{name:"Close vehicle details"}).click();await healthDialog.waitFor({state:"hidden"});
+  await modelImage.waitFor({state:"visible"});assert.match(await modelImage.getAttribute("src"),/^data:image\/png;base64,/);
+  await p.waitForFunction(()=>document.querySelector(".mn-vehicle-hero img")?.naturalWidth>0);
+  await ctx.setOffline(true);
+  try{await app(p,a=>{a.currentTab="projects";});await tab(p,"projects");await app(p,a=>{a.currentTab="dashboard";});await tab(p,"dashboard");await modelImage.waitFor({state:"visible"});assert.match(await modelImage.getAttribute("src"),/^data:image\/png;base64,/);assert.equal(referencePhotoRequests,1);}finally{await ctx.setOffline(false);}
+  console.log(name,"model reference photos require explicit download, then survive offline rendering without further requests");
   await vehicleDashboard.getByRole("button",{name:/Next scheduled maintenance/}).click();
   const scheduleDialog=p.getByRole("dialog",{name:"Scheduled maintenance",exact:true});await scheduleDialog.waitFor({state:"visible"});
   await scheduleDialog.getByRole("button",{name:"Close vehicle details"}).click();await scheduleDialog.waitFor({state:"hidden"});
@@ -530,6 +539,7 @@ async function verifyPredictiveInventory(browser,name){
   const evidence=await app(p,(a,f)=>{const log=a.logs.find(l=>String(l.id).startsWith("predictive-service-")),vehicle=a.vehicles.find(v=>v.id===f.vehicleId),prediction=a.predictiveForVehicle(vehicle).find(x=>x.id===f.itemId);return {vehicleId:log.vehicleId,serviceName:log.serviceType,cost:log.materialConsumedValue,parts:log.installedParts.length,last:prediction.lastPerformedMileage,status:prediction.status,issues:a.inventoryIntegrity.ledgerIssues.length};},fixture);
   assert.deepEqual(evidence,{vehicleId:fixture.vehicleId,serviceName:fixture.serviceName,cost:8.5,parts:2,last:fixture.mileage,status:"Green",issues:0});
   await ctx.setOffline(false);await p.reload();await saved(p);assert.deepEqual(await snapshot(),after);
+  assert.match(await app(p,(a,id)=>a.cachedVehicleReferencePhoto(a.vehicles.find(v=>String(v.id)===String(id))),fixture.activeId),/^data:image\/png;base64,/);assert.equal(referencePhotoRequests,1);
   const duplicate=await app(p,async(a,f)=>{const v=a.vehicles.find(v=>v.id===f.vehicleId);const item=a.predictiveForVehicle(v).find(x=>x.id===f.itemId);a.openPredictiveService({...item,vehicleId:v.id,vehicleName:v.name});return {saved:await a.savePredictiveService(),error:a.predictiveServiceError};},fixture);
   assert.equal(duplicate.saved,false);assert.match(duplicate.error,/matching service record/);assert.deepEqual(await snapshot(),after);
   await app(p,a=>{a.modals.newRepair=false;a.openVendorDraft();});

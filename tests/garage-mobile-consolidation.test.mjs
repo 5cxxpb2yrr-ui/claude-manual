@@ -187,3 +187,15 @@ test("Vehicle model photos use exact model-year references and preparation photo
  assert.match(html,/alt="Linked inventory product photo"/);
  assert.match(html,/Model reference, not your actual vehicle/);
 });
+
+test("Compact inventory is a square image gallery and opens modal details rather than expandable cards",()=>{
+ const grid=html.slice(html.indexOf('<div class="mn-inventory-rows"'),html.indexOf('No matching stock records.'));
+ assert.match(html,/\.mn-compact-image\{[^}]*aspect-ratio:1\/1/);
+ assert.match(html,/\.mn-inventory-rows\.mn-compact\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+ assert.match(grid,/data-compact-inventory-card/);
+ assert.match(grid,/row.isSet\?\$el.parentElement.querySelector\('dialog'\).showModal\(\):openEditPartModal\(row.item\)/);
+ assert.match(grid,/aria-label="Inventory component set"/);
+ assert.match(grid,/inventoryCardLayout!==\x27compact\x27&&row.isSet/);
+ assert.match(html,/data-compact-consumable-controls/);
+ assert.match(html,/aria-label="Inventory item quick actions"/);
+});

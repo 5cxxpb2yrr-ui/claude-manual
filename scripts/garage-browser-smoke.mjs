@@ -2494,7 +2494,30 @@ async function run(name,launcher){
  }}finally{await page.setViewportSize(previousViewport);}
  const layouts=invTab.getByRole("group",{name:"Inventory presentation"});
  await layouts.getByRole("button",{name:"Compact",exact:true}).click();
- await rearCard.getByRole("img",{name:"Product photo"}).waitFor({state:"hidden"});
+ const compactRear=invTab.locator('[data-compact-inventory-card]').filter({hasText:"ZEREX Asian Vehicle"});
+ await compactRear.waitFor({state:"visible"});await compactRear.getByRole("img",{name:"Product photo"}).waitFor({state:"visible"});
+ await rearCard.waitFor({state:"hidden"});
+ try{for(const [width,columns] of [[320,2],[390,2],[1024,4]]){
+  await page.setViewportSize({width,height:844});
+  const g=await compactRear.evaluate(button=>{const r=button.getBoundingClientRect(),photo=button.querySelector(".mn-compact-image").getBoundingClientRect(),grid=button.closest(".mn-inventory-rows");return {fits:r.left>=-1&&r.right<=innerWidth+1,overflow:button.scrollWidth-button.clientWidth,square:Math.abs(photo.width-photo.height)<=1,columns:getComputedStyle(grid).gridTemplateColumns.split(" ").length,hasNestedControls:!!button.querySelector("button,input,select")};});
+  assert.equal(g.fits,true);assert.ok(g.overflow<=1);assert.equal(g.square,true);assert.equal(g.columns,columns);assert.equal(g.hasNestedControls,false);
+ }}finally{await page.setViewportSize(previousViewport);}
+ await compactRear.click();const compactDetail=page.getByRole("dialog",{name:"Inventory item",exact:true});
+ await compactDetail.waitFor({state:"visible"});assert.equal(await app(page,a=>a.editingInventoryId),beforeCard.id);
+ await compactDetail.locator("[data-compact-consumable-controls]").waitFor({state:"visible"});
+ await compactDetail.getByRole("button",{name:"Purchase",exact:true}).click();
+ await invTab.getByRole("region",{name:"Purchase recording mode"}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.vendorDraft.lines[0].inventoryId),beforeCard.id);
+ assert.deepEqual(await app(page,a=>{const p=a.inventory.find(p=>p.barcode==="074130017573");return {id:p.id,quantity:p.quantity,ledger:a.inventoryLedger.length};}),beforeCard);
+ await app(page,a=>{a.vendorDraft=null;a.inventoryView="stock";a.inventorySearch="Fixture upstream downstream oxygen sensor set";});
+ const compactSet=invTab.getByRole("button",{name:/Open component set:.*Fixture upstream downstream oxygen sensor set/});
+ await compactSet.waitFor({state:"visible"});await compactSet.click();
+ const compactSetDialog=page.getByRole("dialog",{name:"Inventory component set"});await compactSetDialog.waitFor({state:"visible"});
+ assert.equal(await compactSetDialog.locator("[data-compact-component-child]").count(),2);
+ await compactSetDialog.getByRole("button",{name:"Close",exact:true}).click();await compactSetDialog.waitFor({state:"hidden"});
+ await app(page,a=>{const row=a.inventoryVisibleStock.find(r=>r.isSet&&String(r.item.description).includes("Fixture upstream downstream oxygen sensor set"));if(!row)throw Error("Set fixture missing");a.focusGarageSearchTarget("set:"+row.item.id);});
+ await compactSetDialog.waitFor({state:"visible"});await compactSetDialog.getByRole("button",{name:"Close",exact:true}).click();
+ await app(page,a=>{a.inventorySearch="074130017573";});
  await layouts.getByRole("button",{name:"Cards",exact:true}).click();
  await rearCard.getByRole("img",{name:"Product photo"}).waitFor({state:"visible"});
  await rearCard.getByRole("button",{name:/Open inventory details:/}).click();

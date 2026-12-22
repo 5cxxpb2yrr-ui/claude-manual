@@ -15,7 +15,7 @@ function resolveSections(tree,scope,scionRearBrakes=false){
  function walk(n,path){for(const c of n.c||[]){if(c.p===undefined){walk(c,[...path,c.n]);continue;}
  if(!path.length||!action.test(c.n)||/different variant|other variant|map -|diagnostic trouble|connector end view|wiring diagram/i.test([...path,c.n].join(" ")))continue;
  const component=path.at(-1),cn=norm(component),leaf=norm(c.n);
- if(/\bDTC\b/i.test(component)||(scionRearBrakes&&!rearBrakeComponent(component)))continue;
+ if(/\bDTC\b/i.test(component)||/:\s*(?:specifications|labor times)$/i.test(component)||(scionRearBrakes&&!rearBrakeComponent(component)))continue;
  const corpus=cn.replace(/s\b/g,""),matches=words.filter(w=>corpus.includes(w));
  if(!matches.length||matches.length<Math.min(2,words.length))continue;
  const front=/\b(front|upstream)\b/.test(query),rear=/\b(rear|downstream)\b/.test(query);
@@ -29,7 +29,24 @@ function resolveSections(tree,scope,scionRearBrakes=false){
  // Keep distinct components, choose the most complete highest-scoring path for each.
  const distinct=new Map();
  for(const g of [...sections.values()].sort((a,b)=>b.score-a.score||b.pages.length-a.pages.length)){const k=norm(g.component);if(!distinct.has(k))distinct.set(k,g);}
- return [...distinct.values()].filter(g=>g.score>=Math.max(...[...distinct.values()].map(x=>x.score))-4).slice(0,6);
+ if(distinct.size)return [...distinct.values()].filter(g=>g.score>=Math.max(...[...distinct.values()].map(x=>x.score))-4).slice(0,6);
+ // Exact direct component leaves are valid candidates when no operation folders match.
+ if(scionRearBrakes)return [];
+ const keyOf=s=>norm(s).split(" ").filter(w=>w&&!stop.has(w)).map(w=>w.replace(/s$/,"")).join(" ");
+ const wanted=words.join(" "),direct=[];
+ function scan(n,path=[]){for(const c of n.c||[]){
+  const trail=[...path,c.n],full=trail.join(" > ");
+  if(c.c)scan(c,trail);
+  if(!Number.isSafeInteger(c.p)||c.p<=0||/labor times|specifications|wiring diagram|connector end view|diagnostic trouble|other variant|different variant/i.test(full))continue;
+  const name=String(c.n||"").split(":")[0],suffix=String(c.n||"").split(":").slice(1).join(":").trim();
+  if(keyOf(name)!==wanted||suffix&&!action.test(suffix))continue;
+  direct.push({name,path:trail,page:c.p,title:c.n,rank:/ignition system/i.test(full)?2:/maintenance|tune-up/i.test(full)?1:0});
+ }}
+ scan(tree);
+ if(!direct.length)return [];
+ direct.sort((a,b)=>b.rank-a.rank||a.page-b.page);
+ const unique=[...new Map(direct.map(d=>[d.page,d])).values()];
+ return [{component:unique[0].name,path:unique[0].path,score:words.length*10+20,pages:unique.slice(0,8).map(d=>({page:d.page,title:d.title,direct:true}))}];
 }
 function mainHtml(html){const i=String(html).search(/<div\b[^>]*class=["'][^"']*\bmain\b[^"']*["']/i);return i>=0?html.slice(i):html;}
 function supportingLinks(html,scionRearBrakes=false){
@@ -200,10 +217,11 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
    if(!facts.title||facts.title==="Manual procedure")throw Error("Missing factory title");
    // Compare explicit component-operation titles when the navigation contains one.
    // Generic index labels and supporting-link captions are not document identities.
-   if(role==="component"&&String(p.title).includes(":")&&norm(p.title)!==norm(facts.title))throw Error("Factory page title does not match navigation: "+p.title+" / "+facts.title);
+   if(role==="component"&&p.direct&&!(` ${norm(facts.title)} `).includes(` ${norm(component)} `))throw Error("Direct component page identity could not be verified: "+facts.title);
+    if(role==="component"&&String(p.title).includes(":")&&norm(p.title)!==norm(facts.title))throw Error("Factory page title does not match navigation: "+p.title+" / "+facts.title);
    const steps=engine.extractFactoryListSteps?.(html)||[];
    const requiresSteps=role==="component"&&(scionRearBrakes&&/disassembly|inspection|reassembly/i.test(p.title)||vehicleId==="scion-xb"&&/\b(?:generator|alternator)\s*:\s*(?:removal|installation)\s*$/i.test(facts.title));
-   if(requiresSteps&&!steps.length)unavailable.push({page:p.page,title:p.title,reason:"Complete numbered factory outline could not be extracted; consult full source."});
+   if((requiresSteps||p.direct&&/\b(replac\w*|chang\w*|new)\b/i.test(text))&&!steps.length)unavailable.push({page:p.page,title:p.title,reason:"Complete numbered factory outline could not be extracted; consult full source."});
    pages.set(p.page,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,title:facts.title,component,role,route,sourcePath:route.slice(1),sourceLabel:"Factory manual #"+p.page,url,facts,steps:steps.map(s=>({number:s.number,title:s.title})),structuredSteps:structuredFactorySteps(steps,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,route,title:facts.title,sourceLabel:"Factory manual #"+p.page},engine),links:supportingLinks(html,scionRearBrakes)});
   }catch(e){unavailable.push({page:p.page,title:p.title,reason:e.message});}
  };

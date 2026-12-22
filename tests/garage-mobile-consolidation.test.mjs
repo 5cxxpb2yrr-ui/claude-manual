@@ -193,7 +193,7 @@ test("Compact inventory is a square image gallery and opens modal details rather
  assert.match(html,/\.mn-compact-image\{[^}]*aspect-ratio:1\/1/);
  assert.match(html,/\.mn-inventory-rows\.mn-compact\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
  assert.match(grid,/data-compact-inventory-card/);
- assert.match(grid,/row.isSet\?\$el.parentElement.querySelector\('dialog'\).showModal\(\):openEditPartModal\(row.item\)/);
+ assert.match(grid,/row.isSet\?\$el.parentElement.querySelector\('dialog'\).showModal\(\):openInventoryCardDetails\(row.item\)/);
  assert.match(grid,/aria-label="Inventory component set"/);
  assert.match(grid,/inventoryCardLayout!==\x27compact\x27&&row.isSet/);
  assert.match(html,/data-compact-consumable-controls/);
@@ -218,3 +218,12 @@ test("Vehicle reference images never bind a remote URL and explicitly save a bou
  const invalid=Function("localStorage","return ({"+helpers+"})")({getItem:()=>"https://example.com/photo.jpg"});
  assert.equal(invalid.cachedVehicleReferencePhoto({name:"2006 Scion xB"}),"");
 });
+
+ test("Command Center and detail menu expose canonical stock actions without a new ledger path",()=>{
+  const dashboard=html.slice(html.indexOf('aria-label="Garage Command Center actions"'),html.indexOf('aria-label="Vehicle health area estimates"'));
+  for(const label of ["Maintenance","Repair Projects","Inventory","Service History","Diagnostics","Service Manuals"]) assert.ok(dashboard.includes(">"+label+"<"),label);
+  const modal=html.slice(html.indexOf('aria-label="Inventory item quick actions"'),html.indexOf('data-inventory-section="product"'));
+  for(const label of ["Use","Receive","Reserve","Stock &amp; Storage","Product Specifications","Vehicle Compatibility","Photos &amp; Documents","Purchase &amp; Usage History","Reserved Projects"])assert.ok(modal.includes(label),label);
+  assert.match(html,/inventoryView==="reserved"\?/);assert.match(html,/aria-label="Consumable levels"/);
+  assert.match(html,/await this.reserveProjectPart\(project,req.id\)/);
+ });

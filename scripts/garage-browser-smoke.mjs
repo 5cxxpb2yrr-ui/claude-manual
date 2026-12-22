@@ -2531,8 +2531,12 @@ async function run(name,launcher){
  }}finally{await page.setViewportSize(previousViewport);}
  await compactRear.click();const compactDetail=page.getByRole("dialog",{name:"Inventory item",exact:true});
  await compactDetail.waitFor({state:"visible"});assert.equal(await app(page,a=>a.editingInventoryId),beforeCard.id);
+ await compactDetail.getByRole("button",{name:"Stock & Storage",exact:false}).click();
  await compactDetail.locator("[data-compact-consumable-controls]").waitFor({state:"visible"});
- await compactDetail.getByRole("button",{name:"Purchase",exact:true}).click();
+ await compactDetail.getByRole("button",{name:"‹ Item overview"}).click();
+ await compactDetail.getByRole("region",{name:"Inventory detail menu"}).waitFor({state:"visible"});
+ assert.equal(await compactDetail.getByRole("button",{name:"Reserve",exact:true}).isDisabled(),true);
+ await compactDetail.getByRole("button",{name:"Receive",exact:true}).click();
  await invTab.getByRole("region",{name:"Purchase recording mode"}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.vendorDraft.lines[0].inventoryId),beforeCard.id);
  assert.deepEqual(await app(page,a=>{const p=a.inventory.find(p=>p.barcode==="074130017573");return {id:p.id,quantity:p.quantity,ledger:a.inventoryLedger.length};}),beforeCard);
@@ -2551,7 +2555,7 @@ async function run(name,launcher){
  await page.getByRole("dialog",{name:"Inventory item",exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.editingInventoryId),beforeCard.id);
  await app(page,a=>{a.modals.newPart=false;});
- await rearCard.getByRole("button",{name:"Purchase",exact:true}).click();
+ await rearCard.getByRole("button",{name:"Receive",exact:true}).click();
  await invTab.getByRole("region",{name:"Purchase recording mode"}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>a.vendorDraft.lines[0].inventoryId),beforeCard.id);
  assert.deepEqual(await app(page,a=>{const p=a.inventory.find(p=>p.barcode==="074130017573");return {id:p.id,quantity:p.quantity,ledger:a.inventoryLedger.length};}),beforeCard);
@@ -2559,6 +2563,10 @@ async function run(name,launcher){
  const useCandidate=await app(page,a=>a.inventoryVisibleStock.find(r=>!r.archived&&!r.isSet&&r.item.inventoryClass!=="consumable"&&r.available>0)?.item.id);
  assert.ok(useCandidate!=null,"Expected an existing available non-consumable stock fixture");
  const useCard=invTab.locator('[data-inventory-card-id="'+useCandidate+'"]');
+ await useCard.getByRole("button",{name:"Reserve",exact:true}).click();
+ const reserveDialog=page.getByRole("dialog",{name:"Assign inventory to project"});await reserveDialog.waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.inventoryProjectDraft.reserve),true);
+ await reserveDialog.getByRole("button",{name:"Exit"}).click();await reserveDialog.waitFor({state:"hidden"});
  await useCard.getByRole("button",{name:"Use",exact:true}).click();
  assert.equal(await app(page,a=>a.modals.usage&&a.usageDraft.locked&&String(a.usageDraft.id)===String(a.inventory.find(p=>String(p.id)===String(a.usageDraft.id))?.id)),true);
  await app(page,a=>{a.modals.usage=false;});
@@ -2948,7 +2956,7 @@ async function run(name,launcher){
  await saved(page);
  const assigned=await app(page,(a,id)=>JSON.parse(JSON.stringify(a.inventory.find(x=>x.id===id))),after.row.id);
  assert.equal(assigned.quantity,assignmentBefore.part.quantity);assert.equal(assigned.unitCost,assignmentBefore.part.unitCost);assert.equal(assigned.vehicleCompatibility,assignmentBefore.part.vehicleCompatibility);assert.equal(assigned.assignedVehicleId,String(assignmentBefore.vehicle.id));assert.equal(assigned.storageLocation,"GARAGE/OIL");
- await consumableCard.getByRole("button",{name:"Use on vehicle",exact:true}).click();
+ await consumableCard.getByRole("button",{name:"Use",exact:true}).click();
  const usage=page.getByRole("dialog",{name:"Record stock used"});
  await usage.getByRole("checkbox").check();
  await usage.getByLabel("Actual quantity used",{exact:false}).fill("1");
@@ -2963,7 +2971,7 @@ async function run(name,launcher){
  await app(page,async(a,id)=>{const p=a.inventory.find(x=>x.id===id),c=window.MotorNoteCapture;p.packageMeasure=c.validatePackageMeasure(5,"qt");const basis=c.volumeObservationBasis(p,a.inventoryLedger,0);p.volumeObservation=c.measureRemainingVolume(p,a.inventoryLedger,0,{basis,fullCount:p.quantity,openVolume:0,unit:"qt",confirmed:true});if(!await a.saveToStorage("Measured package fixture"))throw Error(a.lastSaveError);a.currentTab="inventory";a.inventoryView="consumable-stock";},after.row.id);
  await saved(page);
  const measuredCard=page.locator("[data-consumable-stock] article").filter({hasText:assignmentBefore.part.description});
- await measuredCard.getByRole("button",{name:"Use on vehicle",exact:true}).click();
+ await measuredCard.getByRole("button",{name:"Use",exact:true}).click();
  const measuredUsage=page.getByRole("dialog",{name:"Record stock used"});
  await chooseModal(measuredUsage.locator('select[aria-label="Usage method"]'),"fluid");
  await measuredUsage.getByLabel("Actual fluid used",{exact:true}).fill("0.5");
@@ -2988,7 +2996,7 @@ async function run(name,launcher){
  await page.getByText("Transfer saved. Total stock unchanged.",{exact:true}).waitFor({state:"visible"});await saved(page);
  const distributed=await app(page,(a,id)=>{const p=a.inventory.find(x=>x.id===id);return {part:JSON.parse(JSON.stringify(p)),pools:a.consumablePools(p)};},distributedId);
  assert.equal(distributed.part.quantity,4);assert.equal(distributed.part.unitCost,12);assert.deepEqual(distributed.pools.map(p=>p.quantity),[2,2]);
- await dist.getByRole("button",{name:"Use on vehicle",exact:true}).click();
+ await dist.getByRole("button",{name:"Use",exact:true}).click();
  const distUse=page.getByRole("dialog",{name:"Record stock used"});
  await chooseModal(distUse.locator('select[aria-label="Source stock location"]'),distributed.pools[1].key);
  await distUse.getByText("I confirm this product is suitable for this vehicle and the quantity was actually used.",{exact:true}).click();

@@ -225,5 +225,5 @@ test("Vehicle reference images never bind a remote URL and explicitly save a bou
   const modal=html.slice(html.indexOf('aria-label="Inventory item quick actions"'),html.indexOf('data-inventory-section="product"'));
   for(const label of ["Use","Receive","Reserve","Stock &amp; Storage","Product Specifications","Vehicle Compatibility","Photos &amp; Documents","Purchase &amp; Usage History","Reserved Projects"])assert.ok(modal.includes(label),label);
   assert.match(html,/inventoryView==="reserved"\?/);assert.match(html,/aria-label="Consumable levels"/);
-  assert.match(html,/await this.reserveProjectPart\(project,req.id\)/);
+  assert.match(html,/await this.reserveProjectPart\(liveProject,req.id\)/);
  });

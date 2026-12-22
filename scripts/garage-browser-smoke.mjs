@@ -467,6 +467,33 @@ async function verifyPredictiveInventory(browser,name){
    const item=a.missionPrediction(a.garageMission.next)[0];if(!item)throw Error("Expected predictive next best action");
    return {vehicleId:v.id,vehicleName:v.name,activeId:active.id,itemId:item.id,serviceName:item.serviceName,mileage:v.odometer};
   });await saved(p);await tab(p,"dashboard");
+  const vehicleDashboard=p.getByRole("region",{name:"Active vehicle dashboard"});
+  await vehicleDashboard.waitFor({state:"visible"});
+  const dashboardState=()=>app(p,a=>JSON.stringify({activeId:a.activeVehicleId,vehicles:a.vehicles,logs:a.logs,inventory:a.inventory,projects:a.projects,ledger:a.inventoryLedger}));
+  const beforeDashboard=await dashboardState();
+  const viewport=p.viewportSize();
+  try{for(const width of [320,390,1024]){
+   await p.setViewportSize({width,height:844});
+   const g=await vehicleDashboard.evaluate(el=>{const rect=el.getBoundingClientRect();const buttons=[...el.querySelectorAll("button")].filter(b=>b.getClientRects().length&&!b.closest("dialog"));return {fits:rect.left>=-1&&rect.right<=innerWidth+1,overflow:el.scrollWidth-el.clientWidth,tappable:buttons.every(b=>b.getBoundingClientRect().height>=44)};});
+   assert.equal(g.fits,true);assert.ok(g.overflow<=1);assert.equal(g.tappable,true);
+  }}finally{await p.setViewportSize(viewport);}
+  await vehicleDashboard.getByRole("button",{name:"Review Engine health estimate",exact:true}).click();
+  const healthDialog=p.getByRole("dialog",{name:"Vehicle health",exact:true});
+  await healthDialog.waitFor({state:"visible"});await healthDialog.getByText("Engine health estimate",{exact:true}).waitFor({state:"visible"});
+  assert.match(await healthDialog.textContent(),/not a mechanical diagnosis/);
+  await healthDialog.getByRole("button",{name:"Close vehicle details"}).click();await healthDialog.waitFor({state:"hidden"});
+  await vehicleDashboard.getByRole("button",{name:/Next scheduled maintenance/}).click();
+  const scheduleDialog=p.getByRole("dialog",{name:"Scheduled maintenance",exact:true});await scheduleDialog.waitFor({state:"visible"});
+  await scheduleDialog.getByRole("button",{name:"Close vehicle details"}).click();await scheduleDialog.waitFor({state:"hidden"});
+  await vehicleDashboard.getByRole("button",{name:"Review vehicle projects"}).click();
+  const projectsDialog=p.getByRole("dialog",{name:"Vehicle projects",exact:true});await projectsDialog.waitFor({state:"visible"});
+  await projectsDialog.getByRole("button",{name:"View projects",exact:true}).click();await tab(p,"projects");
+  await app(p,a=>{a.currentTab="dashboard";});await tab(p,"dashboard");
+  await vehicleDashboard.getByRole("button",{name:"Review recent service"}).click();
+  const recentDialog=p.getByRole("dialog",{name:"Recent service",exact:true});await recentDialog.waitFor({state:"visible"});
+  await recentDialog.getByRole("button",{name:"Close vehicle details"}).click();await recentDialog.waitFor({state:"hidden"});
+  assert.equal(await dashboardState(),beforeDashboard,"Vehicle dashboard navigation must not mutate service or stock records");
+  console.log(name,"vehicle dashboard 320/390/1024px, health evidence, maintenance, projects and service modals passed");
   const card=p.locator('[data-garage-tab="dashboard"] [data-predictive-card]');
   await card.waitFor({state:"visible"});
   for(const label of ["Urgency Meter","NEXT DUE MI","REMAINING MI","ESTIMATED DUE","REMAINING DAYS","Prediction Basis","Confidence"])assert.match(await card.textContent(),new RegExp(label));

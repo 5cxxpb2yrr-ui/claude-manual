@@ -276,6 +276,22 @@
  .mn-mission-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:8px}.mn-mission-heading h1{font-size:23px;font-weight:800;line-height:1.15}
  .mn-mission-heading>span,.mn-eyebrow{font-size:12px;color:var(--mn-muted)}.mn-eyebrow{font-weight:750;letter-spacing:.08em;text-transform:uppercase}
  .mn-next{border-color:#b47c26;background:#221d15;padding:16px;min-height:96px}.mn-next:hover{border-color:var(--mn-accent)}
+ .mn-vehicle-stack{display:grid;gap:12px;min-width:0}
+ .mn-vehicle-card{min-width:0;background:var(--mn-panel);border:1px solid var(--mn-line);border-radius:16px;padding:12px;text-align:left}
+ .mn-vehicle-hero{width:100%;display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:9px;text-align:left;min-height:64px}
+ .mn-vehicle-mark{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:#242d3b;border:1px solid #414b5a;font-size:16px;font-weight:800;color:#93c5fd}
+ .mn-vehicle-title{display:block;color:var(--mn-text);font-size:16px;line-height:1.25;font-weight:800;overflow-wrap:anywhere}
+ .mn-vehicle-sub{display:block;font-size:12px;color:var(--mn-muted);line-height:1.5;overflow-wrap:anywhere}
+ .mn-vehicle-score{text-align:right;display:grid}.mn-vehicle-score strong,.mn-vehicle-focus strong{font-size:25px;line-height:1.2;font-weight:850;font-variant-numeric:tabular-nums}.mn-vehicle-score small{font-size:11px;color:var(--mn-muted)}
+ .mn-vehicle-health-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin-top:10px}
+ .mn-vehicle-dialog .mn-vehicle-health-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .mn-vehicle-health{min-height:52px;min-width:0;display:grid;place-content:center;text-align:center;border:1px solid var(--mn-line);border-radius:9px;line-height:1.25;padding:3px;font-size:11px;font-weight:650;overflow-wrap:anywhere}
+ .mn-vehicle-health strong{font-size:15px;font-weight:800}.mn-vehicle-health[aria-pressed=true]{border-color:var(--mn-accent);color:var(--mn-accent)}
+ .mn-vehicle-note{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;margin:8px 0;font-size:11px;color:var(--mn-muted)}
+ .mn-vehicle-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.mn-vehicle-actions button{font-size:12px}
+ .mn-vehicle-maint{display:flex;align-items:center;gap:9px;min-height:78px;width:100%}.mn-vehicle-maint>span:first-child{flex:1}.mn-vehicle-due{font-size:12px;font-weight:750;text-align:right;max-width:36%;overflow-wrap:anywhere}
+ .mn-vehicle-focus{display:grid;gap:5px;border:1px solid var(--mn-line);border-radius:12px;padding:12px}
+ .mn-vehicle-dialog .mn-dialog-head{z-index:2}
  .mn-mission-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
  .mn-mission-tile{position:relative;text-align:left;display:grid;gap:2px;min-height:82px;padding:12px;background:var(--mn-panel);border:1px solid var(--mn-line);border-radius:12px;color:var(--mn-info)}
  .mn-mission-tile[data-group=Review]{color:var(--mn-accent)}.mn-mission-tile[data-group=Waiting]{color:#c4b5fd}.mn-mission-tile[data-group=History]{color:var(--mn-muted)}
@@ -530,212 +546,84 @@
  </div>
  <dialog x-ref="missionDialog" class="mn-mission-dialog" aria-label="Mission Control items" @click.self="$refs.missionDialog.close()"><div class="mn-dialog-head"><h2 x-text="missionGroup"></h2><button type="button" class="garage-close garage-labeled-close" @click="$refs.missionDialog.close()" aria-label="Close mission items">Close</button></div><div class="mn-dialog-body"><template x-for="item in (mission.groups.find(group=>group.name===missionGroup)?.rows||[])" :key="item.id"><button type="button" @click="$refs.missionDialog.close();openGarageMission(item)" class="mn-mission-row"><span><strong x-text="item.title"></strong><small x-text="item.detail"></small></span><span aria-hidden="true">→</span></button></template><p x-show="!(mission.groups.find(group=>group.name===missionGroup)?.rows||[]).length" class="text-sm text-zinc-400">No recorded items.</p></div></dialog>
  </section></template></div>
- <details class="space-y-3"><summary class="text-xs font-bold text-zinc-400 cursor-pointer py-2">Active vehicle snapshot & recent activity</summary>
- <!-- Active Vehicle Snapshot: compact summary, expanded health tiles -->
-					<details class="glass-panel px-3 py-2 group">
-						<summary class="cursor-pointer list-none [&::-webkit-details-marker]:hidden flex items-center justify-between gap-2 min-h-11">
-							<div class="min-w-0 flex-1">
-								<div class="text-[10px] uppercase tracking-wider font-extrabold text-amber-400">Active Rig Snapshot</div>
-								<div class="flex items-center gap-1.5 mt-1 text-xs text-zinc-300">
-									<span class="truncate" x-text="activeVehicle?.name || 'No vehicle selected'"></span>
-									<span class="shrink-0 text-[10px] text-zinc-500" x-text="dynamicHealth.confidence+' confidence'"></span>
-								</div>
-								<div x-show="nextHealthArea" class="mt-1 text-[11px] flex flex-wrap items-center gap-1">
-									<span class="text-zinc-400">Review next:</span>
-									<span class="font-bold" :class="healthScoreTone(nextHealthArea?.score).text" x-text="nextHealthArea ? nextHealthArea.name+' '+nextHealthArea.score+'%' : ''"></span>
-									<span x-show="healthAreaTieCount>1" class="text-zinc-500" x-text="'· '+healthAreaTieCount+' tied'"></span>
-								</div>
-							</div>
-							<div class="shrink-0 flex flex-col items-end">
-								<span class="text-[9px] uppercase font-bold text-zinc-500">Overall</span>
-								<span class="font-mono text-2xl font-black leading-tight" :class="healthScoreTone(activeVehicle ? dynamicHealth.overallHealth : null).text" x-text="activeVehicle ? dynamicHealth.overallHealth+'%' : '—'"></span>
-							</div>
-							<svg class="w-4 h-4 shrink-0 text-zinc-400 transition-transform group-open:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-						</summary>
-						<div class="mt-2 pt-3 border-t border-zinc-800 space-y-3" x-show="activeVehicle">
-							<div class="flex items-center justify-between gap-2">
-								<div class="min-w-0 text-[11px] text-zinc-400">
-									<div x-text="(activeVehicle?.engine || '')+' · '+(activeVehicle?.oilType || '')+' ('+(activeVehicle?.oilCapacity || '')+')'"></div>
-									<div class="break-all text-[10px] text-zinc-500" x-text="'VIN: '+(activeVehicle?.vin || 'Not recorded')"></div>
-								</div>
-								<button type="button" @click="modals.updateMileage = true" class="shrink-0 px-2.5 py-2 rounded-lg bg-amber-500/15 text-xs font-bold text-amber-400 border border-amber-500/30">Odometer</button>
-							</div>
-							<div class="grid grid-cols-5 gap-1.5" aria-label="Vehicle health area estimates">
-								<template x-for="area in healthAreaTiles" :key="area.name">
-									<div class="min-w-0 rounded-lg border py-2 px-0.5 text-center" :class="healthScoreTone(area.score).tile" :title="area.name+' '+area.score+'% estimated health'" :aria-label="area.name+' '+area.score+'% estimated health'">
-										<div class="text-[9px] sm:text-[10px] font-semibold truncate" x-text="area.short"></div>
-										<div class="font-mono font-black text-sm sm:text-lg" x-text="area.score+'%'"></div>
-									</div>
-								</template>
-							</div>
-							<p class="text-[10px] text-zinc-500">Estimated from maintenance and service history, not a mechanical diagnosis. Review the lowest-scoring area first.</p>
-						</div>
-					<div class="mt-3 pt-3 border-t border-zinc-800">
-						<div class="flex items-center justify-between mb-2"><span class="text-[10px] uppercase font-bold text-zinc-500">Health Evidence</span></div>
-						<ul class="space-y-1 text-[11px] text-zinc-300"><template x-for="reason in dynamicHealth.reasons" :key="reason"><li class="flex gap-2"><span class="text-amber-400">•</span><span x-text="reason"></span></li></template></ul>
+<section class="mn-vehicle-stack" aria-label="Active vehicle dashboard" x-data="{vehiclePanel:'Vehicle health',healthFocus:'',showVehiclePanel(panel,area=''){this.vehiclePanel=panel;this.healthFocus=area;this.$nextTick(()=>this.$refs.vehicleDialog.showModal())}}">
+ <article class="mn-vehicle-card">
+  <button type="button" class="mn-vehicle-hero" @click="showVehiclePanel('Vehicle health')" aria-label="Review active vehicle health" :disabled="!activeVehicle">
+   <span class="mn-vehicle-mark" aria-hidden="true" x-text="activeVehicle?.name?.includes('Scion')?'xB':activeVehicle?.name?.includes('Subaru')?'SB':'MN'"></span>
+   <span class="min-w-0"><strong class="mn-vehicle-title" x-text="activeVehicle?.name||'No vehicle selected'"></strong><span class="mn-vehicle-sub" x-text="activeVehicle ? Number(activeVehicle.odometer||0).toLocaleString()+' mi · '+(activeVehicle.engine||'Engine not recorded') : ''"></span></span>
+   <span class="mn-vehicle-score"><strong :class="healthScoreTone(activeVehicle?dynamicHealth.overallHealth:null).text" x-text="activeVehicle?dynamicHealth.overallHealth+'%':'—'"></strong><small>Est. health</small></span>
+  </button>
+  <div x-show="activeVehicle" class="mn-vehicle-health-grid" aria-label="Vehicle health area estimates">
+   <template x-for="area in healthAreaTiles" :key="area.name"><button type="button" @click="showVehiclePanel('Vehicle health',area.name)" class="mn-vehicle-health" :class="healthScoreTone(area.score).tile" :aria-label="'Review '+area.name+' health estimate'"><span x-text="area.short"></span><strong x-text="area.score+'%'"></strong></button></template>
+  </div>
+  <div class="mn-vehicle-note" x-show="activeVehicle"><span>Maintenance-based estimate · <span x-text="dynamicHealth.confidence.toLowerCase()"></span> confidence</span><span x-show="nextHealthArea" class="text-amber-300" x-text="'Review '+(nextHealthArea?.name||'')"></span></div>
+  <div class="mn-vehicle-actions" x-show="activeVehicle"><button type="button" class="mn-inventory-action" @click="tempMileage=activeVehicle.odometer;modals.updateMileage=true">Odometer</button><button type="button" class="mn-inventory-action" @click="currentTab='profile'">Specifications</button><button type="button" class="mn-inventory-action" @click="currentTab='inventory'">Inventory</button></div>
+ </article>
+ <button type="button" class="mn-vehicle-card mn-vehicle-maint" @click="showVehiclePanel('Scheduled maintenance')" :disabled="!activeVehicle">
+  <span class="min-w-0"><small class="mn-vehicle-sub">Next scheduled maintenance</small><strong class="mn-vehicle-title" x-text="nextScheduledMaintenance?.serviceName||'Review maintenance schedule'"></strong><span class="mn-vehicle-sub" x-text="predictiveStatus.label"></span></span>
+  <span class="mn-vehicle-due" :class="nextScheduledMaintenance?getStatusBadgeClass(nextScheduledMaintenance.status):'text-zinc-400'" x-text="nextMaintenanceCountdown"></span><span class="text-amber-300" aria-hidden="true">›</span>
+ </button>
+ <div class="mn-mission-grid" aria-label="Vehicle activity">
+  <button type="button" class="mn-mission-tile" @click="showVehiclePanel('Vehicle projects')" aria-label="Review vehicle projects" :disabled="!activeVehicle"><span class="mn-tile-value" x-text="activeProjects.filter(p=>!['Completed','Cancelled'].includes(p.status)).length"></span><span class="mn-tile-label">Open projects</span><span class="mn-tile-arrow" aria-hidden="true">→</span></button>
+  <button type="button" class="mn-mission-tile" @click="showVehiclePanel('Recent service')" aria-label="Review recent service" :disabled="!activeVehicle"><span class="mn-tile-value" x-text="vehicleLogs.length"></span><span class="mn-tile-label">Service records</span><span class="mn-tile-arrow" aria-hidden="true">→</span></button>
+ </div>
+ <dialog x-ref="vehicleDialog" class="mn-mission-dialog mn-vehicle-dialog" :aria-label="vehiclePanel" @click.self="$refs.vehicleDialog.close()">
+  <div class="mn-dialog-head"><div class="min-w-0"><h2 x-text="vehiclePanel"></h2><p class="text-xs font-normal text-zinc-400 break-words" x-text="activeVehicle?.name"></p></div><button type="button" class="garage-close garage-labeled-close" @click="$refs.vehicleDialog.close()" aria-label="Close vehicle details">Close</button></div>
+  <div class="mn-dialog-body space-y-3">
+   <section x-show="vehiclePanel==='Vehicle health'" aria-label="Health estimate details">
+    <div class="mn-vehicle-focus"><span class="mn-vehicle-sub" x-text="(healthFocus||'Overall')+' health estimate'"></span><strong :class="healthScoreTone(healthFocus?healthAreaTiles.find(a=>a.name===healthFocus)?.score:dynamicHealth.overallHealth).text" x-text="(healthFocus?healthAreaTiles.find(a=>a.name===healthFocus)?.score??'—':dynamicHealth.overallHealth)+'%'"></strong><p class="text-sm text-zinc-400">Estimated from maintenance and service history, not a mechanical diagnosis.</p><p x-show="healthFocus==='Electrical'" class="text-sm text-zinc-400">Electrical estimate is a baseline, not a battery or charging-system test.</p></div>
+    <div role="group" aria-label="Health area selection" class="mn-vehicle-health-grid mt-3"><button type="button" class="mn-vehicle-health" :aria-pressed="!healthFocus" @click="healthFocus=''">All</button><template x-for="area in healthAreaTiles" :key="area.name"><button type="button" class="mn-vehicle-health" :aria-pressed="healthFocus===area.name" @click="healthFocus=area.name"><span x-text="area.short"></span><strong x-text="area.score+'%'"></strong></button></template></div>
+    <p class="text-xs text-zinc-400 mt-3" x-show="healthFocus">Evidence below covers the entire vehicle, not only the selected area.</p>
+    					<div class="mt-3 pt-3 border-t border-zinc-800">
+						<div class="flex items-center justify-between mb-2"><span class="text-xs font-bold text-zinc-500">Health Evidence</span></div>
+						<ul class="space-y-1 text-sm text-zinc-300"><template x-for="reason in dynamicHealth.reasons" :key="reason"><li class="flex gap-2"><span class="text-amber-400">•</span><span x-text="reason"></span></li></template></ul>
 						<div x-show="dynamicHealth.unresolvedRecords?.length" class="mt-3 pt-3 border-t border-zinc-800 space-y-2">
-							<p class="text-[10px] uppercase font-bold tracking-wider text-amber-300">Flagged service records · select to inspect</p>
+							<p class="text-xs font-bold tracking-wider text-amber-300">Flagged service records · select to inspect</p>
 							<template x-for="log in dynamicHealth.unresolvedRecords" :key="log.id">
-								<button type="button" @click="openRepairDetail(log)" class="w-full text-left flex items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-amber-500/50 px-3 py-2">
+								<button type="button" @click="$refs.vehicleDialog.close();openRepairDetail(log)" class="garage-tap w-full text-left flex items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-amber-500/50 px-3 py-2">
 									<span class="min-w-0"><span class="block text-xs font-semibold text-white truncate" x-text="log.serviceType || 'Service record'"></span><span class="block text-[10px] text-zinc-400" x-text="(log.date || 'Date unavailable') + ' · ' + (Number(log.mileage || 0).toLocaleString() + ' mi')"></span></span>
 									<span class="shrink-0 text-[10px] font-bold text-amber-400">Open →</span>
 								</button>
 							</template>
 						</div>
 						<div x-show="dynamicHealth.projectEvidence?.length" class="mt-3 pt-3 border-t border-zinc-800 space-y-2">
-							<p class="text-[10px] uppercase font-bold tracking-wider text-amber-300">Active project context · not a confirmed mechanical fault</p>
+							<p class="text-xs font-bold tracking-wider text-amber-300">Active project context · not a confirmed mechanical fault</p>
 							<template x-for="item in dynamicHealth.projectEvidence" :key="item.project.id">
-								<button type="button" @click="openProjectDetail(item.project)" class="w-full text-left flex items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-amber-500/50 px-3 py-2">
+								<button type="button" @click="$refs.vehicleDialog.close();openProjectDetail(item.project)" class="garage-tap w-full text-left flex items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-amber-500/50 px-3 py-2">
 									<span class="min-w-0"><span class="block text-xs font-semibold text-white truncate" x-text="item.project.title || 'Active project'"></span><span class="block text-[10px] text-zinc-400" x-text="item.health.label + (projectNextAction(item.project) ? ' · Next: ' + projectNextAction(item.project) : '')"></span></span>
 									<span class="shrink-0 text-[10px] font-bold text-amber-400">Open →</span>
 								</button>
 							</template>
 						</div>
 					</div>
-					</details>
-
-					<!-- Next Scheduled Maintenance -->
-					<details class="glass-panel px-3 py-2 border border-amber-500/30 group">
-						<summary class="flex items-center justify-between gap-2 cursor-pointer list-none min-h-9 [&::-webkit-details-marker]:hidden">
-							<div class="min-w-0"><h3 class="text-xs font-bold uppercase tracking-wider text-amber-300">Next Scheduled Maintenance</h3><div class="flex items-center gap-1.5 mt-1"><span class="w-2 h-2 shrink-0 rounded-full" :class="predictiveStatus.tone"></span><span class="text-[11px] text-zinc-400" x-text="predictiveStatus.label"></span></div></div>
-							<div class="flex items-center gap-2 shrink-0">
-								<span class="text-xs font-bold rounded-lg px-2 py-1 border" :class="nextScheduledMaintenance ? getStatusBadgeClass(nextScheduledMaintenance.status) : 'text-zinc-400 border-zinc-700'" x-text="nextMaintenanceCountdown"></span>
-								<svg class="w-4 h-4 text-zinc-400 transition-transform group-open:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-							</div>
-						</summary>
-						<div class="mt-2 pt-3 border-t border-zinc-800 space-y-3">
+    <button type="button" class="mn-inventory-action w-full mt-3" @click="$refs.vehicleDialog.close();currentTab='profile'">View vehicle specifications &amp; factory references</button>
+   </section>
+   <section x-show="vehiclePanel==='Scheduled maintenance'" aria-label="Schedule details">						<div class="mt-2 pt-3 border-t border-zinc-800 space-y-3">
 							<div class="flex items-start justify-between gap-3">
-								<p class="text-[10px] text-zinc-500">Nearest upcoming factory interval; low-confidence estimates need service-history confirmation.</p>
-								<button type="button" @click="currentTab = 'predictive'" class="text-xs font-bold text-amber-400 shrink-0">View Schedule →</button>
+								<p class="text-xs text-zinc-400">Nearest upcoming factory interval; low-confidence estimates need service-history confirmation.</p>
+								<button type="button" @click="$refs.vehicleDialog.close();currentTab = 'predictive'" class="garage-tap text-sm font-bold text-amber-400 shrink-0">View Schedule →</button>
 							</div>
 							<template x-if="nextScheduledMaintenance">
 							<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-								<div class="min-w-0"><span class="inline-flex text-[9px] font-bold uppercase px-2 py-1 rounded border" :class="getStatusBadgeClass(nextScheduledMaintenance.status)" x-text="nextScheduledMaintenance.status"></span><h4 class="text-base font-bold text-white mt-2" x-text="nextScheduledMaintenance.serviceName"></h4><p class="text-xs text-zinc-400 mt-1" x-text="(nextScheduledMaintenance.mileageBaselineKnown?nextScheduledMaintenance.remainingMiles.toLocaleString()+' miles remaining':'Calendar-based')+' • estimated '+nextScheduledMaintenance.nextDueDate"></p><p class="text-[10px] text-zinc-500 mt-1" x-text="nextScheduledMaintenance.confidence + ' confidence · ' + (nextScheduledMaintenance.hasHistory ? (nextScheduledMaintenance.basis === 'mileage' ? 'mileage-based' : 'time-based') : 'August 2026 reminder baseline')"></p></div>
-								<div class="text-right"><div class="text-xl font-black font-mono text-amber-300" x-text="nextScheduledMaintenance.mileageBaselineKnown?nextScheduledMaintenance.nextDueMileage.toLocaleString():'—'"></div><div class="text-[9px] uppercase text-zinc-500">Due at miles</div><button @click="openManualSearch(nextScheduledMaintenance.serviceName)" class="mt-2 text-[10px] font-bold text-amber-400 hover:text-amber-300">Search factory manual →</button></div>
+								<div class="min-w-0"><span class="inline-flex text-[9px] font-bold uppercase px-2 py-1 rounded border" :class="getStatusBadgeClass(nextScheduledMaintenance.status)" x-text="nextScheduledMaintenance.status"></span><h4 class="text-base font-bold text-white mt-2" x-text="nextScheduledMaintenance.serviceName"></h4><p class="text-xs text-zinc-400 mt-1" x-text="(nextScheduledMaintenance.mileageBaselineKnown?nextScheduledMaintenance.remainingMiles.toLocaleString()+' miles remaining':'Calendar-based')+' • estimated '+nextScheduledMaintenance.nextDueDate"></p><p class="text-xs text-zinc-400 mt-1" x-text="nextScheduledMaintenance.confidence + ' confidence · ' + (nextScheduledMaintenance.hasHistory ? (nextScheduledMaintenance.basis === 'mileage' ? 'mileage-based' : 'time-based') : 'August 2026 reminder baseline')"></p></div>
+								<div class="text-right"><div class="text-xl font-black font-mono text-amber-300" x-text="nextScheduledMaintenance.mileageBaselineKnown?nextScheduledMaintenance.nextDueMileage.toLocaleString():'—'"></div><div class="text-[9px] uppercase text-zinc-500">Due at miles</div><button @click="$refs.vehicleDialog.close();openManualSearch(nextScheduledMaintenance.serviceName)" class="garage-tap mt-2 text-sm font-bold text-amber-400 hover:text-amber-300">Search factory manual →</button></div>
 							</div>
 						</template>
 						<template x-if="!nextScheduledMaintenance">
-							<div class="rounded-xl bg-zinc-950/70 border border-zinc-800 p-3"><p class="text-sm font-semibold text-white">No upcoming item can be calculated yet.</p><p class="text-xs text-zinc-400 mt-1">Past-due items remain archived while you reconcile service history. Restore an item or add a matching service record to establish its next due point.</p><button @click="currentTab = 'maintenance'" class="mt-3 px-3 py-2 rounded-lg border border-amber-500/40 text-amber-300 text-xs font-bold">Review Archived Maintenance</button></div>
+							<div class="rounded-xl bg-zinc-950/70 border border-zinc-800 p-3"><p class="text-sm font-semibold text-white">No upcoming item can be calculated yet.</p><p class="text-xs text-zinc-400 mt-1">Past-due items remain archived while you reconcile service history. Restore an item or add a matching service record to establish its next due point.</p><button @click="$refs.vehicleDialog.close();currentTab = 'maintenance'" class="garage-tap mt-3 px-3 py-2 rounded-lg border border-amber-500/40 text-amber-300 text-xs font-bold">Review Archived Maintenance</button></div>
 						</template>
-					</div>
-					</details>
-
-					<!-- Recent Service Activity & Active Projects Grid -->
-					<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-						<!-- Active Relational Projects -->
-						<div class="glass-panel p-4">
-							<div class="flex justify-between items-center mb-3">
-								<h3
-									class="text-xs font-bold uppercase tracking-wider text-purple-400 flex items-center space-x-2"
-								>
-									<span>📋 Active Projects</span>
-								</h3>
-								<button
-									@click="modals.newProject = true"
-									class="text-xs text-purple-400 font-bold hover:underline"
-								>
-									+ New Project
-								</button>
-							</div>
-
-							<div class="space-y-3">
-								<template
-									x-for="proj in activeProjects.slice(0, 3)"
-									:key="proj.id"
-								>
-									<div
-										@click="openProjectDetail(proj)"
-										class="glass-card-subtle p-3 rounded-xl hover:border-purple-500/50 cursor-pointer space-y-2"
-									>
-										<div
-											class="flex justify-between items-start"
-										>
-											<div>
-												<span
-													class="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-purple-500/10 text-purple-400 border border-purple-500/30"
-													x-text="proj.status"
-												></span>
-												<h4
-													class="text-sm font-bold text-white mt-1"
-													x-text="proj.title"
-												></h4>
-												<div class="mt-1 flex flex-wrap items-center gap-2 text-[10px]">
-													<span :class="projectHealth(proj).tone" x-text="projectHealth(proj).label"></span>
-													<span x-show="projectOverBudget(proj)" class="text-rose-400">Over budget</span>
-												</div>
-											</div>
-											<span
-												class="text-xs font-mono font-bold text-emerald-400"
-												x-text="String.fromCharCode(36) + (proj.actualCost||0) + ' / ' + String.fromCharCode(36) + proj.budget"
-											></span>
-										</div>
-										<div
-											class="w-full bg-zinc-900 h-1.5 rounded-full overflow-hidden border border-zinc-800"
-										>
-											<div
-												class="bg-purple-500 h-full"
-												:style="`width: ${proj.completion}%`"
-											></div>
-										</div>
-										<div class="text-[10px] text-zinc-400">Next: <span class="text-zinc-200" x-text="projectNextAction(proj)"></span></div>
-									</div>
-								</template>
-							</div>
-						</div>
-
-						<!-- Recent Service Records -->
-						<div class="glass-panel p-4">
-							<div class="flex justify-between items-center mb-3">
-								<h3
-									class="text-xs font-bold uppercase tracking-wider text-zinc-400"
-								>
-									Recent Service Activity
-								</h3>
-								<button
-									@click="currentTab = 'timeline'"
-									class="text-xs text-amber-400 font-bold hover:underline"
-								>
-									View Timeline →
-								</button>
-							</div>
-
-							<div class="space-y-2.5">
-								<template
-									x-for="log in vehicleLogs.slice(0, 4)"
-									:key="log?.id"
-								>
-									<div
-										@click="openRepairDetail(log)"
-										class="glass-card-subtle p-3 rounded-xl flex items-center justify-between hover:border-amber-500/50 cursor-pointer"
-									>
-										<div
-											class="flex items-center space-x-3"
-										>
-											<span
-												class="px-2 py-1 rounded bg-zinc-950 font-mono text-xs font-bold text-amber-400 border border-zinc-800"
-												x-text="log?.mileage==null ? 'Mileage unknown' : Number(log.mileage).toLocaleString() + ' mi'"
-											></span>
-											<div>
-												<h4
-													class="text-xs font-bold text-zinc-100"
-													x-text="log?.serviceType"
-												></h4>
-												<p
-													class="text-[11px] text-zinc-400 font-medium"
-													x-text="log?.date + ' • ' + (log?.category || 'Maintenance')"
-												></p>
-											</div>
-										</div>
-										<span
-											class="text-xs font-extrabold text-emerald-400 font-mono"
-											x-text="log?.cost==null||String(log.cost).trim()===''||!Number.isFinite(Number(log.cost))?'Unknown cost':Number(log.cost)>0?inventoryMoney(Number(log.cost)):'DIY'"
-										></span>
-									</div>
-								</template>
-							</div>
-						</div>
-					</div>
- </details>
+					</div></section>
+   <section x-show="vehiclePanel==='Vehicle projects'" class="space-y-2" aria-label="Project details">
+    <template x-for="proj in activeProjects.filter(p=>!['Completed','Cancelled'].includes(p.status)).slice(0,3)" :key="proj.id"><button type="button" @click="$refs.vehicleDialog.close();openProjectDetail(proj)" class="mn-mission-row"><span class="min-w-0"><strong x-text="proj.title"></strong><small x-text="projectHealth(proj).label+' · '+projectNextAction(proj)"></small><small x-text="'Cost: '+inventoryMoney(proj.actualCost||0)+' / '+inventoryMoney(proj.budget||0)"></small></span><span class="text-amber-300" aria-hidden="true">›</span></button></template>
+    <p x-show="!activeProjects.some(p=>!['Completed','Cancelled'].includes(p.status))" class="text-sm text-zinc-400">No open projects for this vehicle.</p><button type="button" class="mn-inventory-action w-full" @click="$refs.vehicleDialog.close();currentTab='projects'">View projects</button><button type="button" class="mn-inventory-action w-full mn-buy" @click="$refs.vehicleDialog.close();modals.newProject=true">New project</button>
+   </section>
+   <section x-show="vehiclePanel==='Recent service'" class="space-y-2" aria-label="Service details">
+    <template x-for="log in vehicleLogs.slice(0,4)" :key="log.id"><button type="button" @click="$refs.vehicleDialog.close();openRepairDetail(log)" class="mn-mission-row"><span class="min-w-0"><strong x-text="log.serviceType||'Service record'"></strong><small x-text="(log.date||'Date unknown')+' · '+(log.mileage==null?'Mileage unknown':Number(log.mileage).toLocaleString()+' mi')"></small><small x-text="log.cost==null||String(log.cost).trim()===''||!Number.isFinite(Number(log.cost))?'Unknown cost':Number(log.cost)>0?inventoryMoney(Number(log.cost)):'DIY'"></small></span><span class="text-amber-300" aria-hidden="true">›</span></button></template>
+    <p x-show="!vehicleLogs.length" class="text-sm text-zinc-400">No recorded services for this vehicle.</p><button type="button" class="mn-inventory-action w-full" @click="$refs.vehicleDialog.close();currentTab='timeline'">View service timeline</button>
+   </section>
+  </div>
+ </dialog>
+</section>
 				</div></template>
 
 				<!-- 2. ADVANCED ANALYTICS DASHBOARD TAB -->

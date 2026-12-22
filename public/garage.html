@@ -1034,7 +1034,7 @@
 					<div class="sm:hidden space-y-3">
 						<div class="flex gap-2 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
 							<template
-								x-for="status in ['Planned', 'In Progress', 'Waiting for Parts', 'Completed']"
+								x-for="status in ['Planned', 'In Progress', 'Waiting for Parts', 'Completed', 'Cancelled']"
 								:key="'chip-'+status"
 							>
 								<button
@@ -1099,7 +1099,7 @@
 						class="hidden sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-4"
 					>
 						<template
-							x-for="status in ['Planned', 'In Progress', 'Waiting for Parts', 'Completed']"
+							x-for="status in ['Planned', 'In Progress', 'Waiting for Parts', 'Completed', 'Cancelled']"
 							:key="status"
 						>
 							<div
@@ -7808,7 +7808,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
                             this.maintenancePlans=priorPlans.map(p=>linkedIds.has(String(p.id))&&p.status!=="Completed"?{...p,status:"Cancelled",cancelledAt:now,parts:(p.parts||[]).map(r=>({...r,reserved:false}))}:p);
                             this.projects=priorProjects.map(p=>String(p.id)===String(id)?next:p);
                             if(!await this.saveToStorage("Project cancelled",{projectId:id}))throw Error(this.lastSaveError||"Cancellation save failed.");
-                            this.modals.projectDetail=false;this.selectedProject={};return true;
+                            this.kanbanStatusFilter="Cancelled";this.modals.projectDetail=false;this.selectedProject={};return true;
                         }catch(e){if(changed){this.projects=priorProjects;this.maintenancePlans=priorPlans;this.inventory=priorStock;}alert(e.message);return false;}
                         finally{this.projectDeleteBusy=false;this.inventorySaving=false;}
                     },
@@ -8412,7 +8412,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
 							if (!item || !this.activeVehicle) return;
 							const vehicle = this.vehicles.find(v => String(v.id) === String(this.activeVehicleId));
 							if (!vehicle) return;
-							let plan = item.plan || this.maintenancePlans.find(p => String(p.vehicleId) === String(vehicle.id) && String(p.scheduleId) === String(item.id) && !/^(completed|cancelled|canceled|archived)$/i.test(p.status||""));
+							let plan = (item.plan&&!/^(completed|cancelled|canceled|archived)$/i.test(item.plan.status||'')?item.plan:null) || this.maintenancePlans.find(p => String(p.vehicleId) === String(vehicle.id) && String(p.scheduleId) === String(item.id) && !/^(completed|cancelled|canceled|archived)$/i.test(p.status||""));
 							if (plan?.projectId) {
 								const linked = this.projects.find(p => String(p.id) === String(plan.projectId));
 								if (linked) { this.openProjectDetail(linked); return linked; }

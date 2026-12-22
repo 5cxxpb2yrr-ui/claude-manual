@@ -2444,6 +2444,41 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>{const p=a.inventory.find(p=>p.barcode==="074130017573");return !!p&&p.partNumber==="861398"&&p.quantity===0&&p.unitCost===0&&p.vehicleCompatibility===""&&p.consumableCategory==="coolant"&&!p.packageMeasure&&a.sourceDocuments.some(d=>d.source?.name==="fixture-rear-label.png"&&d.links.some(l=>l.kind==="part"&&String(l.id)===String(p.id)));}),true);
  await app(page,a=>{a.modals.newPart=false;});
  console.log(name,"rear label identifiers unlock confirmed reference save without inventing package volume");
+ phase="inventory command cards and mobile actions";
+ await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventoryArchiveFilter="active";a.inventorySearch="074130017573";a.inventoryCardLayout="cards";});
+ const invTab=page.locator('[data-garage-tab="inventory"]');
+ const rearCard=invTab.locator('[data-inventory-card]').filter({hasText:"ZEREX Asian Vehicle"});
+ await rearCard.waitFor({state:"visible"});
+ await rearCard.getByRole("img",{name:"Product photo"}).waitFor({state:"visible"});
+ const beforeCard=await app(page,a=>{const p=a.inventory.find(p=>p.barcode==="074130017573");return {id:p.id,quantity:p.quantity,ledger:a.inventoryLedger.length};});
+ const previousViewport=page.viewportSize();
+ try{for(const width of [320,390,1024]){
+  await page.setViewportSize({width,height:844});
+  const geom=await rearCard.evaluate(card=>{const r=card.getBoundingClientRect(),buttons=[...card.querySelectorAll("button")].filter(b=>b.getClientRects().length);return {fits:r.left>=-1&&r.right<=innerWidth+1,overflow:card.scrollWidth-card.clientWidth,tappable:buttons.every(b=>b.getBoundingClientRect().height>=44)};});
+  assert.equal(geom.fits,true);assert.ok(geom.overflow<=1);assert.equal(geom.tappable,true);
+ }}finally{await page.setViewportSize(previousViewport);}
+ const layouts=invTab.getByRole("group",{name:"Inventory presentation"});
+ await layouts.getByRole("button",{name:"Compact",exact:true}).click();
+ await rearCard.getByRole("img",{name:"Product photo"}).waitFor({state:"hidden"});
+ await layouts.getByRole("button",{name:"Cards",exact:true}).click();
+ await rearCard.getByRole("img",{name:"Product photo"}).waitFor({state:"visible"});
+ await rearCard.getByRole("button",{name:/Open inventory details:/}).click();
+ await page.getByRole("dialog",{name:"Inventory item",exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.editingInventoryId),beforeCard.id);
+ await app(page,a=>{a.modals.newPart=false;});
+ await rearCard.getByRole("button",{name:"Purchase",exact:true}).click();
+ await invTab.getByRole("region",{name:"Purchase recording mode"}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.vendorDraft.lines[0].inventoryId),beforeCard.id);
+ assert.deepEqual(await app(page,a=>{const p=a.inventory.find(p=>p.barcode==="074130017573");return {id:p.id,quantity:p.quantity,ledger:a.inventoryLedger.length};}),beforeCard);
+ await app(page,a=>{a.vendorDraft=null;a.inventoryView="stock";a.inventorySearch="";});
+ const useCandidate=await app(page,a=>a.inventoryVisibleStock.find(r=>!r.archived&&!r.isSet&&r.item.inventoryClass!=="consumable"&&r.available>0)?.item.id);
+ assert.ok(useCandidate!=null,"Expected an existing available non-consumable stock fixture");
+ const useCard=invTab.locator('[data-inventory-card-id="'+useCandidate+'"]');
+ await useCard.getByRole("button",{name:"Use",exact:true}).click();
+ assert.equal(await app(page,a=>a.modals.usage&&a.usageDraft.locked&&String(a.usageDraft.id)===String(a.inventory.find(p=>String(p.id)===String(a.usageDraft.id))?.id)),true);
+ await app(page,a=>{a.modals.usage=false;});
+ console.log(name,"inventory image cards, barcode search, compact layout, 320/390/1024px buttons and linked purchase routing passed");
+
 
 
 

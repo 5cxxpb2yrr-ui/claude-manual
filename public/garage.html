@@ -7219,7 +7219,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 						this.projectCostDraft = { description: '', category: 'Labor', amount: 0, date: new Date().toISOString().split('T')[0] };
 						this.modals.projectDetail = true;
                         this.refreshOfflineFactorySaved(proj);
-                        if(proj.category==="Scheduled Maintenance"&&this.projectCanPrepareGuided(proj)&&!this.existingGuidedBusy){
+                        if(proj.category==="Scheduled Maintenance"&&this.projectCanPrepareGuided(proj)&&!this.existingGuidedBusy&&!this.oilMissionBusy){
                             this.projectDetailView="work";
                             if(String(proj.vehicleId)==="scion-xb"&&/oil/i.test(proj.title||"")&&/filter/i.test(proj.title||""))this.existingGuidedScope="Engine oil and filter replacement";
                             void this.prepareExistingGuided(proj);

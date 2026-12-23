@@ -181,31 +181,62 @@ async function receiptFile(file,{maxBytes=2*1024*1024}={}){
  return {name:String(file.name||"receipt"),type,size:bytes.length,sha256:hash,base64:root.btoa(binary)};
 }
 function duplicateReceipt(receipt,orders=[]){return !!receipt?.sha256&&orders.some(o=>o.receiptSource?.sha256===receipt.sha256);}
-async function scanImage(file){
+// Product photos often contain a small retail code near an edge or a corner.
+// Overlapping scans preserve quiet zones and keep memory bounded on mobile Safari.
+function barcodePhotoRegions(){
+ return [[.43,.43,.57,.57],[0,.43,.57,.57],[.43,0,.57,.57],[0,0,.57,.57],[.18,.18,.64,.64],[0,.30,1,.70],[0,0,1,1]];
+}
+async function scanImage(file,{preferGTIN=false}={}){
  if(!file||file.size<=0||file.size>15*1048576||!String(file.type||"").startsWith("image/"))throw Error("Choose a readable barcode photo up to 15 MB.");
- if(typeof root.BarcodeDetector==="function"&&typeof root.createImageBitmap==="function"){
-  const bitmap=await root.createImageBitmap(file).catch(()=>null);
-  if(bitmap){try{let results=null;try{results=await new root.BarcodeDetector().detect(bitmap);}catch{}if(results){const values=[...new Set(results.map(r=>barcode(r.rawValue)))];if(values.length>1)throw Error("Multiple barcodes found. Capture a single label.");if(values.length===1)return values[0];}}finally{bitmap.close?.();}}
- }
- // Safari-compatible same-origin ZXing bundle. Decode one photographed label locally.
- if(typeof root.ZXing?.BrowserMultiFormatReader!=="function")throw Error("Local barcode decoder unavailable. Enter the barcode manually.");
- const url=root.URL.createObjectURL(file);const reader=new root.ZXing.BrowserMultiFormatReader();
+ const native=typeof root.BarcodeDetector==="function"?(()=>{try{return new root.BarcodeDetector();}catch{return null;}})():null;
+ const z=root.ZXing,values=new Map();
+ const add=code=>{if(!code)return;const v=barcode(code),key=barcodeKey(v);if(!values.has(key))values.set(key,preferGTIN&&validGTIN(v)&&v.length===13&&v.startsWith("0")?v.slice(1):v);};
+ const pick=(final=false)=>{
+  const all=[...values.values()],gtins=all.filter(validGTIN),eligible=preferGTIN&&gtins.length?gtins:all;
+  if(eligible.length>1&&(final||!preferGTIN||gtins.length>1))throw Error("Multiple barcodes found. Capture a single label.");
+  if(eligible.length===1&&(final||!preferGTIN||gtins.length))return eligible[0];
+  return null;
+ };
+ const detect=async source=>{if(!native)return;let results=[];try{results=await native.detect(source);}catch{}for(const r of results||[])add(r.rawValue);};
+ const url=root.URL.createObjectURL(file);let canvas,reader;
  try{
   const image=await new Promise((resolve,reject)=>{const img=new root.Image();img.onload=()=>resolve(img);img.onerror=()=>reject(Error("Photo could not be decoded. Try JPEG or PNG."));img.src=url;});
-  if(image.naturalWidth*image.naturalHeight>40e6)throw Error("Photo is too large. Retake a closer barcode photo.");
-  const result=await reader.decodeFromImageElement(image).catch(()=>null);
-  if(!result)throw Error("No barcode found. Capture one sharp label or enter its printed number.");
-  return barcode(result.getText());
- }finally{reader.reset();root.URL.revokeObjectURL(url);}
+  const w=image.naturalWidth,h=image.naturalHeight;
+  if(!w||!h||w*h>40e6)throw Error("Photo is too large. Retake a closer barcode photo.");
+  await detect(image);let code=pick();if(code)return code;
+  if(typeof z?.BrowserMultiFormatReader==="function"){
+   reader=new z.BrowserMultiFormatReader();
+   const result=await reader.decodeFromImageElement(image).catch(()=>null);if(result)add(result.getText());code=pick();if(code)return code;
+  }
+  if(!native&&typeof z?.MultiFormatReader!=="function")throw Error("Local barcode decoder unavailable. Enter the barcode manually.");
+  canvas=root.document.createElement("canvas");
+  const hints=new Map();
+  if(z?.DecodeHintType)hints.set(z.DecodeHintType.TRY_HARDER,true);
+  if(preferGTIN&&z?.DecodeHintType&&z?.BarcodeFormat)hints.set(z.DecodeHintType.POSSIBLE_FORMATS,[z.BarcodeFormat.UPC_A,z.BarcodeFormat.UPC_E,z.BarcodeFormat.EAN_13,z.BarcodeFormat.EAN_8]);
+  const local=typeof z?.MultiFormatReader==="function"?new z.MultiFormatReader():null;
+  // Overlapping regional passes enlarge small labels without exceeding the canvas budget.
+  for(const [x,y,bw,bh] of barcodePhotoRegions()){
+   const sw=w*bw,sh=h*bh,scale=Math.min(2,1600/Math.max(sw,sh),Math.sqrt(2400000/(sw*sh)));
+   const cw=Math.max(1,Math.round(sw*scale)),ch=Math.max(1,Math.round(sh*scale));
+   canvas.width=cw;canvas.height=ch;
+   const ctx=canvas.getContext("2d",{willReadFrequently:true});ctx.fillStyle="#fff";ctx.fillRect(0,0,cw,ch);ctx.drawImage(image,w*x,h*y,sw,sh,0,0,cw,ch);
+   await detect(canvas);
+   if(local){try{add(decodeBarcodeFrame(canvas,local,hints));}catch{/* Try the next region if this decoder cannot read it. */}}
+   // Inspect every region to guard against choosing one of several distinct retail barcodes.
+   pick();
+  }
+  code=pick(true);if(code)return code;
+  throw Error("No barcode found after checking the full photo and label areas. Enter the printed barcode number or try a closer photo.");
+ }finally{if(canvas){canvas.width=0;canvas.height=0;}reader?.reset();root.URL.revokeObjectURL(url);}
 }
 
 // Live camera frames are decoded locally. No photos are taken or uploaded.
-function decodeBarcodeFrame(canvas,reader){
+function decodeBarcodeFrame(canvas,reader,hints){
  const z=root.ZXing;if(!z?.RGBLuminanceSource||!z?.HybridBinarizer||!z?.BinaryBitmap)throw Error("Local barcode decoder unavailable.");
  const w=canvas.width,h=canvas.height,data=canvas.getContext("2d",{willReadFrequently:true}).getImageData(0,0,w,h).data;
  const gray=new Uint8ClampedArray(w*h);
  for(let i=0,j=0;i<gray.length;i++,j+=4)gray[i]=(data[j]+2*data[j+1]+data[j+2])>>2;
- try{return barcode(reader.decode(new z.BinaryBitmap(new z.HybridBinarizer(new z.RGBLuminanceSource(gray,w,h)))).getText());}
+ try{return barcode(reader.decode(new z.BinaryBitmap(new z.HybridBinarizer(new z.RGBLuminanceSource(gray,w,h))),hints).getText());}
  catch(e){if(["NotFoundException","ChecksumException","FormatException"].some(k=>typeof z[k]==="function"&&e instanceof z[k]))return null;throw e;}
  finally{reader.reset();}
 }
@@ -493,7 +524,7 @@ async function loadOcr(){
 async function createReceiptOcr(progress=()=>{}){
  const engine=await loadOcr(),base=new URL(OCR_BASE,root.location.origin).href;
  const worker=await engine.createWorker("eng",1,{workerPath:base+"worker.min.js",corePath:base+"tesseract-core-lstm.wasm.js",langPath:base.slice(0,-1),workerBlobURL:false,logger:m=>progress(m.status+(Number.isFinite(m.progress)?" "+Math.round(m.progress*100)+"%":""))});
- return {async read(image){const r=await worker.recognize(image);return {text:String(r.data.text||""),confidence:Number.isFinite(r.data.confidence)?r.data.confidence:null};},close:()=>worker.terminate()};
+ return {async read(image,mode){if(mode!==undefined)await worker.setParameters({tessedit_pageseg_mode:String(mode)});const r=await worker.recognize(image);return {text:String(r.data.text||""),confidence:Number.isFinite(r.data.confidence)?r.data.confidence:null};},close:()=>worker.terminate()};
 }
 async function extractImageText(file,progress=()=>{}){
  const url=root.URL.createObjectURL(file);let canvas,ocr;
@@ -505,6 +536,34 @@ async function extractImageText(file,progress=()=>{}){
  ocr=await createReceiptOcr(progress);const result=await ocr.read(canvas);if(!result.text.trim())throw Error("No readable text. Try a clearer photo.");return result;
  }finally{if(canvas){canvas.width=0;canvas.height=0;}root.URL.revokeObjectURL(url);if(ocr)await ocr.close();}
 }
+
+async function extractProductLabelText(file,progress=()=>{},{detailed=false}={}){
+ const url=root.URL.createObjectURL(file),canvas=root.document.createElement("canvas");let ocr;
+ try{
+  const img=await new Promise((resolve,reject)=>{const i=new root.Image();i.onload=()=>resolve(i);i.onerror=()=>reject(Error("Image cannot be decoded. Try JPEG or PNG."));i.src=url;});
+  const w=img.naturalWidth,h=img.naturalHeight,results=[];let barcode="",previous="",stable=0;
+  progress("Checking photo for a retail barcode…");try{const code=await scanImage(file,{preferGTIN:true});if(validGTIN(code))barcode=code;}catch{/* OCR and manual review remain available. */}
+  // Sparse text and block layouts complement each other on packaging. A broad central crop
+  // magnifies a label surrounded by blank space without assuming a particular product design.
+  const passes=[[0,0,1,1,11,1],[.12,.25,.76,.65,6,2.5],[.10,.40,.76,.49,11,2],[0,0,1,1,6,1],[0,0,1,1,3,1],[.12,.25,.76,.65,11,2.5],[.15,.30,.70,.54,6,3]];
+  ocr=await createReceiptOcr(progress);
+  for(let n=0;n<passes.length;n++){
+   const [x,y,bw,bh,mode,zoom]=passes[n],sw=w*bw,sh=h*bh,scale=Math.min(zoom,2600/Math.max(sw,sh),Math.sqrt(5000000/(sw*sh)));
+   canvas.width=Math.max(1,Math.round(sw*scale));canvas.height=Math.max(1,Math.round(sh*scale));
+   const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,w*x,h*y,sw,sh,0,0,canvas.width,canvas.height);
+   if(zoom>1){const pixels=ctx.getImageData(0,0,canvas.width,canvas.height),data=pixels.data;let lo=255,hi=0;for(let i=0;i<data.length;i+=4){const v=Math.round(.299*data[i]+.587*data[i+1]+.114*data[i+2]);data[i]=data[i+1]=data[i+2]=v;lo=Math.min(lo,v);hi=Math.max(hi,v);}if(hi>lo){for(let i=0;i<data.length;i+=4){const v=Math.round((data[i]-lo)*255/(hi-lo));data[i]=data[i+1]=data[i+2]=v;}}ctx.putImageData(pixels,0,0);}
+   progress("Reading label · pass "+(n+1)+" of "+passes.length);
+   const r=await ocr.read(canvas,mode);if(r.text.trim())results.push(r.text.trim());
+   const evidence=root.MotorNoteAmazonSpecs?.photoLabelReview(results.join("\n\n"),barcode),single=root.MotorNoteAmazonSpecs?.photoLabelReview(r.text,barcode);
+   const corroborated=single?.complete&&single.brand===evidence?.brand&&(single.variant||single.grade)===(evidence?.variant||evidence?.grade)&&single.formulation===evidence?.formulation;
+   stable=evidence?.complete&&corroborated&&evidence.signature===previous?stable+1:0;previous=evidence?.signature||"";
+   if(!detailed&&n>=2&&stable>=1)return {text:results.join("\n\n"),barcode,passes:n+1,earlyStop:true};
+  }
+  if(!results.length&&!barcode)throw Error("No readable label text. Try a close-up of the label or paste specifications.");
+  return {text:results.join("\n\n"),barcode,passes:passes.length,earlyStop:false};
+ }finally{canvas.width=0;canvas.height=0;root.URL.revokeObjectURL(url);if(ocr)await ocr.close();}
+}
+
 async function extractPdfText(file,progress=()=>{}){
  const pdf=await import("/api/receipt-pdf/4.10.38/pdf.mjs");
  pdf.GlobalWorkerOptions.workerSrc="/api/receipt-pdf/4.10.38/pdf.worker.mjs";
@@ -685,5 +744,5 @@ function findDocumentDuplicate(docs,identity,receipt){
  return (docs||[]).find(d=>d.id===identity.id||d.textHash===identity.textHash||(receipt&&d.invoice&&norm(d.invoice.vendor)===norm(receipt.vendor)&&norm(d.invoice.orderNumber)===norm(receipt.orderNumber)));
 }
 
-const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,barcode,validGTIN,matches,classifyProduct,parsePackageMeasure,validatePackageMeasure,nominalPackageVolume,volumeObservationBasis,measureRemainingVolume,measuredVolumeStatus,measuredFluidUse,legacyBarcodeCandidates,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,extractProductLabelText,barcode,validGTIN,matches,classifyProduct,parsePackageMeasure,validatePackageMeasure,nominalPackageVolume,volumeObservationBasis,measureRemainingVolume,measuredVolumeStatus,measuredFluidUse,legacyBarcodeCandidates,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

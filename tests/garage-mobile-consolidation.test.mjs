@@ -58,13 +58,26 @@ test("universal search has a single header entry point and Capture is for record
 });
 
 
-test("V20.4 dashboard keeps maintenance status and evidence in their primary cards",()=>{
+test("Vehicle dashboard keeps maintenance status and health evidence in their dedicated tap-open detail panels",()=>{
  const dashboard=html.slice(html.indexOf("<!-- 1. DASHBOARD TAB -->"),html.indexOf("<!-- 2. ADVANCED ANALYTICS DASHBOARD TAB -->"));
- const snapshot=dashboard.slice(dashboard.indexOf("<!-- Active Vehicle Snapshot"),dashboard.indexOf("<!-- Next Scheduled Maintenance -->"));
- assert.ok(snapshot.indexOf("Health Evidence")<snapshot.lastIndexOf("</details>"));
- assert.ok(snapshot.includes("dynamicHealth.reasons"));
- assert.ok(snapshot.includes("openRepairDetail(log)"));
- assert.ok(snapshot.includes("openProjectDetail(item.project)"));
+ const modalStart=dashboard.indexOf('<dialog x-ref="vehicleDialog"'),modalEnd=dashboard.indexOf('</dialog>',modalStart);
+ assert.ok(modalStart>0&&modalEnd>modalStart);
+ const cards=dashboard.slice(dashboard.indexOf('aria-label="Active vehicle dashboard"'),modalStart);
+ const modal=dashboard.slice(modalStart,modalEnd);
+ const healthStart=modal.indexOf('aria-label="Health estimate details"'),scheduleStart=modal.indexOf('aria-label="Schedule details"'),projectsStart=modal.indexOf('aria-label="Project details"');
+ assert.ok(healthStart>0&&scheduleStart>healthStart&&projectsStart>scheduleStart);
+ const health=modal.slice(healthStart,scheduleStart),schedule=modal.slice(scheduleStart,projectsStart);
+ assert.match(cards,/showVehiclePanel\('Vehicle health',area.name\)/);
+ assert.match(cards,/showVehiclePanel\('Scheduled maintenance'\)/);
+ assert.match(cards,/showVehiclePanel\('Vehicle projects'\)/);
+ assert.match(cards,/showVehiclePanel\('Recent service'\)/);
+ assert.ok(health.includes("Health Evidence"));
+ assert.ok(health.includes("dynamicHealth.reasons"));
+ assert.ok(health.includes("$refs.vehicleDialog.close();openRepairDetail(log)"));
+ assert.ok(health.includes("$refs.vehicleDialog.close();openProjectDetail(item.project)"));
+ assert.ok(health.includes("not a mechanical diagnosis"));
+ assert.ok(schedule.includes("nextScheduledMaintenance.serviceName"));
+ assert.ok(schedule.includes("$refs.vehicleDialog.close();currentTab = 'predictive'"));
  assert.equal((dashboard.match(/predictiveStatus\.label/g)||[]).length,1);
  assert.equal((dashboard.match(/currentTab = 'predictive'/g)||[]).length,1);
  assert.ok(dashboard.includes("Next best action"));
@@ -156,3 +169,61 @@ test("V22 legacy reset fails closed without touching storage",()=>{
  const forbidden=new Proxy({}, {get(){throw Error("Reset must not access storage or navigation");}});
  assert.equal(reset(forbidden,forbidden,forbidden),false);
 });
+
+test("Vehicle model photos use exact model-year references and preparation photos require an explicit inventory link",()=>{
+ const methods=html.slice(html.indexOf(" vehicleReferencePhoto(vehicle){"),html.indexOf(" productResultPhoto(value){"));
+ const photo=Function("return ({"+methods+"}).vehicleReferencePhoto")();
+ assert.match(photo({name:"2006 Scion xB"}).url,/2006_Scion_xB/);
+ assert.equal(photo({name:"2019 Subaru Crosstrek Limited"}).license,"CC BY-SA 4.0");
+ assert.equal(photo({name:"2018 Subaru Crosstrek"}),null);
+ assert.equal(photo(null),null);
+ const prep=html.slice(html.indexOf(" linkedPreparationPhoto(project,requirementId){"),html.indexOf(" inventoryPrimaryPhoto(p){"));
+ const linked=Function("return ({"+prep+"}).linkedPreparationPhoto")();
+ const context={inventory:[{id:"confirmed",photo:"fixture-photo"},{id:"other",photo:"not-linked"}],inventoryPrimaryPhoto:p=>p?.photo||""};
+ const project={partRequirements:[{id:"part",inventoryId:"confirmed"},{id:"unmatched",description:"Similar part"}]};
+ assert.equal(linked.call(context,project,"part"),"fixture-photo");
+ assert.equal(linked.call(context,project,"unmatched"),"");
+ assert.equal(linked.call(context,project,null),"");
+ assert.match(html,/alt="Linked inventory product photo"/);
+ assert.match(html,/Model reference, not your actual vehicle/);
+});
+
+test("Compact inventory is a square image gallery and opens modal details rather than expandable cards",()=>{
+ const grid=html.slice(html.indexOf('<div class="mn-inventory-rows"'),html.indexOf('No matching stock records.'));
+ assert.match(html,/\.mn-compact-image\{[^}]*aspect-ratio:1\/1/);
+ assert.match(html,/\.mn-inventory-rows\.mn-compact\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+ assert.match(grid,/data-compact-inventory-card/);
+ assert.match(grid,/row.isSet\?\$el.parentElement.querySelector\('dialog'\).showModal\(\):openInventoryCardDetails\(row.item\)/);
+ assert.match(grid,/aria-label="Inventory component set"/);
+ assert.match(grid,/inventoryCardLayout!==\x27compact\x27&&row.isSet/);
+ assert.match(html,/data-compact-consumable-controls/);
+ assert.match(html,/aria-label="Inventory item quick actions"/);
+});
+
+test("Vehicle reference images never bind a remote URL and explicitly save a bounded local raster cache",()=>{
+ const dashboard=html.slice(html.indexOf('aria-label="Active vehicle dashboard"'),html.indexOf("<!-- 2. ADVANCED ANALYTICS DASHBOARD TAB -->"));
+ assert.doesNotMatch(dashboard,/:src="vehicleReferencePhoto\(activeVehicle\)\.url"/);
+ assert.match(dashboard,/:src="cachedVehicleReferencePhoto\(activeVehicle\)"/);
+ assert.match(dashboard,/@click="downloadVehicleReferencePhoto\(activeVehicle\)"/);
+ const download=html.slice(html.indexOf(" async downloadVehicleReferencePhoto(vehicle){"),html.indexOf(" vehicleReferencePhoto(vehicle){"));
+ assert.match(download,/maxBytes=256\*1024/);
+ assert.match(download,/credentials:"omit",referrerPolicy:"no-referrer",redirect:"error"/);
+ assert.match(download,/localStorage\.setItem\(key,data\)/);
+ assert.match(download,/length>maxBytes/);
+ const helpers=html.slice(html.indexOf(" vehicleReferencePhotoKey(vehicle){"),html.indexOf(" productResultPhoto(value){"));
+ const obj=Function("localStorage","return ({"+helpers+"})")({getItem:key=>key.includes("2006_Scion_xB")?"data:image/png;base64,AAAA":""});
+ assert.equal(obj.cachedVehicleReferencePhoto({name:"2006 Scion xB"}),"data:image/png;base64,AAAA");
+ assert.equal(obj.cachedVehicleReferencePhoto({name:"2019 Subaru Crosstrek"}),"");
+ assert.equal(obj.cachedVehicleReferencePhoto({name:"Unknown"}),"");
+ const invalid=Function("localStorage","return ({"+helpers+"})")({getItem:()=>"https://example.com/photo.jpg"});
+ assert.equal(invalid.cachedVehicleReferencePhoto({name:"2006 Scion xB"}),"");
+});
+
+ test("Command Center and detail menu expose canonical stock actions without a new ledger path",()=>{
+  const dashboard=html.slice(html.indexOf('aria-label="Garage Command Center actions"'),html.indexOf('aria-label="Vehicle health area estimates"'));
+  for(const label of ["Maintenance","Repair Projects","Inventory","Service History","Diagnostics","Service Manuals"]) assert.ok(dashboard.includes(">"+label+"<"),label);
+  const modal=html.slice(html.indexOf('aria-label="Inventory item quick actions"'),html.indexOf('data-inventory-section="product"'));
+  for(const label of ["Use","Receive","Reserve","Stock &amp; Storage","Product Specifications","Vehicle Compatibility","Photos &amp; Documents","Purchase &amp; Usage History","Reserved Projects"])assert.ok(modal.includes(label),label);
+  assert.match(html,/inventoryView==="reserved"\?/);assert.match(html,/aria-label="Consumable levels"/);
+  assert.match(html,/await this.reserveProjectPart\(liveProject,req.id\)/);
+ });

@@ -124,3 +124,9 @@ test("distributed consumable transfers conserve stock and source-specific use de
  ledger=engine.reconcile(ledger,returned.inventory,{reference:returned.reference,context});
  assert.deepEqual(engine.audit(ledger,returned.inventory),[]);
 });
+
+test("stock cards search by barcode, brand and physical location without altering grouped records",()=>{
+ const p={id:"stock-a",description:"Coolant",quantity:2,barcode:"074130017573",storageLocation:"GARAGE/SHELF/A",publicProductSpecs:[{brand:"ZEREX"}],stockAllocations:[{location:"DRAWER/B"}]};
+ for(const q of ["074130017573","GARAGE/SHELF/A","ZEREX","DRAWER/B"])assert.equal(engine.groupComponentStock([p],q)[0].item,p);
+ assert.equal(engine.groupComponentStock([p],"not present").length,0);
+});

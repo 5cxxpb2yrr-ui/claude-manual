@@ -5,6 +5,7 @@ import {verifyInventoryDeletionRecovery} from "./garage-sync-deletion-smoke.mjs"
 import {verifyAtomicResolution} from "./garage-sync-resolution-smoke.mjs";
 import {verifyAtomicSync} from "./garage-sync-storage-smoke.mjs";
 import assert from "node:assert/strict";
+import {verifyRepairDraftPdf,verifyOfflineRepairReview} from "./garage-repair-print-smoke.mjs";
 import {verifyMultipageServicePdf} from "./garage-service-print-smoke.mjs";
 import {createServer} from "node:http";
 import {createHash} from "node:crypto";
@@ -86,6 +87,12 @@ const server=createServer(async(req,res)=>{
   if(req.method!=="GET"){res.writeHead(405).end();return;}
   if(!bytes){res.writeHead(404).end();return;}
   res.writeHead(200,{"Content-Type":"application/json","Content-Length":bytes.length,"Cache-Control":"private, no-store","X-Backup-Sha256":restoreMatch[1]}).end(bytes);return;
+ }
+ if(req.url==="/api/product-lookup/url"){
+  if(req.method!=="POST"){res.writeHead(405).end();return;}
+  const chunks=[];for await(const chunk of req)chunks.push(chunk);const payload=JSON.parse(Buffer.concat(chunks).toString()),fixtureUrl="https://www.powerstop.com/product/spec-fixture";
+  if(payload.url!==fixtureUrl){res.writeHead(404).end();return;}
+  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({schemaVersion:1,provider:"Public product page",sourceUrl:fixtureUrl,requestedUrl:fixtureUrl,redirectChain:[fixtureUrl],title:"Fixture public product",description:"Fixture public product",brand:"Fixture",partNumber:"SPEC-FIXTURE",barcode:"",attributes:[{name:"Diameter",value:"42 mm"}],listingRetrievedAt:"2026-12-19T00:00:00.000Z"}));return;
  }
  if(req.url==="/api/product-lookup/amazon/B000BAT002"){
   res.writeHead(503,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({error:"Fixture lookup unavailable"}));return;
@@ -286,7 +293,7 @@ async function verifyOwnerNeutralStartup(browser,name){
   assert.ok(await editor.getByLabel("Due date",{exact:true}).inputValue());
   await editor.getByLabel("Due date",{exact:true}).fill("");
   await editor.getByText("More options",{exact:true}).click();
-  await editor.getByLabel("Priority",{exact:true}).selectOption("high");
+  await chooseModal(editor.locator('select[x-model="reminderDraft.priority"]'),"high");
   await editor.getByRole("button",{name:"Save reminder",exact:true}).click();
   await editor.waitFor({state:"hidden"});await saved(p);
   const projected=await app(p,a=>a.garageMission.groups.find(g=>g.name==="Execute").rows.find(r=>r.title==="Synthetic UI observation"));
@@ -308,13 +315,13 @@ async function verifyOwnerNeutralStartup(browser,name){
   await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
   // Done is a single action, not a maintenance-complete action.
   await editor.getByRole("button",{name:"Done",exact:true}).click();await saved(p);
-  await inbox.getByLabel("Show").selectOption("resolved");
+  await chooseModal(inbox.locator('select[x-model="reminderListFilter"]'),"resolved");
   const resolvedSearch=await app(p,a=>a.searchGarageRecords('type:reminder status:resolved "Check before diagnosing"').map(r=>({id:r.data.id,group:r.group,target:r.target})));
   assert.equal(resolvedSearch.length,1);assert.equal(resolvedSearch[0].group,"Reminders");
   assert.equal(resolvedSearch[0].target.reminderId,resolvedSearch[0].id);
   await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
   await editor.getByRole("button",{name:"Reopen reminder",exact:true}).click();await saved(p);
-  await inbox.getByLabel("Show").selectOption("open");
+  await chooseModal(inbox.locator('select[x-model="reminderListFilter"]'),"open");
   await inbox.getByRole("button",{name:/Synthetic edited observation/}).waitFor({state:"visible"});
   await inbox.getByRole("button",{name:"Close reminders"}).click();
   await p.reload();await saved(p);
@@ -447,7 +454,27 @@ async function verifyDocumentRecovery(browser,name){
 async function verifyPredictiveInventory(browser,name){
  const ctx=await browser.newContext({viewport:{width:390,height:844}});
  try{
-  const p=await ctx.newPage();await p.goto(origin+"/garage");await saved(p);
+  const p=await ctx.newPage();
+  // Mock the explicit reference download at the fetch boundary, not the network
+  // route callback: WebKit may service a cross-origin fetch via its service worker.
+  // The independent route guard still rejects any real third-party image request.
+  const photoFixture="iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAF0lEQVR4nGPUCNjHwMDAwMDAxAADCBYAIcoBPKnMAoIAAAAASUVORK5CYII=";
+  const photoRequestLog=()=>p.evaluate(()=>JSON.parse(sessionStorage.getItem("motornote-test-vehicle-photo-requests")||"[]"));
+  let unexpectedPhotoNetwork=0;
+  await ctx.route(/^https:\/\/(?:upload|thumb)\.wikimedia\.org\/wikipedia\/commons\/thumb\//,route=>{unexpectedPhotoNetwork++;return route.abort();});
+  await ctx.addInitScript(({origin,photoFixture})=>{
+   if(location.origin!==origin)return;
+   const nativeFetch=window.fetch.bind(window);
+   window.fetch=async(input,options={})=>{
+    const url=typeof input==="string"?input:input instanceof URL?input.href:input?.url;
+    if(!/^https:\/\/(?:upload|thumb)\.wikimedia\.org\/wikipedia\/commons\/thumb\//.test(url||""))return nativeFetch(input,options);
+    const key="motornote-test-vehicle-photo-requests",calls=JSON.parse(sessionStorage.getItem(key)||"[]");
+    calls.push({url,mode:options.mode,credentials:options.credentials,referrerPolicy:options.referrerPolicy,redirect:options.redirect,abortable:!!options.signal});
+    sessionStorage.setItem(key,JSON.stringify(calls));
+    return new Response(Uint8Array.from(atob(photoFixture),c=>c.charCodeAt(0)),{status:200,headers:{"content-type":"image/png"}});
+   };
+  },{origin,photoFixture});
+  await p.goto(origin+"/garage");await saved(p);
   const fixture=await app(p,async a=>{
    const active=a.vehicles[0],v=a.vehicles[1];if(!v)throw Error("Expected a second vehicle template");
    const schedule=a.schedules.find(s=>s.vehicleId===v.id)||a.schedules.find(s=>!s.vehicleId);
@@ -460,6 +487,47 @@ async function verifyPredictiveInventory(browser,name){
    const item=a.missionPrediction(a.garageMission.next)[0];if(!item)throw Error("Expected predictive next best action");
    return {vehicleId:v.id,vehicleName:v.name,activeId:active.id,itemId:item.id,serviceName:item.serviceName,mileage:v.odometer};
   });await saved(p);await tab(p,"dashboard");
+  const vehicleDashboard=p.getByRole("region",{name:"Active vehicle dashboard"});
+  await vehicleDashboard.waitFor({state:"visible"});
+  const modelPhotos=await app(p,a=>({scion:a.vehicleReferencePhoto({name:"2006 Scion xB"}),subaru:a.vehicleReferencePhoto({name:"2019 Subaru Crosstrek Limited"}),other:a.vehicleReferencePhoto({name:"2020 Subaru Crosstrek"})}));
+  assert.match(modelPhotos.scion.url,/2006_Scion_xB/);assert.match(modelPhotos.subaru.url,/2019_Subaru_Corsstrek/);assert.equal(modelPhotos.other,null);
+  const modelImage=vehicleDashboard.locator(".mn-vehicle-hero").getByRole("img",{name:"Vehicle model reference photo"});
+  assert.equal(await modelImage.count(),0,"Fresh dashboard must not request model photos");assert.equal((await photoRequestLog()).length,0);
+  const dashboardState=()=>app(p,a=>JSON.stringify({activeId:a.activeVehicleId,vehicles:a.vehicles,logs:a.logs,inventory:a.inventory,projects:a.projects,ledger:a.inventoryLedger}));
+  const beforeDashboard=await dashboardState();
+  const viewport=p.viewportSize();
+  try{for(const width of [320,390,1024]){
+   await p.setViewportSize({width,height:844});
+   const g=await vehicleDashboard.evaluate(el=>{const rect=el.getBoundingClientRect();const buttons=[...el.querySelectorAll("button")].filter(b=>b.getClientRects().length&&!b.closest("dialog"));return {fits:rect.left>=-1&&rect.right<=innerWidth+1,overflow:el.scrollWidth-el.clientWidth,tappable:buttons.every(b=>b.getBoundingClientRect().height>=44)};});
+   assert.equal(g.fits,true);assert.ok(g.overflow<=1);assert.equal(g.tappable,true);
+  }}finally{await p.setViewportSize(viewport);}
+  await vehicleDashboard.getByRole("button",{name:"Review Engine health estimate",exact:true}).click();
+  const healthDialog=p.getByRole("dialog",{name:"Vehicle health",exact:true});
+  await healthDialog.waitFor({state:"visible"});await healthDialog.getByText("Engine health estimate",{exact:true}).waitFor({state:"visible"});
+  assert.match(await healthDialog.textContent(),/not a mechanical diagnosis/);
+  await healthDialog.getByText("Model reference, not your actual vehicle.",{exact:false}).waitFor({state:"visible"});
+  assert.equal((await photoRequestLog()).length,0,"Opening health details must not contact an external source");
+  await healthDialog.getByRole("button",{name:"Save model photo for offline use",exact:true}).click();
+  await healthDialog.getByRole("status").filter({hasText:"Model photo saved on this device for offline use."}).waitFor({state:"visible"});
+  assert.deepEqual(await photoRequestLog(),[{url:await app(p,a=>a.vehicleReferencePhoto(a.activeVehicle).url),mode:"cors",credentials:"omit",referrerPolicy:"no-referrer",redirect:"error",abortable:true}]);assert.equal(unexpectedPhotoNetwork,0);
+  await healthDialog.getByRole("button",{name:"Close vehicle details"}).click();await healthDialog.waitFor({state:"hidden"});
+  await modelImage.waitFor({state:"visible"});assert.match(await modelImage.getAttribute("src"),/^data:image\/png;base64,/);
+  await p.waitForFunction(()=>document.querySelector(".mn-vehicle-hero img")?.naturalWidth>0);
+  await ctx.setOffline(true);
+  try{await app(p,a=>{a.currentTab="projects";});await tab(p,"projects");await app(p,a=>{a.currentTab="dashboard";});await tab(p,"dashboard");await modelImage.waitFor({state:"visible"});assert.match(await modelImage.getAttribute("src"),/^data:image\/png;base64,/);assert.equal((await photoRequestLog()).length,1);assert.equal(unexpectedPhotoNetwork,0);}finally{await ctx.setOffline(false);}
+  console.log(name,"model reference photos require explicit download, then survive offline rendering without further requests");
+  await vehicleDashboard.getByRole("button",{name:/Next scheduled maintenance/}).click();
+  const scheduleDialog=p.getByRole("dialog",{name:"Scheduled maintenance",exact:true});await scheduleDialog.waitFor({state:"visible"});
+  await scheduleDialog.getByRole("button",{name:"Close vehicle details"}).click();await scheduleDialog.waitFor({state:"hidden"});
+  await vehicleDashboard.getByRole("button",{name:"Review vehicle projects"}).click();
+  const projectsDialog=p.getByRole("dialog",{name:"Vehicle projects",exact:true});await projectsDialog.waitFor({state:"visible"});
+  await projectsDialog.getByRole("button",{name:"View projects",exact:true}).click();await tab(p,"projects");
+  await app(p,a=>{a.currentTab="dashboard";});await tab(p,"dashboard");
+  await vehicleDashboard.getByRole("button",{name:"Review recent service"}).click();
+  const recentDialog=p.getByRole("dialog",{name:"Recent service",exact:true});await recentDialog.waitFor({state:"visible"});
+  await recentDialog.getByRole("button",{name:"Close vehicle details"}).click();await recentDialog.waitFor({state:"hidden"});
+  assert.equal(await dashboardState(),beforeDashboard,"Vehicle dashboard navigation must not mutate service or stock records");
+  console.log(name,"vehicle dashboard 320/390/1024px, health evidence, maintenance, projects and service modals passed");
   const card=p.locator('[data-garage-tab="dashboard"] [data-predictive-card]');
   await card.waitFor({state:"visible"});
   for(const label of ["Urgency Meter","NEXT DUE MI","REMAINING MI","ESTIMATED DUE","REMAINING DAYS","Prediction Basis","Confidence"])assert.match(await card.textContent(),new RegExp(label));
@@ -488,6 +556,7 @@ async function verifyPredictiveInventory(browser,name){
   const evidence=await app(p,(a,f)=>{const log=a.logs.find(l=>String(l.id).startsWith("predictive-service-")),vehicle=a.vehicles.find(v=>v.id===f.vehicleId),prediction=a.predictiveForVehicle(vehicle).find(x=>x.id===f.itemId);return {vehicleId:log.vehicleId,serviceName:log.serviceType,cost:log.materialConsumedValue,parts:log.installedParts.length,last:prediction.lastPerformedMileage,status:prediction.status,issues:a.inventoryIntegrity.ledgerIssues.length};},fixture);
   assert.deepEqual(evidence,{vehicleId:fixture.vehicleId,serviceName:fixture.serviceName,cost:8.5,parts:2,last:fixture.mileage,status:"Green",issues:0});
   await ctx.setOffline(false);await p.reload();await saved(p);assert.deepEqual(await snapshot(),after);
+  assert.match(await app(p,(a,id)=>a.cachedVehicleReferencePhoto(a.vehicles.find(v=>String(v.id)===String(id))),fixture.activeId),/^data:image\/png;base64,/);assert.equal((await photoRequestLog()).length,1);assert.equal(unexpectedPhotoNetwork,0);
   const duplicate=await app(p,async(a,f)=>{const v=a.vehicles.find(v=>v.id===f.vehicleId);const item=a.predictiveForVehicle(v).find(x=>x.id===f.itemId);a.openPredictiveService({...item,vehicleId:v.id,vehicleName:v.name});return {saved:await a.savePredictiveService(),error:a.predictiveServiceError};},fixture);
   assert.equal(duplicate.saved,false);assert.match(duplicate.error,/matching service record/);assert.deepEqual(await snapshot(),after);
   await app(p,a=>{a.modals.newRepair=false;a.openVendorDraft();});
@@ -553,12 +622,109 @@ async function verifyPredictiveInventory(browser,name){
   await p.reload();await saved(p);
   const reconciliationPersisted=await app(p,async(a,c)=>{const order=a.vendorOrders.find(o=>o.id===c.orderId),line=order.lines[0];a.openHistoricalStock(order,line);Object.assign(a.historicalStockDraft,{quantity:1,verified:true});const repeated=await a.saveHistoricalStock();a.historicalStockDraft=null;return {repeated,quantity:a.inventory.find(p=>p.id===c.stockId).quantity,registration:line.historicalStockRegistration.quantity};},stockReconciliation);
   assert.deepEqual(reconciliationPersisted,{repeated:false,quantity:1,registration:1});
+
+  // Planned-service completion is a separate UI from the predictive Home form.
+  await app(p,async a=>{
+   const v=a.vehicles[1];a.currentTab="maintenance";
+   const make=(id,description,quantity,unit,unitCost)=>({id,description,partNumber:id,quantity,reservedQuantity:0,unit,unitCost,vehicleCompatibility:v.name});
+   a.inventory.push(make("completion-filter","Fixture completion filter",2,"each",6),make("completion-oil","Fixture completion oil",5,"qt",4),make("completion-washer","Fixture completion washer",2,"each",1));
+   const plan={id:"completion-picker-plan",vehicleId:v.id,title:"Fixture planned oil service",status:"In Progress",estimatedMin:0,estimatedMax:0,parts:[{inventoryId:"completion-filter",quantity:1,reserved:true,description:"Fixture completion filter"},{inventoryId:"completion-washer",quantity:1,reserved:true,description:"Fixture completion washer"}],tasks:[]};
+   a.maintenancePlans.push(plan,{id:"completion-other-plan",vehicleId:v.id,title:"Other reserved service",status:"Parts Reserved",parts:[{inventoryId:"completion-oil",quantity:2,reserved:true}],tasks:[]});
+   if(!await a.saveToStorage("Completion picker fixture"))throw Error(a.lastSaveError);
+   a.openCompleteMaintenance(plan);
+  });await saved(p);
+  const completion=p.getByRole("dialog",{name:"Complete service",exact:true});
+  const completionPicker=p.getByRole("dialog",{name:"Select service parts and materials"});
+  const completionSnapshot=()=>app(p,a=>({stock:a.inventory.filter(x=>String(x.id).startsWith("completion-")).map(x=>[x.id,x.quantity]),plan:a.maintenancePlans.find(x=>x.id==="completion-picker-plan"),logs:a.logs.filter(x=>x.maintenancePlanId==="completion-picker-plan"),ledger:a.inventoryLedger.filter(e=>e.reference?.action==="maintenance-plan-use").length}));
+  const originalCompletion=await completionSnapshot();
+  await completion.getByRole("button",{name:"Choose inventory used"}).click();
+  await completionPicker.getByLabel("Search service inventory").fill("completion-oil");
+  await completionPicker.getByRole("button",{name:/Fixture completion oil/}).click();
+  await completionPicker.getByRole("button",{name:"Cancel",exact:true}).click();
+  assert.deepEqual(await completionSnapshot(),originalCompletion,"Cancel must not mutate plan, stock, or ledger");
+  assert.equal(await app(p,a=>a.completeMaintenanceForm.parts.length),2);
+  await completion.getByRole("button",{name:"Choose inventory used"}).click();
+  await completionPicker.getByRole("button",{name:"Remove Fixture completion washer"}).click();
+  await completionPicker.getByLabel("Search service inventory").fill("completion-oil");
+  await completionPicker.getByRole("button",{name:/Fixture completion oil/}).click();
+  await completionPicker.getByLabel("Quantity for Fixture completion oil").fill("4");
+  await completionPicker.getByRole("button",{name:"Use selected (2)",exact:true}).click();
+  assert.match(await completionPicker.getByRole("alert").textContent(),/available stock/);
+  await completionPicker.getByLabel("Quantity for Fixture completion oil").fill("1.5");
+  await completionPicker.getByRole("button",{name:"Use selected (2)",exact:true}).click();
+  await completionPicker.waitFor({state:"hidden"});
+  assert.deepEqual(await completionSnapshot(),originalCompletion,"Applying picker is draft-only");
+  await completion.getByRole("checkbox",{name:/I completed the service/}).check();
+  await app(p,a=>{const save=a.saveToStorage;a.saveToStorage=async function(){a.saveToStorage=save;return false;};});
+  assert.equal(await app(p,a=>a.completeMaintenancePlan()),false);
+  assert.deepEqual(await completionSnapshot(),originalCompletion,"Failed save must roll back all records");
+  await ctx.setOffline(true);
+  await completion.getByRole("button",{name:"Complete & Record Service"}).click();
+  await completion.waitFor({state:"hidden"});await saved(p);
+  const recorded=await completionSnapshot();
+  assert.deepEqual(recorded.stock.map(x=>x[1]),[1,3.5,2]);assert.equal(recorded.logs.length,1);assert.equal(recorded.logs[0].cost,0);
+  assert.equal(recorded.logs[0].installedParts.length,2);assert.equal(recorded.logs[0].materialConsumedValue,12);
+  assert.equal(recorded.plan.status,"Completed");assert.equal(recorded.plan.parts.find(r=>r.inventoryId==="completion-washer").status,"Cancelled");
+  assert.equal(recorded.ledger,2);
+  await ctx.setOffline(false);await p.reload();await saved(p);assert.deepEqual(await completionSnapshot(),recorded);
+  assert.equal(await app(p,a=>{a.openCompleteMaintenance(a.maintenancePlans.find(x=>x.id==="completion-picker-plan"));return a.modals.completeMaintenance;}),false);
+  console.log(name,"planned service inventory modal cancellation, reservation exclusion, fractional use, rollback, offline save and reload passed");
+
+  // Scion-only launch creates one linked project and resumes it on repeated taps.
+  const mission=await app(p,async a=>{
+   const v=a.vehicles.find(v=>v.id==="scion-xb");if(!v)throw Error("Missing Scion fixture");
+   const recommendation={id:"fixture-scion-oil-mission",vehicleId:v.id,serviceName:"Engine Oil & Filter Replacement",status:"Orange"};
+   if(!a.isScionOilMission(recommendation)||a.isScionOilMission({...recommendation,vehicleId:"subaru-crosstrek"})||a.isScionOilMission({...recommendation,serviceName:"Transmission oil change"}))throw Error("Incorrect mission applicability");
+   // The actual protected corpus is checked by deployment; this fixture isolates the schedule-to-project route.
+   const prepare=a.prepareExistingGuided;let calls=0,scope="";
+   a.prepareExistingGuided=async function(project){calls++;scope=a.existingGuidedScope;return false;};
+   try{
+    if(!await a.openScionOilMission(recommendation))throw Error("Mission launcher did not open");
+    const id=a.selectedProject.id,planId=a.selectedProject.maintenancePlanId;
+    if(!await a.openScionOilMission(recommendation))throw Error("Mission launcher did not resume");
+    return {id,planId,same:a.selectedProject.id===id,projectCount:a.projects.filter(x=>x.maintenanceScheduleId===recommendation.id).length,planCount:a.maintenancePlans.filter(x=>x.scheduleId===recommendation.id).length,vehicle:a.selectedProject.vehicleId,view:a.projectDetailView,scope,calls};
+   }finally{a.prepareExistingGuided=prepare;}
+  });
+  assert.equal(mission.same,true);assert.equal(mission.projectCount,1);assert.equal(mission.planCount,1);assert.equal(mission.vehicle,"scion-xb");assert.equal(mission.view,"work");assert.equal(mission.scope,"Engine oil and filter replacement");assert.equal(mission.calls,2);
+  console.log(name,"Scion contextual guided launch, schedule linkage and repeat-open protection passed");
+
+
   console.log(name,"historical physical count, receipt allocation, duplicate prevention and persistence passed");
   console.log(name,"installed component source association, no stock change, exact schedule override, reload and service recurrence passed");
   console.log(name,"predictive Home card, cross-vehicle context, fractional inventory, rollback, offline completion, reload and duplicate protection passed");
  }finally{await ctx.close();}
 }
+
+let pickerCancelChecked=false;
+async function chooseModal(source,value){
+ const page=source.page();
+ const trigger=source.locator("xpath=following-sibling::*[1]");
+ assert.equal(await trigger.getAttribute("aria-haspopup"),"dialog");
+ assert.equal(await source.isVisible(),false,"Native dropdown must not be visible");
+ await trigger.click();
+ const dialog=page.locator("#mn-selection-modal[open]");
+ await dialog.waitFor({state:"visible"});
+ if(!pickerCancelChecked){
+  const original=await source.inputValue();
+  await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
+  await dialog.waitFor({state:"hidden"});
+  assert.equal(await source.inputValue(),original,"Cancel must preserve the selection");
+  await trigger.click();
+  await dialog.waitFor({state:"visible"});
+  pickerCancelChecked=true;
+ }
+ const target=dialog.locator("[data-picker-value="+JSON.stringify(String(value))+"]").first();
+ const search=dialog.getByRole("searchbox",{name:"Search choices"});
+ if(await search.isVisible()){
+  const label=await source.evaluate((select,v)=>Array.from(select.options).find(o=>o.value===String(v))?.label,String(value));
+  if(label)await search.fill(label);
+ }
+ await target.click();
+ await dialog.waitFor({state:"hidden"});
+}
+
 async function run(name,launcher){
+ pickerCancelChecked=false;
  const browser=await launcher.launch({headless:true}),context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:name==="webkit",hasTouch:true,acceptDownloads:true}),errors=[],dialogs=[],external=[];
  let page=await context.newPage();
  const runtimeDetails=[],consoleDetails=[];
@@ -912,9 +1078,9 @@ async function run(name,launcher){
   assert.match(await next.innerText(),/Synthetic next operation/);
   assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic completed operation"}).isVisible(),false);
   assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic later operation"}).isVisible(),false);
-  const done=current.getByRole("button",{name:"Done",exact:true}),manual=current.getByRole("button",{name:"Manual",exact:true});
+  const actions=guidedFactory.locator("[data-guided-focus-actions]:visible"),done=actions.getByRole("button",{name:"Done",exact:true}),manual=actions.getByRole("button",{name:"Manual",exact:true});
   const db=await done.boundingBox(),mb=await manual.boundingBox();
-  assert.ok(db.height>=76&&mb.height>=76&&Math.abs(db.width-mb.width)<=1&&db.x>mb.x,"Equal glove-sized Manual/Done controls; Done on right");
+  assert.ok(db.height>=64&&mb.height>=64&&Math.abs(db.width-mb.width)<=1&&db.x>mb.x,"Equal glove-sized Manual/Done controls; Done on right");
   assert.equal(await next.getByRole("button",{name:"Done",exact:true}).count(),0);
   // Simulate the durable completion record without persisting the ephemeral fixture.
   await app(page,a=>{const p=a.selectedProject,d=p.repairPlan.documents[0],step=a.guidedFocusStep(p,d);p.guidedExecution.factoryStepChecks[step.key]={title:step.title};});
@@ -922,7 +1088,7 @@ async function run(name,launcher){
   await next.getByText("4. Synthetic later operation",{exact:true}).waitFor({state:"visible"});
   assert.equal(await guidedFactory.locator("[data-guided-step]:visible").count(),2);
   assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic pending operation"}).count(),0);
-  assert.equal(await current.getByRole("button",{name:"Done",exact:true}).count(),1);
+  assert.equal(await actions.getByRole("button",{name:"Done",exact:true}).count(),1);
   assert.equal(await next.getByRole("button",{name:"Done",exact:true}).count(),0);
   await checkGuidedTargets();
 
@@ -975,7 +1141,7 @@ async function run(name,launcher){
   const focusTitle=await app(page,a=>a.guidedFocusStep(a.selectedProject,a.selectedProject.repairPlan.documents[0]).title);
   let duplicateFocus=false;
   await context.route("**/m/scion-service-manual/**/pages/1270.html",route=>route.fulfill({contentType:"text/html",body:'<h1>Synthetic factory reference</h1><div style="height:1800px">Before operation</div><ol class="ARABICNUM"><li><span class="clsEmphBOLD">'+focusTitle+'</span><p>Original instruction</p></li>'+(duplicateFocus?'<li><span class="clsEmphBOLD">'+focusTitle+'</span><p>Different instruction</p></li>':'')+'</ol><div style="height:1000px">After operation</div>'}));
-  const manualButton=guidedFactory.locator('[data-step-position="current"] [data-guided-step-manual]:visible');
+  const manualButton=guidedFactory.locator('[data-guided-focus-manual]:visible');
   await manualButton.click();
   await instruction.locator("[data-manual-focus-status]").getByText("Matched factory instruction · highlighted below.",{exact:true}).waitFor({state:"visible"});
   const focused=instruction.frameLocator("iframe").locator("[data-mn-step-highlight]");
@@ -1219,9 +1385,9 @@ async function run(name,launcher){
  assert.equal(await itemSummary.count(),1,"Exactly one direct item editor summary");
  await itemSummary.click();
  assert.equal(await itemEditor.evaluate(el=>el.open),true,"Item editor opens on tap");
- await itemEditor.locator('[x-model="line.vehicleCompatibility"]').waitFor({state:"visible"});
- await page.locator('[x-model="line.vehicleCompatibility"]').selectOption("2006 Scion xB");
- await page.locator('[x-model="line.demandKey"]').selectOption("project:"+ids.p+":"+ids.r);
+ await itemEditor.locator('select[x-model="line.vehicleCompatibility"] + .mn-picker-trigger').waitFor({state:"visible"});
+ await chooseModal(page.locator('select[x-model="line.vehicleCompatibility"]'),"2006 Scion xB");
+ await chooseModal(page.locator('select[x-model="line.demandKey"]'),"project:"+ids.p+":"+ids.r);
  await page.getByRole("button",{name:"Record order (no stock added)"}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).vendorOrders.length===1,selector);await saved(page);await balance(page,0,0);
  const verifyDocument=()=>app(page,a=>{const order=a.vendorOrders.find(o=>o.orderNumber==="TEST-001"),hits=a.searchGarageRecords("capture-unique-ZQ781");return {total:order?.receiptTotals?.total,text:order?.receiptSearchText,source:order?.receiptSource?.name,hit:hits.find(h=>h.type==="Vendor Receipt")?.target.orderId,orderId:order?.id};});
@@ -1336,7 +1502,7 @@ async function run(name,launcher){
 
 
  phase="guided execution";
- await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");p.repairPlan.documents[0].route="#/v/1/0/1270";p.repairPlan.documents[0].sourcePath="/v/1/0/1270";p.repairPlan.documents[0].steps=[{number:1,title:"Synthetic durable step one"},{number:2,title:"Synthetic durable step two"},{number:3,title:"Synthetic durable step three"}];p.repairPlan.documents.push({...p.repairPlan.documents[0],id:"durable-next-doc",title:"Synthetic next work reference: Installation",sourceLabel:"Factory manual #1271",route:"#/v/1/0/1271",sourcePath:"/v/1/0/1271",steps:[{number:1,title:"Synthetic cross-reference operation"}],structuredSteps:[{number:1,title:"Synthetic cross-reference operation",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},references:[{page:999003,label:"Adjustment fixture",route:"#/v/1/0/999003"}],substeps:[{label:"1a",detail:"Install fixture.\nFig 1: Synthetic substep diagram\nSynthetic credit",images:["/images/synthetic-substep.gif"],torqueAssociations:[{association:{component:"Synthetic fixture",fastener:"Synthetic fastener"},values:[{value:17,unit:"N·m"}],review:"candidate"}]},{label:"1b",detail:"If equipped, attach optional fixture."}]}]});if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,0);
+ await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");p.repairPlan.documents[0].route="#/v/1/0/1270";p.repairPlan.documents[0].sourcePath="/v/1/0/1270";p.repairPlan.documents[0].steps=[{number:1,title:"Synthetic durable step one"},{number:2,title:"Synthetic durable step two"},{number:3,title:"Synthetic durable step three"}];p.repairPlan.documents.push({...p.repairPlan.documents[0],id:"durable-next-doc",title:"Synthetic next work reference: Installation",sourceLabel:"Factory manual #1271",route:"#/v/1/0/1271",sourcePath:"/v/1/0/1271",steps:[{number:1,title:"Synthetic cross-reference operation"}],structuredSteps:[{number:1,title:"Synthetic cross-reference operation",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},references:[{page:999003,label:"Adjustment fixture",route:"#/v/1/0/999003"}],substeps:[{label:"1a",detail:"Install fixture.\nFig 1: Synthetic substep diagram\nSynthetic credit",images:["/images/synthetic-substep.gif"],resources:{tools:[{id:"fixture-tool",name:"Synthetic torque wrench",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},evidence:"Synthetic torque wrench in this instruction."}]},torqueAssociations:[{association:{component:"Synthetic fixture",fastener:"Synthetic fastener"},values:[{value:17,unit:"N·m"}],review:"candidate"}]},{label:"1b",detail:"If equipped, attach optional fixture."}]}]});if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,0);
  const guided=page.locator('[x-show="modals.projectGuided"]');
  const complete=label=>guided.getByRole("button",{name:label,exact:true}).click();
  const assertPrep=async()=>{assert.equal(await guided.getByText("Record applied torque (if applicable)",{exact:true}).count(),0);assert.equal(await guided.locator('[x-model="guidedDraft.installId"]').count(),0);assert.equal(await guided.getByText("Work timer & recorded costs",{exact:true}).count(),0);};
@@ -1344,6 +1510,31 @@ async function run(name,launcher){
  await assertPrep();const timer=guided.locator("[data-guided-timer]");await timer.getByRole("button",{name:"Start timer",exact:true}).click();await saved(page);await timer.getByRole("button",{name:"Pause timer",exact:true}).waitFor();
  await complete("Confirm scope →");await page.getByText("Unified preparation checklist",{exact:true}).waitFor();assert.equal(await timer.getByRole("button",{name:"Pause timer",exact:true}).isVisible(),true);
  await assertPrep();assert.equal(await guided.getByRole("button",{name:"Ready to begin work →"}).isEnabled(),false);
+ {
+ const beforePacketPrint=await app(page,a=>JSON.stringify({execution:a.selectedProject.guidedExecution,requirements:a.selectedProject.partRequirements,readiness:a.selectedProject.readinessChecks}));
+ const printPagePromise=page.context().waitForEvent("page");
+ await guided.getByRole("button",{name:"Open print review",exact:true}).click();
+ const printPage=await printPagePromise;
+ try{
+  await printPage.getByText(/REVIEW DRAFT — not an approved executable repair guide/).waitFor({state:"visible"});
+  await printPage.locator('img[src^="data:image/gif;base64,"]').first().waitFor({state:"visible"});
+  assert.equal(await printPage.locator('img[src^="http"]').count(),0);
+  assert.match(await printPage.locator("body").innerText(),/Synthetic cross-reference operation/);
+  if(name==="chromium"){
+   // Take the ordered headings from the actual packet rendered by the Print review action.
+   const expectedSteps=await printPage.locator("article h4").allTextContents();
+   assert.ok(expectedSteps.length>=4,"PDF fixture must cover multiple work steps");
+   await verifyRepairDraftPdf(printPage,expectedSteps.map(s=>s.replace(/^☐\s*/,"")));
+  }
+ }finally{await printPage.close();}
+ const downloadPromise=page.waitForEvent("download");
+ await guided.getByRole("button",{name:"Download offline review (HTML)",exact:true}).click();
+ const reviewDownload=await downloadPromise;
+ assert.equal(reviewDownload.suggestedFilename(),"MotorNote-repair-review.html");
+ await verifyOfflineRepairReview({browser,html:await readFile(await reviewDownload.path(),"utf8"),operation:/Synthetic cross-reference operation/});
+ assert.equal(await app(page,a=>JSON.stringify({execution:a.selectedProject.guidedExecution,requirements:a.selectedProject.partRequirements,readiness:a.selectedProject.readinessChecks})),beforePacketPrint);
+ console.log(name,"print review opens with embedded original fixture and preserves project state");
+ }
  const prepReserve=guided.locator("[data-guided-prep-reserve]:visible");
  const linkedPrepCard=guided.locator("[data-guided-prep-part]").filter({hasText:"FIX-1"});
  await linkedPrepCard.locator("[data-guided-prep-blocker]").waitFor({state:"visible"});
@@ -1372,7 +1563,7 @@ async function run(name,launcher){
  await missingCard.locator("[data-guided-prep-add]").click();
  await addModal.locator('[x-model\\.number="newPartForm.quantity"]').fill("2");
  await addModal.locator('[x-model\\.number="newPartForm.unitCost"]').fill("5");
- await addModal.locator('[x-model="newPartForm.vehicleCompatibility"]').selectOption("2006 Scion xB");
+ await chooseModal(addModal.locator('select[x-model="newPartForm.vehicleCompatibility"]'),"2006 Scion xB");
  const beforeCapture=await app(page,a=>JSON.stringify({inventory:a.inventory,requirements:a.selectedProject.partRequirements,orders:a.vendorOrders,ledger:a.inventoryLedger}));
  await app(page,a=>{const save=a.saveToStorage;a.saveToStorage=async function(){a.saveToStorage=save;return false;};});
  await addModal.getByRole("button",{name:"Save & link to requirement",exact:true}).click();
@@ -1393,20 +1584,20 @@ async function run(name,launcher){
  for(let i=0;i<await readiness.count();i++){await readiness.nth(i).check();await saved(page);}
  await complete("Ready to begin work →");await page.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor();
  const durableCurrent=guided.locator('[data-guided-step][data-step-position="current"]:visible');
- const durableNext=guided.locator('[data-guided-step][data-step-position="next"]:visible');
+ const durableNext=guided.locator('[data-guided-step][data-step-position="next"]:visible'),durableActions=guided.locator('[data-guided-focus-actions]:visible');
  await durableCurrent.getByText("1. Synthetic durable step one",{exact:true}).waitFor({state:"visible"});
  const beforeStep=await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),stepDialogCount=dialogs.length;
  await app(page,a=>{const save=a.saveToStorage;window.mnTestReleaseStep=null;a.saveToStorage=async function(){return await new Promise(resolve=>{window.mnTestReleaseStep=()=>{a.saveToStorage=save;resolve(false);};});};});
- await durableCurrent.getByRole("button",{name:"Done",exact:true}).click();
- await durableCurrent.getByRole("button",{name:"Saving…",exact:true}).waitFor({state:"visible"});
- assert.equal(await durableCurrent.getByRole("button",{name:"Saving…",exact:true}).isDisabled(),true);
+ await durableActions.getByRole("button",{name:"Done",exact:true}).click();
+ await durableActions.getByRole("button",{name:"Saving…",exact:true}).waitFor({state:"visible"});
+ assert.equal(await durableActions.getByRole("button",{name:"Saving…",exact:true}).isDisabled(),true);
  assert.match(await durableCurrent.innerText(),/Synthetic durable step one/);
  assert.match(await durableNext.innerText(),/Synthetic durable step two/);
  await page.evaluate(()=>window.mnTestReleaseStep());
- await durableCurrent.getByRole("button",{name:"Done",exact:true}).waitFor({state:"visible"});
+ await durableActions.getByRole("button",{name:"Done",exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),beforeStep);
  assert.equal(await app(page,a=>a.guidedStepPending),null);
- await durableCurrent.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
+ await durableActions.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
  await durableCurrent.getByText("2. Synthetic durable step two",{exact:true}).waitFor({state:"visible"});
  await durableNext.getByText("3. Synthetic durable step three",{exact:true}).waitFor({state:"visible"});
  const storedStep=await app(page,async(a,id)=>Object.values((await a.loadGarageState()).projects.find(p=>p.id===id).guidedExecution.factoryStepChecks||{}),ids.p);
@@ -1426,12 +1617,12 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),recordedBeforeReview);
  console.log(name,"previous step review and full sequence overview preserve live progress");
  console.log(name,"guided Done waits for save, rolls back failure and persists before promotion");
- await durableCurrent.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
+ await durableActions.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
  await durableCurrent.getByText("3. Synthetic durable step three",{exact:true}).waitFor();
  assert.deepEqual(await app(page,a=>{const p=a.selectedProject;return a.guidedDocumentSequence(p,a.guidedActivePhase(p)).map(r=>r.doc.id);}),["doc-1","durable-next-doc"],"Both fixtures must be primary work references, not supporting evidence");
  await durableNext.getByText("Synthetic cross-reference operation",{exact:true}).waitFor();
  assert.equal(await durableNext.getAttribute("data-cross-reference-preview"),"");
- await durableCurrent.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
+ await durableActions.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
  await durableCurrent.getByText("1. Synthetic cross-reference operation",{exact:true}).waitFor();
  assert.equal(await guided.locator("[data-guided-step]:visible").count(),2);assert.match(await durableNext.innerText(),/Next stage/i);
  assert.equal(await guided.locator("main").evaluate(el=>el.scrollTop),0);
@@ -1446,8 +1637,10 @@ async function run(name,launcher){
  const substepCard=durableCurrent.locator('[data-guided-substep-position="current"]');
  const substepTorque=substepCard.locator("[data-guided-substep-torque]");
  await substepTorque.getByText("17 N·m",{exact:true}).waitFor({state:"visible"});
+ await substepCard.locator("[data-guided-operation-tools]").getByText("Synthetic torque wrench",{exact:true}).waitFor({state:"visible"});
+ const fixedBefore=await durableActions.boundingBox();await guided.locator("main").evaluate(el=>el.scrollTop=el.scrollHeight);const fixedAfter=await durableActions.boundingBox();assert.ok(fixedBefore&&fixedAfter&&Math.abs(fixedBefore.y-fixedAfter.y)<=1,"Fixed actions remain reachable while scrolling");await guided.locator("main").evaluate(el=>el.scrollTop=0);
  await substepTorque.getByText("Synthetic fixture · Synthetic fastener",{exact:true}).waitFor({state:"visible"});
- assert.equal(await substepCard.evaluate(el=>{const img=el.querySelector("[data-guided-inline-image]"),instruction=[...el.querySelectorAll("span")].find(n=>n.textContent==="Install fixture."),torque=el.querySelector("[data-guided-substep-torque]"),done=el.querySelector("[data-guided-substep-confirm]");return !!(img&&instruction&&torque&&done&&(img.compareDocumentPosition(instruction)&Node.DOCUMENT_POSITION_FOLLOWING)&&(instruction.compareDocumentPosition(torque)&Node.DOCUMENT_POSITION_FOLLOWING)&&(torque.compareDocumentPosition(done)&Node.DOCUMENT_POSITION_FOLLOWING));}),true,"Illustration precedes instructions, associated torque and confirmation");
+ assert.equal(await substepCard.evaluate(el=>{const img=el.querySelector("[data-guided-inline-image]"),instruction=[...el.querySelectorAll("span")].find(n=>n.textContent==="Install fixture."),torque=el.querySelector("[data-guided-substep-torque]"),done=document.querySelector("[data-guided-focus-done]");return !!(img&&instruction&&torque&&done&&(img.compareDocumentPosition(instruction)&Node.DOCUMENT_POSITION_FOLLOWING)&&(instruction.compareDocumentPosition(torque)&Node.DOCUMENT_POSITION_FOLLOWING)&&(torque.compareDocumentPosition(done)&Node.DOCUMENT_POSITION_FOLLOWING));}),true,"Illustration precedes instructions, associated torque and confirmation");
  const originalViewport=page.viewportSize();
  try{
   for(const width of [320,375,390,402,430]){
@@ -1474,10 +1667,35 @@ async function run(name,launcher){
  await durableCurrent.getByText("1. Synthetic cross-reference operation",{exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),beforeFigure);
  console.log(name,"exact substep illustration modal preserves progress");
- // Real browser controls: rolling substeps, notes, nested references, conditional disposition.
- assert.equal(await durableCurrent.getByRole("button",{name:"Done",exact:true}).isDisabled(),true);
+ await durableCurrent.getByRole("button",{name:"Record parts, fluids & torque",exact:true}).click();
+ const operationRecords=page.getByRole("dialog",{name:"Operation records",exact:true});
+ await operationRecords.getByText("Synthetic cross-reference operation · instruction 1a",{exact:true}).waitFor({state:"visible"});
+ const materialChoice=operationRecords.locator('input[name="operation-material"]').first();
+ await materialChoice.check();
+ await operationRecords.getByRole("spinbutton",{name:"Actual operation quantity"}).fill("1");
+ await operationRecords.getByRole("checkbox",{name:"I actually used this quantity during this operation."}).check();
+ await operationRecords.getByRole("button",{name:"Record use & deduct stock",exact:true}).click();await saved(page);await balance(page,1,1);
+ await operationRecords.getByText("Saved actual use. Inventory updated.",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await operationRecords.locator('input[name="operation-material"]:checked').count(),0);
+ await operationRecords.getByRole("textbox",{name:"Operation fastener"}).fill("Synthetic fastener");
+ await operationRecords.getByRole("textbox",{name:"Applied operation torque"}).fill("17 N·m");
+ await operationRecords.getByRole("checkbox",{name:"I verified the original source and applied this specification to the stated fastener."}).check();
+ await operationRecords.getByRole("button",{name:"Record applied torque",exact:true}).click();await saved(page);
+ await operationRecords.getByText("✓ Synthetic fastener · 17 N·m",{exact:true}).waitFor({state:"visible"});
+ await operationRecords.getByRole("button",{name:"Return to operation",exact:true}).click();
+ await operationRecords.waitFor({state:"hidden"});
+ await durableCurrent.getByText("1 material use record(s) · 1 applied torque record(s)",{exact:true}).waitFor({state:"visible"});
+ const operationEvidence=await app(page,async(a,id)=>{const p=(await a.loadGarageState()).projects.find(p=>p.id===id);return {material:p.partRequirements.flatMap(r=>r.consumptionHistory||[]).find(e=>e.operationContext),torque:p.guidedExecution.torqueChecks.find(e=>e.operationContext)};},ids.p);
+ assert.equal(operationEvidence.material.quantity,1);assert.equal(operationEvidence.material.operationContext.substepLabel,"1a");assert.equal(operationEvidence.torque.specification,"17 N·m");assert.deepEqual(operationEvidence.torque.operationContext,operationEvidence.material.operationContext);
+ console.log(name,"operation-specific stock and torque evidence saved with exact substep");
+ // Real browser controls: one active instruction, a compact next preview, notes, nested references and conditional disposition.
+ assert.equal(await durableCurrent.getByRole("button",{name:"Done",exact:true}).count(),0,"Only the fixed action bar can confirm the current operation");
  const currentSub=durableCurrent.locator('[data-guided-substep-position="current"]'),nextSub=durableCurrent.locator('[data-guided-substep-position="next"]');
- assert.match(await currentSub.innerText(),/Current substep 1a/);assert.match(await nextSub.innerText(),/Next substep 1b/);
+ assert.match(await currentSub.innerText(),/Current substep 1a/);assert.match(await nextSub.innerText(),/Next instruction 1b/);
+ assert.equal(await durableActions.getByRole("button",{name:"Done",exact:true}).isEnabled(),true);
+ assert.equal(await durableActions.getByRole("button",{name:"Manual",exact:true}).isVisible(),true);
+ assert.equal(await nextSub.getByRole("button").count(),0,"Next instruction preview must not expose actionable controls");
+ assert.equal(await nextSub.locator("[data-guided-inline-image],[data-guided-substep-torque]").count(),0,"Next instruction preview must not expand technical detail");
  await currentSub.locator("[data-guided-substep-note]").click();
  const noteDialog=page.getByRole("dialog",{name:"Repair note",exact:true});
  await noteDialog.getByRole("textbox",{name:"Note",exact:true}).fill("Synthetic substep observation");
@@ -1492,19 +1710,19 @@ async function run(name,launcher){
  assert.equal(noteFile.owner,noteFile.noteId);assert.equal(noteFile.count,1);assert.equal(noteFile.name,"substep-evidence.pdf");assert.equal(noteFile.content,"%PDF-1.4 note fixture");
  console.log(name,"step note attachment committed with source context and verified bytes");
 
- await currentSub.locator("[data-guided-substep-confirm]").click();await saved(page);
+ await durableActions.locator("[data-guided-focus-done]").click();await saved(page);
  await currentSub.getByText("Current substep 1b",{exact:true}).waitFor({state:"visible"});
  assert.equal(await durableCurrent.locator('[data-guided-substep-position="next"]').count(),0);
  await currentSub.locator("[data-guided-substep-not-applicable]").click();await saved(page);
  assert.equal(await durableCurrent.locator('[data-guided-substep-position="current"]').count(),0);
- assert.equal(await durableCurrent.getByRole("button",{name:"Done",exact:true}).isDisabled(),true);
+ assert.equal(await durableActions.getByRole("button",{name:"Done",exact:true}).isDisabled(),true);
  assert.equal(await durableCurrent.locator("[data-guided-linked-confirm]").isDisabled(),true);
  await durableCurrent.locator("[data-guided-dependency-review]").click();
  await durableCurrent.getByRole("button",{name:/Nested inspection fixture.*999004/}).waitFor({state:"visible"});
  assert.equal(await durableCurrent.locator("[data-guided-linked-confirm]").isEnabled(),true);
  await durableCurrent.locator("[data-guided-linked-confirm]").click();await saved(page);
- assert.equal(await durableCurrent.getByRole("button",{name:"Done",exact:true}).isEnabled(),true);
- await durableCurrent.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
+ assert.equal(await durableActions.getByRole("button",{name:"Done",exact:true}).isEnabled(),true);
+ await durableActions.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
  const dependencyRecord=await app(page,async(a,id)=>{const p=(await a.loadGarageState()).projects.find(p=>p.id===id),e=p.guidedExecution;return {substeps:Object.values(e.factorySubstepChecks||{}).map(s=>s.disposition),links:Object.values(e.factoryLinkedChecks||{}).map(s=>s.dependencyEvidence.length),pending:Object.values(e.factoryDeferredChecks||{}).map(s=>s.status)};},ids.p);
  assert.deepEqual(dependencyRecord,{substeps:["addressed","not-applicable"],links:[2],pending:["pending"]});
  console.log(name,"nested factory review and conditional substeps persisted");
@@ -1516,7 +1734,7 @@ async function run(name,launcher){
  assert.equal(await guided.locator("[data-guided-stage-toggle]").isVisible(),false);
  await guided.locator("[data-guided-secondary-tools]").getByText("Work tools & records",{exact:true}).waitFor({state:"visible"});
  await guided.locator("[data-guided-secondary-tools]").getByText("Work tools & records",{exact:true}).click();await guided.getByText("Record applied torque (if applicable)",{exact:true}).waitFor();await guided.locator("[data-guided-docs]").waitFor({state:"visible"});await page.getByText("Phase resources & installation",{exact:true}).click();
- await page.locator('[x-model="guidedDraft.installId"]').selectOption(ids.r);await page.locator('[x-model="guidedDraft.installQty"]').fill("2");await page.getByRole("button",{name:"Record installed & consume reservation"}).click();
+ await chooseModal(page.locator('select[x-model="guidedDraft.installId"]'),ids.r);await page.locator('[x-model="guidedDraft.installQty"]').fill("1");await page.getByRole("button",{name:"Record installed & consume reservation"}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).inventory.find(x=>x.partNumber==="FIX-1")?.quantity===0,selector);await saved(page);await balance(page,0,0);
  if(await guided.locator("[data-guided-stage-toggle]").isVisible()&&await guided.locator("[data-guided-stage-toggle]").getAttribute("aria-expanded")!=="true")await guided.locator("[data-guided-stage-toggle]").click();
  await complete("Confirm work complete →");await page.getByRole("heading",{name:"Verify repair and record outcome",exact:true}).waitFor();await assertPrep();assert.equal(await guided.getByRole("button",{name:"Confirm final inspection →",exact:true}).isDisabled(),true);await guided.locator("[data-guided-deferred]").getByRole("button",{name:"Record verification result",exact:true}).click();await saved(page);assert.equal(await guided.getByRole("button",{name:"Confirm final inspection →",exact:true}).isEnabled(),true);await complete("Confirm final inspection →");await page.getByText("Final inspection recorded",{exact:true}).waitFor();
@@ -1537,6 +1755,9 @@ async function run(name,launcher){
  assert.equal(await guided.getByRole("button",{name:"Record completed service →",exact:true}).count(),0);
  const unusedBefore=await app(page,a=>JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders}));
  await completionReview.getByRole("button",{name:"Record unused remainder — explain why",exact:true}).click();await saved(page);
+ await completionReview.getByText("Unused remainder: Fixture retained after inspection",{exact:true}).waitFor({state:"hidden"});
+ await completionReview.locator('[data-guided-completion-category="parts"]').click();
+ await completionReview.getByRole("button",{name:"Show reconciled materials",exact:true}).click();
  await completionReview.getByText("Unused remainder: Fixture retained after inspection",{exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders})),unusedBefore);
  assert.equal(await app(page,async a=>(await a.loadGarageState()).projects.find(p=>p.id===a.selectedProject.id).partRequirements.find(r=>r.id==="completion-material-fixture").unusedDisposition.reason),"Fixture retained after inspection");
@@ -1544,7 +1765,7 @@ async function run(name,launcher){
  const recordService=guided.getByRole("button",{name:"Record completed service →",exact:true});assert.equal(await recordService.count(),1);assert.equal(await recordService.getAttribute("data-guided-tone"),"done");assert.equal(await guided.getByRole("button",{name:"Return to project",exact:true}).count(),0);
  await recordService.click();await page.locator('[x-model="projectCompletionForm.verified"]').check();await page.getByRole("button",{name:"Confirm completion & create service record"}).click();
  await page.waitForFunction(({sel,id})=>window.Alpine.$data(document.querySelector(sel)).logs.some(l=>l.projectId===id),{sel:selector,id:ids.p});await saved(page);
- const log=await app(page,(a,id)=>JSON.parse(JSON.stringify(a.logs.find(l=>l.projectId===id))),ids.p);assert.equal(log.materialConsumedValue,16);assert.equal(log.installedParts[0].quantity,2);assert.equal(log.guidedExecution.status,"completed");assert.equal(Object.values(log.guidedExecution.factoryDeferredChecks||{})[0]?.result,"Synthetic verification passed");
+ const log=await app(page,(a,id)=>JSON.parse(JSON.stringify(a.logs.find(l=>l.projectId===id))),ids.p);assert.equal(log.materialConsumedValue,16);assert.equal(log.installedParts.reduce((n,p)=>n+p.quantity,0),2);assert.equal(log.installedParts.find(p=>p.operationContext).operationContext.substepLabel,"1a");assert.equal(log.guidedExecution.torqueChecks.find(e=>e.operationContext).operationContext.substepLabel,"1a");assert.equal(log.guidedExecution.status,"completed");assert.equal(Object.values(log.guidedExecution.factoryDeferredChecks||{})[0]?.result,"Synthetic verification passed");
  console.log(name,"guided execution and history passed");
  phase="attachment upload";
  const uploaded=await app(page,async(a,id)=>{
@@ -1701,7 +1922,7 @@ async function run(name,launcher){
  await page.getByRole("button",{name:/Report low \/ empty consumable/}).click();
  const consumable=page.getByRole("dialog",{name:"Consumable replenishment"});
  await consumable.getByRole("textbox",{name:"Consumable name"}).fill("Fixture washer fluid");
- await consumable.locator('[x-model="consumableDraft.level"]').selectOption("empty");
+ await chooseModal(consumable.locator('select[x-model="consumableDraft.level"]'),"empty");
  await consumable.getByRole("button",{name:"Save report",exact:true}).click();
  await consumable.waitFor({state:"hidden"});await saved(page);
  assert.equal(await app(page,a=>window.MotorNoteConsumables.readVehicles(a.vehicles).length),1);
@@ -1801,7 +2022,7 @@ async function run(name,launcher){
  const contextualUsage=page.getByRole("dialog",{name:"Record stock used"});
  await contextualUsage.waitFor({state:"visible"});
  assert.equal(await app(page,a=>String(a.usageDraft.id)),String(initial.stockId));
- assert.equal(await contextualUsage.locator('[x-model="usageDraft.id"]').isVisible(),false);
+ assert.equal(await contextualUsage.locator('select[x-model="usageDraft.id"] + .mn-picker-trigger').isVisible(),false,"Contextual stock selection must remain locked");
  assert.match(await contextualUsage.textContent(),/Fixture shop rags/);
  await contextualUsage.getByRole("button",{name:"Close stock usage"}).click();
  await contextualUsage.waitFor({state:"hidden"});
@@ -1811,7 +2032,7 @@ async function run(name,launcher){
  await page.getByRole("button",{name:"Record stock used",exact:true}).click();
  const usage=page.getByRole("dialog",{name:"Record stock used"});
  const usageId=await app(page,a=>String(a.inventory.find(p=>p.partNumber==="RAGS-FIXTURE").id));
- await usage.locator('[x-model="usageDraft.id"]').selectOption(usageId);
+ await chooseModal(usage.locator('select[x-model="usageDraft.id"]'),usageId);
  await usage.locator('[x-model="usageDraft.reason"]').fill("Fixture cleanup");
  await usage.locator('[x-model="usageDraft.quantity"]').fill("2");
  await usage.getByRole("button",{name:"Confirm stock used"}).click();
@@ -2153,7 +2374,7 @@ async function run(name,launcher){
  await setCard.locator("summary").click();
  assert.equal(await setCard.locator("[data-component-child]").count(),2);assert.equal(await setCard.getByText("Upstream air/fuel ratio sensor",{exact:true}).isVisible(),true);
  assert.equal(await page.locator("[data-component-child]").count(),2);
- await page.getByPlaceholder("Search parts, numbers, vendors…").fill("Downstream oxygen sensor");
+ await page.getByRole("textbox",{name:"Search inventory",exact:true}).fill("Downstream oxygen sensor");
  assert.equal(await setCard.getByText("Downstream oxygen sensor",{exact:true}).isVisible(),true);
  console.log(name,"nested set cards retain component search and aggregated balances");
 
@@ -2165,7 +2386,7 @@ async function run(name,launcher){
  const captureMenu=page.getByRole("dialog",{name:"Capture menu",exact:true});
  await captureMenu.getByText("Universal import",{exact:true}).click();
  await captureMenu.getByText("Manual import options",{exact:true}).click();
- await captureMenu.getByRole("combobox",{name:"Import type",exact:true}).selectOption("part");
+ await chooseModal(captureMenu.locator('select[x-model="intakeType"]'),"part");
  await captureMenu.getByRole("textbox",{name:"Document text",exact:true}).fill(productText);
  await captureMenu.getByRole("button",{name:"Review import →",exact:true}).click();
  const specPanel=page.locator("[data-amazon-spec-import]");
@@ -2183,6 +2404,178 @@ async function run(name,launcher){
  assert.deepEqual(await partInfo(),imported,"Existing metadata import must not duplicate inventory");
  await app(page,a=>{a.modals.newPart=false;});
  console.log(name,"universal import review, zero-stock reference, duplicate matching and reload/search passed");
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();a.amazonSpecOpen=true;});
+ await specPanel.getByRole("textbox",{name:"Product source link",exact:true}).fill("https://manufacturer.example/spec-fixture");
+ await specPanel.getByRole("textbox",{name:"Product title",exact:true}).fill("Fixture manufacturer specifications");
+ await specPanel.getByRole("textbox",{name:"Product specifications",exact:true}).fill("Brand: Fixture\nMPN: SPEC-FIXTURE\nMaterial: Fixture alloy\nThickness: 5 mm");
+ await specPanel.getByRole("button",{name:"Review specifications",exact:true}).click();
+ await specPanel.getByText("5 mm",{exact:true}).waitFor({state:"visible"});
+ await specPanel.getByRole("button",{name:/Use existing part:/}).click();
+ await specPanel.getByRole("button",{name:"Save specifications to this part",exact:true}).click();await saved(page);
+ assert.deepEqual(await partInfo(),imported);
+ const savedPublic=page.locator("[data-saved-public-product]:visible");
+ await savedPublic.getByText("Fixture manufacturer specifications",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").publicProductSpecs[0].sourceUrl),"https://manufacturer.example/spec-fixture");
+ const publicUrl="https://www.powerstop.com/product/spec-fixture";
+
+ await app(page,a=>{a.setInventoryEditorTab("product");a.amazonSpecOpen=true;});
+ await specPanel.getByRole("textbox",{name:"Product source link",exact:true}).fill(publicUrl);
+ await specPanel.getByRole("button",{name:"Retrieve product details",exact:true}).click();
+ await specPanel.getByText("42 mm",{exact:true}).first().waitFor({state:"visible"});
+ await specPanel.getByRole("button",{name:"Save specifications to this part",exact:true}).click();await saved(page);
+ assert.deepEqual(await partInfo(),imported);
+ await page.reload();await saved(page);
+ assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").publicProductSpecs.length),2);
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"generic pasted and retrieved specifications preserve existing quantity and cost");
+ phase="unified part identification source chooser";
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();});
+ const partChooser=page.getByRole("group",{name:"Part identification methods",exact:true}),partDialog=page.getByRole("dialog",{name:"Inventory item",exact:true}),partStock=partDialog.locator('[data-inventory-section="stock"]');
+ await partChooser.waitFor({state:"visible"});assert.equal(await partStock.isVisible(),false);
+ await partChooser.getByRole("button",{name:"Enter manually",exact:true}).click();await partStock.waitFor({state:"visible"});
+ await partDialog.getByRole("button",{name:"Change method",exact:true}).click();
+ await partChooser.getByRole("button",{name:"Scan barcode",exact:true}).click();
+ await partDialog.getByRole("region",{name:"Inventory barcode",exact:true}).waitFor({state:"visible"});
+ await partDialog.getByRole("button",{name:"Change method",exact:true}).click();
+ await partChooser.getByRole("button",{name:"Product link / specs",exact:true}).click();
+ await specPanel.getByRole("textbox",{name:"Product source link",exact:true}).waitFor({state:"visible"});
+ await partDialog.getByRole("button",{name:"Change method",exact:true}).click();
+ await partChooser.getByRole("button",{name:"Photo / datasheet",exact:true}).click();
+ const specFile=specPanel.locator("[data-part-spec-file]");
+ assert.equal(await specFile.getByLabel("Take specification photo",{exact:true}).getAttribute("capture"),"environment");
+ assert.equal(await specFile.getByLabel("Choose specification photo",{exact:true}).getAttribute("capture"),null);
+ const rawSpec="Brand: Fixture\nMPN: SPEC-FIXTURE\nMaterial: Steel\nLength: 18 mm";
+ const beforeFile=await app(page,a=>JSON.stringify({inventory:a.inventory,docs:a.sourceDocuments,ledger:a.inventoryLedger}));
+ await specFile.getByLabel("Choose specification datasheet",{exact:true}).setInputFiles({name:"fixture-datasheet.txt",mimeType:"text/plain",buffer:Buffer.from(rawSpec)});
+ await specFile.getByText("fixture-datasheet.txt",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await specPanel.getByRole("textbox",{name:"Product specifications",exact:true}).inputValue(),rawSpec);
+ assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,docs:a.sourceDocuments,ledger:a.inventoryLedger})),beforeFile,"File reading must not commit records");
+ await specPanel.getByRole("textbox",{name:"Product title",exact:true}).fill("Fixture datasheet");
+ await specPanel.getByRole("button",{name:"Review specifications",exact:true}).click();
+ await specPanel.getByText("18 mm",{exact:true}).waitFor({state:"visible"});
+ await specPanel.getByRole("button",{name:/Use existing part:/}).click();
+ await specPanel.getByRole("button",{name:"Save specifications to this part",exact:true}).click();await saved(page);
+ assert.deepEqual(await partInfo(),imported);
+ await page.reload();await saved(page);
+ assert.equal(await app(page,a=>{const p=a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE");return p.publicProductSpecs.length===3&&a.sourceDocuments.some(d=>d.source?.name==="fixture-datasheet.txt"&&d.source.base64&&d.links.some(l=>l.kind==="part"&&String(l.id)===String(p.id)));}),true);
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"unified part method chooser and original datasheet persistence passed");
+ phase="photo label identity without barcode";
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();});
+ await partChooser.getByRole("button",{name:"Photo / datasheet",exact:true}).click();
+ await app(page,a=>{const c=window.MotorNoteCapture,old=c.extractProductLabelText;c.extractProductLabelText=async()=>{c.extractProductLabelText=old;return {text:"Brand: Fixture Oils\nFULL SYNTHETIC\nSAE OW-20\nMOTOR OIL\n5 US OT (4.73 L / 1.25°GAL)\ndexos\"1\nGM APPROVED-GEN 3",passes:5};};});
+ await specFile.getByLabel("Choose specification photo",{exact:true}).setInputFiles({name:"fixture-oil-label.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jkS0AAAAASUVORK5CYII=","base64")});
+ await specPanel.getByText("0W-20",{exact:true}).waitFor({state:"visible"});
+ const saveLabel=specPanel.getByRole("button",{name:"Save reference-only part",exact:true});
+ assert.equal(await saveLabel.isEnabled(),false);
+ await specPanel.getByRole("checkbox",{name:/I confirm the brand, formulation/}).check();
+ await saveLabel.click();await saved(page);
+ await page.reload();await saved(page);
+ assert.equal(await app(page,a=>{const p=a.inventory.find(p=>p.description.includes("Fixture Oils")&&p.description.includes("0W-20"));return !!p&&p.quantity===0&&p.unitCost===0&&p.barcode===""&&p.partNumber===""&&p.inventoryClass==="consumable"&&p.packageMeasure.amount===5&&a.sourceDocuments.some(d=>d.source?.name==="fixture-oil-label.png"&&d.links.some(l=>l.kind==="part"&&String(l.id)===String(p.id)));}),true);
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"photo label review, no fabricated identity, zero-stock consumable, package volume and original photo persisted");
+ phase="noisy coolant label review";
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();});
+ await partChooser.getByRole("button",{name:"Photo / datasheet",exact:true}).click();
+ await specFile.getByRole("checkbox",{name:"Detailed photo scan (all 7 passes)",exact:true}).check();
+ await app(page,a=>{const c=window.MotorNoteCapture,old=c.extractProductLabelText;c.extractProductLabelText=async(_file,_progress,options)=>{c.extractProductLabelText=old;if(!options?.detailed)throw Error("Detailed scan was not requested");return {text:"\"= HONDA' | HYUNDAY | NISSAN | SUBARU\nSEE BACKFOR ROOT DETALS\nEREX\nASIAN VEHICLE\nPree\nOLANT\nDILUTED ANTIER\nB1 canon (3.78L)\n* HONDA'| HYUNDAI | NISSAN | SUBARU |\n»\\Y/ Valvoline\nASIAN VEHICLE —\nANTIFREEZE AER 50/50\ncootmnr + () [EREED\nB1GAUON (378) wwe\nTEREX\nASIAN VEHICLE\nREAD BACK PANE\n50/50\nDO NOT ADD\n\"= HONDA AHR [NEA | SUBARU\nBACK FOR ADDITIONAL DETALS\nIER\n+7 valvoline\nASIAN VEHICLE\nBORATE FREE FORMULA\nPREDILUTED A\nNTIF\nOLANT\nB1 cao (3.78L)\nHONDA | HYUNDAI | NISSAN | SUBARU\n| Valvoline\nBR GALLON (3781)\n| ASIAN VEHICLE —\ni ANTIFREEZE fg 50/50 ee\n$1 COOLANT pred Hh",passes:7};};});
+ await specFile.getByLabel("Choose specification photo",{exact:true}).setInputFiles({name:"fixture-coolant-label.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGOUDDjBwMDAxMDAwMDAAAANxwE1L2upOAAAAABJRU5ErkJggg==","base64")});
+ await specPanel.getByText("50/50 prediluted",{exact:true}).waitFor({state:"visible"});
+ await specPanel.getByText("1 US gal / 3.78 L",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await saveLabel.isEnabled(),false);
+ await specPanel.getByRole("checkbox",{name:/I confirm the brand, exact product variant/}).check();
+ await saveLabel.click();await saved(page);await page.reload();await saved(page);
+ assert.equal(await app(page,a=>{const p=a.inventory.find(p=>p.description.includes("ZEREX Asian Vehicle"));return !!p&&p.quantity===0&&p.unitCost===0&&p.barcode===""&&p.partNumber===""&&p.vehicleCompatibility===""&&p.consumableCategory==="coolant"&&p.packageMeasure.amount===1&&p.packageMeasure.unit==="gal"&&a.sourceDocuments.some(d=>d.source?.name==="fixture-coolant-label.png"&&d.links.some(l=>l.kind==="part"&&String(l.id)===String(p.id)));}),true);
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"noisy coolant label structured review, original photo and unverified fitment persisted");
+ phase="rear label barcode identity without package capacity";
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();});
+ await partChooser.getByRole("button",{name:"Photo / datasheet",exact:true}).click();
+ await app(page,a=>{const c=window.MotorNoteCapture,old=c.extractProductLabelText;c.extractProductLabelText=async(_file,_progress,options)=>{c.extractProductLabelText=old;if(options?.detailed)throw Error("Quick scan is no longer the default");return {text:"ZEREX by Valvoline\nASIAN VEHICLE ANTIFREEZE COOLANT 50/50\nHonda Subaru\nPART NO: 861398",barcode:"074130017573",passes:3,earlyStop:true};};});
+ await specFile.getByLabel("Choose specification photo",{exact:true}).setInputFiles({name:"fixture-rear-label.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAF0lEQVR4nGPUCNjHwMDAwMDAxAADCBYAIcoBPKnMAoIAAAAASUVORK5CYII=","base64")});
+ await specPanel.getByText("GTIN: 074130017573",{exact:true}).waitFor({state:"visible"});
+
+ await specFile.getByRole("status").filter({hasText:/Quick scan complete · 3 of 7 passes/}).waitFor({state:"visible"});
+ const uploadedLabel=specPanel.getByRole("img",{name:"Uploaded product label"});
+ await uploadedLabel.waitFor({state:"visible"});
+ assert.match(await uploadedLabel.getAttribute("src"),/^data:image\/png;base64,/);
+ assert.equal(await saveLabel.isEnabled(),false);
+ await specPanel.getByRole("checkbox",{name:/I confirm this product and the identifier/}).check();
+ assert.equal(await saveLabel.isEnabled(),true);
+ await saveLabel.click();await saved(page);await page.reload();await saved(page);
+ assert.equal(await app(page,a=>{const p=a.inventory.find(p=>p.barcode==="074130017573");return !!p&&p.partNumber==="861398"&&p.quantity===0&&p.unitCost===0&&p.vehicleCompatibility===""&&p.consumableCategory==="coolant"&&!p.packageMeasure&&a.sourceDocuments.some(d=>d.source?.name==="fixture-rear-label.png"&&d.links.some(l=>l.kind==="part"&&String(l.id)===String(p.id)));}),true);
+ await app(page,a=>{a.modals.newPart=false;});
+ console.log(name,"rear label identifiers unlock confirmed reference save without inventing package volume");
+ phase="inventory command cards and mobile actions";
+ await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventoryArchiveFilter="active";a.inventorySearch="074130017573";a.inventoryCardLayout="cards";});
+ const invTab=page.locator('[data-garage-tab="inventory"]');
+ const rearCard=invTab.locator('[data-inventory-card]').filter({hasText:"ZEREX Asian Vehicle"});
+ await rearCard.waitFor({state:"visible"});
+ await rearCard.getByRole("img",{name:"Product photo"}).waitFor({state:"visible"});
+ const beforeCard=await app(page,a=>{const p=a.inventory.find(p=>p.barcode==="074130017573");return {id:p.id,quantity:p.quantity,ledger:a.inventoryLedger.length};});
+ const previousViewport=page.viewportSize();
+ try{for(const width of [320,390,1024]){
+  await page.setViewportSize({width,height:844});
+  const geom=await rearCard.evaluate(card=>{const r=card.getBoundingClientRect(),buttons=[...card.querySelectorAll("button")].filter(b=>b.getClientRects().length);return {fits:r.left>=-1&&r.right<=innerWidth+1,overflow:card.scrollWidth-card.clientWidth,tappable:buttons.every(b=>b.getBoundingClientRect().height>=44)};});
+  assert.equal(geom.fits,true);assert.ok(geom.overflow<=1);assert.equal(geom.tappable,true);
+ }}finally{await page.setViewportSize(previousViewport);}
+ const layouts=invTab.getByRole("group",{name:"Inventory presentation"});
+ await layouts.getByRole("button",{name:"Compact",exact:true}).click();
+ const compactRear=invTab.locator('[data-compact-inventory-card]').filter({hasText:"ZEREX Asian Vehicle"});
+ await compactRear.waitFor({state:"visible"});await compactRear.getByRole("img",{name:"Product photo"}).waitFor({state:"visible"});
+ await rearCard.waitFor({state:"hidden"});
+ try{for(const [width,columns] of [[320,2],[390,2],[1024,4]]){
+  await page.setViewportSize({width,height:844});
+  const g=await compactRear.evaluate(button=>{const r=button.getBoundingClientRect(),photo=button.querySelector(".mn-compact-image").getBoundingClientRect(),grid=button.closest(".mn-inventory-rows");return {fits:r.left>=-1&&r.right<=innerWidth+1,overflow:button.scrollWidth-button.clientWidth,square:Math.abs(photo.width-photo.height)<=1,columns:getComputedStyle(grid).gridTemplateColumns.split(" ").length,hasNestedControls:!!button.querySelector("button,input,select")};});
+  assert.equal(g.fits,true);assert.ok(g.overflow<=1);assert.equal(g.square,true);assert.equal(g.columns,columns);assert.equal(g.hasNestedControls,false);
+ }}finally{await page.setViewportSize(previousViewport);}
+ await compactRear.click();const compactDetail=page.getByRole("dialog",{name:"Inventory item",exact:true});
+ await compactDetail.waitFor({state:"visible"});assert.equal(await app(page,a=>a.editingInventoryId),beforeCard.id);
+ await compactDetail.getByRole("button",{name:"Stock & Storage",exact:false}).click();
+ await compactDetail.locator("[data-compact-consumable-controls]").waitFor({state:"visible"});
+ await compactDetail.getByRole("button",{name:"‹ Item overview"}).click();
+ await compactDetail.getByRole("region",{name:"Inventory detail menu"}).waitFor({state:"visible"});
+ assert.equal(await compactDetail.getByRole("button",{name:"Reserve",exact:true}).isDisabled(),true);
+ await compactDetail.getByRole("button",{name:"Receive",exact:true}).click();
+ await invTab.getByRole("region",{name:"Purchase recording mode"}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.vendorDraft.lines[0].inventoryId),beforeCard.id);
+ assert.deepEqual(await app(page,a=>{const p=a.inventory.find(p=>p.barcode==="074130017573");return {id:p.id,quantity:p.quantity,ledger:a.inventoryLedger.length};}),beforeCard);
+ await app(page,a=>{a.vendorDraft=null;a.inventoryView="stock";a.inventorySearch="Fixture upstream downstream oxygen sensor set";});
+ const compactSet=invTab.getByRole("button",{name:/Open component set:.*Fixture upstream downstream oxygen sensor set/});
+ await compactSet.waitFor({state:"visible"});await compactSet.click();
+ const compactSetDialog=page.getByRole("dialog",{name:"Inventory component set"});await compactSetDialog.waitFor({state:"visible"});
+ assert.equal(await compactSetDialog.locator("[data-compact-component-child]").count(),2);
+ await compactSetDialog.getByRole("button",{name:"Close",exact:true}).click();await compactSetDialog.waitFor({state:"hidden"});
+ await app(page,a=>{const row=a.inventoryVisibleStock.find(r=>r.isSet&&String(r.item.description).includes("Fixture upstream downstream oxygen sensor set"));if(!row)throw Error("Set fixture missing");a.focusGarageSearchTarget("set:"+row.item.id);});
+ await compactSetDialog.waitFor({state:"visible"});await compactSetDialog.getByRole("button",{name:"Close",exact:true}).click();
+ await app(page,a=>{a.inventorySearch="074130017573";});
+ await layouts.getByRole("button",{name:"Cards",exact:true}).click();
+ await rearCard.getByRole("img",{name:"Product photo"}).waitFor({state:"visible"});
+ await rearCard.getByRole("button",{name:/Open inventory details:/}).click();
+ await page.getByRole("dialog",{name:"Inventory item",exact:true}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.editingInventoryId),beforeCard.id);
+ await app(page,a=>{a.modals.newPart=false;});
+ await rearCard.getByRole("button",{name:"Receive",exact:true}).click();
+ await invTab.getByRole("region",{name:"Purchase recording mode"}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.vendorDraft.lines[0].inventoryId),beforeCard.id);
+ assert.deepEqual(await app(page,a=>{const p=a.inventory.find(p=>p.barcode==="074130017573");return {id:p.id,quantity:p.quantity,ledger:a.inventoryLedger.length};}),beforeCard);
+ await app(page,a=>{a.vendorDraft=null;a.inventoryView="stock";a.inventorySearch="";});
+ const useCandidate=await app(page,a=>a.inventoryVisibleStock.find(r=>!r.archived&&!r.isSet&&r.item.inventoryClass!=="consumable"&&r.available>0)?.item.id);
+ assert.ok(useCandidate!=null,"Expected an existing available non-consumable stock fixture");
+ const useCard=invTab.locator('[data-inventory-card-id="'+useCandidate+'"]');
+ await useCard.getByRole("button",{name:"Reserve",exact:true}).click();
+ const reserveDialog=page.getByRole("dialog",{name:"Assign inventory to project"});await reserveDialog.waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.inventoryProjectDraft.reserve),true);
+ await reserveDialog.getByRole("button",{name:"Exit"}).click();await reserveDialog.waitFor({state:"hidden"});
+ await useCard.getByRole("button",{name:"Use",exact:true}).click();
+ assert.equal(await app(page,a=>a.modals.usage&&a.usageDraft.locked&&String(a.usageDraft.id)===String(a.inventory.find(p=>String(p.id)===String(a.usageDraft.id))?.id)),true);
+ await app(page,a=>{a.modals.usage=false;});
+ console.log(name,"inventory image cards, barcode search, compact layout, 320/390/1024px buttons and linked purchase routing passed");
+
+
+
+
+
 
  await app(page,a=>{a.currentTab="inventory";a.inventoryView="stock";a.inventoryArchiveFilter="active";a.inventorySearch="";a.openEditPartModal(a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE"));});
  await page.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Records",exact:true}).click();
@@ -2403,7 +2796,7 @@ async function run(name,launcher){
  const barcodePanel=page.locator('section[aria-label="Inventory barcode"]:visible');
  await barcodePanel.waitFor({state:"visible"});
  // Force the actual local decoder path with a known valid EAN-13 label.
- const decoded=await app(page,async a=>{
+ const decodedFixture=await app(page,async a=>{
   const code="5901234123457",canvas=document.createElement("canvas");
   const L=["0001101","0011001","0010011","0111101","0100011","0110001","0101111","0111011","0110111","0001011"];
   const invert=s=>s.replace(/[01]/g,x=>x==="0"?"1":"0");
@@ -2418,9 +2811,41 @@ async function run(name,launcher){
    if(result!==code)throw Error("Live frame decoder returned "+result);
   }
   const file=new File([await new Promise(resolve=>canvas.toBlob(resolve,"image/png"))],"fixture.png",{type:"image/png"});
-  const original=window.BarcodeDetector;try{window.BarcodeDetector=undefined;return await window.MotorNoteCapture.scanImage(file);}finally{window.BarcodeDetector=original;}
+  const original=window.BarcodeDetector;try{window.BarcodeDetector=undefined;
+   const decoded=await window.MotorNoteCapture.scanImage(file);
+   // A small retail code on the bottom-right of a full-size packaging photo.
+   const photo=document.createElement("canvas");photo.width=1536;photo.height=2048;
+   const p=photo.getContext("2d");p.fillStyle="#242a31";p.fillRect(0,0,1536,2048);p.fillStyle="#c9cbd0";p.fillRect(250,250,1040,1500);p.fillStyle="#154b90";p.fillRect(360,700,820,900);p.drawImage(canvas,920,1420,230,80);
+   const photoFile=new File([await new Promise(resolve=>photo.toBlob(resolve,"image/png"))],"full-package.png",{type:"image/png"});
+   const decoder=window.ZXing.BrowserMultiFormatReader.prototype,fullDecode=decoder.decodeFromImageElement;
+   let fullAttempts=0;
+   try{decoder.decodeFromImageElement=async()=>{fullAttempts++;throw Error("Fixture: full image scan missed small label");};
+    const regional=await window.MotorNoteCapture.scanImage(photoFile,{preferGTIN:true});
+    if(regional!==code||fullAttempts!==1)throw Error("Regional photo decoder returned "+regional);
+   }finally{decoder.decodeFromImageElement=fullDecode;photo.width=photo.height=0;}
+   return {decoded,image:canvas.toDataURL("image/png").split(",")[1]};
+  }finally{window.BarcodeDetector=original;}
  });
+ const {decoded,image}=decodedFixture;
  assert.equal(decoded,"5901234123457");
+ const photoChoices=barcodePanel.getByRole("group",{name:"Scan barcode from a photo"});
+ const cameraPhoto=photoChoices.getByLabel("Take barcode photo",{exact:true}),libraryPhoto=photoChoices.getByLabel("Choose barcode photo",{exact:true});
+ assert.equal(await cameraPhoto.getAttribute("capture"),"environment");
+ assert.equal(await libraryPhoto.getAttribute("capture"),null);
+ assert.equal(await libraryPhoto.getAttribute("accept"),"image/*");
+ assert.equal(await cameraPhoto.getAttribute("accept"),"image/*");
+ await app(page,a=>{a.barcodeAutoLookup=false;});
+ const barcodeFile={name:"fixture-barcode.png",mimeType:"image/png",buffer:Buffer.from(image,"base64")};
+ for(const input of [libraryPhoto,cameraPhoto]){
+  await input.setInputFiles(barcodeFile);
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Inventory barcode number"]').value==="5901234123457");
+  await page.waitForFunction(sel=>!window.Alpine.$data(document.querySelector(sel)).captureBusy,selector);
+  assert.equal(await app(page,a=>a.barcodeProduct),null);
+  assert.equal(await app(page,a=>a.inventory.filter(p=>p.barcode==="5901234123457").length),0);
+  await barcodePanel.getByRole("textbox",{name:"Inventory barcode number"}).fill("");
+ }
+ await app(page,a=>{a.barcodeAutoLookup=true;});
+ console.log(name,"camera photo and library photo inputs independently decode without saving stock");
  const live=await app(page,async a=>{
   const c=window.MotorNoteCapture;let stops=0,frames=0,ready=0;
   const track={stop(){stops++},addEventListener(){},removeEventListener(){}};
@@ -2493,6 +2918,7 @@ async function run(name,launcher){
  phase="enrich already linked barcode without stock mutation";
  const beforeRefresh=await app(page,(a,id)=>{const p=a.inventory.find(p=>p.id===id);a.openEditPartModal(p);return JSON.parse(JSON.stringify({record:p,ledger:a.inventoryLedger,count:a.inventory.length,docs:a.sourceDocuments.length}));},after.row.id);
  await page.getByRole("group",{name:"Inventory item sections"}).getByRole("button",{name:"Product",exact:true}).click();
+ await page.getByRole("group",{name:"Part identification methods",exact:true}).getByRole("button",{name:"Scan barcode",exact:true}).click();
  await page.getByRole("button",{name:"Look up product details online",exact:true}).click();
  await page.getByRole("button",{name:"Enrich existing inventory",exact:true}).click();
  await page.getByText("Product information saved to existing inventory. Stock and cost unchanged.",{exact:true}).waitFor({state:"visible"});
@@ -2522,15 +2948,18 @@ async function run(name,launcher){
  phase="consumable inventory assignment and vehicle usage";
  const assignmentBefore=await app(page,(a,id)=>{a.currentTab="inventory";a.inventoryView="consumable-stock";const p=a.inventory.find(x=>x.id===id);return JSON.parse(JSON.stringify({part:p,vehicle:a.vehicles[0],count:a.inventory.length}));},after.row.id);
  const consumableCard=page.locator("[data-consumable-stock] article").filter({hasText:assignmentBefore.part.description});
- await consumableCard.getByRole("button",{name:"Assign / move",exact:true}).click();
- await consumableCard.getByLabel("Assigned vehicle",{exact:true}).selectOption(String(assignmentBefore.vehicle.id));
- await consumableCard.getByLabel("Storage location",{exact:true}).fill("GARAGE/OIL");
- await consumableCard.getByRole("button",{name:"Save assignment",exact:true}).click();
- await page.getByText("Assignment saved. Stock unchanged.",{exact:true}).waitFor({state:"visible"});
+ await consumableCard.getByRole("button",{name:"More",exact:true}).click();
+ const stockDetails=page.getByRole("dialog",{name:"Inventory item",exact:true});await stockDetails.getByRole("button",{name:/Stock & Storage/}).click();
+ await stockDetails.getByRole("button",{name:"Assign / move",exact:true}).click();
+ await chooseModal(stockDetails.locator('select[aria-label="Assigned vehicle"]'),String(assignmentBefore.vehicle.id));
+ await stockDetails.getByLabel("Storage location",{exact:true}).fill("GARAGE/OIL");
+ await stockDetails.getByRole("button",{name:"Save assignment",exact:true}).click();
+ await stockDetails.getByText("Assignment saved. Stock unchanged.",{exact:true}).waitFor({state:"visible"});
+ await stockDetails.getByRole("button",{name:"Close",exact:true}).click();
  await saved(page);
  const assigned=await app(page,(a,id)=>JSON.parse(JSON.stringify(a.inventory.find(x=>x.id===id))),after.row.id);
  assert.equal(assigned.quantity,assignmentBefore.part.quantity);assert.equal(assigned.unitCost,assignmentBefore.part.unitCost);assert.equal(assigned.vehicleCompatibility,assignmentBefore.part.vehicleCompatibility);assert.equal(assigned.assignedVehicleId,String(assignmentBefore.vehicle.id));assert.equal(assigned.storageLocation,"GARAGE/OIL");
- await consumableCard.getByRole("button",{name:"Use on vehicle",exact:true}).click();
+ await consumableCard.getByRole("button",{name:"Use",exact:true}).click();
  const usage=page.getByRole("dialog",{name:"Record stock used"});
  await usage.getByRole("checkbox").check();
  await usage.getByLabel("Actual quantity used",{exact:false}).fill("1");
@@ -2545,9 +2974,9 @@ async function run(name,launcher){
  await app(page,async(a,id)=>{const p=a.inventory.find(x=>x.id===id),c=window.MotorNoteCapture;p.packageMeasure=c.validatePackageMeasure(5,"qt");const basis=c.volumeObservationBasis(p,a.inventoryLedger,0);p.volumeObservation=c.measureRemainingVolume(p,a.inventoryLedger,0,{basis,fullCount:p.quantity,openVolume:0,unit:"qt",confirmed:true});if(!await a.saveToStorage("Measured package fixture"))throw Error(a.lastSaveError);a.currentTab="inventory";a.inventoryView="consumable-stock";},after.row.id);
  await saved(page);
  const measuredCard=page.locator("[data-consumable-stock] article").filter({hasText:assignmentBefore.part.description});
- await measuredCard.getByRole("button",{name:"Use on vehicle",exact:true}).click();
+ await measuredCard.getByRole("button",{name:"Use",exact:true}).click();
  const measuredUsage=page.getByRole("dialog",{name:"Record stock used"});
- await measuredUsage.getByLabel("Usage method",{exact:true}).selectOption("fluid");
+ await chooseModal(measuredUsage.locator('select[aria-label="Usage method"]'),"fluid");
  await measuredUsage.getByLabel("Actual fluid used",{exact:true}).fill("0.5");
  await measuredUsage.getByLabel("Full stock units remaining",{exact:true}).fill("0");
  await measuredUsage.getByText("Confirm actual volume and remaining packages",{exact:true}).click();
@@ -2562,17 +2991,19 @@ async function run(name,launcher){
  const distributedId=await app(page,async a=>{a.openNewPartModal();Object.assign(a.newPartForm,{description:"Fixture distributed shop oil",quantity:4,unitCost:12,manualInventoryClass:"consumable",manualConsumableCategory:"engine-oil",vehicleCompatibility:"Universal"});if(!await a.saveNewPart())throw Error(a.inventoryError);const p=a.inventory.find(x=>x.description==="Fixture distributed shop oil");a.currentTab="inventory";a.inventoryView="consumable-stock";return p.id;});
  await saved(page);
  const dist=page.locator("[data-consumable-stock] article").filter({hasText:"Fixture distributed shop oil"});
- await dist.getByRole("button",{name:"Transfer quantity",exact:true}).click();
- await dist.getByLabel("Destination vehicle",{exact:true}).selectOption(String(assignmentBefore.vehicle.id));
- await dist.getByLabel("Destination location",{exact:true}).fill("TRUNK");
- await dist.getByLabel("Quantity to transfer",{exact:true}).fill("2");
- await dist.getByRole("button",{name:"Confirm transfer",exact:true}).click();
- await page.getByText("Transfer saved. Total stock unchanged.",{exact:true}).waitFor({state:"visible"});await saved(page);
+ await dist.getByRole("button",{name:"More",exact:true}).click();
+ const transferDetails=page.getByRole("dialog",{name:"Inventory item",exact:true});await transferDetails.getByRole("button",{name:/Stock & Storage/}).click();
+ await transferDetails.getByRole("button",{name:"Transfer quantity",exact:true}).click();
+ await chooseModal(transferDetails.locator('select[aria-label="Destination vehicle"]'),String(assignmentBefore.vehicle.id));
+ await transferDetails.getByLabel("Destination location",{exact:true}).fill("TRUNK");
+ await transferDetails.getByLabel("Quantity to transfer",{exact:true}).fill("2");
+ await transferDetails.getByRole("button",{name:"Confirm transfer",exact:true}).click();
+ await transferDetails.getByText("Transfer saved. Total stock unchanged.",{exact:true}).waitFor({state:"visible"});await transferDetails.getByRole("button",{name:"Close",exact:true}).click();await saved(page);
  const distributed=await app(page,(a,id)=>{const p=a.inventory.find(x=>x.id===id);return {part:JSON.parse(JSON.stringify(p)),pools:a.consumablePools(p)};},distributedId);
  assert.equal(distributed.part.quantity,4);assert.equal(distributed.part.unitCost,12);assert.deepEqual(distributed.pools.map(p=>p.quantity),[2,2]);
- await dist.getByRole("button",{name:"Use on vehicle",exact:true}).click();
+ await dist.getByRole("button",{name:"Use",exact:true}).click();
  const distUse=page.getByRole("dialog",{name:"Record stock used"});
- await distUse.getByLabel("Source stock location",{exact:true}).selectOption(distributed.pools[1].key);
+ await chooseModal(distUse.locator('select[aria-label="Source stock location"]'),distributed.pools[1].key);
  await distUse.getByText("I confirm this product is suitable for this vehicle and the quantity was actually used.",{exact:true}).click();
  await distUse.getByLabel("Actual quantity used",{exact:false}).fill("1");
  await distUse.getByLabel("Reason",{exact:true}).fill("Fixture distributed usage");

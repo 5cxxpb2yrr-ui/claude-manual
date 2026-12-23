@@ -42,6 +42,35 @@ function parse(text,url="",title=""){
  warnings.push("Product specifications do not establish vehicle fitment, physical stock, purchase cost or receipt.");
  return {schemaVersion:1,provider:"Amazon",asin,sourceUrl:asin?"https://www.amazon.com/dp/"+asin:"",description,partNumber,manufacturer:data.manufacturer||"",brand:data.brand||"",modelNumber:data.modelNumber||"",manufacturerPartNumber:data.manufacturerPartNumber||"",oemPartNumber:data.oemPartNumber||"",position:data.position||"",weight:data.weight||"",dimensions:data.dimensions||"",listingReviews:data.reviews||"",listingRank:data.rank||"",dateFirstAvailable:data.dateFirstAvailable||"",fitmentStatus:"unverified",warnings,unmapped,rawText:raw};
 }
+
+// Generic pasted product evidence. Keep the original text and arbitrary labeled
+// attributes; never interpret retailer SKUs or descriptions as manufacturer IDs.
+function parseImport(text,url="",title=""){
+ const raw=clean(text),link=clean(url);let u=null;
+ if(link){try{u=new URL(link);}catch{throw Error("Enter a valid HTTPS product or specification link.");}if(u.protocol!=="https:"||u.username||u.password||u.port)throw Error("Enter a public HTTPS product or specification link.");}
+ if((u&&["amazon.com","www.amazon.com","m.amazon.com","smile.amazon.com"].includes(u.hostname))||(!u&&/^\s*(?:\|\s*|\d+\.\s*)?ASIN\s*(?::|\|)\s*[A-Z0-9]{10}\b/im.test(raw)))return parse(raw,link,title);
+ if(!raw||raw.length>20000)throw Error("Paste product specifications (maximum 20,000 characters).");
+ const attributes=[],seen=new Set(),ids={},warnings=[];
+ const aliases={"manufacturer":"manufacturer","brand":"brand","product title":"title","product name":"title","title":"title","manufacturer part number":"partNumber","mpn":"partNumber","part number":"partNumber","part #":"partNumber","model number":"modelNumber","model":"modelNumber","item model number":"modelNumber","upc":"barcode","ean":"barcode","gtin":"barcode","upc / gtin":"barcode","barcode":"barcode"};
+ for(const original of raw.split(/\r?\n/)){
+  const line=clean(original).replace(/^[-*]\s+/,"");if(!line||/^[-|:\s]+$/.test(line))continue;
+  const cells=line.startsWith("|")?line.slice(1).replace(/\|$/,"").split("|"):line.includes("\t")?line.split(/\t+/):null,colon=line.match(/^([^:]{1,100}):\s*(.+)$/);
+  const name=clean(cells?cells[0]:colon?.[1]),value=clean(cells?cells.slice(1).join(" "):colon?.[2]);if(!name||!value||name.length>100||value.length>2000||/^[-: ]+$/.test(value))continue;
+  const key=JSON.stringify([name.toLowerCase(),value]);if(!seen.has(key)&&attributes.length<100){seen.add(key);attributes.push({name,value});}
+  const k=aliases[label(name)];if(!k)continue;
+  if(ids[k]&&identity(ids[k])!==identity(value)){
+   if(["partNumber","barcode","modelNumber","brand","manufacturer"].includes(k))throw Error("Conflicting "+name+" values; review the source.");warnings.push("Multiple product titles — verify the selected identity.");continue;
+  }
+  ids[k]=value;
+ }
+ const partNumber=ids.partNumber||ids.modelNumber||"",barcode=ids.barcode||"",description=clean(title)||ids.title||[ids.brand||ids.manufacturer,partNumber].filter(Boolean).join(" ")||barcode;
+ if(!description||description.length>250)throw Error("Enter a product title (maximum 250 characters).");
+ if(partNumber.length>120||String(ids.brand||"").length>150||String(ids.manufacturer||"").length>150)throw Error("Product identity field is too long.");
+ if(barcode){const digits=[...barcode].map(Number);if(!/^\d{8}$|^\d{12,14}$/.test(barcode)||digits.some(Number.isNaN)||digits.reduce((n,d,i)=>n+d*((digits.length-1-i)%2?3:1),0)%10!==0)throw Error("Enter a valid UPC/EAN/GTIN.");}
+ warnings.push("Manually copied specifications are source evidence only; verify identity and fitment. No stock, purchase or cost is recorded.");
+ return {schemaVersion:1,provider:"Manual specifications",sourceUrl:u?.href||"",sourceKey:"manual:"+identity(partNumber)+":"+barcode+":"+identity(description),title:description,description,partNumber,barcode,brand:ids.brand||"",manufacturer:ids.manufacturer||"",modelNumber:ids.modelNumber||"",attributes,rawText:raw,productDescription:"",fitmentStatus:"unverified",warnings,linkOnly:false,listingReference:false};
+}
+
 // Copied Amazon order-history hyperlinks are references, not receipts.
 function parseListingLinks(text){
  const groups=new Map();
@@ -87,14 +116,138 @@ function mergeListingReference(part,spec){
  const productSpec={...spec,...prior,asin:spec.asin,sourceUrl:spec.sourceUrl,listingTitles:[...new Set([...(prior?.listingTitles||[]),...spec.listingTitles])].slice(0,20),importedAt:prior?.importedAt||new Date().toISOString()};
  return {...part,productSpec};
 }
+
+ // Recognize only explicit label evidence. OCR substitutions are constrained to units/grades.
+
+ // Turn repeated, noisy fluid-label OCR into reviewable facts. Do not treat vehicle
+ // makes, label artwork, generic marketing claims or container size as verified fitment.
+ function otherFluidLabelRecognition(raw){
+  const s=String(raw||"").toUpperCase().replace(/[‐‑–—]/g,"-"),attrs=[],put=(name,value)=>{if(value)attrs.push({name,value});};
+  const types=[
+   ["coolant","Antifreeze / coolant",/\bANTIFREE[Z2]E\b|\bCOOLANT\b/],
+   ["brake-fluid","Brake fluid",/\bBRAKE\s+FLUID\b/],
+   ["transmission-fluid","Transmission fluid",/\b(?:TRANSMISSION\s+FLUID|ATF|CVT\s+FLUID)\b/],
+   ["gear-oil","Gear oil",/\bGEAR\s+OIL\b|\bDIFFERENTIAL\s+FLUID\b/],
+   ["power-steering-fluid","Power steering fluid",/\bPOWER\s+STEERING\s+FLUID\b/],
+   ["washer-fluid","Washer fluid",/\b(?:WINDSHIELD|WINDSCREEN)\s+WASHER\s+FLUID\b/]
+  ].filter(t=>t[2].test(s));
+  if(types.length!==1||/\b(?:COOLANT|FLUID|OIL)\s+(?:PUMP|FILTER|SENSOR|RESERVOIR|TESTER|ADDITIVE)\b/.test(s))return {recognized:false,text:raw,title:"",attributes:[]};
+  const [category,type]=types[0],explicit=String(raw).match(/^\s*Brand:\s*([^\r\n]+)/im)?.[1]?.trim()||"";
+  const valvoline=/\bVALV[O0]L[I1]NE\b/.test(s),asian=/\bASIAN\s+VEHICLE\b/.test(s);
+  // EREX/TEREX are recurring OCR errors on this label. Only resolve them when
+  // corroborated by the Valvoline brand and Asian Vehicle coolant family.
+  const zerex=/\bZEREX\b/.test(s)||(category==="coolant"&&valvoline&&asian&&/\b(?:EREX|TEREX)\b/.test(s));
+  const brands=[["Valvoline",/\bVALV[O0]L[I1]NE\b/],["Prestone",/\bPRESTONE\b/],["PEAK",/\bPEAK\b/],["Kirkland Signature",/\bKIRKLAND\b/],["Castrol",/\bCASTROL\b/],["Mobil 1",/\bMOBIL\s*1\b/],["Pennzoil",/\bPENNZOIL\b/],["Lucas",/\bLUCAS\b/],["Super Tech",/\bSUPER\s*TECH\b/],["Motorcraft",/\bMOTORCRAFT\b/],["ACDelco",/\bACDELCO\b/]].filter(([,re])=>re.test(s));
+  const brand=explicit||(zerex?"ZEREX":brands.length===1?brands[0][0]:"");
+  const line=category==="coolant"&&asian?"Asian Vehicle":String(raw).match(/^\s*Product line:\s*([^\r\n]+)/im)?.[1]?.trim()||"";
+  const groups=[],factors={qt:946.352946,gal:3785.411784,l:1000,ml:1,"fl oz":29.5735295625};
+  for(const x of s.matchAll(/(?:^|[^\d.])(\d{1,4}(?:[.,]\d{1,3})?)\s*(?:US\s*)?[°:;]?\s*(FL\.?\s*OZ\.?|FLUID\s+OUNCES?|QT|QTS|QUARTS?|GAL|GALLONS?|LITERS?|LITRES?|ML|L)\b/g)){
+   const amount=Number(x[1].replace(",",".")),unit=/^Q/.test(x[2])?"qt":/^GAL/.test(x[2])?"gal":/^FL/.test(x[2])?"fl oz":x[2]==="ML"?"ml":"l",ml=amount*factors[unit];
+   if(!(amount>0&&ml<=100000))continue;
+   let group=groups.find(g=>Math.abs(g.ml-ml)/g.ml<=.03);if(!group){group={ml,units:new Set(),reads:[]};groups.push(group);}
+   group.units.add(unit);group.reads.push({amount,unit});
+  }
+  groups.sort((a,b)=>b.units.size-a.units.size);
+  const choice=groups[0]&&(!groups[1]||groups[0].units.size>groups[1].units.size)?groups[0]:null;
+  let measure=null,capacity="";
+  if(choice){
+   const gal=choice.reads.find(r=>r.unit==="gal"),qt=choice.reads.find(r=>r.unit==="qt"),litre=choice.reads.find(r=>r.unit==="l"),fl=choice.reads.find(r=>r.unit==="fl oz");
+   // A clearly read 3.78 L is the rounded label equivalent of one US gallon.
+   // Keep the original metric value alongside the normalized package unit.
+   const gallonEquivalent=litre&&Math.abs(litre.amount*1000-3785.411784)/3785.411784<.006?{amount:1,unit:"gal"}:null;
+   measure=category==="coolant"||category==="washer-fluid"?gal||gallonEquivalent||qt||litre||fl||choice.reads[0]:qt||gal||fl||litre||choice.reads[0];
+   capacity=measure.amount+" "+({gal:"US gal",qt:"US qt",l:"L",ml:"mL","fl oz":"US fl oz"}[measure.unit]);
+   if(litre&&measure.unit!=="l")capacity+=" / "+litre.amount+" L";
+  }
+  put("Brand",brand);if(zerex&&valvoline)put("Manufacturer brand","Valvoline");put("Product type",type);put("Product line",line);
+  let variant="",formulation="";
+  if(category==="coolant"){
+   const premix=/\b50\s*\/\s*50\b/.test(s),concentrate=/\bCONCENTRATE\b/.test(s)&&!/\b(?:NOT|NON)\s+CONCENTRATE\b/.test(s);
+   const concentration=premix&&!concentrate?"50/50 prediluted":concentrate&&!premix?"Concentrate":"";
+   put("Concentration",concentration);
+   const makes=[["Honda",/\bHONDA\b/],["Hyundai",/\bHYUNDA[IY]\b/],["Nissan",/\bNISSAN\b/],["Subaru",/\bSUBARU\b/],["Toyota",/\bTOYOTA\b/],["Mazda",/\bMAZDA\b/],["Kia",/\bKIA\b/],["Mitsubishi",/\bMITSUBISHI\b/],["Ford",/\bFORD\b/],["GM",/\bGM\b/]].filter(([,re])=>re.test(s)).map(([make])=>make);
+   const claims=makes.join(", ");put("Vehicle makes listed (label claim)",claims);
+   const borate=/\bBORATE\s+FREE\b/.test(s),silicate=/\bSILICATE\s+(?:&|AND)?\s*(?:BORATE\s+)?FREE\b/.test(s);
+   formulation=[silicate&&"Silicate free",borate&&"Borate free"].filter(Boolean).join("; ");put("Formula",formulation);
+   const color=String(raw).match(/^\s*Coolant color:\s*(Blue|Red|Pink|Green|Orange|Yellow|Purple)\s*$/im)?.[1]||"";put("Coolant color",color);
+   if(/\bDO\s+NOT\s+ADD\s+WATER\b/.test(s))put("Label instruction","Do not add water");
+   // Variant must be more specific than generic coolant. Never infer color from packaging.
+   if(line&&concentration&&(claims||color))variant=[line,concentration,claims,color].join("|");
+   put("Guarantee shown",/\b150[,. ]?000\s+MILES\b/.test(s)&&/\b5\s+YEARS?\b/.test(s)?"5 years / 150,000 miles":"");
+  }else if(category==="brake-fluid"){
+   const grades=[...new Set([...s.matchAll(/\bDOT\s*[- ]?\s*(3|4|5\.1|5)(?![\d.])/g)].map(x=>"DOT "+x[1]))];const grade=grades.length===1?grades[0]:"";put("Fluid specification",grade);variant=grade;
+  }else if(category==="transmission-fluid"){
+   const grades=[...new Set([...s.matchAll(/\b(?:DEXRON\s*[- ]?\s*(?:VI|III|II)|MERCON\s*(?:LV|ULV|V)|ATF\s*[- ]?\s*WS|CVT\s*[- ]?\s*(?:NS-2|NS-3))\b/g)].map(x=>x[0].replace(/\s+/g," ")))];const grade=grades.length===1?grades[0]:"";put("Fluid specification",grade);variant=grade;
+  }else if(category==="gear-oil"){
+   const grades=[...new Set([...s.matchAll(/\b(\d{2,3})W\s*[- ]?\s*(\d{2,3})\b/g)].map(x=>x[1]+"W-"+x[2]))],apis=[...new Set([...s.matchAll(/\bGL\s*[- ]?\s*([45])\b/g)].map(x=>"GL-"+x[1]))];const grade=grades.length===1?grades[0]:"",api=apis.length===1?apis[0]:"";put("SAE viscosity",grade);put("Fluid specification",api);if(grade&&api)variant=grade+"|"+api;
+  }else put("Fluid specification",String(raw).match(/^\s*Fluid specification:\s*([^\r\n]+)/im)?.[1]?.trim()||"");
+  put("Package capacity",capacity);
+  const title=[brand,line,type,attrs.find(a=>a.name==="Concentration"||a.name==="Fluid specification")?.value,capacity?capacity.split(" / ")[0]:""].filter(Boolean).join(" ");
+  return {recognized:true,title,attributes:attrs,text:attrs.map(a=>a.name+": "+a.value).join("\n"),measure,brand,category,variant,formulation};
+ }
+ function reviewedLabelKey(label){
+  if(!label.recognized||!label.brand||!label.measure)return "";
+  const factor={qt:946.352946,gal:3785.411784,l:1000,ml:1,"fl oz":29.5735295625}[label.measure.unit];if(!factor)return "";
+  const size=Math.round(label.measure.amount*factor/10);
+  if(label.category){return label.variant&&(label.category==="coolant"||label.attributes?.some(a=>a.name==="Product line"&&a.value))?[identity(label.brand),identity(label.category),identity(label.variant),size].join(":"):"";}
+  return label.grade&&label.formulation?[identity(label.brand),identity(label.grade),identity(label.formulation),size].join(":"):"";
+ }
+
+ function labelRecognition(text){
+  const raw=String(text||""),s=raw.toUpperCase().replace(/[‐‑–—]/g,"-"),attrs=[],put=(name,value)=>{if(value)attrs.push({name,value});};
+  const brands=[["Kirkland Signature",/\bKIRKLAND\b/],["Mobil 1",/\bMOBIL\s*1\b/],["Mobil",/\bMOBIL\b/],["Castrol",/\bCASTROL\b/],["Pennzoil",/\bPENNZOIL\b/],["Valvoline",/\bVALVOLINE\b/],["Shell Rotella",/\bROTELLA\b/],["Super Tech",/\bSUPER\s*TECH\b/],["Royal Purple",/\bROYAL\s+PURPLE\b/],["Liqui Moly",/\bLIQUI\s+MOLY\b/],["Amsoil",/\bAMSOIL\b/],["Motul",/\bMOTUL\b/],["Toyota",/\bTOYOTA\b/],["Subaru",/\bSUBARU\b/]];
+  const explicitBrand=raw.match(/^\s*Brand:\s*([^\r\n]+)/im)?.[1]?.trim(),found=brands.filter(([,re])=>re.test(s)),brand=explicitBrand|| (found.length===1?found[0][0]:found.length===2&&found[0][0]==="Mobil 1"&&found[1][0]==="Mobil"?"Mobil 1":"");
+  const oil=/\b(?:MOTOR|ENGINE)\s+O[I1L]L\b/.test(s)&&!/\b(?:OIL FILTER|OIL PUMP|OIL ADDITIVE)\b/.test(s);
+  if(!oil)return otherFluidLabelRecognition(raw);
+  const grades=[...new Set([...s.matchAll(/\b([O0]|\d{1,2})\s*W\s*[- ]?\s*(\d{2})\b/g)].map(x=>x[1].replace("O","0")+"W-"+x[2]))],grade=grades.length===1?grades[0]:"";
+  const synthetic=/\bFULL\s+SYNTHETIC\b|\b100\s*%\s*SYNTHETIC\b/.test(s),blend=/\bSYNTHETIC\s+BLEND\b/.test(s),conventional=/\bCONVENTIONAL\b/.test(s),formulation=[synthetic&&"Full synthetic",blend&&"Synthetic blend",conventional&&"Conventional"].filter(Boolean);
+  const groups=[];
+  for(const x of s.matchAll(/(?:^|[^\d.])(\d{1,3}(?:[.,]\d{1,3})?)\s*(?:US\s*)?[°:;]?\s*(QT|QTS|QUARTS?|OT|GAL|GALLONS?|LITERS?|LITRES?|L)\b/g)){
+   const amount=Number(x[1].replace(",",".")),unit=/^(QT|QUART|OT)/.test(x[2])?"qt":/^GAL/.test(x[2])?"gal":"l",ml=amount*({qt:946.352946,gal:3785.411784,l:1000}[unit]);if(!(amount>0&&ml<=100000)||x[2]==="OT"&&!/US\s*OT/i.test(x[0]))continue;
+   let group=groups.find(g=>Math.abs(g.ml-ml)/g.ml<=.03);if(!group){group={ml,units:new Set(),reads:[],exact:false};groups.push(group);}
+   group.units.add(unit);group.reads.push({amount,unit});if(x[2]!=="OT")group.exact=true;
+  }
+  groups.sort((a,b)=>b.units.size-a.units.size);const choice=groups[0]&&groups[0].exact&&(!groups[1]||groups[0].units.size>groups[1].units.size)?groups[0]:null;
+  let capacity="",measure=null;if(choice){let q=choice.reads.find(r=>r.unit==="qt"),gal=choice.reads.find(r=>r.unit==="gal"),litre=choice.reads.find(r=>r.unit==="l");if(!q&&gal)q={amount:gal.amount*4,unit:"qt"};measure=q||litre||gal;capacity=measure.amount+" "+(measure.unit==="qt"?"US qt":measure.unit.toUpperCase());if(litre&&measure.unit!=="l")capacity+=" / "+litre.amount+" L";if(gal&&measure.unit!=="gal")capacity+=" / "+gal.amount+" US gal";}
+  put("Brand",brand);put("Product type","Motor oil");put("Formulation",formulation.length===1?formulation[0]:"");put("SAE viscosity",grade);put("Package capacity",capacity);
+  const dexos=/\bDEXOS\s*["'™®.\s-]*1\b/.test(s);if(dexos)put("Approval",/\bGEN\s*[- ]?\s*3\b/.test(s)?"dexos1 Gen 3":"dexos1");
+  put("API certification",/\bAPI\s+SQ\b/.test(s)?"API SQ":/\bAPI\s+SP\b/.test(s)?"API SP":"");put("ILSAC",/\bGF\s*[- ]?7A\b/.test(s)?"GF-7A":/\bGF\s*[- ]?6A\b/.test(s)?"GF-6A":"");
+  const title=[brand,formulation.length===1?formulation[0]:"",grade,"Motor Oil",capacity?capacity.split(" / ")[0]:""].filter(Boolean).join(" ");
+  return {recognized:true,title,attributes:attrs,text:attrs.map(a=>a.name+": "+a.value).join("\n"),measure,brand,grade,formulation:formulation.length===1?formulation[0]:""};
+ }
+ // Combine independently decoded retail barcode and explicit printed identifiers
+ // with the structured label. Never turn unlabeled batch numbers into MPNs.
+ function photoLabelReview(text,decodedBarcode=""){
+  const raw=String(text||""),label=labelRecognition(raw);
+  const code=String(decodedBarcode||"").trim(),valid=/^(?:\d{8}|\d{12,14})$/.test(code)&&[...code].reduce((n,d,i)=>n+Number(d)*((code.length-1-i)%2?3:1),0)%10===0;
+  const numbers=[...new Set([...raw.matchAll(/\b(?:MANUFACTURER\s+PART\s*(?:NUMBER|NO\.?|#)|PART\s*(?:NUMBER|NO\.?|#)|MPN)\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{3,24})(?![A-Z0-9-])/gi)].map(m=>m[1].toUpperCase()).filter(n=>/\d/.test(n)))];
+  const partNumber=numbers.length===1?numbers[0]:"",barcode=valid?code:"";
+  const source=label.recognized?label.text:raw;
+  const identifiers=[barcode&&"GTIN: "+barcode,partNumber&&"Manufacturer part number: "+partNumber].filter(Boolean);
+  const reviewText=label.recognized?[source,...identifiers].filter(Boolean).join("\n"):[...identifiers,source].filter(Boolean).join("\n");
+  const complete=!!(label.recognized&&label.brand&&(label.variant||label.grade&&label.formulation)&&(barcode||partNumber||reviewedLabelKey(label)));
+  return {...label,text:reviewText,barcode,partNumber,complete,signature:JSON.stringify([label.attributes,barcode,partNumber])};
+ }
+ function labelImport(text,url="",title=""){
+  const spec=parseImport(text,url,title);
+  if(spec.provider!=="Manual specifications")return spec;
+  const get=name=>spec.attributes.filter(a=>identity(a.name)===identity(name)).map(a=>a.value).join("\n");
+  const names=["Product type","Product line","Formulation","SAE viscosity","Package capacity","Concentration","Vehicle makes listed (label claim)","Formula","Coolant color","Fluid specification"];
+  const label=labelRecognition(["Brand: "+(spec.brand||""),...names.map(name=>get(name)?name+": "+get(name):"")].join("\n"));
+  const key=reviewedLabelKey(label);if(!key)return label.recognized?{...spec,labelCategory:label.category||"engine-oil"}:spec;
+  return {...spec,labelIdentity:{key,brand:label.brand,grade:label.grade||"",formulation:label.formulation||"",category:label.category||"engine-oil",variant:label.variant||"",measure:label.measure,packageSizeLabel:get("Package capacity")},warnings:[...spec.warnings,"Label-derived identity: verify brand, exact product variant and package capacity. A barcode or manufacturer number is not inferred. Listed vehicle makes are label claims, not verified fitment."]};
+ }
+
 function matchEvidence(spec,part){
  if(!part||part.componentConversion)return "";
- if(spec.provider==="Public product page"){
-  const number=identity(spec.partNumber),storedNumber=identity(part.partNumber),code=String(spec.barcode||""),storedCode=String(part.barcode||part.barcodeProductSpec?.barcode||part.publicProductSpecs?.find(x=>x.barcode)?.barcode||"");
-  const exactCode=code&&storedCode===code,exactNumber=number&&storedNumber===number;
+ if(spec.labelIdentity&&!spec.partNumber&&!spec.barcode){const stored=(part.publicProductSpecs||[]).map(p=>p.labelIdentity).filter(Boolean);if(stored.some(l=>l.key===spec.labelIdentity.key))return "Matching reviewed label identity — verify package";const label=labelRecognition([part.description,part.vendor,part.packageSizeLabel,part.barcodeProductSpec?.brand,part.barcodeProductSpec?.size].filter(Boolean).join("\n"));if(reviewedLabelKey(label)===spec.labelIdentity.key)return "Matching label details — verify package";return "";}
+ if(spec.provider==="Public product page"||spec.provider==="Manual specifications"){
+  const gtinKey=v=>{const code=String(v||"").trim();return /^(?:\d{8}|\d{12,14})$/.test(code)&&[...code].reduce((n,d,i)=>n+Number(d)*((code.length-1-i)%2?3:1),0)%10===0?code.padStart(14,"0"):code;};
+  const number=identity(spec.partNumber),storedNumber=identity(part.partNumber),code=gtinKey(spec.barcode),storedCodes=[part.barcode,...(Array.isArray(part.barcodes)?part.barcodes:[]),part.barcodeProductSpec?.barcode,...(part.publicProductSpecs||[]).map(x=>x.barcode)].map(gtinKey).filter(Boolean);
+  const exactCode=code&&storedCodes.includes(code),exactNumber=number&&storedNumber===number;
   if(!exactCode&&!exactNumber)return "";
   const brand=identity(spec.brand||spec.manufacturer),storedBrand=identity(part.productSpec?.brand||part.brand||part.manufacturer||part.barcodeProductSpec?.brand||part.publicProductSpecs?.find(x=>x.brand)?.brand);
-  if((code&&storedCode&&code!==storedCode)||(number&&storedNumber&&number!==storedNumber)||(brand&&storedBrand&&brand!==storedBrand))return "Conflicting identity — review existing record";
+  if((code&&storedCodes.length&&!exactCode)||(number&&storedNumber&&number!==storedNumber)||(brand&&storedBrand&&brand!==storedBrand))return "Conflicting identity — review existing record";
   return exactCode?"Exact barcode":brand&&storedBrand?"Manufacturer number + brand":"Exact manufacturer number — existing record has no verified brand";
  }
  const asin=spec.asin&&part.productSpec?.asin===spec.asin;
@@ -181,7 +334,19 @@ async function retrieveListing(url,fetcher=root.fetch){
  return {...spec, imageUrl:typeof data.imageUrl==="string"?data.imageUrl:"",listingRetrievedAt:data.retrievedAt,listingEvidence:"Amazon public product page",listingReference:false,linkOnly:false};
 }
 function matches(spec,parts=[]){return parts.filter(p=>!!matchEvidence(spec,p));}
-function applyToPart(part,spec,{existing=false,retailerConfirmed=false}={}){
+function applyToPart(part,spec,{existing=false,retailerConfirmed=false,manualConfirmed=false}={}){
+ if(spec?.provider==="Manual specifications"){
+  if(spec.schemaVersion!==1||!spec.description||!spec.rawText||!spec.sourceKey)throw Error("Review copied specifications first.");
+  const identified=!!(spec.partNumber||spec.barcode),match=matchEvidence(spec,part);
+  if(spec.labelIdentity&&!manualConfirmed)throw Error("Confirm the product label identity before saving.");
+  if(!identified&&(!manualConfirmed||(!existing&&!spec.labelIdentity)))throw Error("Include a manufacturer part/model number or GTIN, or confirm specifications for an existing part.");
+  if(existing&&spec.labelIdentity&&!identified&&(part.publicProductSpecs||[]).some(p=>p.labelIdentity&&p.labelIdentity.key!==spec.labelIdentity.key)&&!match)throw Error("Label differs from the saved product identity.");
+  if(existing&&identified&&(!match||match.startsWith("Conflicting")))throw Error("Product identity differs from the saved inventory record.");
+  const reviewed={...spec,manualReviewedAt:new Date().toISOString(),importedAt:new Date().toISOString()},saved=(part.publicProductSpecs||[]).filter(p=>spec.sourceUrl?p.sourceUrl!==spec.sourceUrl:!(!p.sourceUrl&&p.sourceKey===spec.sourceKey));
+  const fields={publicProductSpecs:[...saved,reviewed]};
+  if(existing)return {...part,...fields};
+  return {...part,...fields,description:spec.description,partNumber:spec.partNumber||"",barcode:spec.barcode||"",vendor:spec.brand||spec.manufacturer||(spec.sourceUrl?new URL(spec.sourceUrl).hostname:""),quantity:0,unitCost:0,vehicleCompatibility:"",...(spec.labelIdentity?{inventoryClass:"consumable",consumableCategory:spec.labelIdentity.category,packageSizeLabel:spec.labelIdentity.packageSizeLabel,packageMeasure:{...spec.labelIdentity.measure,basis:"one-stock-unit",confirmed:true}}:spec.labelCategory?{inventoryClass:"consumable",consumableCategory:spec.labelCategory}:{})};
+ }
  if(spec?.provider==="Public product page"){
   const retailerOnly=spec.retailerIdentityOnly===true&&!!spec.catalogReviewedAt&&!!spec.sku&&!!spec.retailerProductId;
   if(spec.schemaVersion!==1||spec.linkOnly||(!spec.listingRetrievedAt&&!spec.manualReviewedAt&&!retailerOnly)||!spec.description||(!spec.partNumber&&!spec.barcode&&!retailerOnly))throw Error("Retrieve or manually review product identity first.");
@@ -202,5 +367,5 @@ function applyToPart(part,spec,{existing=false,retailerConfirmed=false}={}){
  if(existing)return {...part,...fields};
  return {...part,...fields,description:spec.description,partNumber:spec.partNumber,vendor:"Amazon",quantity:0,unitCost:0,vehicleCompatibility:""};
 }
-const api={researchedCatalogReference,amazonAsin,parse,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,isAutomotive,isSetListing,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
+const api={researchedCatalogReference,amazonAsin,parse,parseImport,labelRecognition,photoLabelReview,labelImport,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,isAutomotive,isSetListing,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof window!=="undefined"?window:globalThis);

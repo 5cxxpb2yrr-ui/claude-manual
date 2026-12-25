@@ -114,6 +114,10 @@ jobs:
           path: browser-diagnostics/
           if-no-files-found: ignore
 
+      - name: Verify large backups in disposable local workerd and R2
+        timeout-minutes: 5
+        run: node scripts/garage-large-backup-workerd-smoke.mjs
+
       - name: Validate Wrangler deployment bundle
         run: npx --yes wrangler@4 deploy --dry-run --outdir .wrangler/deploy-check
 

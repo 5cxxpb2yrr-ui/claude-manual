@@ -1521,6 +1521,28 @@ async function run(name,launcher){
  await complete("Confirm scope →");await page.getByText("Unified preparation checklist",{exact:true}).waitFor();assert.equal(await timer.getByRole("button",{name:"Pause timer",exact:true}).isVisible(),true);
  await assertPrep();assert.equal(await guided.getByRole("button",{name:"Ready to begin work →"}).isEnabled(),false);
  {
+ const before=await app(page,a=>JSON.stringify({execution:a.selectedProject.guidedExecution,inventory:a.inventory,ledger:a.inventoryLedger,requirements:a.selectedProject.partRequirements}));
+ const hybrid=guided.locator("[data-hybrid-guide]");
+ await hybrid.locator("summary").click();await hybrid.locator("[data-guide-edit]").click();
+ await hybrid.locator("[data-guide-title]").fill("Synthetic reviewed guide");
+ await hybrid.locator("[data-guide-url]").fill("https://example.org/synthetic-guide");
+ await hybrid.locator("[data-guide-outline]").fill("A summarized synthetic tip");
+ await hybrid.locator("[data-guide-prepare]").click();
+ await hybrid.getByText("A summarized synthetic tip",{exact:false}).last().waitFor({state:"visible"});
+ await hybrid.locator("select").first().selectOption({index:1},{force:true});
+ await hybrid.locator("select").nth(1).selectOption("match",{force:true});
+ await hybrid.locator("textarea").nth(1).fill("Synthetic factory source context reviewed.");
+ await hybrid.locator('input[type="checkbox"]').check();
+ await hybrid.locator("[data-guide-save]").click();await saved(page);
+ await hybrid.getByText("Review-only guide saved.",{exact:false}).waitFor({state:"visible"});
+ assert.equal(await app(page,a=>a.selectedProject.repairPlan.reviewedGuide.rows[0].status),"match");
+ assert.equal(await app(page,a=>window.MotorNoteRepairPlanner.guideMatchesPlan(a.selectedProject.repairPlan.reviewedGuide,a.selectedProject.repairPlan)),true);
+ assert.equal(await app(page,a=>JSON.stringify({execution:a.selectedProject.guidedExecution,inventory:a.inventory,ledger:a.inventoryLedger,requirements:a.selectedProject.partRequirements})),before);
+ await hybrid.locator("summary").click();
+ console.log(name,"reviewed supplemental guide stays local and does not change execution or stock");
+ }
+
+ {
  const beforePacketPrint=await app(page,a=>JSON.stringify({execution:a.selectedProject.guidedExecution,requirements:a.selectedProject.partRequirements,readiness:a.selectedProject.readinessChecks}));
  const printPagePromise=page.context().waitForEvent("page");
  await guided.getByRole("button",{name:"Open print review",exact:true}).click();
@@ -1530,6 +1552,8 @@ async function run(name,launcher){
   await printPage.locator('img[src^="data:image/gif;base64,"]').first().waitFor({state:"visible"});
   assert.equal(await printPage.locator('img[src^="http"]').count(),0);
   assert.match(await printPage.locator("body").innerText(),/Synthetic cross-reference operation/);
+  assert.match(await printPage.locator("body").innerText(),/Synthetic reviewed guide/);
+  assert.match(await printPage.locator("body").innerText(),/Inventory and access review/);
   if(name==="chromium"){
    // Take the ordered headings from the actual packet rendered by the Print review action.
    const expectedSteps=await printPage.locator("article h4").allTextContents();

@@ -14,6 +14,18 @@ on:
       - preview/scion-torque-sibling-fix-20261125
   workflow_dispatch:
     inputs:
+      deployment_target:
+        description: 'Production or explicitly reviewed stable preview (main only)'
+        type: choice
+        required: true
+        default: production
+        options:
+          - production
+          - preview
+      reviewed_preview_sha:
+        description: 'Exact full lowercase main commit SHA required for preview publication'
+        type: string
+        required: false
       production_mode:
         description: 'Production synchronization mode (activation requires separate approval and private verified audit)'
         type: choice
@@ -54,6 +66,17 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Validate explicit preview dispatch identity
+        if: github.event_name == 'workflow_dispatch' && inputs.deployment_target == 'preview'
+        env:
+          REVIEWED_PREVIEW_SHA: ${{ inputs.reviewed_preview_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$REVIEWED_PREVIEW_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$REVIEWED_PREVIEW_SHA" = "$GITHUB_SHA"
+          test "$REVIEWED_PREVIEW_SHA" = "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -128,7 +151,7 @@ jobs:
   deploy:
     name: Deploy production Worker
     needs: validate
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deployment_target == 'production'
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -209,7 +232,7 @@ jobs:
   deploy-preview:
     name: Deploy isolated preview Worker
     needs: validate
-    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125' || github.ref == 'refs/heads/feat/v22-factory-intelligence' || github.ref == 'refs/heads/feat/v23-complete-repair-intelligence' || github.ref == 'refs/heads/feat/v25-v28-roadmap' || github.ref == 'refs/heads/integration/motornote-unified-20261214')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation' || github.event.pull_request.head.ref == 'feat/v21-intelligent-capture' || github.event.pull_request.head.ref == 'fix/v21-project-management' || github.event.pull_request.head.ref == 'feat/v21-1-project-matching' || github.event.pull_request.head.ref == 'feat/v21-1-receiving' || github.event.pull_request.head.ref == 'feat/v21-1-next-action' || github.event.pull_request.head.ref == 'feat/v21-1-inventory-intelligence' || github.event.pull_request.head.ref == 'feat/v22-factory-intelligence' || github.event.pull_request.head.ref == 'feat/v23-complete-repair-intelligence' || github.event.pull_request.head.ref == 'feat/v25-v28-roadmap' || github.event.pull_request.head.ref == 'integration/motornote-unified-20261214' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feat/guided-repair-preparation-packet' || (github.event.pull_request.number == 72 && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'feat/garage-guided-maintenance-history-20261225')))))
+    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125' || github.ref == 'refs/heads/feat/v22-factory-intelligence' || github.ref == 'refs/heads/feat/v23-complete-repair-intelligence' || github.ref == 'refs/heads/feat/v25-v28-roadmap' || github.ref == 'refs/heads/integration/motornote-unified-20261214')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation' || github.event.pull_request.head.ref == 'feat/v21-intelligent-capture' || github.event.pull_request.head.ref == 'fix/v21-project-management' || github.event.pull_request.head.ref == 'feat/v21-1-project-matching' || github.event.pull_request.head.ref == 'feat/v21-1-receiving' || github.event.pull_request.head.ref == 'feat/v21-1-next-action' || github.event.pull_request.head.ref == 'feat/v21-1-inventory-intelligence' || github.event.pull_request.head.ref == 'feat/v22-factory-intelligence' || github.event.pull_request.head.ref == 'feat/v23-complete-repair-intelligence' || github.event.pull_request.head.ref == 'feat/v25-v28-roadmap' || github.event.pull_request.head.ref == 'integration/motornote-unified-20261214' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feat/guided-repair-preparation-packet' || (github.event.pull_request.number == 72 && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'feat/garage-guided-maintenance-history-20261225'))))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deployment_target == 'preview' && inputs.reviewed_preview_sha == github.sha)
     runs-on: ubuntu-latest
     environment: preview
     # Serialize preview publication even when triggered from different refs.
@@ -235,6 +258,8 @@ jobs:
           MOTORNOTE_ACCESS_CLIENT_ID: ${{ secrets.MOTORNOTE_ACCESS_CLIENT_ID }}
           MOTORNOTE_ACCESS_CLIENT_SECRET: ${{ secrets.MOTORNOTE_ACCESS_CLIENT_SECRET }}
           MOTORNOTE_PREVIEW_ACCESS_REQUIRED: ${{ vars.MOTORNOTE_PREVIEW_ACCESS_REQUIRED }}
+          DEPLOYMENT_TARGET: ${{ inputs.deployment_target }}
+          REVIEWED_PREVIEW_SHA: ${{ inputs.reviewed_preview_sha }}
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN secret"; exit 1; }
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID secret"; exit 1; }
@@ -255,6 +280,10 @@ jobs:
             echo "Preview verification: transitional unauthenticated mode"
           fi
           BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+          if [[ "$BRANCH" == "main" ]]; then
+            [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$DEPLOYMENT_TARGET" == "preview" && "$REVIEWED_PREVIEW_SHA" =~ ^[a-f0-9]{40}$ && "$REVIEWED_PREVIEW_SHA" == "$GITHUB_SHA" && "$REVIEWED_PREVIEW_SHA" == "$(git rev-parse HEAD)" ]] || { echo "::error::Exact reviewed main preview dispatch required"; exit 1; }
+            BRANCH="preview/main-reviewed"
+          fi
           case "$BRANCH" in
             preview/scion-torque-sibling-fix-20261125) ALIAS=preview-scion-torque-sibling-fix-20261125 ;;
             preview/repair-cart-scion-dedupe-20261125) ALIAS=preview-repair-cart-scion-dedupe-20261125 ;;
@@ -277,6 +306,7 @@ jobs:
             feat/v25-v28-roadmap) ALIAS=preview-motornote ;;
             integration/motornote-unified-20261214) ALIAS=preview-motornote ;;
             feat/guided-repair-preparation-packet) ALIAS=preview-motornote ;;
+            preview/main-reviewed) ALIAS=preview-motornote ;;
             feat/garage-guided-maintenance-history-20261225) ALIAS=preview-garage-guided-maintenance ;;
             *) echo "Unexpected preview branch"; exit 1 ;;
           esac
@@ -285,7 +315,7 @@ jobs:
           echo "UI asset hashes before Wrangler build:"
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
           # Only the protected V22/V23 preview versions receive the corpus audience.
-          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" || "$BRANCH" == "integration/motornote-unified-20261214" || "$BRANCH" == "feat/guided-repair-preparation-packet" || "$BRANCH" == "feat/garage-guided-maintenance-history-20261225" ]]; then
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" || "$BRANCH" == "integration/motornote-unified-20261214" || "$BRANCH" == "feat/guided-repair-preparation-packet" || "$BRANCH" == "preview/main-reviewed" || "$BRANCH" == "feat/garage-guided-maintenance-history-20261225" ]]; then
             test -n "$MOTORNOTE_ACCESS_CLIENT_ID" && test -n "$MOTORNOTE_ACCESS_CLIENT_SECRET" || { echo "::error::Protected corpus preview requires Access service credentials"; exit 1; }
             export MOTORNOTE_PREVIEW_ACCESS_REQUIRED=true
             BUILD_ID="$(git rev-parse HEAD)"
@@ -308,7 +338,7 @@ jobs:
           echo "UI asset hashes after Wrangler build:"
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
           BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"
-          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" || "$BRANCH" == "integration/motornote-unified-20261214" || "$BRANCH" == "feat/guided-repair-preparation-packet" || "$BRANCH" == "feat/garage-guided-maintenance-history-20261225" ]]; then
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" || "$BRANCH" == "integration/motornote-unified-20261214" || "$BRANCH" == "feat/guided-repair-preparation-packet" || "$BRANCH" == "preview/main-reviewed" || "$BRANCH" == "feat/garage-guided-maintenance-history-20261225" ]]; then
             # Verify the immutable origin first; alias failures remain a release gate.
             ALIAS_OK=true
             IDENTITY_BASES=("$VERSION_BASE")
@@ -425,7 +455,7 @@ jobs:
             esac
           fi
 
-          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" || "$BRANCH" == "integration/motornote-unified-20261214" || "$BRANCH" == "feat/guided-repair-preparation-packet" || "$BRANCH" == "feat/garage-guided-maintenance-history-20261225" ]]; then
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" || "$BRANCH" == "integration/motornote-unified-20261214" || "$BRANCH" == "feat/guided-repair-preparation-packet" || "$BRANCH" == "preview/main-reviewed" || "$BRANCH" == "feat/garage-guided-maintenance-history-20261225" ]]; then
             # Private content stays in temporary files; never log bodies or upload artifacts.
             umask 077
             CHECK_DIR="$(mktemp -d)"
@@ -450,12 +480,12 @@ jobs:
               done
             done
             echo 'Immutable corpus verification passed'
-            if [[ "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" || "$BRANCH" == "integration/motornote-unified-20261214" || "$BRANCH" == "feat/guided-repair-preparation-packet" || "$BRANCH" == "feat/garage-guided-maintenance-history-20261225" ]]; then
+            if [[ "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" || "$BRANCH" == "integration/motornote-unified-20261214" || "$BRANCH" == "feat/guided-repair-preparation-packet" || "$BRANCH" == "preview/main-reviewed" || "$BRANCH" == "feat/garage-guided-maintenance-history-20261225" ]]; then
               MOTORNOTE_AUDIT_BASE="$VERSION_BASE" node scripts/audit-scion-repair-packet.mjs
             fi
             if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then
               test "$ALIAS_OK" = true || { echo '::error::Preview alias still does not serve the verified build'; exit 1; }
-            elif [[ "$BRANCH" == "feat/v25-v28-roadmap" || "$BRANCH" == "integration/motornote-unified-20261214" || "$BRANCH" == "feat/guided-repair-preparation-packet" ]]; then
+            elif [[ "$BRANCH" == "feat/v25-v28-roadmap" || "$BRANCH" == "integration/motornote-unified-20261214" || "$BRANCH" == "feat/guided-repair-preparation-packet" || "$BRANCH" == "preview/main-reviewed" ]]; then
               MOTORNOTE_AUDIT_BASE="$VERSION_BASE" node scripts/audit-factory-illustrations.mjs
               # Publish only the separately protected development Worker after immutable verification.
               # Explicit name prevents production changes; dedicated config disables alternate preview origins.

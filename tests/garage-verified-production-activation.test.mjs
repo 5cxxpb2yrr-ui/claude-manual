@@ -69,3 +69,14 @@ test("Cloudflare read token denial and oversized/missing bytes fail closed witho
  const good=createR2ReadClient({account:"e".repeat(32),token:"dummy",fetcher:async()=>new Response("1234")});
  assert.equal(new TextDecoder().decode(await good.read(DEST,"private",5)),"1234");
 });
+
+test("Cloudflare R2 object path retains literal slash delimiters and escapes each key segment",async()=>{
+ const requested=[];
+ const client=createR2ReadClient({account:"e".repeat(32),token:"dummy",fetcher:async url=>{requested.push(url);return new Response("ok");}});
+ await client.read(DEST,"migration-activation/v1/receipts/"+"f".repeat(64)+".json",5);
+ await client.read(DEST,"nested/path with spaces/a+b#?%/ø.json",5);
+ const base="https://api.cloudflare.com/client/v4/accounts/"+"e".repeat(32)+"/r2/buckets/"+DEST+"/objects/";
+ assert.equal(requested[0],base+"migration-activation/v1/receipts/"+"f".repeat(64)+".json");
+ assert.equal(requested[1],base+"nested/path%20with%20spaces/a%2Bb%23%3F%25/%C3%B8.json");
+ assert.ok(requested.every(url=>!url.includes("%2F")));
+});

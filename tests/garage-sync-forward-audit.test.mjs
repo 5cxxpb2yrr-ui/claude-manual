@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {auditSyncMigration} from "../garage-sync-migration-audit.mjs";
-import {auditForwardMigration,verifyPrivatePortableExport,rehearseForwardRelease,fingerprintForwardSource,forwardStateFingerprint} from "../garage-sync-forward-audit.mjs";
+import {auditForwardMigration,verifyPrivatePortableExport,rehearseForwardRelease,fingerprintForwardSource,forwardStateFingerprint,forwardOrderSafeFingerprint} from "../garage-sync-forward-audit.mjs";
 import {previewOrigin,productionOrigin} from "../garage-environment.mjs";
+import {executeForwardStep} from "../garage-sync-forward-bounded.mjs";
 import {executeForwardCopy,forwardOperatorAuthorizationDigest} from "../garage-sync-forward-operator.mjs";
 import {confirmBaseline} from "../garage-sync-baseline.mjs";
 import {persistRevision,readRevision} from "../garage-sync-persistence.mjs";
@@ -16,11 +17,13 @@ const headKey="sync-revisions/v1/"+owner+"/head.json",digest=bytes=>createHash("
 const date="2026-12-17T00:00:00.000Z";
 function fixtureBucket(){
  const objects=new Map();let sequence=0,writes=0;
- const bucket={get:async key=>objects.get(key)||null,list:async({prefix})=>({objects:[...objects.keys()].filter(k=>k.startsWith(prefix)).map(key=>({key})),truncated:false}),put:async(key,bytes,{onlyIf}={})=>{
+ const bucket={get:async key=>objects.get(key)||null,head:async key=>objects.get(key)||null,list:async({prefix})=>({objects:[...objects.keys()].filter(k=>k.startsWith(prefix)).map(key=>({key,size:objects.get(key).size,etag:objects.get(key).etag})),truncated:false}),put:async(key,bytes,{onlyIf,sha256}={})=>{
   writes++;const previous=objects.get(key);
   if(onlyIf?.etagDoesNotMatch==="*"&&previous||onlyIf?.etagMatches&&previous?.etag!==onlyIf.etagMatches)return null;
   const value=Uint8Array.from(bytes),etag=String(++sequence);
-  objects.set(key,{etag,size:value.byteLength,text:async()=>new TextDecoder().decode(value),arrayBuffer:async()=>value.buffer.slice(0)});
+  if(sha256&&digest(value)!==sha256)throw Error("native SHA mismatch");
+  const checksum=sha256?Uint8Array.from(Buffer.from(sha256,"hex")).buffer:undefined;
+  objects.set(key,{etag,size:value.byteLength,checksums:checksum?{sha256:checksum}:{},text:async()=>new TextDecoder().decode(value),arrayBuffer:async()=>value.buffer.slice(0)});
   return {etag};
  }};
  return {objects,bucket,writes:()=>writes};
@@ -187,4 +190,44 @@ test("lost CAS response is reported as published-review-required, never blindly 
  const result=await executeForwardCopy({...f.args,destination});
  assert.equal(result.status,"head-published-review-required");assert.equal(result.code,"cas-response-lost-head-present");assert.equal(headWrites,1);
  assert.ok(f.target.objects.has(f.plan.retainOldHeadAt));
+});
+
+test("old attested v3 order-safe fingerprint can match a newer exact source without relabeling receipt",async()=>{
+ const f=await forwardFixture(),state=(await readRevision(f.source.bucket,owner)).current.state,stale="retained-phone";
+ await f.source.bucket.put("devices/v1/"+owner+"/"+stale,Buffer.from("{}"));
+ const retainedDevices=[{id:stale,origin:previewOrigin,lastVerifiedRevision:"owner-attested-unknown",lastVerifiedPending:0,lastVerifiedConflicts:0,paused:true,ownerConfirmedNoEditsSincePause:true,registrationRetained:true,destinationReviewRequired:true}];
+ const freshBackupReceipt={status:"private-export-state-differs",ownerAttested:true,revision:1,sha256:f.freshBackupId,bytes:123,stateFingerprint:"e".repeat(64),normalization:"top-level-record-order-v1",normalizedFingerprint:await forwardOrderSafeFingerprint(state)};
+ const input={...f.input,retainedDevices,freshBackupReceipt};
+ const result=await auditForwardMigration(input);assert.equal(result.status,"forward-ancestry-verified-no-copy",JSON.stringify(result));assert.equal(result.retainedPausedDevices,1);assert.equal(result.freshBackupKind,"owner-attested-order-safe-private-export");
+ assert.equal((await auditForwardMigration({...input,retainedDevices:[{...retainedDevices[0],ownerConfirmedNoEditsSincePause:false}]})).code,"device-barrier");
+ assert.equal((await auditForwardMigration({...input,freshBackupReceipt:{...freshBackupReceipt,normalizedFingerprint:"f".repeat(64)}})).code,"fresh-backup-differs");
+ const ordered={...state,projects:[{id:"b",tasks:[1,2]},{id:"a"}],inventoryLedger:[{id:"one"},{id:"two"}]};
+ const baseline=await forwardOrderSafeFingerprint(ordered);
+ assert.equal(await forwardOrderSafeFingerprint({...ordered,projects:[...ordered.projects].reverse()}),baseline);
+ assert.notEqual(await forwardOrderSafeFingerprint({...ordered,inventoryLedger:[...ordered.inventoryLedger].reverse()}),baseline);
+ assert.notEqual(await forwardOrderSafeFingerprint({...ordered,projects:[{id:"b",tasks:[2,1]},{id:"a"}]}),baseline);
+ await assert.rejects(async()=>forwardOrderSafeFingerprint({...ordered,projects:[{id:"a"},{id:"a"}]}),/Invalid record identity/);
+});
+test("bounded steps retain rollback, reject missing copy, publish last and independently replay exact destination",async()=>{
+ const f=await approvedOperatorFixture(),old=await f.target.objects.get(headKey).arrayBuffer(),sourceWrites=f.source.writes();
+ const run=(step,index,extra={})=>executeForwardStep({...f.args,step,index,...extra});
+ assert.equal((await run("publish")).code,"rollback-not-retained");
+ assert.equal((await run("retain")).status,"rollback-retained");
+ assert.equal((await run("publish")).code,"copy-incomplete");
+ for(let i=0;i<f.plan.immutable.length;i++)assert.equal((await run("copy",i)).status,"immutable-verified");
+ const before=f.target.writes();assert.equal((await run("publish")).status,"head-published-review-required");
+ assert.equal(f.target.writes(),before+1);
+ assert.deepEqual(Buffer.from(await f.target.objects.get(f.plan.retainOldHeadAt).arrayBuffer()),Buffer.from(old));
+ assert.equal(f.source.writes(),sourceWrites);
+ assert.equal((await rehearseForwardRelease({...f.input,expectedSourceHead:f.plan.sourceHead})).status,"server-copy-verified");
+ assert.equal((await run("publish")).status,"blocked");assert.equal(f.target.writes(),before+1);
+});
+test("bounded operator rejects tampered plan, changed immutable predecessor, and a racing CAS",async()=>{
+ const f=await approvedOperatorFixture(),run=(step,index,extra={})=>executeForwardStep({...f.args,step,index,...extra});
+ assert.equal((await run("retain",undefined,{plan:{...f.plan,sourceStateFingerprint:"f".repeat(64)}})).code,"approved-plan-differs");
+ assert.equal((await run("retain")).status,"rollback-retained");
+ for(let i=0;i<f.plan.immutable.length;i++)assert.equal((await run("copy",i)).status,"immutable-verified");
+ const target={...f.target.bucket,put:async(key,body,options)=>{if(key===headKey)await f.target.bucket.put(key,Buffer.from("race"));return f.target.bucket.put(key,body,options);}};
+ assert.equal((await run("publish",undefined,{destination:target})).code,"head-cas-refused");
+ assert.equal(await f.target.objects.get(headKey).text(),"race");
 });

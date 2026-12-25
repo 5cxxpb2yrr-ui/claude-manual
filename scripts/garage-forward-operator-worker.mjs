@@ -18,17 +18,36 @@ async function readBounded(request){
  if(!size||d!==null&&Number(d)!==size)throw Error("body");
  return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(out.subarray(0,size)));
 }
-export async function serveForwardOperator(request,env,{authenticate=verifyCorpusAccess,execute=executeForwardCopy}={}){
+export async function serveForwardOperator(request,env,{authenticate=verifyCorpusAccess,execute=executeForwardCopy,executeStep=executeForwardStep}={}){
  const url=new URL(request.url);
  const origin=env.OPERATOR_ORIGIN,approvalHash=env.FORWARD_APPROVAL_SHA256,tokenHash=env.FORWARD_OPERATOR_TOKEN_SHA256;
  if(typeof origin!=="string"||!/^https:\/\/motornote-forward-[a-z0-9-]+-claude-manual\.phillipstg\.workers\.dev$/.test(origin)||
   !HASH.test(approvalHash||"")||!HASH.test(tokenHash||"")||!env.SOURCE||!env.DESTINATION)return reply(503,{error:"Operator unavailable."});
- if(url.origin!==origin||!["/execute","/step"].includes(url.pathname)||request.method!=="POST"||request.headers.get("origin")!==origin||request.headers.get("sec-fetch-site")==="cross-site")return reply(404,{error:"Not found."});
+ const sealed=typeof env.OPERATOR_BUILD_SHA==="string";
+ const paths=sealed?["/sealed-step"]:["/execute","/step"];
+ if(url.origin!==origin||!paths.includes(url.pathname)||request.method!=="POST"||request.headers.get("origin")!==origin||request.headers.get("sec-fetch-site")==="cross-site")return reply(404,{error:"Not found."});
  if(!await authenticate(request,env))return reply(403,{error:"Access authorization required."});
  const token=request.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
  if(!token||!eq(await sha(new TextEncoder().encode(token)),tokenHash))return reply(403,{error:"Operator authorization required."});
  if(!/^application\/json(?:;|$)/i.test(request.headers.get("content-type")||""))return reply(415,{error:"Private JSON plan required."});
- let input;try{input=await readBounded(request);}catch{return reply(400,{error:"Invalid operator plan."});}
+ let input;try{
+  const requestInput=await readBounded(request);
+  if(sealed){
+   const build=env.OPERATOR_BUILD_SHA,nonce=env.OPERATOR_NONCE,count=Number(env.FORWARD_PLAN_PART_COUNT);
+   if(!/^[a-f0-9]{40}$/.test(build)||! /^[a-f0-9]{16,32}$/.test(nonce||"")||
+      origin!=="https://motornote-forward-"+nonce+"-claude-manual.phillipstg.workers.dev"||
+      !Number.isSafeInteger(count)||count<1||count>16||String(count)!==env.FORWARD_PLAN_PART_COUNT||
+      requestInput.reviewedSha!==build||requestInput.nonce!==nonce||
+      !["status","retain","copy","publish"].includes(requestInput.step)||
+      Object.keys(requestInput).some(k=>!["reviewedSha","nonce","step","index"].includes(k))||
+      (requestInput.step==="copy"?!Number.isSafeInteger(requestInput.index):Object.hasOwn(requestInput,"index")))throw Error("sealed request identity");
+   let planText="";
+   for(let i=0;i<count;i++){const part=env["FORWARD_PLAN_PART_"+i];if(typeof part!=="string"||!part.length||new TextEncoder().encode(part).length>4096)throw Error("sealed plan unavailable");planText+=part;}
+   if(new TextEncoder().encode(planText).length>64*1024)throw Error("sealed plan too large");
+   const privatePlan=JSON.parse(planText);
+   input={...privatePlan,step:requestInput.step,index:requestInput.index};
+  }else input=requestInput;
+ }catch{return reply(400,{error:"Invalid operator plan."});}
  if(!HASH.test(input?.owner||"")||!eq(input?.approval?.authorizationSha256,approvalHash))return reply(403,{error:"Plan not authorized."});
  // Source interface has no put/delete methods. Destination permits only
  // content-addressed immutable writes, the exact private rollback key, and
@@ -44,8 +63,9 @@ export async function serveForwardOperator(request,env,{authenticate=verifyCorpu
   return env.DESTINATION.put(key,bytes,options);
  }};
  try{
-  const result=await (url.pathname==="/step"?executeForwardStep:execute)({...input,source,destination});
-  return reply(["forward-copy-verified","rollback-retained","immutable-verified","head-published-review-required"].includes(result.status)?200:409,result);
+  const result=await (url.pathname==="/execute"?execute:executeStep)({...input,source,destination});
+  const safeResult=sealed?{...result,reviewedSha:env.OPERATOR_BUILD_SHA,nonce:env.OPERATOR_NONCE}:result;
+  return reply(["operator-ready","forward-copy-verified","rollback-retained","immutable-verified","head-published-review-required"].includes(result.status)?200:409,safeResult);
  }catch{return reply(502,{error:"Operator outcome requires independent verification."});}
 }
 export default {fetch:(request,env)=>serveForwardOperator(request,env)};

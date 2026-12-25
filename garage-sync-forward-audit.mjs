@@ -6,7 +6,7 @@ import {readDelta} from "./garage-sync-delta.mjs";
 import {reviewBaseline} from "./garage-sync-baseline.mjs";
 import {planReconciliation} from "./garage-sync-reconcile.mjs";
 import {validateSyncState} from "./garage-sync-validator.mjs";
-import {attachmentIssues} from "./public/garage-sync-attachment-state.mjs";
+import {attachmentIssues,normalizeAttachmentState} from "./public/garage-sync-attachment-state.mjs";
 import {SYNC_REVISION_MAX_BYTES,SYNC_BASELINE_MAX_BYTES} from "./public/garage-sync-limits.mjs";
 import {previewOrigin,productionOrigin} from "./garage-environment.mjs";
 const HASH=/^[a-f0-9]{64}$/;
@@ -30,11 +30,29 @@ async function roster(bucket,prefix){
  if(keys.some(key=>typeof key!=="string"||!key.startsWith(prefix))||new Set(keys).size!==keys.length)throw Error("Invalid listing");
  return keys.sort();
 }
+// Local operator only; do not expose this verifier through a Worker endpoint.
+export const PRIVATE_EXPORT_LIMIT=64*1024*1024;
+export async function verifyPrivatePortableExport(bytes,expectedHash=null){
+ if(!(bytes instanceof Uint8Array)||bytes.byteLength<1||bytes.byteLength>PRIVATE_EXPORT_LIMIT)throw Error("Private export size outside local review limit");
+ const sha256=await digest(bytes);
+ if(expectedHash!==null&&(!HASH.test(expectedHash)||sha256!==expectedHash))throw Error("Private export checksum differs");
+ const state=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+ if(state.schemaVersion!==9)throw Error("Private export schema differs");
+ const report=await globalThis.MotorNoteBackup.inspect(state,9,globalThis.MotorNoteInventoryEngine.audit);
+ if(validateSyncState(state).length)throw Error("Private export records fail synchronization validation");
+ for(const row of state.sourceDocuments||[])if(row.source){
+  const raw=atob(row.source.base64),original=Uint8Array.from(raw,c=>c.charCodeAt(0));
+  if(original.byteLength!==row.source.size||await digest(original)!==row.source.sha256)throw Error("Private export document checksum differs");
+ }
+ const normalized=await normalizeAttachmentState(state);
+ if(attachmentIssues(normalized.state).length)throw Error("Private export attachment evidence invalid");
+ return {sha256,bytes:bytes.byteLength,report,state:normalized.state};
+}
 // Rehearse, never write. The returned manifest and ETags are private operator
 // evidence, not a production activation audit. Run rehearseRelease *after*
 // conditional publication against the actual destination; never transform
 // this result into a server-copy-verified receipt.
-export async function auditForwardMigration({source,destination,owner,expectedRevision,expectedDestinationRevision,deviceChecks,freshBackupId}={}){
+export async function auditForwardMigration({source,destination,owner,expectedRevision,expectedDestinationRevision,deviceChecks,freshBackupId,freshBackupBytes=null}={}){
  if(!source?.get||!source?.list||!destination?.get||source===destination||!HASH.test(owner||"")||!HASH.test(freshBackupId||"")||
   !Number.isSafeInteger(expectedRevision)||!Number.isSafeInteger(expectedDestinationRevision)||expectedDestinationRevision<1||expectedRevision<=expectedDestinationRevision)return fail("invalid-forward-input");
  const headKey="sync-revisions/v1/"+owner+"/head.json",devicePrefix="devices/v1/"+owner+"/",backupPrefix="v1/"+owner+"/",attachmentPrefix="sync-attachments/v1/"+owner+"/";
@@ -72,11 +90,12 @@ export async function auditForwardMigration({source,destination,owner,expectedRe
   const old=await readRevision(destination,owner);
   if(!same(old.current,replay))return fail("destination-not-ancestor");
   stage="fresh-backup-differs";
-  const fresh=await reviewBaseline(source,owner,freshBackupId,{attachmentsEnabled:true}),latest=await readRevision(source,owner);
-  if(fresh.status!=="review-ready"||!same(records(fresh.state),records(latest.current.state)))return fail(stage);
+  const privateExport=freshBackupBytes!==null;
+  const fresh=privateExport?await verifyPrivatePortableExport(freshBackupBytes,freshBackupId):await reviewBaseline(source,owner,freshBackupId,{attachmentsEnabled:true}),latest=await readRevision(source,owner);
+  if((!privateExport&&fresh.status!=="review-ready")||!same(records(fresh.state),records(latest.current.state)))return fail(stage);
   stage="immutable-list-unverified";
   const backupKeys=await roster(source,backupPrefix),attachmentKeys=await roster(source,attachmentPrefix);
-  if(!backupKeys.includes(backupPrefix+sourceCompact.source.snapshotId)||!backupKeys.includes(backupPrefix+freshBackupId)||attachmentKeys.length<audit.originalFiles)return fail(stage);
+  if(!backupKeys.includes(backupPrefix+sourceCompact.source.snapshotId)||(!privateExport&&!backupKeys.includes(backupPrefix+freshBackupId))||attachmentKeys.length<audit.originalFiles)return fail(stage);
   const immutable=[];
   for(const key of [...backupKeys,...attachmentKeys]){
    const prefix=key.startsWith(backupPrefix)?backupPrefix:attachmentPrefix,expectedHash=key.slice(prefix.length);
@@ -103,7 +122,7 @@ export async function auditForwardMigration({source,destination,owner,expectedRe
    if(object?.etag!==item.etag||object.size!==item.bytes||(target?.etag??null)!==item.destinationEtag)return fail(stage);
   }
   return {status:"forward-ancestry-verified-no-copy",sourceRevision:expectedRevision,destinationRevision:expectedDestinationRevision,baseline:sourceCompact.source.snapshotId,
-   sourceHead,destinationHead,sourceDevices:deviceKeys.length,freshBackupId,sourceBackups:backupKeys.length,sourceAttachments:attachmentKeys.length,immutable,
+   sourceHead,destinationHead,sourceDevices:deviceKeys.length,freshBackupId,freshBackupKind:privateExport?"private-manual-export":"verified-cloud-snapshot",sourceBackups:backupKeys.length,sourceAttachments:attachmentKeys.length,immutable,
    retainOldHeadAt:"migration-recovery/v1/"+owner+"/"+destinationHead.sha256+".json",
    destinationDeviceReviewRequired:true,sourceRetained:true,productionActivationAuthorized:false};
  }catch{return fail(stage);}

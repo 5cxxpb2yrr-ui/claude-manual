@@ -34,7 +34,7 @@ export async function verifyViaProtectedWorker({job,env=process.env,priorProof=n
  let attempted=false;
  const call=async(step,payload={})=>{let r;try{r=await fetcher(origin+"/verify",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json",Authorization:"Bearer "+bearer,"CF-Access-Client-Id":accessId,"CF-Access-Client-Secret":accessSecret},body:JSON.stringify({reviewedSha:job.sha,nonce:job.nonce,step,...payload}),redirect:"manual",signal:AbortSignal.timeout(90000)});}catch{return fail("activation-verifier-request-blocked");}if([302,303,307,308,401,403].includes(r.status))return fail("activation-verifier-auth-denied");let v;try{v=await r.json();}catch{return fail("activation-verifier-request-blocked");}if(!r.ok){if(r.status===409&&v.status==="verifier-blocked"&&["approval","receipt","metadata","checksum","history","recovery-history","attestations"].includes(v.stage))return fail("activation-verifier-"+v.stage+"-blocked");return fail("activation-verifier-request-blocked");}return v;};
  try{attempted=true;await rotate(sha(bearer));verifyVerifierBindings((await api("/settings")).bindings,job);
-  let v;for(let i=0;i<12;i++){try{v=await call("status");break;}catch{if(i===11)throw Error("activation-verifier-auth-denied");await new Promise(r=>setTimeout(r,5000));}}
+  let v;for(let i=0;i<12;i++){try{v=await call("status");break;}catch(e){if(i===11||!["activation-verifier-auth-denied","activation-verifier-request-blocked"].includes(e.message))throw e;await new Promise(r=>setTimeout(r,5000));}}
   const ready=verifyReady(v,job,revision),proofs=[];
   for(let i=0;i<v.checks;i++){
    const p=await call("check",{index:i});

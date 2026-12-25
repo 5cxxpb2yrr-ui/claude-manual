@@ -1,0 +1,110 @@
+// Read-only extension of the existing migration audit for a previously copied
+// but stale production head. This module cannot publish or activate anything.
+import {auditSyncMigration} from "./garage-sync-migration-audit.mjs";
+import {readRevision} from "./garage-sync-persistence.mjs";
+import {readDelta} from "./garage-sync-delta.mjs";
+import {reviewBaseline} from "./garage-sync-baseline.mjs";
+import {planReconciliation} from "./garage-sync-reconcile.mjs";
+import {validateSyncState} from "./garage-sync-validator.mjs";
+import {attachmentIssues} from "./public/garage-sync-attachment-state.mjs";
+import {SYNC_REVISION_MAX_BYTES,SYNC_BASELINE_MAX_BYTES} from "./public/garage-sync-limits.mjs";
+import {previewOrigin,productionOrigin} from "./garage-environment.mjs";
+const HASH=/^[a-f0-9]{64}$/;
+const fail=code=>({status:"blocked",code});
+const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("");
+const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+const validate=state=>[...validateSyncState(state),...attachmentIssues(state)];
+// These are backup envelope fields, not service record fields.
+const records=({savedAt,createdAt,snapshotReason,...state})=>state;
+const readObject=async(bucket,key,max)=>{
+ const object=await bucket.get(key);
+ if(!object||typeof object.etag!=="string"||!object.etag||!Number.isSafeInteger(object.size)||object.size<1||object.size>max)throw Error("Object unavailable");
+ const bytes=await object.arrayBuffer();if(bytes.byteLength!==object.size)throw Error("Object truncated");
+ return {key,etag:object.etag,bytes:object.size,sha256:await digest(bytes)};
+};
+async function roster(bucket,prefix){
+ const result=await bucket.list({prefix,limit:1000});
+ if(result.truncated||!Array.isArray(result.objects))throw Error("Incomplete roster listing");
+ const keys=result.objects.map(row=>row.key);
+ if(keys.some(key=>typeof key!=="string"||!key.startsWith(prefix))||new Set(keys).size!==keys.length)throw Error("Invalid listing");
+ return keys.sort();
+}
+// Rehearse, never write. The returned manifest and ETags are private operator
+// evidence, not a production activation audit. Run rehearseRelease *after*
+// conditional publication against the actual destination; never transform
+// this result into a server-copy-verified receipt.
+export async function auditForwardMigration({source,destination,owner,expectedRevision,expectedDestinationRevision,deviceChecks,freshBackupId}={}){
+ if(!source?.get||!source?.list||!destination?.get||source===destination||!HASH.test(owner||"")||!HASH.test(freshBackupId||"")||
+  !Number.isSafeInteger(expectedRevision)||!Number.isSafeInteger(expectedDestinationRevision)||expectedDestinationRevision<1||expectedRevision<=expectedDestinationRevision)return fail("invalid-forward-input");
+ const headKey="sync-revisions/v1/"+owner+"/head.json",devicePrefix="devices/v1/"+owner+"/",backupPrefix="v1/"+owner+"/",attachmentPrefix="sync-attachments/v1/"+owner+"/";
+ let stage="device-barrier";
+ try{
+  const deviceKeys=await roster(source,devicePrefix);
+  if(!deviceKeys.length||!Array.isArray(deviceChecks)||deviceChecks.length!==deviceKeys.length||
+   !same(deviceKeys,deviceChecks.map(d=>devicePrefix+d?.id).sort())||
+   deviceChecks.some(d=>d.origin!==previewOrigin||d.revision!==expectedRevision||d.pending!==0||d.conflicts!==0||d.paused!==true))return fail(stage);
+  stage="head-unverified";
+  const sourceHead=await readObject(source,headKey,SYNC_REVISION_MAX_BYTES),destinationHead=await readObject(destination,headKey,SYNC_REVISION_MAX_BYTES);
+  const sourceCompact=await readRevision(source,owner,{compact:true}),targetCompact=await readRevision(destination,owner,{compact:true});
+  if(sourceCompact.current.revision!==expectedRevision||targetCompact.current.revision!==expectedDestinationRevision)return fail("revision-differs");
+  if(!HASH.test(sourceCompact.source?.snapshotId||"")||!same(sourceCompact.source,targetCompact.source)||
+   !same(sourceCompact.history.slice(0,expectedDestinationRevision),targetCompact.history))return fail("destination-not-ancestor");
+  stage="source-replay-unverified";
+  // Isolated blank *virtual* destination allows the original audit to prove
+  // the full source history, baseline and required original files without
+  // weakening its real destination-head guard or claiming a copy is verified.
+  const audit=await auditSyncMigration({source,destination:{get:async()=>null},owner,sourceOrigin:previewOrigin,destinationOrigin:productionOrigin,expectedRevision,deviceChecks});
+  if(audit.status!=="review-needed-before-copy")return fail(stage);
+  stage="destination-replay-unverified";
+  const baseline=await reviewBaseline(source,owner,sourceCompact.source.snapshotId,{attachmentsEnabled:true});
+  if(baseline.status!=="review-ready")return fail(stage);
+  let replay={revision:0,state:baseline.state,tombstones:[],applied:[]};
+  while(replay.revision<expectedDestinationRevision){
+   const page=await readDelta(source,owner,{after:replay.revision,through:expectedDestinationRevision});
+   if(page.status!=="delta"||page.sourceSnapshotId!==sourceCompact.source.snapshotId||page.serverRevision!==expectedRevision||!page.entries.length||page.next<=replay.revision)return fail(stage);
+   for(const entry of page.entries){
+    const next=planReconciliation(replay,entry.batch,{baseRevision:entry.baseRevision,deviceId:entry.deviceId,validateState:validate});
+    if(next.status!=="candidate"||next.revision!==entry.revision)return fail(stage);
+    replay=next.next;
+   }
+  }
+  const old=await readRevision(destination,owner);
+  if(!same(old.current,replay))return fail("destination-not-ancestor");
+  stage="fresh-backup-differs";
+  const fresh=await reviewBaseline(source,owner,freshBackupId,{attachmentsEnabled:true}),latest=await readRevision(source,owner);
+  if(fresh.status!=="review-ready"||!same(records(fresh.state),records(latest.current.state)))return fail(stage);
+  stage="immutable-list-unverified";
+  const backupKeys=await roster(source,backupPrefix),attachmentKeys=await roster(source,attachmentPrefix);
+  if(!backupKeys.includes(backupPrefix+sourceCompact.source.snapshotId)||!backupKeys.includes(backupPrefix+freshBackupId)||attachmentKeys.length<audit.originalFiles)return fail(stage);
+  const immutable=[];
+  for(const key of [...backupKeys,...attachmentKeys]){
+   const prefix=key.startsWith(backupPrefix)?backupPrefix:attachmentPrefix,expectedHash=key.slice(prefix.length);
+   if(!HASH.test(expectedHash))return fail(stage);
+   const max=SYNC_BASELINE_MAX_BYTES;
+   const item=await readObject(source,key,max);
+   if(item.sha256!==expectedHash)return fail("immutable-source-checksum");
+   const existing=await destination.get(key);
+   if(existing){
+    const target=await readObject(destination,key,max);
+    if(target.sha256!==item.sha256||target.bytes!==item.bytes)return fail("immutable-destination-differs");
+    immutable.push({...item,destinationEtag:target.etag,copy:"retain"});
+   }else immutable.push({...item,destinationEtag:null,copy:"create-only"});
+  }
+  stage="source-or-destination-moved";
+  if(!same(sourceHead,await readObject(source,headKey,SYNC_REVISION_MAX_BYTES))||
+   !same(destinationHead,await readObject(destination,headKey,SYNC_REVISION_MAX_BYTES))||
+   !same(deviceKeys,await roster(source,devicePrefix))||
+   !same(backupKeys,await roster(source,backupPrefix))||!same(attachmentKeys,await roster(source,attachmentPrefix)))return fail(stage);
+  // Verify immutable manifest against the same object identities immediately
+  // before returning. R2 operations must still use the manifest's exact ETags.
+  for(const item of immutable){
+   const object=await source.get(item.key),target=await destination.get(item.key);
+   if(object?.etag!==item.etag||object.size!==item.bytes||(target?.etag??null)!==item.destinationEtag)return fail(stage);
+  }
+  return {status:"forward-ancestry-verified-no-copy",sourceRevision:expectedRevision,destinationRevision:expectedDestinationRevision,baseline:sourceCompact.source.snapshotId,
+   sourceHead,destinationHead,sourceDevices:deviceKeys.length,freshBackupId,sourceBackups:backupKeys.length,sourceAttachments:attachmentKeys.length,immutable,
+   retainOldHeadAt:"migration-recovery/v1/"+owner+"/"+destinationHead.sha256+".json",
+   destinationDeviceReviewRequired:true,sourceRetained:true,productionActivationAuthorized:false};
+ }catch{return fail(stage);}
+}

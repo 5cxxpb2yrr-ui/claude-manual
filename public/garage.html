@@ -3309,7 +3309,7 @@
 					garageDB: null,
 					consumableAssignmentDraft:null,consumableTransferDraft:null,consumableAssignmentError:"",historicalStockDraft:null,historicalStockBusy:false,historicalStockError:"",installedComponentDraft:null,installedComponentBusy:false,installedComponentError:"",historicalReceiptPicker:false,historicalReceiptSearch:"",historicalServiceRows:[],historicalServiceVerified:false,predictiveService:null,predictiveServiceRows:[],maintenanceStockPicker:false,maintenanceStockSearch:"",maintenanceStockSelections:{},maintenanceStockError:"",predictiveServiceBusy:false,predictiveServiceError:"",usageDraft:null,usageError:'',usageBusy:false,consumableDraft:null,consumableError:'',consumableBusy:false,consumableQuantity:'',
                     serviceImportRows: [], serviceImportError: '', serviceImportBusy: false, serviceImportSummary: '',
-                    saveState: 'saved', lastSaveError:'', backupBusy:false, startupReady:false, startupReadFailed:false, backupInspectBusy:false,backupInspectReport:null,backupInspectError:'',backupExportStatus:'',backupExportError:'',r2BackupStatus:'',r2BackupError:'',r2BackupRows:null,r2BackupCursor:null,backupDeviceId:"",backupDeviceName:"",backupDeviceDraft:"",backupDeviceError:"",backupDeviceEditing:false,backupDevicesOpen:false,syncJournalOpen:false,syncBatchOpen:false,syncBatchBusy:false,syncBatchDetail:null,syncBatchError:"",syncJournalBusy:false,syncJournalOnline:false,syncJournalSummary:null,syncJournalMessage:"",syncConflictBusy:false,syncConflictReport:null,syncConflictMessage:"",syncInventoryRepairOffer:null,syncInventoryRepairBackupId:null,syncInventoryRepairFailure:null,syncWorking:false,syncReloadRequired:false,syncRemote:null,syncBaselineId:"",syncBaselineReview:null,syncBaselineDifference:null,syncBaselineConfirmed:false,syncBaselineAdopted:false,syncBaselineMessage:"",syncPreparing:false,syncOffer:null,syncChoice:"",syncHistory:null,syncActionMessage:"",syncLastSuccess:"",syncAutoEnabled:false,syncAutoReady:false,syncAutomaticRun:false,syncLockPending:false,syncAutoPaused:false,syncAutoPauseReason:"",syncAutoSetupError:"",syncLastActivity:0,syncOutcome:null,syncScheduler:null,backupDevicesBusy:false,backupDevicesRows:[],backupDevicesMessage:"",backupDeviceLastUpload:"",backupDeviceLastRestore:"",cloudRestoreOpen:false,cloudRestoreReview:null,cloudRestoreRaw:"",cloudRestoreError:"",cloudRestoreConfirmed:false,driveReconnectRequired:false,driveOAuthConfigured:false,driveOAuthConnected:false,driveFolderId:"",driveFolderName:"",driveBusy:false,driveMirrorMessage:"",driveMirrorError:"",lastR2BackupId:null,driveOAuthCallbackMessage:"",driveOAuthMessage:"Check connection to authorize Google Drive.",
+                    saveState: 'saved', lastSaveError:'', backupBusy:false, startupReady:false, startupReadFailed:false, backupInspectBusy:false,backupInspectReport:null,backupInspectError:'',backupExportStatus:'',backupExportError:'',r2BackupStatus:'',r2BackupError:'',r2BackupRows:null,r2BackupCursor:null,r2SmallBackupCursor:null,r2LargeBackupCursor:null,backupDeviceId:"",backupDeviceName:"",backupDeviceDraft:"",backupDeviceError:"",backupDeviceEditing:false,backupDevicesOpen:false,syncJournalOpen:false,syncBatchOpen:false,syncBatchBusy:false,syncBatchDetail:null,syncBatchError:"",syncJournalBusy:false,syncJournalOnline:false,syncJournalSummary:null,syncJournalMessage:"",syncConflictBusy:false,syncConflictReport:null,syncConflictMessage:"",syncInventoryRepairOffer:null,syncInventoryRepairBackupId:null,syncInventoryRepairFailure:null,syncWorking:false,syncReloadRequired:false,syncRemote:null,syncBaselineId:"",syncBaselineReview:null,syncBaselineDifference:null,syncBaselineConfirmed:false,syncBaselineAdopted:false,syncBaselineMessage:"",syncPreparing:false,syncOffer:null,syncChoice:"",syncHistory:null,syncActionMessage:"",syncLastSuccess:"",syncAutoEnabled:false,syncAutoReady:false,syncAutomaticRun:false,syncLockPending:false,syncAutoPaused:false,syncAutoPauseReason:"",syncAutoSetupError:"",syncLastActivity:0,syncOutcome:null,syncScheduler:null,backupDevicesBusy:false,backupDevicesRows:[],backupDevicesMessage:"",backupDeviceLastUpload:"",backupDeviceLastRestore:"",cloudRestoreOpen:false,cloudRestoreReview:null,cloudRestoreRaw:"",cloudRestoreError:"",cloudRestoreConfirmed:false,driveReconnectRequired:false,driveOAuthConfigured:false,driveOAuthConnected:false,driveFolderId:"",driveFolderName:"",driveBusy:false,driveMirrorMessage:"",driveMirrorError:"",lastR2BackupId:null,driveOAuthCallbackMessage:"",driveOAuthMessage:"Check connection to authorize Google Drive.",
 					lastSavedAt: null,
  appUpdateBusy:false,appUpdateMessage:"",appWorkerState:"Not checked",
 					databaseHealth: { status: 'checking', issues: [], warnings: [], counts: {}, indexedDB: false, schemaVersion: 0, lastCheckedAt: null },
@@ -8965,9 +8965,19 @@ async checkDriveConnection(verify=true){
  },
  async saveR2Backup(){
  if(this.backupBusy||this.startupReadFailed)return false;this.backupBusy=true;this.r2BackupError="";this.r2BackupStatus="Preparing verified backup…";
- try{const state=await this.portableGarageState(await this.readCommittedGarageState());await window.MotorNoteBackup.inspect(state,this.appSchemaVersion,window.MotorNoteInventoryEngine.audit);const bytes=new TextEncoder().encode(JSON.stringify(state));if(bytes.byteLength>16*1048576)throw Error("Backup exceeds the current 16 MiB cloud limit. Use manual JSON export.");
- const checksum=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
- this.r2BackupStatus="Uploading and verifying…";const response=await fetch("/api/garage-backup/snapshots",{method:"POST",credentials:"same-origin",redirect:"error",headers:{"content-type":"application/json","x-backup-sha256":checksum,...(this.backupDeviceId?{"x-backup-device-id":this.backupDeviceId,"x-backup-device-name":encodeURIComponent(this.backupDeviceName)}:{})},body:bytes});const result=await response.json();if(!response.ok||result.verified!==true||result.id!==checksum||result.bytes!==bytes.byteLength)throw Error(result.error||"Cloud backup was not verified.");
+ try{const state=await this.portableGarageState(await this.readCommittedGarageState());await window.MotorNoteBackup.inspect(state,this.appSchemaVersion,window.MotorNoteInventoryEngine.audit);const bytes=new TextEncoder().encode(JSON.stringify(state));
+ if(bytes.byteLength>window.MotorNoteBackup.largeBackupMaxBytes)throw Error("Backup exceeds the 64 MiB cloud review limit. Use manual JSON export.");
+ const deviceHeaders=this.backupDeviceId?{"x-backup-device-id":this.backupDeviceId,"x-backup-device-name":encodeURIComponent(this.backupDeviceName)}:{};
+ let result;
+ if(bytes.byteLength>16*1048576){
+  const status=await fetch("/api/garage-backup/status",{credentials:"same-origin",redirect:"error",cache:"no-store"}),supported=await status.json();
+  if(!status.ok||!Number.isSafeInteger(supported.largeBackupMaxBytes)||supported.largeBackupMaxBytes<bytes.byteLength)throw Error("This server does not yet support the large cloud backup format. Use manual JSON export.");
+  this.r2BackupStatus="Uploading large verified backup…";
+  result=await window.MotorNoteBackup.uploadChunkedSnapshot(bytes,deviceHeaders,(done,total)=>this.r2BackupStatus="Uploading verified chunks · "+Math.floor(done/total*100)+"%");
+ }else{
+  const checksum=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+  this.r2BackupStatus="Uploading and verifying…";const response=await fetch("/api/garage-backup/snapshots",{method:"POST",credentials:"same-origin",redirect:"error",headers:{"content-type":"application/json","x-backup-sha256":checksum,...deviceHeaders},body:bytes});result=await response.json();if(!response.ok||result.verified!==true||result.id!==checksum||result.bytes!==bytes.byteLength)throw Error(result.error||"Cloud backup was not verified.");
+ }
  this.lastR2BackupId=result.id;this.backupDeviceLastUpload=result.uploadedAt;this.persistBackupDevice();this.r2BackupStatus="R2 backup verified · "+new Date(result.uploadedAt).toLocaleString();this.r2BackupRows=null;return true;
  }catch(e){this.r2BackupStatus="";this.r2BackupError=e.message;return false;}finally{this.backupBusy=false;}
  },
@@ -8977,9 +8987,15 @@ async checkDriveConnection(verify=true){
  async reviewR2Restore(row){
  if(this.backupBusy||this.driveBusy||this.startupReadFailed||!/^[a-f0-9]{64}$/.test(row?.id||""))return false;
  this.clearCloudRestore();this.cloudRestoreOpen=true;this.backupBusy=true;
- try{this.$refs.cloudRestoreDialog.showModal();this.$refs.cloudRestoreBody.scrollTop=0;await this.inventorySaveTail;const response=await fetch("/api/garage-backup/snapshots/"+row.id,{credentials:"same-origin",redirect:"error",cache:"no-store"});if(!response.ok||response.headers.get("x-backup-sha256")!==row.id)throw Error("Cloud backup retrieval failed.");if(row.bytes>16*1048576)throw Error("Cloud backup exceeds review limit.");
- const bytes=new Uint8Array(await response.arrayBuffer());if(bytes.byteLength!==row.bytes)throw Error("Cloud backup size changed.");
- const review=await window.MotorNoteBackup.reviewCloudRestore(bytes,row.id,await this.readCommittedGarageState(),this.appSchemaVersion,window.MotorNoteInventoryEngine.audit);
+ try{this.$refs.cloudRestoreDialog.showModal();this.$refs.cloudRestoreBody.scrollTop=0;await this.inventorySaveTail;let bytes;const chunked=row.format==="portable-json-chunks";
+ if(chunked)bytes=await window.MotorNoteBackup.downloadChunkedSnapshot(row);
+ else{
+  if(row.bytes>16*1048576)throw Error("Cloud backup exceeds review limit.");
+  const response=await fetch("/api/garage-backup/snapshots/"+row.id,{credentials:"same-origin",redirect:"error",cache:"no-store"});if(!response.ok||response.headers.get("x-backup-sha256")!==row.id)throw Error("Cloud backup retrieval failed.");
+  bytes=new Uint8Array(await response.arrayBuffer());
+ }
+ if(bytes.byteLength!==row.bytes)throw Error("Cloud backup size changed.");
+ const review=await window.MotorNoteBackup.reviewCloudRestore(bytes,row.id,await this.readCommittedGarageState(),this.appSchemaVersion,window.MotorNoteInventoryEngine.audit,{chunked});
  this.cloudRestoreRaw=review.raw;delete review.raw;this.cloudRestoreReview={...review,uploadedAt:row.uploadedAt};return true;
  }catch(e){this.cloudRestoreError=e.message;return false;}finally{this.backupBusy=false;}
  },
@@ -8990,7 +9006,18 @@ async checkDriveConnection(verify=true){
  },
  async listR2Backups(more=false){
  if(this.backupBusy)return false;this.backupBusy=true;this.r2BackupError="";
- try{const suffix=more&&this.r2BackupCursor?"?cursor="+encodeURIComponent(this.r2BackupCursor):"";const response=await fetch("/api/garage-backup/snapshots"+suffix,{credentials:"same-origin",redirect:"error",cache:"no-store"});const data=await response.json();if(!response.ok||!Array.isArray(data.items))throw Error(data.error||"Backup history unavailable.");const rows=data.items.filter(x=>/^[a-f0-9]{64}$/.test(x.id));this.r2BackupRows=(more?[...(this.r2BackupRows||[]),...rows]:rows).sort((a,b)=>b.uploadedAt.localeCompare(a.uploadedAt));this.r2BackupCursor=data.cursor||null;return true;}catch(e){this.r2BackupError=e.message;return false;}finally{this.backupBusy=false;}
+ try{const options={credentials:"same-origin",redirect:"error",cache:"no-store"},rows=[];
+ for(const [endpoint,cursorField] of [["snapshots","r2SmallBackupCursor"],["large-snapshots","r2LargeBackupCursor"]]){
+  if(more&&!this[cursorField])continue;
+  const suffix=more?"?cursor="+encodeURIComponent(this[cursorField]):"",response=await fetch("/api/garage-backup/"+endpoint+suffix,options);
+  // An older Worker may be serving a compatible rollback shell; retain v1 history.
+  if(endpoint==="large-snapshots"&&[404,405].includes(response.status)){this[cursorField]=null;continue;}
+  const data=await response.json();if(!response.ok||!Array.isArray(data.items))throw Error(data.error||"Backup history unavailable.");
+  rows.push(...data.items.filter(x=>/^[a-f0-9]{64}$/.test(x.id)));this[cursorField]=data.cursor||null;
+ }
+ const combined=more?[...(this.r2BackupRows||[]),...rows]:rows;
+ this.r2BackupRows=[...new Map(combined.map(row=>[(row.format||"v1")+":"+row.id,row])).values()].sort((a,b)=>b.uploadedAt.localeCompare(a.uploadedAt));
+ this.r2BackupCursor=this.r2SmallBackupCursor||this.r2LargeBackupCursor||null;return true;}catch(e){this.r2BackupError=e.message;return false;}finally{this.backupBusy=false;}
  },
  async exportJSON(){
  if(this.backupBusy||this.startupReadFailed)return false;this.backupBusy=true;this.backupExportStatus="";this.backupExportError="";

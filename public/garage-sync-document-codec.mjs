@@ -17,7 +17,7 @@ function bytesOf(source){
  if(bytes.length!==source.size||base64(bytes)!==source.base64)throw Error("Original document size or encoding mismatch.");
  return bytes;
 }
-export function createDocumentCodec({upload,download}){
+export function createDocumentCodec({upload,download,verify}){
  const cache=new Map();
  async function remember(s){
   const prior=cache.get(s.sha256);
@@ -93,8 +93,11 @@ export function createDocumentCodec({upload,download}){
    const s=row.source;check(s);
    if(s.syncFileRef!==1||Object.hasOwn(s,"base64"))throw Error("Expected compact original document reference.");
    if(checked.has(s.sha256)){if(checked.get(s.sha256)!==s.size)throw Error("Conflicting original document size.");continue;}
-   const bytes=await download({sha256:s.sha256,size:s.size}),d=await describeAttachmentBytes(new Blob([bytes]));
-   if(d.sha256!==s.sha256||d.size!==s.size)throw Error("Original document checksum mismatch.");
+   if(verify)await verify({sha256:s.sha256,size:s.size});
+   else{
+    const bytes=await download({sha256:s.sha256,size:s.size}),d=await describeAttachmentBytes(new Blob([bytes]));
+    if(d.sha256!==s.sha256||d.size!==s.size)throw Error("Original document checksum mismatch.");
+   }
    checked.set(s.sha256,s.size);
   }
  }

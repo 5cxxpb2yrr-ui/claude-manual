@@ -54,7 +54,7 @@ function deviceBarrier(keys,prefix,deviceChecks,inactiveDevices,revision,retaine
  const union=[...deviceChecks,...inactiveDevices,...retainedDevices].map(d=>prefix+d?.id).sort();
  return same(keys,union)&&new Set(union).size===union.length&&
   deviceChecks.every(d=>d?.origin===previewOrigin&&d.revision===revision&&d.pending===0&&d.conflicts===0&&d.paused===true)&&
-  retainedDevices.every(d=>d?.origin===previewOrigin&&Number.isSafeInteger(d.lastVerifiedRevision)&&d.lastVerifiedRevision>=0&&d.lastVerifiedRevision<revision&&d.lastVerifiedPending===0&&d.lastVerifiedConflicts===0&&d.paused===true&&d.ownerConfirmedNoEditsSincePause===true&&d.registrationRetained===true&&d.destinationReviewRequired===true)&&
+  retainedDevices.every(d=>d?.origin===previewOrigin&&(d.lastVerifiedRevision==="owner-attested-unknown"||Number.isSafeInteger(d.lastVerifiedRevision)&&d.lastVerifiedRevision>=0&&d.lastVerifiedRevision<revision)&&d.lastVerifiedPending===0&&d.lastVerifiedConflicts===0&&d.paused===true&&d.ownerConfirmedNoEditsSincePause===true&&d.registrationRetained===true&&d.destinationReviewRequired===true)&&
   inactiveDevices.every(d=>d?.origin===previewOrigin&&d.ownerConfirmedInactive===true&&d.pending==="unknown"&&d.registrationRetained===true&&d.willNotResumeSync===true&&d.manualReviewIfRecovered===true);
 }
 // Local operator only; do not expose this verifier through a Worker endpoint.

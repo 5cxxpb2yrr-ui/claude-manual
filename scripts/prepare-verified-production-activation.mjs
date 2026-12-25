@@ -113,7 +113,8 @@ export function createR2ReadClient({account,token,fetcher=fetch}={}){
   if(!r.ok)return fail("r2-object-read-unavailable");return r;
  };
  return {read:async(bucket,key,max)=>{
-  const r=await request(bucket,"/"+encodeURIComponent(key));const declared=r.headers.get("content-length");
+  // R2 REST object paths require literal slash delimiters; escape each key segment independently.
+  const r=await request(bucket,"/"+key.split("/").map(encodeURIComponent).join("/"));const declared=r.headers.get("content-length");
   if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))return fail("r2-object-size-unverified");
   const reader=r.body?.getReader();if(!reader)return fail("r2-object-read-unavailable");
   let n=0,chunks=[];try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>max){await reader.cancel();return fail("r2-object-size-unverified");}chunks.push(value);}}finally{reader.releaseLock();}

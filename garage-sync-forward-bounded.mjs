@@ -54,6 +54,7 @@ export async function executeForwardStep(input={}){
  const rollback={...plan.destinationHead,key:plan.retainOldHeadAt};
  try{
   await unchangedHead(source,plan.sourceHead);await unchangedHead(destination,plan.destinationHead);
+  if(step==="status")return {status:"operator-ready",sourceRevision:plan.sourceRevision,destinationRevision:plan.destinationRevision,copyIndices:plan.immutable.flatMap((row,i)=>row.copy==="create-only"?[i]:[]),productionActivationAuthorized:false};
   if(step==="retain"){
    const existing=await destination.head(rollback.key);
    if(!existing)await nativeCopy(destination,destination,plan.destinationHead,{targetKey:rollback.key});

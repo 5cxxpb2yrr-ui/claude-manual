@@ -24,6 +24,7 @@ export const forwardStateFingerprint=state=>digest(new TextEncoder().encode(JSON
 export function forwardOrderSafeState(state){
  const {savedAt,...normalized}=state;
  for(const k of ["projects","sourceDocuments","maintenancePlans"]){
+  if(!Object.hasOwn(normalized,k))continue;
   if(!Array.isArray(normalized[k]))throw Error("Missing unordered record collection");
   const seen=new Set();
   for(const row of normalized[k]){const id=row?.id;if(!["string","number"].includes(typeof id)||!String(id).trim()||seen.has(String(id)))throw Error("Invalid record identity");seen.add(String(id));}

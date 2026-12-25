@@ -4,6 +4,7 @@ import {createHash} from "node:crypto";
 import {auditSyncMigration} from "../garage-sync-migration-audit.mjs";
 import {auditForwardMigration,verifyPrivatePortableExport,rehearseForwardRelease,fingerprintForwardSource,forwardStateFingerprint} from "../garage-sync-forward-audit.mjs";
 import {previewOrigin,productionOrigin} from "../garage-environment.mjs";
+import {executeForwardCopy,forwardOperatorAuthorizationDigest} from "../garage-sync-forward-operator.mjs";
 import {confirmBaseline} from "../garage-sync-baseline.mjs";
 import {persistRevision,readRevision} from "../garage-sync-persistence.mjs";
 import {validateSyncState} from "../garage-sync-validator.mjs";
@@ -134,4 +135,56 @@ test("owner-attested offline verifier receipt matches exact source revision with
  const result=await auditForwardMigration({...f.input,freshBackupReceipt:receipt});
  assert.equal(result.status,"forward-ancestry-verified-no-copy");assert.equal(result.freshBackupKind,"owner-attested-private-export");
  for(const change of [{ownerAttested:false},{revision:1},{fingerprint:"f".repeat(64)},{status:"private-export-verified"}])assert.equal((await auditForwardMigration({...f.input,freshBackupReceipt:{...receipt,...change}})).code,"fresh-backup-differs");
+});
+async function approvedOperatorFixture(){
+ const f=await forwardFixture(),fingerprint=await fingerprintForwardSource(f.input),file=f.source.objects.get("v1/"+owner+"/"+f.freshBackupId);
+ const freshBackupReceipt={status:"private-export-matches-source",ownerAttested:true,revision:2,sha256:f.freshBackupId,bytes:file.size,fingerprint:fingerprint.fingerprint};
+ const input={...f.input,freshBackupReceipt},plan=await auditForwardMigration(input);
+ assert.equal(plan.status,"forward-ancestry-verified-no-copy");
+ const args={...input,plan,owner};
+ const approval={confirmation:"PUBLISH VERIFIED FORWARD HEAD",sourceRevision:2,destinationRevision:1,authorizationSha256:await forwardOperatorAuthorizationDigest(args)};
+ return {...f,args:{...args,approval},plan};
+}
+test("guarded forward copy preserves predecessor, copies create-only, publishes last via exact CAS, then independently verifies",async()=>{
+ const f=await approvedOperatorFixture(),old=await f.target.objects.get(headKey).arrayBuffer(),writes=[],sourceWrites=f.source.writes();
+ const destination={...f.target.bucket,put:async(key,bytes,options)=>{writes.push({key,onlyIf:options.onlyIf});return f.target.bucket.put(key,bytes,options);}};
+ const result=await executeForwardCopy({...f.args,destination});
+ assert.equal(result.status,"forward-copy-verified",JSON.stringify(result));assert.equal(result.productionActivationAuthorized,false);
+ assert.equal(result.postCopyAudit.status,"server-copy-verified");assert.equal(result.postCopyAudit.revision,2);
+ assert.equal(writes[0].key,f.plan.retainOldHeadAt);assert.equal(writes[0].onlyIf.etagDoesNotMatch,"*");
+ assert.equal(writes.at(-1).key,headKey);assert.equal(writes.at(-1).onlyIf.etagMatches,f.plan.destinationHead.etag);
+ assert.ok(writes.slice(0,-1).every(x=>x.onlyIf.etagDoesNotMatch==="*"));
+ assert.deepEqual(Buffer.from(await f.target.objects.get(f.plan.retainOldHeadAt).arrayBuffer()),Buffer.from(old));
+ assert.equal(f.source.writes(),sourceWrites);assert.ok([...f.target.objects.keys()].every(k=>!k.startsWith("devices/")&&!k.startsWith("drive-")));
+});
+test("operator refuses altered approval/plan and source movement before any writes",async()=>{
+ const f=await approvedOperatorFixture(),before=f.target.writes();
+ assert.equal((await executeForwardCopy({...f.args,approval:{...f.args.approval,authorizationSha256:"f".repeat(64)}})).code,"approved-plan-differs");
+ assert.equal((await executeForwardCopy({...f.args,plan:{...f.plan,sourceStateFingerprint:"f".repeat(64)}})).code,"approved-plan-differs");
+ assert.equal(f.target.writes(),before);
+ const key="v1/"+owner+"/"+f.freshBackupId,obj=f.source.objects.get(key);
+ f.source.objects.delete(key);
+ assert.equal((await executeForwardCopy(f.args)).code,"approved-plan-differs");
+ f.source.objects.set(key,obj);assert.equal(f.target.writes(),before);
+});
+test("operator never overwrites a concurrent predecessor, but safely resumes immutable-only interruption",async()=>{
+ const f=await approvedOperatorFixture(),old=await f.target.objects.get(headKey).arrayBuffer();
+ let attempted=false;const raced={...f.target.bucket,put:async(key,bytes,options)=>{
+  if(key===headKey){attempted=true;await f.target.bucket.put(key,Buffer.from(JSON.stringify({different:"concurrent predecessor"})));}
+  return f.target.bucket.put(key,bytes,options);
+ }};
+ const result=await executeForwardCopy({...f.args,destination:raced});
+ assert.equal(result.code,"destination-head-cas-failed");assert.equal(result.headPublished,false);assert.equal(attempted,true);
+ assert.deepEqual(JSON.parse(await f.target.objects.get(headKey).text()),{different:"concurrent predecessor"});
+ assert.deepEqual(Buffer.from(await f.target.objects.get(f.plan.retainOldHeadAt).arrayBuffer()),Buffer.from(old));
+ const g=await approvedOperatorFixture(),missing=g.plan.immutable.find(row=>row.copy==="create-only");
+ assert.ok(missing);await g.copy(missing.key);
+ const resumed=await executeForwardCopy(g.args);assert.equal(resumed.status,"forward-copy-verified",JSON.stringify(resumed));
+});
+test("lost CAS response is reported as published-review-required, never blindly retried",async()=>{
+ const f=await approvedOperatorFixture();let headWrites=0;
+ const destination={...f.target.bucket,put:async(key,bytes,options)=>{const r=await f.target.bucket.put(key,bytes,options);if(key===headKey){headWrites++;throw Error("synthetic lost acknowledgement");}return r;}};
+ const result=await executeForwardCopy({...f.args,destination});
+ assert.equal(result.status,"head-published-review-required");assert.equal(result.code,"cas-response-lost-head-present");assert.equal(headWrites,1);
+ assert.ok(f.target.objects.has(f.plan.retainOldHeadAt));
 });

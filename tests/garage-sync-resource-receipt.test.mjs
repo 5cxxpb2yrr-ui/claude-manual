@@ -1,0 +1,30 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readDelta} from "../garage-sync-delta.mjs";
+import {persistRevision} from "../garage-sync-persistence.mjs";
+const owner="a".repeat(64),baseline="b".repeat(64),device="fixture",key="sync-revisions/v1/"+owner+"/head.json";
+function fixture(){
+ const applied=[],history=[];
+ for(let i=1;i<=40;i++){
+  const id="receipt-"+i,batch={version:1,id,sequence:i,reason:"Saved fixture",reviewRequired:false,createdAt:"2026-12-25T00:00:00Z",operations:[{kind:"create",collection:"logs",recordId:"l"+i,after:{id:"l"+i,notes:"x".repeat(40000)}}]};
+  applied.push({revision:i,deviceId:device,id,baseRevision:i-1,batch});history.push({revision:i,deviceId:device,batchId:id,baseRevision:i-1});
+ }
+ const state={vehicles:[{id:"v",name:"Fixture"}],inventory:[],inventoryLedger:[],logs:applied.map(r=>r.batch.operations[0].after),vendorOrders:[{id:"large-order",legacyReceipt:"x".repeat(6500000)}]};
+ let bytes=new TextEncoder().encode(JSON.stringify({version:1,source:{snapshotId:baseline},current:{revision:40,state,tombstones:[],applied},history})),etag="legacy",meta={},gets=0,heads=0;
+ const bucket={head:async k=>{assert.equal(k,key);heads++;return {etag,size:bytes.length,customMetadata:meta};},get:async k=>{assert.equal(k,key);gets++;return {etag,size:bytes.length,text:async()=>new TextDecoder().decode(bytes),arrayBuffer:async()=>bytes.buffer.slice(0)};},put:async(k,value,options)=>{assert.equal(k,key);if(options.onlyIf.etagMatches!==etag)return null;bytes=Uint8Array.from(value);etag="next-"+(gets+heads);meta=options.customMetadata;return {etag};}};
+ const batch={version:1,id:"next",sequence:41,reason:"Add log",reviewRequired:false,createdAt:"2026-12-25T00:00:00Z",operations:[{kind:"create",collection:"logs",recordId:"l41",after:{id:"l41"}}]};
+ return {bucket,batch,gets:()=>gets,heads:()=>heads,metadata:()=>meta,corruptMetadata:()=>{meta={...meta,syncAppliedCount:"bad"};},size:()=>bytes.length};
+}
+test("legacy 40-receipt large head fallback, native CAS metadata and exact stored contiguous receipt",async()=>{
+ const f=fixture();assert.ok(f.size()>8*1024*1024);
+ const legacy=await readDelta(f.bucket,owner,{after:40,documentWire:true});assert.equal(legacy.status,"delta");assert.equal(f.gets(),1);
+ const commit=await persistRevision(f.bucket,owner,f.batch,{deviceId:device,baseRevision:40,validateState:()=>[],returnReceiptPage:true});
+ assert.equal(commit.status,"committed");assert.equal(commit.revision,41);
+ const page=await readDelta(f.bucket,owner,{after:40,documentWire:true});assert.deepEqual(commit.receiptPage,page);
+ assert.deepEqual(f.metadata(),{syncHeadMetadata:"1",syncRevision:"41",syncSourceSnapshotId:baseline,syncHistoryCount:"41",syncAppliedCount:"41"});
+ const before=f.gets(),empty=await readDelta(f.bucket,owner,{after:41,documentWire:true});assert.deepEqual(empty,{status:"delta",sourceSnapshotId:baseline,after:41,through:41,serverRevision:41,next:41,hasMore:false,entries:[],documentWire:1});assert.equal(f.gets(),before,"empty delta does not read large body");
+ f.corruptMetadata();assert.equal((await readDelta(f.bucket,owner,{after:41})).status,"delta");assert.equal(f.gets(),before+1);
+ const duplicate=await persistRevision(f.bucket,owner,f.batch,{deviceId:device,baseRevision:40,validateState:()=>[],returnReceiptPage:true});assert.equal(duplicate.status,"duplicate");assert.equal(duplicate.receiptPage,undefined);
+ const stale={...f.batch,id:"stale",sequence:42,operations:[{kind:"create",collection:"logs",recordId:"l42",after:{id:"l42"}}]};
+ const concurrent=await persistRevision(f.bucket,owner,stale,{deviceId:device,baseRevision:40,validateState:()=>[],returnReceiptPage:true});assert.equal(concurrent.status,"committed");assert.equal(concurrent.receiptPage,undefined);
+});

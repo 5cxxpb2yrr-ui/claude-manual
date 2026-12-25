@@ -12,6 +12,7 @@ on:
       - feat/v23-complete-repair-intelligence
       - preview/repair-cart-scion-dedupe-20261125
       - preview/scion-torque-sibling-fix-20261125
+  create:
   workflow_dispatch:
     inputs:
       deployment_target:
@@ -47,6 +48,7 @@ concurrency:
 jobs:
   validate:
     name: Test and validate Worker bundle
+    if: github.event_name != 'create' || (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'preview-release/') && github.actor == github.repository_owner && github.repository == '5cxxpb2yrr-ui/claude-manual')
     # Official version-matched image includes both browsers and their OS libraries.
     runs-on: ubuntu-24.04
     container:
@@ -66,6 +68,20 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Verify reviewed preview release ref is exact current main
+        if: github.event_name == 'create'
+        env:
+          RELEASE_REF: ${{ github.event.ref }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_REF" =~ ^preview-release/([a-f0-9]{40})$ ]]
+          REVIEWED_SHA="${BASH_REMATCH[1]}"
+          test "$GITHUB_REF" = "refs/heads/$RELEASE_REF"
+          test "$REVIEWED_SHA" = "$GITHUB_SHA"
+          test "$REVIEWED_SHA" = "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)"
+          test "$REVIEWED_SHA" = "$(git -c safe.directory="$GITHUB_WORKSPACE" ls-remote origin refs/heads/main | cut -f1)"
+          test "$REVIEWED_SHA" = "$(git -c safe.directory="$GITHUB_WORKSPACE" ls-remote origin "$GITHUB_REF" | cut -f1)"
 
       - name: Validate explicit preview dispatch identity
         if: github.event_name == 'workflow_dispatch' && inputs.deployment_target == 'preview'
@@ -232,7 +248,7 @@ jobs:
   deploy-preview:
     name: Deploy isolated preview Worker
     needs: validate
-    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125' || github.ref == 'refs/heads/feat/v22-factory-intelligence' || github.ref == 'refs/heads/feat/v23-complete-repair-intelligence' || github.ref == 'refs/heads/feat/v25-v28-roadmap' || github.ref == 'refs/heads/integration/motornote-unified-20261214')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation' || github.event.pull_request.head.ref == 'feat/v21-intelligent-capture' || github.event.pull_request.head.ref == 'fix/v21-project-management' || github.event.pull_request.head.ref == 'feat/v21-1-project-matching' || github.event.pull_request.head.ref == 'feat/v21-1-receiving' || github.event.pull_request.head.ref == 'feat/v21-1-next-action' || github.event.pull_request.head.ref == 'feat/v21-1-inventory-intelligence' || github.event.pull_request.head.ref == 'feat/v22-factory-intelligence' || github.event.pull_request.head.ref == 'feat/v23-complete-repair-intelligence' || github.event.pull_request.head.ref == 'feat/v25-v28-roadmap' || github.event.pull_request.head.ref == 'integration/motornote-unified-20261214' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feat/guided-repair-preparation-packet' || (github.event.pull_request.number == 72 && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'feat/garage-guided-maintenance-history-20261225'))))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deployment_target == 'preview' && inputs.reviewed_preview_sha == github.sha)
+    if: ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/preview/repair-cart-scion-dedupe-20261125' || github.ref == 'refs/heads/preview/scion-torque-sibling-fix-20261125' || github.ref == 'refs/heads/feat/v22-factory-intelligence' || github.ref == 'refs/heads/feat/v23-complete-repair-intelligence' || github.ref == 'refs/heads/feat/v25-v28-roadmap' || github.ref == 'refs/heads/integration/motornote-unified-20261214')) || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'preview/repair-cart-scion-dedupe-20261125' || github.event.pull_request.head.ref == 'preview/scion-torque-sibling-fix-20261125' || github.event.pull_request.head.ref == 'feat/v20-1-service-history-import' || github.event.pull_request.head.ref == 'feat/v20-1-consolidated-interface' || github.event.pull_request.head.ref == 'feat/v20-2-consumables-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-purchasing-replenishment' || github.event.pull_request.head.ref == 'feat/v20-3-unified-shopping' || github.event.pull_request.head.ref == 'fix/retire-legacy-knowledge-base' || github.event.pull_request.head.ref == 'feat/v20-3-consumption-forecast' || github.event.pull_request.head.ref == 'feat/v20-4-dashboard-consolidation' || github.event.pull_request.head.ref == 'feat/v21-intelligent-capture' || github.event.pull_request.head.ref == 'fix/v21-project-management' || github.event.pull_request.head.ref == 'feat/v21-1-project-matching' || github.event.pull_request.head.ref == 'feat/v21-1-receiving' || github.event.pull_request.head.ref == 'feat/v21-1-next-action' || github.event.pull_request.head.ref == 'feat/v21-1-inventory-intelligence' || github.event.pull_request.head.ref == 'feat/v22-factory-intelligence' || github.event.pull_request.head.ref == 'feat/v23-complete-repair-intelligence' || github.event.pull_request.head.ref == 'feat/v25-v28-roadmap' || github.event.pull_request.head.ref == 'integration/motornote-unified-20261214' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feat/guided-repair-preparation-packet' || (github.event.pull_request.number == 72 && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'feat/garage-guided-maintenance-history-20261225'))))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deployment_target == 'preview' && inputs.reviewed_preview_sha == github.sha) || (github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'preview-release/') && github.actor == github.repository_owner && github.repository == '5cxxpb2yrr-ui/claude-manual')
     runs-on: ubuntu-latest
     environment: preview
     # Serialize preview publication even when triggered from different refs.
@@ -280,7 +296,16 @@ jobs:
             echo "Preview verification: transitional unauthenticated mode"
           fi
           BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
-          if [[ "$BRANCH" == "main" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "create" ]]; then
+            [[ "$BRANCH" =~ ^preview-release/([a-f0-9]{40})$ ]] || { echo "::error::Invalid reviewed release ref"; exit 1; }
+            REVIEWED_SHA="${BASH_REMATCH[1]}"
+            test "$GITHUB_REF" = "refs/heads/$BRANCH" || exit 1
+            test "$REVIEWED_SHA" = "$GITHUB_SHA" || exit 1
+            test "$REVIEWED_SHA" = "$(git rev-parse HEAD)" || exit 1
+            test "$REVIEWED_SHA" = "$(git ls-remote origin refs/heads/main | cut -f1)" || exit 1
+            test "$REVIEWED_SHA" = "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" || exit 1
+            BRANCH="preview/main-reviewed"
+          elif [[ "$BRANCH" == "main" ]]; then
             [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$DEPLOYMENT_TARGET" == "preview" && "$REVIEWED_PREVIEW_SHA" =~ ^[a-f0-9]{40}$ && "$REVIEWED_PREVIEW_SHA" == "$GITHUB_SHA" && "$REVIEWED_PREVIEW_SHA" == "$(git rev-parse HEAD)" ]] || { echo "::error::Exact reviewed main preview dispatch required"; exit 1; }
             BRANCH="preview/main-reviewed"
           fi

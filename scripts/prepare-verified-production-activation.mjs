@@ -13,6 +13,18 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),fail=code=>{throw Error(
 // user data, native fetch messages, process output or credentials.
 const SAFE_READ_CODES=new Set(["r2-read-authorization-unavailable","r2-token-format-invalid","r2-network-unavailable","r2-network-timeout","r2-object-read-unavailable","r2-object-not-found","r2-object-size-unverified","r2-object-body-unavailable","r2-object-body-read-failed","r2-list-incomplete","r2-list-json-invalid"]);
 async function stage(label,fn){try{return await fn();}catch(e){const safe=SAFE_READ_CODES.has(e?.message)?e.message:"unavailable";return fail(label+":"+safe);}}
+// Publish only the exact internal codes produced by this verifier, including
+// literal R2 digits. A broad character-pattern check can both hide real
+// codes and accidentally expose a native exception that resembles a code.
+const SAFE_DIRECT_CODES=new Set([...SAFE_READ_CODES,...["activation-approval-moved","activation-approval-unverified","activation-git-ref-check-failed","activation-proof-read-unavailable","activation-receipt-checksum","activation-receipt-unverified","activation-ref-rejected","device-roster-moved","github-event-read-unavailable","head-checksum-differs","head-history-unverified","head-moved","head-proof-unverified","immutable-manifest-unverified","immutable-metadata-moved","production-configuration-prepare-failed","production-drive-credentials-required","recovery-checksum-differs","recovery-history-differs","recovery-moved","recovery-proof-unverified","required-original-checksum-differs","required-originals-unverified","roster-unverified","activation-marker-json-invalid","activation-receipt-json-invalid","destination-head-json-invalid","destination-recovery-json-invalid","github-event-json-invalid","activation-proof-json-invalid"]]);
+const SAFE_STAGE_LABELS=new Set(["activation-marker-read","activation-receipt-read","source-backup-list","destination-backup-list","source-original-list","destination-original-list","source-device-roster-list","destination-device-roster-list","source-head-metadata","destination-head-metadata","destination-recovery-metadata","source-head-read","destination-head-read","destination-recovery-read","source-required-original-read","destination-required-original-read","activation-marker-recheck"]);
+export function sanitizedActivationFailure(error){
+ const code=typeof error?.message==="string"?error.message:"";
+ if(SAFE_DIRECT_CODES.has(code))return code;
+ const parts=code.split(":");
+ if(parts.length===2&&SAFE_STAGE_LABELS.has(parts[0])&&(SAFE_READ_CODES.has(parts[1])||parts[1]==="unavailable"))return code;
+ return "Private activation evidence unavailable; production not activated.";
+}
 export function driveCredentialAvailability(env={}){
  return {clientSecretPresent:typeof env.GOOGLE_DRIVE_CLIENT_SECRET==="string"&&env.GOOGLE_DRIVE_CLIENT_SECRET.length>=16,encryptionKeyValid:/^[a-f0-9]{64}$/i.test(env.GOOGLE_DRIVE_ENCRYPTION_KEY||"")};
 }
@@ -159,5 +171,5 @@ async function run(){
  console.log("Private activation evidence verified against both current heads and required originals.");
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- run().catch(e=>{const code=String(e.message||"");console.error(/^[a-z-]{1,64}(?::[a-z-]{1,64})?$/.test(code)?code:"Private activation evidence unavailable; production not activated.");process.exitCode=1;});
+ run().catch(e=>{console.error(sanitizedActivationFailure(e));process.exitCode=1;});
 }

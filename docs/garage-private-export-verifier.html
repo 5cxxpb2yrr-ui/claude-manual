@@ -1,0 +1,1001 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'"><title>GarageNote private backup verifier</title><style>:root{color-scheme:dark;font-family:system-ui;background:#111827;color:#f3f4f6}main{max-width:560px;margin:auto;padding:24px}h1{font-size:1.7rem;line-height:1.1}p{line-height:1.5;color:#cbd5e1}label{display:block;margin:.9rem 0;font-weight:650}input,button,textarea{box-sizing:border-box;width:100%;font:inherit;padding:12px;border:1px solid #64748b;border-radius:10px;min-height:44px;background:#0f172a;color:#f8fafc}button{background:#f59e0b;color:#111827;font-weight:800;border:0;margin-top:8px}input[type=file]{font-size:.9rem}.panel{padding:16px;border:1px solid #475569;border-radius:14px;background:#1e293b;margin-top:16px}#status{font-weight:750;overflow-wrap:anywhere}#status[data-tone=ok]{color:#86efac}#status[data-tone=warn]{color:#fde68a}#status[data-tone=bad]{color:#fda4af}textarea{font:13px ui-monospace,monospace;min-height:150px}small{color:#cbd5e1}button:disabled{opacity:.6}</style></head><body><main><h1>GarageNote private backup verifier</h1><p>Choose the JSON backup saved in Files. Verification runs entirely on this device. No data is uploaded, imported or changed. This tool never displays your service records.</p><div class="panel"><label>Saved GarageNote JSON backup<input id="file" type="file" accept=".json,application/json"></label><label>Expected server revision<input id="revision" type="number" min="1" inputmode="numeric" placeholder="From verified server receipt"></label><label>Expected server state SHA-256<input id="expected" type="text" autocapitalize="off" spellcheck="false" placeholder="64 lowercase characters"></label><p><small>Without the expected server fingerprint, this checks portable backup integrity only; it cannot prove a revision match.</small></p><button id="verify">Verify private file</button><p id="status" role="status" aria-live="polite">Ready.</p><label id="receiptLabel" hidden>Safe receipt (only checksum, revision and size)<textarea id="receipt" readonly></textarea></label></div><p>Keep your original file. Only share the receipt if you choose; it contains no service records or file contents.</p></main><script>/* Inventory Engine V1: append-only balance journal, compatible with existing stock records. */
+(function(root){
+"use strict";
+const finite=v=>Number.isFinite(Number(v))?Number(v):0;
+const balance=p=>({onHand:finite(p?.quantity),reserved:finite(p?.reservedQuantity)});
+const same=(a,b)=>a.onHand===b.onHand&&a.reserved===b.reserved;
+const zero=()=>({onHand:0,reserved:0});
+function project(ledger){
+ const latest=new Map(),ids=new Set();
+ for(const entry of ledger||[]){
+  if(!entry||!entry.id||ids.has(entry.id)||entry.itemId==null||!entry.before||!entry.after||![entry.before.onHand,entry.before.reserved,entry.after.onHand,entry.after.reserved].every(Number.isFinite))throw Error("Invalid inventory ledger entry.");
+  ids.add(entry.id);
+  const key=String(entry.itemId),prior=latest.get(key);
+  if(!same(prior?.after||zero(),entry.before))throw Error("Inventory ledger balance chain is inconsistent for "+key);
+  latest.set(key,entry);
+ }
+ return latest;
+}
+function reconcile(ledger,inventory,options={}){
+ const old=Array.isArray(ledger)?ledger:[],latest=project(old),next=old.slice(),seen=new Set(),timestamp=options.timestamp||new Date().toISOString();
+ const append=(key,part,prior,after,present)=>{
+  const before=prior?.after||zero(),delta={onHand:after.onHand-before.onHand,reserved:after.reserved-before.reserved};
+  const oldAlloc=prior?.stockAllocations||[],newAlloc=part?.stockAllocations||[];
+  if(oldAlloc.length||newAlloc.length){
+   if(!present)throw Error("Return distributed stock to its primary location before deleting or merging.");
+   allocationPools(part,options.context||{});
+   if(JSON.stringify(oldAlloc)!==JSON.stringify(newAlloc)&&!(String(options.reference?.itemId)===key&&["consumable-allocation","consumable-use"].includes(options.reference?.action)))throw Error("Distributed stock must be changed through its allocation or usage workflow.");
+  }
+  const count=options.reference?.action==="physical-count"&&String(options.reference.itemId)===key&&present;
+  const merge=options.reference?.action==="stock-merge"&&(String(options.reference.itemId)===key||String(options.reference.sourceId)===key);
+  const split=options.reference?.action==="component-split"&&(String(options.reference.itemId)===key||(options.reference.childIds||[]).some(id=>String(id)===key));
+  const storage=present&&["storage-transfer","reorder-settings","consumable-assignment","measured-fluid-use","consumable-allocation"].includes(options.reference?.action)&&String(options.reference.itemId)===key;
+  if(prior&&same(before,after)&&prior.present===present&&!count&&!merge&&!storage&&!split)return;
+  let type;
+  if(!prior)type=old.length?"stock-added":"opening-balance";
+  else if(!present)type="stock-removed";
+  else if(delta.onHand<0&&delta.reserved<0)type="consumption";
+  else if(!delta.onHand&&delta.reserved>0)type="reservation";
+  else if(!delta.onHand&&delta.reserved<0)type="release";
+  else type="stock-adjustment";
+  if(count)type="physical-count";
+  if(merge)type=present?"merge-in":"merge-out";
+  if(split)type=String(options.reference.itemId)===key?"component-split-out":"component-split-in";
+  if(storage)type=options.reference.action;
+  next.push({id:"inventory-movement-"+(next.length+1),itemId:key,name:String(part?.description||prior?.name||"Inventory item"),partNumber:String(part?.partNumber||prior?.partNumber||""),timestamp,type,reason:!prior&&!old.length&&!count&&!merge&&!storage?"Existing stock at ledger initialization":String(options.reason||"Saved inventory change"),reference:options.reference||null,...(oldAlloc.length||newAlloc.length?{stockAllocations:copy(newAlloc)}:{}),before:{...before},after:{...after},delta,present});
+ };
+ for(const part of inventory||[]){
+  if(part?.id==null)throw Error("Inventory item has no ID.");
+  const key=String(part.id);if(seen.has(key))throw Error("Duplicate inventory item ID: "+key);seen.add(key);
+  append(key,part,latest.get(key),balance(part),true);
+ }
+ for(const [key,prior] of latest)if(!seen.has(key)&&prior.present!==false)append(key,null,prior,zero(),false);
+ return next;
+}
+function audit(ledger,inventory){
+ try{
+  const latest=project(ledger),stock=new Map((inventory||[]).map(p=>[String(p.id),p]));
+  const issues=[];
+  if(stock.size!==(inventory||[]).length)issues.push("Duplicate inventory IDs.");
+  for(const [id,p] of stock){const e=latest.get(id);if(!e||e.present===false||!same(e.after,balance(p)))issues.push("Balance mismatch: "+id);if(JSON.stringify(e?.stockAllocations||[])!==JSON.stringify(p.stockAllocations||[]))issues.push("Allocation mismatch: "+id);if(p.stockAllocations?.length)allocationPools(p); }
+  for(const [id,e] of latest)if(e.present!==false&&!stock.has(id))issues.push("Missing inventory item: "+id);
+  return issues;
+ }catch(e){return [e.message];}
+}
+
+const key=v=>String(v??"").trim().toLowerCase();
+const identity=v=>key(v).replace(/[^a-z0-9]/g,"");
+const idIs=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
+const copy=v=>JSON.parse(JSON.stringify(v));
+const active=p=>! /^(completed|cancelled|canceled|archived)$/i.test(p?.status||"");
+const validNumber=v=>v!==null&&v!==undefined&&String(v).trim()!==""&&Number.isFinite(Number(v))&&Number(v)>=0;
+function reservationFloor(item,{projects=[],maintenancePlans=[]}={}){
+ const canonical=Number(item.reservedQuantity||0);
+ if(!validNumber(item.reservedQuantity??0))throw Error("Invalid reserved quantity.");
+ let legacy=0;
+ for(const plan of maintenancePlans.filter(active)){
+  if(projects.some(p=>active(p)&&(idIs(p.id,plan.projectId)||idIs(p.maintenancePlanId,plan.id))&&(p.partRequirements||[]).length))continue;
+  for(const req of plan.parts||[])if(idIs(req.inventoryId,item.id)&&req.reserved&&!req.used&&!/^(used|installed|cancelled|canceled)$/i.test(req.status||"")){
+   if(!validNumber(req.quantity))throw Error("Invalid maintenance reservation.");
+   legacy+=Number(req.quantity);
+  }
+ }
+ return canonical+legacy;
+}
+function references(id,context={}){
+ const links=[];
+ function visit(value,path){
+  if(!value||typeof value!=="object")return;
+  if(Array.isArray(value)){value.forEach((x,i)=>visit(x,path+"["+i+"]"));return;}
+  for(const [k,v] of Object.entries(value)){
+   if((k==="inventoryId"||k==="itemId"||k==="stockId"||k==="partInventoryId")&&idIs(v,id))links.push(path+"."+k);
+   else if((k==="inventoryIds"||k==="itemIds"||k==="stockIds")&&Array.isArray(v)&&v.some(x=>idIs(x,id)))links.push(path+"."+k);
+   else if(v&&typeof v==="object")visit(v,path+"."+k);
+  }
+ }
+ for(const name of ["projects","maintenancePlans","archivedMaintenance","vendorOrders","logs","vehicles"])visit(context[name]||[],name);
+ return links;
+}
+function inspectInventory(inventory=[],ledger=[],context={}){
+ const issues=[],groups=new Map(),counts=new Map();
+ for(const item of inventory){
+  const id=String(item.id),pn=identity(item.partNumber);
+  counts.set(id,(counts.get(id)||0)+1);
+  try{
+   const floor=reservationFloor(item,context);
+   if(!validNumber(item.quantity)||!validNumber(item.unitCost??0)||floor>Number(item.quantity))issues.push({id,message:(item.description||id)+": invalid balance, cost or insufficient reserved stock"});
+  }catch(err){issues.push({id,message:(item.description||id)+": "+err.message});}
+  if(pn){const group=JSON.stringify([pn,key(item.unit||"each"),key(item.vehicleCompatibility||"Not verified")]);if(!groups.has(group))groups.set(group,[]);groups.get(group).push(item);}
+ }
+ for(const [id,n] of counts)if(n>1)issues.push({id,message:"Duplicate stock ID: "+id});
+ const duplicates=[...groups.values()].filter(items=>items.length>1).map(items=>({key:String(items[0].id),items}));
+ const ledgerIssues=ledger.length?audit(ledger,inventory):[];
+ return {issues,duplicates,ledgerIssues,initialized:ledger.length>0,items:inventory.length};
+}
+// Component conversion is a stock transformation, never a receipt or expense.
+// Stock presentation only: group live components beneath their converted parent.
+
+// Archive is a derived presentation state, not a physical location or stock mutation.
+// Only proven project consumption with zero remaining balance qualifies.
+function canArchivePart(part,projects=[],orders=[]){
+ if(!part||part.componentConversion||part.quantity==null||Number(part.quantity)!==0||Number(part.reservedQuantity||0)!==0)return false;
+ const sameId=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
+ if(Number(part.reorderMinimum||0)>0||Number(part.reorderTarget||0)>0)return false;
+ if(orders.some(o=>["Ordered","Partially received"].includes(o.status)&&(o.lines||[]).some(l=>sameId(l.inventoryId,part.id)&&Number(l.quantity)>Number(l.receivedQuantity||0))))return false;
+ if(projects.some(p=>! /^(completed|cancelled|canceled|archived)$/i.test(p.status||"")&&(p.partRequirements||[]).some(r=>sameId(r.inventoryId,part.id)&&r.status!=="Used")))return false;
+ return true;
+}
+function projectUsedArchive(part,projects=[],ledger=[],orders=[]){
+ if(!canArchivePart(part,projects,orders))return [];
+ const sameId=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
+ const movement=ledger.filter(e=>sameId(e.itemId,part.id)&&e.present!==false&&e.reference?.action==="consume"&&sameId(e.reference.itemId,part.id)&&Number(e.delta?.onHand)<0&&Number(e.after?.onHand)===0).at(-1);
+ const evidence=projects.filter(p=>(p.partRequirements||[]).some(r=>sameId(r.inventoryId,part.id)&&(Number(r.consumedQuantity||0)>0||(r.consumptionHistory||[]).some(h=>sameId(h.itemId,part.id)&&Number(h.quantity)>0)))||sameId(p.id,movement?.reference?.projectId));
+ return evidence.map(p=>({id:p.id,title:p.title||"Repair project"}));
+}
+
+function groupComponentStock(inventory=[],query="",sortByValue=false,available=p=>Math.max(0,Number(p.quantity||0)-Number(p.reservedQuantity||0))){
+ const q=key(query),matches=p=>!q||[p.displayDescription,p.subdescription,p.description,p.partNumber,p.vendor,p.vehicleCompatibility,p.componentSource?.parentDescription,p.productSpec?.asin,p.productSpec?.brand,p.productSpec?.manufacturer,p.productSpec?.manufacturerPartNumber,p.productSpec?.modelNumber,p.productSpec?.oemPartNumber,p.productSpec?.position,p.barcode,...(Array.isArray(p.barcodes)?p.barcodes:[]),p.storageLocation,...(Array.isArray(p.stockAllocations)?p.stockAllocations.map(a=>a.location):[]),p.brand,p.barcodeProductSpec?.brand,p.barcodeProductSpec?.barcode,...(p.publicProductSpecs||[]).flatMap(s=>[s.brand,s.manufacturer,s.partNumber,s.barcode])].some(v=>key(v).includes(q));
+ const parents=new Map(inventory.filter(p=>p.componentConversion).map(p=>[String(p.id),p]));
+ const children=new Map();
+ for(const p of inventory){const id=p.componentSource?.parentId;if(id!=null&&parents.has(String(id))&&!p.componentConversion){const k=String(id);if(!children.has(k))children.set(k,[]);children.get(k).push(p);}}
+ const value=p=>Number(p.quantity||0)*Number(p.unitCost||0),rows=[];
+ for(const p of inventory){
+  if(p.componentConversion){const parts=children.get(String(p.id))||[];if(!matches(p)&&!parts.some(matches))continue;
+   rows.push({item:p,isSet:true,children:parts,available:parts.reduce((n,c)=>n+available(c),0),onHand:parts.reduce((n,c)=>n+Number(c.quantity||0),0),value:parts.reduce((n,c)=>n+value(c),0)});
+  }else if(!(p.componentSource?.parentId!=null&&parents.has(String(p.componentSource.parentId)))&&matches(p)){
+   rows.push({item:p,isSet:false,children:[],available:available(p),onHand:Number(p.quantity||0),value:value(p)});
+  }
+ }
+ return sortByValue?rows.sort((a,b)=>b.value-a.value):rows;
+}
+function componentSplitDraft(parent){
+ const name=String(parent.description||""),oxygen=/\b(?:oxygen|o2)\s+sensors?\b/i.test(name)&&/\bupstream\b/i.test(name)&&/\bdownstream\b/i.test(name);
+ const row=description=>({description,partNumber:"",perSet:1,allocation:""});
+ const partNumberHints=[...new Set(name.match(/\b[A-Z0-9]{3,8}-[A-Z0-9]{3,10}\b/gi)||[])].filter(x=>/\d/.test(x)).slice(0,20);
+ return {id:parent.id,expectedQuantity:Number(parent.quantity),expectedUnitCost:Number(parent.unitCost),name:parent.displayDescription||name,partNumberHints,rows:oxygen?[row("Upstream air/fuel ratio sensor"),row("Downstream oxygen sensor")]:[row(""),row("")],reason:"",verified:false};
+}
+function equalComponentAllocation(totalCents,rows){
+ if(!Number.isSafeInteger(totalCents)||totalCents<0||!rows.length||rows.some(r=>!Number.isSafeInteger(Number(r.perSet))||Number(r.perSet)<1))throw Error("Enter valid component counts first.");
+ const count=rows.reduce((n,r)=>n+Number(r.perSet),0);
+ if(!Number.isSafeInteger(count)||count>10000)throw Error("Component count exceeds limit.");
+ const allocations=rows.map(r=>Math.floor(totalCents*Number(r.perSet)/count));
+ let remaining=totalCents-allocations.reduce((n,v)=>n+v,0);
+ const ranked=rows.map((r,i)=>({i,remainder:totalCents*Number(r.perSet)%count})).sort((a,b)=>b.remainder-a.remainder||a.i-b.i);
+ for(const r of ranked){if(remaining<=0)break;allocations[r.i]++;remaining--;}
+ return allocations;
+}
+function splitComponents(inventory,ledger,request,context={}){
+ const matches=inventory.filter(p=>idIs(p.id,request.id)),parent=matches[0];
+ if(matches.length!==1||!parent||parent.componentConversion)throw Error("Set is missing, ambiguous or already split.");
+ if(parent.componentSource)throw Error("Nested component conversion is not supported.");
+ if(!Number.isSafeInteger(Number(parent.quantity))||Number(parent.quantity)<1||Number(parent.quantity)!==Number(request.expectedQuantity)||!validNumber(parent.unitCost)||Number(parent.unitCost)!==Number(request.expectedUnitCost))throw Error("Set quantity or cost changed; reopen the conversion.");
+ if(reservationFloor(parent,context)>0)throw Error("Release set reservations before splitting.");
+ // Preserve completed receipt links, but do not reinterpret outstanding demand or active repair links.
+ const liveContext={...context,projects:(context.projects||[]).filter(active),maintenancePlans:(context.maintenancePlans||[]).filter(active),archivedMaintenance:[],logs:[],vehicles:context.vehicles||[],vendorOrders:(context.vendorOrders||[]).filter(o=>!["Received","Cancelled","Canceled"].includes(o.status))};
+ if(references(parent.id,liveContext).length)throw Error("Set is linked to active work, incoming orders or vehicle records. Resolve those links before splitting.");
+ if(!request.verified)throw Error("Confirm physical contents and compatibility.");
+ const reason=String(request.reason||"").trim();if(!reason||reason.length>300)throw Error("Enter a conversion reason.");
+ const fit=String(parent.vehicleCompatibility||"").trim();if(!fit||fit==="Not verified")throw Error("Verify the set vehicle compatibility before splitting.");
+ const n=Number(parent.quantity),totalCents=Math.round(n*Number(parent.unitCost)*100);
+ if(!Number.isSafeInteger(totalCents)||totalCents<0||totalCents>1000000000)throw Error("Set value exceeds supported range.");
+ const rows=request.rows;if(!Array.isArray(rows)||!rows.length||rows.length>50)throw Error("Enter 1–50 component types.");
+ const usedIds=new Set([...inventory.map(p=>String(p.id)),...ledger.map(e=>String(e.itemId))]),labels=new Set(),numbers=new Set(),children=[];
+ let allocated=0,perSetCount=0;
+ for(const [i,r] of rows.entries()){
+  const description=String(r.description||"").trim(),partNumber=String(r.partNumber||"").trim(),perSet=Number(r.perSet),amount=Number(r.allocation);
+  if(!description||description.length>160||partNumber.length>120||!Number.isSafeInteger(perSet)||perSet<1||perSet>10000||!validNumber(r.allocation)||!Number.isSafeInteger(Math.round(amount*100))||Math.abs(amount*100-Math.round(amount*100))>1e-6)throw Error("Confirm component "+(i+1)+" name, whole units per set and allocated amount in cents.");
+  if(labels.has(key(description))||(partNumber&&numbers.has(identity(partNumber))))throw Error("Combine duplicate component types in one row.");
+  labels.add(key(description));if(partNumber)numbers.add(identity(partNumber));
+  const quantity=n*perSet,cents=Math.round(amount*100),id="component-"+String(parent.id)+"-"+(i+1);
+  if(!Number.isSafeInteger(quantity)||quantity>1000000||usedIds.has(id))throw Error("Component stock identity or quantity is invalid.");
+  if(inventory.some(p=>!idIs(p.id,parent.id)&&!p.componentConversion&&key(p.vehicleCompatibility)===key(fit)&&(partNumber?identity(p.partNumber)===identity(partNumber):key(p.description)===key(description))))throw Error("Possible existing component stock: "+description+". Review before splitting.");
+  usedIds.add(id);allocated+=cents;perSetCount+=perSet;
+  children.push({id,description,displayDescription:description,subdescription:fit+" · From "+String(parent.displayDescription||parent.description).slice(0,120),partNumber,vendor:parent.vendor||"",quantity,reservedQuantity:0,unitCost:cents/100/quantity,unit:"each",vehicleCompatibility:fit,storageLocation:parent.storageLocation||"",componentSource:{parentId:parent.id,parentDescription:parent.description,sets:n,unitsPerSet:perSet,allocatedCents:cents}});
+ }
+ if(perSetCount<2)throw Error("A set must contain at least two physical components.");
+ if(allocated!==totalCents)throw Error("Allocated component costs must equal the full set stock value.");
+ const converted={...parent,quantity:0,reservedQuantity:0,reorderMinimum:null,reorderTarget:null,componentConversion:{sets:n,originalUnitCost:Number(parent.unitCost),totalCents,childIds:children.map(p=>p.id),reason}};
+ return {inventory:inventory.map(p=>idIs(p.id,parent.id)?converted:p).concat(children),reference:{action:"component-split",itemId:parent.id,childIds:children.map(p=>p.id),sets:n,totalCents,components:children.map(p=>({id:p.id,quantity:p.quantity,allocatedCents:p.componentSource.allocatedCents})),reason}};
+}
+function physicalCount(inventory,request,context={}){
+ const item=inventory.find(p=>idIs(p.id,request.id));
+ if(!item||inventory.filter(p=>idIs(p.id,request.id)).length!==1)throw Error("Stock record changed or is ambiguous.");
+ if(item.componentConversion)throw Error("This set was split. Count the individual components instead.");
+ if(!validNumber(item.quantity)||Number(item.quantity)!==Number(request.expected))throw Error("Stock changed since count began. Start a fresh count.");
+ const reason=String(request.reason||"").trim(),n=Number(request.count);
+ if(!reason||reason.length>300)throw Error("Enter a count reason (up to 300 characters).");
+ if(!validNumber(request.count))throw Error("Enter a nonnegative physical count.");
+ const floor=reservationFloor(item,context);
+ if(n<floor)throw Error("Count is below reserved stock ("+floor+"). Resolve reservations first.");
+ return {inventory:inventory.map(p=>idIs(p.id,item.id)?{...p,quantity:n}:p),reference:{action:"physical-count",itemId:item.id,expected:Number(item.quantity),count:n,reservationFloor:floor,reason}};
+}
+function mergeStock(inventory,request,context={}){
+ const target=inventory.find(p=>idIs(p.id,request.targetId)),source=inventory.find(p=>idIs(p.id,request.sourceId));
+ if(!target||!source||idIs(target.id,source.id)||inventory.filter(p=>idIs(p.id,target.id)||idIs(p.id,source.id)).length!==2)throw Error("Choose two distinct, unambiguous records.");
+ if(target.componentConversion||source.componentConversion||target.componentSource||source.componentSource)throw Error("Component provenance must be preserved; these records cannot be merged.");
+ if(target.stockAllocations?.length||source.stockAllocations?.length)throw Error("Return distributed stock to the primary location before merging.");
+ if(locationCode(target.storageLocation)!==locationCode(source.storageLocation))throw Error("Move both records to the same storage location before merging.");
+ if((target.reorderMinimum??null)!==(source.reorderMinimum??null)||(target.reorderTarget??null)!==(source.reorderTarget??null))throw Error("Reorder settings differ; review before merging.");
+ const reason=String(request.reason||"").trim();
+ if(!reason||reason.length>300)throw Error("Enter a merge reason (up to 300 characters).");
+ if(!identity(target.partNumber)||identity(target.partNumber)!==identity(source.partNumber)||key(target.unit||"each")!==key(source.unit||"each")||key(target.vehicleCompatibility)!==key(source.vehicleCompatibility)||!key(target.vehicleCompatibility)||key(target.vehicleCompatibility)==="not verified")throw Error("Merge requires matching manufacturer number, unit and verified fitment.");
+ if(reservationFloor(target,context)||reservationFloor(source,context)||references(target.id,context).length||references(source.id,context).length||target.projectId||source.projectId||target.purchaseOrderId||source.purchaseOrderId)throw Error("Referenced or reserved records cannot be merged. Preserve the original links.");
+ if(![target.quantity,source.quantity,target.unitCost,source.unitCost].every(validNumber))throw Error("Invalid stock balance or cost.");
+ if(Number(target.quantity)!==Number(request.expectedTarget)||Number(source.quantity)!==Number(request.expectedSource))throw Error("Stock changed. Review both records again.");
+ const barcodes=p=>[p.barcode,...(Array.isArray(p.barcodes)?p.barcodes:[])].filter(x=>String(x??"").trim()).map(x=>String(x).trim());
+ const t=new Set(barcodes(target)),s=new Set(barcodes(source));
+ if(t.size&&s.size&&![...t].some(x=>s.has(x)))throw Error("Different barcodes; verify packaging and identity before merging.");
+ const all=[...new Set([...t,...s])];
+ if(inventory.some(p=>!idIs(p.id,target.id)&&!idIs(p.id,source.id)&&barcodes(p).some(x=>all.includes(x))))throw Error("Barcode also belongs to another record.");
+ const quantity=Number(target.quantity)+Number(source.quantity),value=Number(target.quantity)*Number(target.unitCost)+Number(source.quantity)*Number(source.unitCost);
+ const merged={...target,quantity,unitCost:quantity?value/quantity:Number(target.unitCost),reservedQuantity:0,...(all.length?{barcode:target.barcode||all[0],barcodes:all}:{})};
+ return {inventory:inventory.filter(p=>!idIs(p.id,source.id)).map(p=>idIs(p.id,target.id)?merged:p),reference:{action:"stock-merge",itemId:target.id,sourceId:source.id,targetBefore:copy(target),sourceBefore:copy(source),reason}};
+}
+
+
+function locationCode(value){
+ const raw=String(value??"").trim().toUpperCase();
+ if(!raw)return "";
+ if(!/^[A-Z0-9][A-Z0-9 ._/-]{0,79}$/.test(raw))throw Error("Location code must be 1–80 letters, numbers, spaces or . _ / -.");
+ return raw;
+}
+function storageSummary(inventory=[],context={}){
+ const groups=new Map(),reorder=[],issues=[];
+ for(const p of inventory){
+  let code="",floor=0;
+  try{code=locationCode(p.storageLocation);floor=reservationFloor(p,context);if(!validNumber(p.quantity))throw Error("Invalid stock quantity.");}catch(err){issues.push({id:p.id,message:(p.description||p.id)+": "+err.message});continue;}
+  const available=Math.max(0,Number(p.quantity)-floor),row={id:p.id,description:p.description,partNumber:p.partNumber||"",quantity:Number(p.quantity),available,unit:p.unit||"each",location:code,minimum:p.reorderMinimum??null,target:p.reorderTarget??null};
+  if(!groups.has(code))groups.set(code,{code,label:code||"Unassigned",items:[]});
+  groups.get(code).items.push(row);
+  if(row.minimum===null&&row.target===null)continue;
+  if(!validNumber(row.minimum)||!validNumber(row.target)||Number(row.target)<=Number(row.minimum)){issues.push({id:p.id,message:(p.description||p.id)+": invalid reorder settings"});continue;}
+  if(available<=Number(row.minimum)){
+   // Only credit incoming order lines explicitly linked to this stock record.
+   const incoming=(context.vendorOrders||[]).filter(o=>["Ordered","Partially received"].includes(o.status)).flatMap(o=>o.lines||[]).filter(l=>idIs(l.inventoryId,p.id)&&key(l.unit||"each")===key(p.unit||"each")&&key(l.vehicleCompatibility||"Not verified")===key(p.vehicleCompatibility||"Not verified")&&(!identity(p.partNumber)||identity(l.partNumber)===identity(p.partNumber))).reduce((sum,l)=>sum+Math.max(0,Number(l.quantity||0)-Number(l.receivedQuantity||0)),0);
+   const suggested=Math.max(0,Number(row.target)-available-incoming);
+   reorder.push({...row,incoming,suggested});
+  }
+ }
+ return {groups:[...groups.values()].sort((a,b)=>a.code.localeCompare(b.code)),reorder,issues};
+}
+// Distributed quantities are a partition of one canonical stock record, never extra stock.
+const allocationKey=(vehicleId,location)=>JSON.stringify([String(vehicleId||""),locationCode(location)]);
+const roundAllocation=n=>Math.round(n*1e6)/1e6;
+const packageStock=p=>["each","container","jug","bottle","can","pack","case"].includes(key(p.unit||"each"));
+function allocationPools(p,context={}){
+ if(!p||p.inventoryClass!=="consumable"||p.componentConversion||p.componentSource||!validNumber(p.quantity))throw Error("Select valid consumable stock.");
+ const primaryKey=allocationKey(p.assignedVehicleId,p.storageLocation),rows=p.stockAllocations??[];
+ if(!Array.isArray(rows)||rows.length>100)throw Error("Invalid distributed stock.");
+ const seen=new Set([primaryKey]),pools=[];let sum=0;
+ for(const row of rows){
+  const id=allocationKey(row.vehicleId,row.location),q=Number(row.quantity);
+  if(seen.has(id)||!validNumber(row.quantity)||q<=0||roundAllocation(q)!==q||(packageStock(p)&&!Number.isSafeInteger(q)))throw Error("Invalid or duplicate stock allocation.");
+  seen.add(id);sum+=q;pools.push({key:id,vehicleId:String(row.vehicleId||""),location:locationCode(row.location),quantity:q,available:q});
+ }
+ const remaining=roundAllocation(Number(p.quantity)-sum),held=reservationFloor(p,context);
+ if(remaining<0||held>remaining+1e-8||(rows.length&&packageStock(p)&&!Number.isSafeInteger(remaining)))throw Error("Distributed stock exceeds on-hand stock or leaves insufficient primary stock for reservations.");
+ return [{key:primaryKey,primary:true,vehicleId:String(p.assignedVehicleId||""),location:locationCode(p.storageLocation),quantity:remaining,available:Math.max(0,roundAllocation(remaining-held))},...pools];
+}
+function transferConsumable(inventory,request,context={}){
+ const matches=inventory.filter(p=>idIs(p.id,request.id)),p=matches[0];
+ if(matches.length!==1||p.manualArchive)throw Error("Select a valid consumable.");
+ const pools=allocationPools(p,context),from=pools.find(x=>x.key===request.fromKey),vehicleId=String(request.vehicleId||""),location=locationCode(request.location),toKey=allocationKey(vehicleId,location),qty=Number(request.quantity);
+ if(JSON.stringify(pools)!==JSON.stringify(request.expectedPools)||key(p.unit||"each")!==key(request.unit))throw Error("Stock allocation changed. Reopen transfer.");
+ if(vehicleId&&!(context.vehicles||[]).some(v=>idIs(v.id,vehicleId)))throw Error("Select an existing vehicle.");
+ if(!from||from.key===toKey||!validNumber(request.quantity)||qty<=0||roundAllocation(qty)!==qty||qty>from.available||(packageStock(p)&&!Number.isSafeInteger(qty)))throw Error("Choose a different destination and a valid available quantity (whole units for packages).");
+ // A measured open container cannot be treated as a full package at another location.
+ if(p.volumeObservation&&p.volumeObservation.fullCount!==Number(p.quantity))throw Error("Resolve opened-container measurements before distributing package stock.");
+ const primary=pools[0],rows=pools.slice(1).map(({vehicleId,location,quantity})=>({vehicleId,location,quantity}));
+ const change=(k,delta)=>{if(k===primary.key)return;const i=rows.findIndex(x=>allocationKey(x.vehicleId,x.location)===k);if(i<0){rows.push({vehicleId,location,quantity:delta});return;}rows[i].quantity=roundAllocation(rows[i].quantity+delta);};
+ change(from.key,-qty);change(toKey,qty);
+ const record={...p,stockAllocations:rows.filter(x=>x.quantity>0)};allocationPools(record,context);
+ return {inventory:inventory.map(x=>idIs(x.id,p.id)?record:x),reference:{action:"consumable-allocation",itemId:p.id,quantity:qty,unit:p.unit||"each",fromVehicleId:from.vehicleId,from:from.location,vehicleId,to:location}};
+}
+// Assignment is descriptive custody/intended use, not reservation or verified fitment.
+function assignConsumable(inventory,request,context={}){
+ const matches=inventory.filter(p=>idIs(p.id,request.id)),p=matches[0];
+ if(matches.length!==1||p.inventoryClass!=="consumable"||p.componentConversion||p.componentSource)throw Error("Select a valid consumable stock record.");
+ if(p.stockAllocations?.length)throw Error("Return distributed quantities to primary stock before changing the primary assignment.");
+ const before=String(p.assignedVehicleId||""),after=String(request.vehicleId||""),from=locationCode(p.storageLocation),to=locationCode(request.location);
+ if(before!==String(request.expectedVehicleId||"")||from!==locationCode(request.expectedLocation)||!validNumber(p.quantity)||!validNumber(request.expectedQuantity)||Number(p.quantity)!==Number(request.expectedQuantity))throw Error("Stock or assignment changed; reopen the record.");
+ if(after&&!(context.vehicles||[]).some(v=>idIs(v.id,after)))throw Error("Select an existing vehicle.");
+ if(before===after&&from===to)throw Error("No assignment or location changed.");
+ return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,assignedVehicleId:after,storageLocation:to}:x),reference:{action:"consumable-assignment",itemId:p.id,vehicleIdBefore:before,vehicleId:after,from,to,reason:"Consumable assignment updated"}};
+}
+// Explicit consumption is distinct from stock corrections and reservations.
+function recordConsumption(inventory,request,context={}){
+ const matches=inventory.filter(p=>idIs(p.id,request.id)),p=matches[0];
+ if(matches.length!==1)throw Error("Stock record is missing or ambiguous.");
+ const quantity=Number(request.quantity),reason=String(request.reason||"").trim();
+ if(!validNumber(request.quantity)||quantity<=0||!reason||reason.length>300)throw Error("Enter actual positive usage and a reason (up to 300 characters).");
+ if(!validNumber(p.quantity)||!validNumber(request.expectedQuantity)||Number(p.quantity)!==Number(request.expectedQuantity)||key(p.unit||"each")!==key(request.unit))throw Error("Stock or unit changed; reopen the record.");
+ const floor=reservationFloor(p,context);
+ if(quantity>Number(p.quantity)-floor)throw Error("Usage exceeds unreserved stock.");
+ const vehicleId=String(request.vehicleId||""),vehicle=vehicleId?(context.vehicles||[]).find(v=>idIs(v.id,vehicleId)):null;
+ if(vehicleId&&(!vehicle||p.inventoryClass!=="consumable"||p.componentConversion||p.componentSource||request.vehicleConfirmed!==true))throw Error("Confirm the actual vehicle and consumable suitability before recording use.");
+ let allocations=p.stockAllocations,source=null;
+ if(allocations?.length){
+  const pools=allocationPools(p,context);if(JSON.stringify(pools)!==JSON.stringify(request.expectedPools))throw Error("Distributed stock changed. Reopen usage.");
+  source=pools.find(x=>x.key===request.allocationKey);if(!source||quantity>source.available||roundAllocation(quantity)!==quantity||(packageStock(p)&&!Number.isSafeInteger(quantity)))throw Error("Select the actual source location with enough available stock; package usage requires whole units.");
+  if(source.vehicleId&&source.vehicleId!==vehicleId)throw Error("Select the assigned vehicle or transfer stock first.");
+  if(!source.primary)allocations=allocations.map(x=>allocationKey(x.vehicleId,x.location)===source.key?{...x,quantity:roundAllocation(Number(x.quantity)-quantity)}:x).filter(x=>x.quantity>0);
+ }else if(vehicleId&&p.assignedVehicleId&&String(p.assignedVehicleId)!==vehicleId)throw Error("This consumable is assigned to another vehicle. Change its assignment first.");
+ const updated={...p,quantity:Number(p.quantity)-quantity,...(p.stockAllocations?.length?{stockAllocations:allocations}:{})};if(p.stockAllocations?.length)allocationPools(updated,context);
+ return {inventory:inventory.map(x=>idIs(x.id,p.id)?updated:x),reference:{action:"consumable-use",itemId:p.id,quantity,unit:p.unit||"each",reason,...(source?{sourceLocation:source.location,sourceVehicleId:source.vehicleId}:{}),...(vehicle?{vehicleId,vehicleName:vehicle.name||""}:{})}};
+}
+// A volume-only movement still gets a ledger row; volume is not a package unit.
+function recordMeasuredFluidUse(inventory,ledger,request,context={},capture=root.MotorNoteCapture){
+ const matches=inventory.filter(p=>idIs(p.id,request.id)),p=matches[0];
+ if(matches.length!==1||!capture||p.componentSource||p.componentConversion||p.manualArchive)throw Error("Select a valid measured consumable.");
+ if(!validNumber(request.expectedQuantity)||Number(p.quantity)!==Number(request.expectedQuantity)||key(p.unit||"each")!==key(request.unit))throw Error("Stock or unit changed; reopen the record.");
+ const reason=String(request.reason||"").trim(),vehicleId=String(request.vehicleId||""),vehicle=(context.vehicles||[]).find(v=>idIs(v.id,vehicleId));
+ if(!reason||reason.length>300||!vehicle||request.vehicleConfirmed!==true)throw Error("Confirm actual vehicle, suitability and usage reason.");
+ if(p.assignedVehicleId&&String(p.assignedVehicleId)!==vehicleId)throw Error("This consumable is assigned to another vehicle. Change its assignment first.");
+ if(p.stockAllocations?.length)throw Error("Measured fluid use requires stock in one location. Return distributed stock to primary first.");
+ const held=reservationFloor(p,context),used=capture.measuredFluidUse(p,ledger,held,request.fluid);
+ const reference={action:"measured-fluid-use",itemId:p.id,vehicleId,vehicleName:vehicle.name||"",reason,quantity:used.emptiedCount,unit:p.unit||"each",volumeUsed:used.usedVolume,volumeUnit:used.unit,remainingVolume:used.remainingVolume};
+ let next=inventory.map(x=>idIs(x.id,p.id)?{...x,quantity:used.quantity}:x);
+ // Reconcile predicts the same deterministic movement ID used by the queued save.
+ const nextLedger=reconcile(ledger,next,{reason:"Measured fluid used",reference});
+ const target=next.find(x=>idIs(x.id,p.id));
+ const basis=capture.volumeObservationBasis(target,nextLedger,0);
+ if(!basis)throw Error("Unable to establish remaining volume basis.");
+ const observation=capture.measureRemainingVolume(target,nextLedger,0,{basis,fullCount:used.fullCount,openVolume:used.openVolume,unit:used.unit,confirmed:true},used.observedAt);
+ next=next.map(x=>idIs(x.id,p.id)?{...x,volumeObservation:observation}:x);
+ return {inventory:next,reference};
+}
+// Forecast is advisory only. Count verified, unit-matched physical consumption;
+// never infer use from purchases, corrections, merges, reservation or removal.
+function consumptionForecast(inventory=[],ledger=[],context={},now=new Date().toISOString()){
+ const end=Date.parse(now),day=86400000,windowDays=90,reviewDays=14,coverageDays=30;
+ if(!Number.isFinite(end))throw Error("Invalid forecast date.");
+ if(!ledger.length)return {items:[],issues:[],windowDays,reviewDays,coverageDays};
+ const issues=audit(ledger,inventory);if(issues.length)return {items:[],issues,windowDays,reviewDays,coverageDays};
+ const items=[];
+ for(const p of inventory){
+  const unit=p.unit||"each",movements=ledger.filter(e=>idIs(e.itemId,p.id));let start=end-windowDays*day;
+  // A merge or record removal/recreation ends the comparable observation window.
+  for(const e of movements)if(["merge-in","merge-out","stock-removed","opening-balance","stock-added"].includes(e.type)&&Number.isFinite(Date.parse(e.timestamp)))start=Math.max(start,Date.parse(e.timestamp));
+  const events=movements.filter(e=>{
+   const t=Date.parse(e.timestamp),reference=e.reference||{},maintenance=reference.action==="predictive-maintenance-use"&&e.reason==="Predictive maintenance completed"&&!!reference.serviceLogId,ref=maintenance?(Array.isArray(reference.items)?reference.items.find(row=>idIs(row.itemId,p.id))||{}:{}):reference,q=Number(ref.quantity);
+   const explicit=maintenance||ref.action==="consumable-use"&&e.reason==="Consumable stock used"||e.reason==="Consumable replenishment confirmed"&&!!ref.reportId;
+   return explicit&&e.present!==false&&idIs(ref.itemId,p.id)&&key(ref.unit)===key(unit)&&key(e.name)===key(p.description)&&identity(e.partNumber)===identity(p.partNumber)&&Number.isFinite(q)&&q>0&&Math.abs(e.delta.onHand+q)<1e-8&&e.delta.reserved===0&&Number.isFinite(t)&&t>=start&&t<=end;
+  }).sort((a,b)=>Date.parse(a.timestamp)-Date.parse(b.timestamp));
+  if(!events.length)continue;
+  let available;try{const floor=reservationFloor(p,context);if(!validNumber(p.quantity)||floor>Number(p.quantity))throw Error("Invalid available balance");available=Number(p.quantity)-floor;}catch(e){continue;}
+  const first=Date.parse(events[0].timestamp),last=Date.parse(events.at(-1).timestamp),span=(last-first)/day,distinct=new Set(events.map(e=>new Date(e.timestamp).toISOString().slice(0,10))).size,total=events.reduce((n,e)=>n-e.delta.onHand,0);
+  const enough=distinct>=3&&span>=14&&(end-last)/day<=30;
+  const base={id:String(p.id),name:p.description||"Stock item",unit,events:events.length,distinctDays:distinct,observedDays:span,consumed:total,available,lastUsed:events.at(-1).timestamp};
+  if(!enough){items.push({...base,status:"insufficient-history",rate:null,daysRemaining:null,suggestedTarget:null,review:false});continue;}
+  // First event establishes the observation anchor; only subsequent events
+  // contribute to the rate. Include elapsed time since last usage.
+  const rate=(total+events[0].delta.onHand)/((end-first)/day);
+  if(!Number.isFinite(rate)||rate<=0)continue;
+  const daysRemaining=available/rate,suggestedTarget=Math.ceil(rate*coverageDays);
+  items.push({...base,status:"estimated",rate,daysRemaining,suggestedTarget,review:daysRemaining<=reviewDays});
+ }
+ return {items:items.sort((a,b)=>Number(b.review)-Number(a.review)||(a.daysRemaining??Infinity)-(b.daysRemaining??Infinity)||a.name.localeCompare(b.name)),issues,windowDays,reviewDays,coverageDays};
+}
+function updateStorage(inventory,request){
+ const p=inventory.find(x=>idIs(x.id,request.id));
+ if(!p||inventory.filter(x=>idIs(x.id,request.id)).length!==1)throw Error("Stock record is missing or ambiguous.");
+ if(p.stockAllocations?.length&&locationCode(p.storageLocation)!==locationCode(request.location))throw Error("Move distributed stock from Consumable inventory.");
+ const before=locationCode(p.storageLocation),after=locationCode(request.location),reason=String(request.reason||"").trim();
+ if(!validNumber(p.quantity)||!validNumber(request.expectedQuantity)||Number(p.quantity)!==Number(request.expectedQuantity)||before!==locationCode(request.expectedLocation)||(p.reorderMinimum??null)!==(request.expectedMinimum??null)||(p.reorderTarget??null)!==(request.expectedTarget??null))throw Error("Stock or settings changed; reopen the record.");
+ if(!reason||reason.length>300)throw Error("Enter a reason (up to 300 characters).");
+ const blank=v=>v==null||String(v).trim()==="";
+ let minimum=null,target=null;
+ if(!blank(request.minimum)||!blank(request.target)){
+  if(!validNumber(request.minimum)||!validNumber(request.target)||Number(request.target)<=Number(request.minimum))throw Error("Enter a nonnegative minimum and a target greater than the minimum, or leave both blank.");
+  minimum=Number(request.minimum);target=Number(request.target);
+ }
+ if(before===after&&minimum===(p.reorderMinimum??null)&&target===(p.reorderTarget??null))throw Error("No storage or reorder settings changed.");
+ return {inventory:inventory.map(x=>idIs(x.id,p.id)?{...x,storageLocation:after,reorderMinimum:minimum,reorderTarget:target}:x),reference:{action:before===after?"reorder-settings":"storage-transfer",itemId:p.id,quantity:Number(p.quantity),from:before,to:after,minimumBefore:p.reorderMinimum??null,targetBefore:p.reorderTarget??null,minimumAfter:minimum,targetAfter:target,reason}};
+}
+
+const api={canArchivePart,projectUsedArchive,groupComponentStock,componentSplitDraft,equalComponentAllocation,splitComponents,balance,project,reconcile,audit,inspectInventory,physicalCount,mergeStock,reservationFloor,locationCode,storageSummary,updateStorage,allocationPools,transferConsumable,assignConsumable,recordConsumption,recordMeasuredFluidUse,consumptionForecast};root.MotorNoteInventoryEngine=api;if(typeof module!=="undefined")module.exports=api;
+})(typeof globalThis!=="undefined"?globalThis:this);
+
+/* V23 reminders: pure local record lifecycle. No diagnosis, repair, inventory or notification side effects. */
+(function(root){
+"use strict";
+const requireThat=(value,message)=>{if(!value)throw Error(message);};
+const same=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
+const text=(value,max,label,required=false)=>{
+ requireThat(typeof value==="string",label+" must be text.");
+ const out=value.trim();requireThat(out.length<=max&&(!required||out.length>0),label+" is invalid.");return out;
+};
+const day=v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v+"T00:00:00Z").toISOString().slice(0,10)===v;
+const time=v=>typeof v==="string"&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+const instant=v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
+const identifier=v=>typeof v==="string"&&v.trim()===v&&v.length>0&&v.length<=160;
+function fields(d,vehicles){
+ requireThat(d&&typeof d==="object"&&Array.isArray(vehicles),"Invalid reminder context.");
+ requireThat(["vehicle","garage"].includes(d.scope),"Select a reminder scope.");
+ const vehicleId=d.scope==="vehicle"?String(d.vehicleId??""):null;
+ requireThat(d.scope==="garage"?(d.vehicleId==null||d.vehicleId===""):vehicleId&&vehicles.some(v=>same(v.id,vehicleId)),"Select a known vehicle.");
+ requireThat(["low","normal","high"].includes(d.priority),"Invalid reminder priority.");
+ const dueDate=d.dueDate??"",dueTime=d.dueTime??"",dueMileage=d.dueMileage??null;
+ requireThat(dueDate===""||day(dueDate),"Invalid reminder date.");
+ requireThat(dueTime===""||(day(dueDate)&&time(dueTime)),"A reminder time requires a valid date.");
+ requireThat(dueMileage===null||(d.scope==="vehicle"&&Number.isSafeInteger(dueMileage)&&dueMileage>=0),"Mileage requires a vehicle and a nonnegative whole number.");
+ const repeatKind=d.repeatKind??"",repeatEvery=d.repeatEvery??null;
+ requireThat(["","days","miles"].includes(repeatKind),"Invalid recurrence type.");
+ if(repeatKind==="")requireThat(repeatEvery===null,"Repeat interval requires a recurrence type.");
+ else{
+  requireThat(Number.isSafeInteger(repeatEvery)&&repeatEvery>=1&&repeatEvery<=(repeatKind==="days"?3650:1000000),"Invalid repeat interval.");
+  requireThat(repeatKind==="days"?!!dueDate&&dueMileage===null:d.scope==="vehicle"&&dueMileage!==null&&!dueDate,"Choose a single matching first due date or mileage for recurrence.");
+ }
+ return {scope:d.scope,vehicleId,title:text(d.title,160,"Title",true),note:text(d.note??"",4000,"Note"),priority:d.priority,dueDate,dueTime,dueMileage,...(repeatKind?{repeatKind,repeatEvery}:{})};
+}
+function validate(rows,vehicles){
+ requireThat(Array.isArray(rows),"Invalid reminder collection.");
+ const ids=new Set(),successors=new Set();
+ for(const r of rows){
+  requireThat(r&&identifier(r.id)&&!ids.has(r.id),"Missing or duplicate reminder identity.");ids.add(r.id);
+  const f=fields(r,vehicles);
+  requireThat(Object.keys(f).every(k=>r[k]===f[k]),"Noncanonical reminder fields.");
+  requireThat(instant(r.createdAt)&&instant(r.updatedAt)&&r.updatedAt>=r.createdAt,"Invalid reminder timestamps.");
+  requireThat(["open","snoozed","resolved"].includes(r.status),"Invalid reminder state.");
+  requireThat(r.status==="snoozed"?instant(r.snoozedUntil)&&r.snoozedUntil>r.updatedAt:r.snoozedUntil===null,"Invalid snooze state.");
+  requireThat(r.status==="resolved"?instant(r.resolvedAt)&&r.resolvedAt===r.updatedAt:r.resolvedAt===null,"Invalid resolution state.");
+  if(r.previousOccurrenceId!==undefined){
+   requireThat(identifier(r.previousOccurrenceId)&&r.previousOccurrenceId!==r.id&&!successors.has(r.previousOccurrenceId),"Invalid or duplicate recurring successor.");
+   successors.add(r.previousOccurrenceId);
+  }
+ }
+ const byId=new Map(rows.map(r=>[r.id,r]));
+ for(const r of rows)if(r.previousOccurrenceId!==undefined){
+  const prev=byId.get(r.previousOccurrenceId);
+  requireThat(prev?.status==="resolved"&&!!prev.repeatKind&&prev.resolvedAt===r.createdAt&&prev.createdAt<r.createdAt,"Invalid recurring history link.");
+ }
+ return rows;
+}
+function create(rows,draft,vehicles,id,now){
+ validate(rows,vehicles);requireThat(identifier(id)&&!rows.some(r=>r.id===id)&&instant(now),"Invalid new reminder identity or timestamp.");
+ return [...rows,{...fields(draft,vehicles),id,status:"open",createdAt:now,updatedAt:now,snoozedUntil:null,resolvedAt:null}];
+}
+function change(rows,id,vehicles,now,fn){
+ validate(rows,vehicles);const r=rows.find(x=>x.id===id);
+ requireThat(r&&instant(now)&&now>=r.updatedAt,"Reminder not found or invalid change timestamp.");
+ const next=rows.map(x=>x===r?{...fn(r),updatedAt:now}:x);validate(next,vehicles);return next;
+}
+function edit(rows,id,draft,vehicles,now){
+ return change(rows,id,vehicles,now,r=>{
+  requireThat(r.status!=="resolved","Reopen the reminder before editing.");
+  // Editing explicitly resumes the reminder, clearing any old snooze.
+  const {repeatKind,repeatEvery,...rest}=r;
+  const updated=fields(draft,vehicles);
+  // A new occurrence may change its schedule, but cannot silently move its history to another vehicle or scope.
+  if(r.previousOccurrenceId!==undefined)requireThat(updated.scope===r.scope&&updated.vehicleId===r.vehicleId,"Recurring history belongs to its original scope and vehicle. Create a separate reminder instead.");
+  return {...rest,...updated,status:"open",snoozedUntil:null};
+ });
+}
+function snooze(rows,id,until,vehicles,now){
+ requireThat(instant(until)&&instant(now)&&until>now,"Choose a future snooze time.");
+ return change(rows,id,vehicles,now,r=>{requireThat(r.status!=="resolved","Cannot snooze a resolved reminder.");return {...r,status:"snoozed",snoozedUntil:until};});
+}
+function resolve(rows,id,vehicles,now){
+ return change(rows,id,vehicles,now,r=>{requireThat(r.status!=="resolved","Reminder is already resolved.");requireThat(!r.repeatKind,"Use recurring completion to schedule the next occurrence.");return {...r,status:"resolved",resolvedAt:now,snoozedUntil:null};});
+}
+function completeOccurrence(rows,id,vehicles,nextId,now,today){
+ validate(rows,vehicles);
+ const source=rows.find(r=>r.id===id);
+ requireThat(source&&source.repeatKind&&source.status!=="resolved","An open recurring reminder is required.");
+ requireThat(instant(now)&&now>source.createdAt&&now>=source.updatedAt&&day(today)&&identifier(nextId)&&!rows.some(r=>r.id===nextId),"Invalid recurrence completion context.");
+ let nextDate="",nextMileage=null;
+ if(source.repeatKind==="days"){
+  const date=new Date(today+"T00:00:00Z");date.setUTCDate(date.getUTCDate()+source.repeatEvery);
+  nextDate=date.toISOString().slice(0,10);requireThat(day(nextDate),"Next due date exceeds supported range.");
+ }else{
+  const odo=vehicles.find(v=>same(v.id,source.vehicleId))?.odometer;
+  requireThat(Number.isSafeInteger(odo)&&odo>0,"Record a known current odometer before completing a mileage reminder.");
+  nextMileage=odo+source.repeatEvery;requireThat(Number.isSafeInteger(nextMileage),"Next mileage exceeds supported range.");
+ }
+ const done={...source,status:"resolved",resolvedAt:now,updatedAt:now,snoozedUntil:null};
+ const successor={...fields({...source,dueDate:nextDate,dueMileage:nextMileage},vehicles),id:nextId,status:"open",createdAt:now,updatedAt:now,snoozedUntil:null,resolvedAt:null,previousOccurrenceId:id};
+ const next=[...rows.map(r=>r.id===id?done:r),successor];validate(next,vehicles);return next;
+}
+function reopen(rows,id,vehicles,now){
+ requireThat(!rows.some(r=>r.previousOccurrenceId===id),"This completed occurrence has a successor; edit the current occurrence instead.");
+ return change(rows,id,vehicles,now,r=>{requireThat(r.status==="resolved","Reminder is not resolved.");return {...r,status:"open",resolvedAt:null};});
+}
+function project(rows,vehicles,{today,localTime,now}={}){
+ validate(rows,vehicles);requireThat(day(today)&&time(localTime)&&instant(now),"Valid local date, time and timestamp required.");
+ return rows.filter(r=>r.status!=="resolved").map(r=>{
+  const vehicle=vehicles.find(v=>same(v.id,r.vehicleId)),odo=vehicle?.odometer;
+  const mileageKnown=typeof odo==="number"&&Number.isSafeInteger(odo)&&odo>0;
+  const dateDue=!!r.dueDate&&(r.dueDate<today||r.dueDate===today&&(!r.dueTime||r.dueTime<=localTime));
+  const mileageDue=r.dueMileage!==null&&mileageKnown&&odo>=r.dueMileage;
+  const snoozed=r.status==="snoozed"&&r.snoozedUntil>now;
+  const unscheduled=!r.dueDate&&r.dueMileage===null;
+  const due=!snoozed&&(dateDue||mileageDue||unscheduled);
+  const daysRemaining=r.dueDate?Math.round((Date.parse(r.dueDate)-Date.parse(today))/86400000):null;
+  const milesRemaining=r.dueMileage!==null&&mileageKnown?r.dueMileage-odo:null;
+  const overdue=(daysRemaining!==null&&(daysRemaining<0||daysRemaining===0&&!!r.dueTime&&r.dueTime<localTime))||(milesRemaining!==null&&milesRemaining<0);
+  const mileageUnknown=r.dueMileage!==null&&!mileageKnown;
+  const dueToday=dateDue&&!overdue;
+  const upcoming=!due&&(daysRemaining!==null&&daysRemaining<=7||milesRemaining!==null&&milesRemaining<=250);
+  const scheduleState=snoozed?"snoozed":overdue?"overdue":dueToday?"due-today":mileageDue?"mileage-due":unscheduled?"unscheduled":upcoming?"upcoming":mileageUnknown?"unknown-mileage":"scheduled";
+  const rank=snoozed?0:due?Math.min(94,({high:94,normal:77,low:55})[r.priority]+(overdue?5:0)):({high:48,normal:34,low:20})[r.priority]+(upcoming?5:0);
+  return {...r,location:r.scope==="garage"?"Garage":vehicle.name,snoozed,due,dateDue,mileageDue,mileageUnknown,rank,scheduleState,daysRemaining,milesRemaining};
+ }).sort((a,b)=>b.rank-a.rank||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
+}
+// Use a versioned extension within the existing portable vehicle collection.
+// A garage-wide record has no vehicle identity; the carrier is storage only.
+const storageField="motorNoteRemindersV1";
+function readVehicles(vehicles){
+ requireThat(Array.isArray(vehicles),"Invalid reminder vehicle collection.");
+ const rows=[];
+ for(const v of vehicles){
+  if(!Object.hasOwn(v,storageField))continue;
+  const ext=v[storageField];
+  requireThat(Array.isArray(ext),"Invalid stored reminder collection.");
+  for(const r of ext){
+   requireThat(r&&((r.scope==="vehicle"&&same(r.vehicleId,v.id))||(r.scope==="garage"&&r.vehicleId===null)),"Reminder storage scope mismatch.");
+   rows.push(r);
+  }
+ }
+ validate(rows,vehicles);
+ return JSON.parse(JSON.stringify(rows));
+}
+function writeVehicles(vehicles,rows){
+ requireThat(Array.isArray(vehicles)&&vehicles.length>0,"At least one vehicle is required for reminder storage.");
+ readVehicles(vehicles);validate(rows,vehicles);
+ const ids=vehicles.map(v=>String(v.id??""));
+ requireThat(ids.every(Boolean)&&new Set(ids).size===ids.length,"Invalid vehicle identities.");
+ const carrier=[...ids].sort()[0];
+ const next=vehicles.map(v=>{
+  const n={...v},assigned=rows.filter(r=>r.scope==="garage"?String(v.id)===carrier:same(v.id,r.vehicleId));
+  if(assigned.length)n[storageField]=JSON.parse(JSON.stringify(assigned));else delete n[storageField];
+  return n;
+ });
+ requireThat(readVehicles(next).length===rows.length,"Reminder storage lost a record.");
+ return next;
+}
+function linkedProject(projects,id){
+ requireThat(Array.isArray(projects),"Invalid project collection.");
+ const matches=projects.filter(p=>p.reminderOrigin?.reminderId===id);
+ requireThat(matches.length<=1,"Multiple projects reference this reminder; review existing links.");
+ return matches[0]||null;
+}
+function createProject(rows,projects,vehicles,id,projectId,now){
+ validate(rows,vehicles);
+ const source=rows.find(r=>r.id===id);
+ requireThat(source&&source.scope==="vehicle"&&source.status!=="resolved","Select an open vehicle reminder before creating a repair project.");
+ requireThat(!linkedProject(projects,id),"A project already exists for this reminder.");
+ requireThat(identifier(projectId)&&instant(now)&&now>=source.updatedAt&&!projects.some(p=>same(p.id,projectId)),"Invalid project identity or timestamp.");
+ const vehicle=vehicles.find(v=>same(v.id,source.vehicleId));
+ const origin={reminderId:source.id,vehicleId:source.vehicleId,title:source.title,note:source.note,priority:source.priority,dueDate:source.dueDate,dueTime:source.dueTime,dueMileage:source.dueMileage,observedAt:source.createdAt,sourceUpdatedAt:source.updatedAt,linkedAt:now};
+ return {id:projectId,vehicleId:vehicle.id,title:source.title,category:"Inspection / diagnosis",description:[source.note,"Created from an observation. Confirm the symptom, diagnosis and applicable factory procedure before planning repairs."].filter(Boolean).join("\n\n"),budget:0,actualCost:0,status:"Planned",priority:{high:"High",normal:"Medium",low:"Low"}[source.priority],dueDate:source.dueDate,completion:0,tasks:[{id:projectId+"-inspect",name:"Inspect the reported condition and verify diagnosis",done:false}],milestones:[],procedures:[],partRequirements:[],repairPlan:null,purchaseOrders:[],costEntries:[],attachments:[],createdAt:now,updatedAt:now,reminderOrigin:origin};
+}
+// Read-only reconciliation: an observation and a repair have independent lifecycles.
+function reconcile(rows,projects,vehicles){
+ validate(rows,vehicles);requireThat(Array.isArray(projects),"Invalid project collection.");
+ const byId=new Map(rows.map(r=>[r.id,r])),groups=new Map(),issues=[],links=[];
+ for(const p of projects){
+  if(!p.reminderOrigin)continue;
+  const id=p.reminderOrigin.reminderId;
+  if(!identifier(id)){issues.push({kind:"invalid-origin",projectId:p.id});continue;}
+  if(!groups.has(id))groups.set(id,[]);groups.get(id).push(p);
+ }
+ for(const [id,ps] of groups){
+  const source=byId.get(id);
+  if(ps.length!==1){issues.push({kind:"duplicate-link",reminderId:id,projectIds:ps.map(p=>p.id)});continue;}
+  const p=ps[0];
+  if(!source){issues.push({kind:"missing-reminder",projectId:p.id,reminderId:id});continue;}
+  if(source.scope!=="vehicle"||!same(source.vehicleId,p.vehicleId)||!same(source.vehicleId,p.reminderOrigin.vehicleId)){
+   issues.push({kind:"vehicle-mismatch",projectId:p.id,reminderId:id});continue;
+  }
+  links.push({reminderId:id,projectId:p.id,projectStatus:String(p.status||"Not recorded"),reminderStatus:source.status,
+   observationChanged:source.title!==p.reminderOrigin.title||source.note!==p.reminderOrigin.note,
+   reviewNeeded:source.status!=="resolved"&&/^completed$/i.test(p.status||"")});
+ }
+ return {links,issues};
+}
+// A reminder-derived plan is not a predictive schedule or service record.
+function createMaintenancePlan(rows,plans,projects,vehicles,id,planId,now){
+ validate(rows,vehicles);requireThat(Array.isArray(plans)&&Array.isArray(projects),"Invalid work collections.");
+ const source=rows.find(r=>r.id===id);
+ requireThat(source&&source.scope==="vehicle"&&source.status!=="resolved","Select an open vehicle reminder before planning maintenance.");
+ requireThat(!linkedProject(projects,id)&&!plans.some(p=>p.reminderOrigin?.reminderId===id),"Work already linked to this reminder.");
+ requireThat(identifier(planId)&&instant(now)&&now>=source.updatedAt&&!plans.some(p=>same(p.id,planId)),"Invalid maintenance plan identity or timestamp.");
+ const vehicle=vehicles.find(v=>same(v.id,source.vehicleId));
+ const origin={reminderId:source.id,vehicleId:source.vehicleId,title:source.title,note:source.note,priority:source.priority,dueDate:source.dueDate,dueTime:source.dueTime,dueMileage:source.dueMileage,observedAt:source.createdAt,sourceUpdatedAt:source.updatedAt,linkedAt:now};
+ return {id:planId,vehicleId:vehicle.id,scheduleId:null,title:source.title,priority:{high:"High",normal:"Medium",low:"Low"}[source.priority],targetMileage:source.dueMileage,targetDate:source.dueDate,estimatedMin:0,estimatedMax:0,actualCost:0,status:"Planned",notes:source.note,createdAt:now,startedAt:null,completedAt:null,tasks:[{name:"Review the original observation and confirm applicable maintenance requirements",done:false},{name:"Perform the confirmed maintenance or inspection",done:false},{name:"Verify and record actual completed work",done:false}],parts:[],reminderOrigin:origin};
+}
+// Cross-collection review: never infer completion or choose between conflicting links.
+function reconcileWork(rows,projects,plans,vehicles){
+ const projectResult=reconcile(rows,projects,vehicles),planResult=reconcile(rows,plans,vehicles);
+ const issues=[...projectResult.issues.map(i=>({...i,workKind:"project"})),...planResult.issues.map(i=>({...i,workKind:"maintenance"}))];
+ const projectIds=new Set(projects.filter(p=>p.reminderOrigin).map(p=>p.reminderOrigin.reminderId));
+ const conflicts=new Set(plans.filter(p=>p.reminderOrigin&&projectIds.has(p.reminderOrigin.reminderId)).map(p=>p.reminderOrigin.reminderId));
+ for(const reminderId of conflicts)issues.push({kind:"cross-work-conflict",reminderId});
+ const links=[...projectResult.links.map(l=>({...l,workKind:"project"})),...planResult.links.map(l=>({...l,workKind:"maintenance"}))].filter(l=>!conflicts.has(l.reminderId));
+ return {links,issues};
+}
+const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles,linkedProject,createProject,completeOccurrence,reconcile,reconcileWork,createMaintenancePlan};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
+})(typeof globalThis!=="undefined"?globalThis:this);
+
+(function(root){
+"use strict";
+const copy=x=>JSON.parse(JSON.stringify(x)),keys=["vehicles","logs","projects","inventory","inventoryLedger","vendorOrders","toolInventory","maintenancePlans","archivedMaintenance"];
+const validData=v=>typeof v==="string"&&/^data:(?:image\/(?:jpeg|png|webp|gif|heic|heif)|application\/pdf|application\/octet-stream);base64,[A-Za-z0-9+/]+={0,2}$/i.test(v);
+const attachments=s=>[...(s.logs||[]),...(s.projects||[])].flatMap(r=>{
+ if(r.attachments==null)return [];
+ if(!Array.isArray(r.attachments))throw Error("Invalid attachment collection.");
+ return r.attachments;
+});
+function validateAttachment(a){
+ if(!a||typeof a!=="object"||Array.isArray(a))throw Error("Invalid attachment record.");
+ for(const field of ["dataUrl","data"]){
+  const value=a[field];
+  if(value!=null&&value!==""&&!validData(value))throw Error("Invalid inline attachment.");
+ }
+ if(a.dataUrl&&a.data&&a.dataUrl!==a.data)throw Error("Conflicting inline attachment data.");
+ if(!a.dataUrl&&!a.data){
+  const key=a.storageKey??a.id;
+  if(!["string","number"].includes(typeof key)||!String(key).trim()||(typeof key==="number"&&!Number.isFinite(key)))throw Error("Missing attachment reference.");
+ }
+}
+function validateAttachments(state){
+ for(const a of attachments(state))validateAttachment(a);
+ // Receipt text is local evidence, not executable content. Keep old backups without it valid.
+ for(const order of state.vendorOrders||[]){
+  const value=order.receiptSearchText;
+  if(value!=null&&(typeof value!=="string"||value.length>50000||!order.receiptSource||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)))throw Error("Invalid recognized receipt text.");
+ }
+}
+
+function validateSourceDocuments(state){
+ const docs=state.sourceDocuments;if(docs==null)return;
+ if(!Array.isArray(docs))throw Error("Invalid source document collection.");
+ const ids=new Set(),hashes=new Set();
+ for(const d of docs){
+  if(!d||!/^document-[a-f0-9]{64}$/.test(d.id)||ids.has(d.id)||!(/^[a-f0-9]{64}$/.test(d.textHash))||hashes.has(d.textHash)||typeof d.text!=="string"||!d.text.trim()||d.text.length>50000||!Array.isArray(d.links)||!d.links.length)throw Error("Invalid or duplicate source document.");
+  ids.add(d.id);hashes.add(d.textHash);
+  if(d.source){const a=d.source;if(Object.hasOwn(a,"syncFileRef"))throw Error("Portable backup cannot contain local document references.");const productPhoto=d.kind==="product-lookup"&&d.id==="document-"+d.textHash&&["image/jpeg","image/png","image/webp"].includes(a.type)&&a.size<=524288;if(!/^[a-f0-9]{64}$/.test(a.sha256)||(!productPhoto&&d.id!=="document-"+a.sha256)||typeof a.base64!=="string"||a.base64.length>20971520||typeof a.name!=="string"||!["application/pdf","image/jpeg","image/png","image/webp","image/heic","image/heif","text/plain","text/csv","text/tab-separated-values"].includes(a.type))throw Error("Invalid original document reference.");let bytes;try{bytes=atob(a.base64);}catch{throw Error("Invalid original document encoding.");}if(bytes.length!==a.size||btoa(bytes)!==a.base64||!bytes.length||bytes.length>15728640)throw Error("Invalid original document bytes.");}
+  else if(d.id!=="document-"+d.textHash)throw Error("Invalid pasted document identity.");
+  for(const l of d.links)if(!l||!["part","purchase","service","reminder"].includes(l.kind)||l.id==null||typeof l.label!=="string")throw Error("Invalid document record link.");
+ }
+}
+
+function validateReminders(state){
+ const vehicles=state.vehicles;
+ if(!Array.isArray(vehicles)||!vehicles.some(v=>v&&Object.hasOwn(v,"motorNoteRemindersV1")))return 0;
+ if(!root.MotorNoteReminders)throw Error("Reminder validation unavailable.");
+ return root.MotorNoteReminders.readVehicles(vehicles).length;
+}
+// Only locally generated backups may resolve a compact original from the vault.
+// Imported backups still pass candidate/inspect independently, with inline bytes.
+async function portable(state,read,{hydrateLocalDocuments}={}){
+ const hasReferences=value=>(value?.sourceDocuments||[]).some(row=>row?.source?.syncFileRef!==undefined);
+ let full=state;
+ if(hasReferences(state)){
+  if(typeof hydrateLocalDocuments!=="function")throw Error("Portable backup requires verified local original files.");
+  full=await hydrateLocalDocuments(copy(state));
+  if(hasReferences(full))throw Error("Portable backup contains unresolved original files.");
+ }
+ const out=copy(full);
+ validateReminders(out);
+ validateAttachments(out);validateSourceDocuments(out);
+ for(const a of attachments(out)){
+ const inline=a.dataUrl||a.data;
+ const data=validData(inline)?inline:await read(a.storageKey||a.id);
+ if(!validData(data))throw Error("Missing or unsupported attachment: "+(a.name||a.id||"unknown"));
+ a.dataUrl=data;delete a.data;delete a.storageKey;
+ }
+ return out;
+}
+function candidate(base,input,audit){
+ if(Array.isArray(input))input={logs:input};
+ if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Invalid backup.");
+ if(input.schemaVersion!=null&&Number(input.schemaVersion)>Number(base.schemaVersion))throw Error("Backup requires a newer version.");
+ const d=copy(input),out=copy(base);
+ for(const [alias,key] of [["serviceLogs","logs"],["partsInventory","inventory"]])if(d[alias]!==undefined){if(d[key]!==undefined)throw Error("Conflicting collections.");d[key]=d[alias];}
+ if(!keys.some(k=>d[k]!==undefined))throw Error("No recognized collections.");
+ for(const k of keys)if(d[k]!==undefined){if(!Array.isArray(d[k]))throw Error("Invalid collection: "+k);out[k]=d[k];}
+ if(d.sourceDocuments!==undefined){out.sourceDocuments=d.sourceDocuments;}else if(keys.every(k=>d[k]!==undefined)){delete out.sourceDocuments;}
+ if(d.maintenanceSetupVersion!==undefined){if(!Number.isInteger(d.maintenanceSetupVersion)||d.maintenanceSetupVersion<0)throw Error("Invalid setup version.");out.maintenanceSetupVersion=d.maintenanceSetupVersion;}
+ if(d.inventory!==undefined&&d.inventoryLedger===undefined)out.inventoryLedger=[];
+ if(d.inventoryLedger!==undefined&&d.inventory===undefined)throw Error("Ledger requires stock.");
+ const ids=(rows,k)=>{const set=new Set();for(const r of rows){if(!r||typeof r!=="object"||r.id==null||String(r.id).trim()===""||set.has(String(r.id)))throw Error("Missing or duplicate "+k+" ID.");set.add(String(r.id));}return set;};
+ const v=ids(out.vehicles,"vehicle");if(!v.size)throw Error("At least one vehicle is required.");
+ for(const k of keys.filter(k=>!["vehicles","inventoryLedger"].includes(k)))ids(out[k],k);
+ for(const r of [...out.logs,...out.projects,...out.maintenancePlans]){
+ if(r.vehicleId==null||r.vehicleId===""){const n=String(r.vehicle||"").trim().toLowerCase(),matches=out.vehicles.filter(x=>n&&String(x.name||"").trim().toLowerCase()===n);if(matches.length===1)r.vehicleId=matches[0].id;}
+ if(!v.has(String(r.vehicleId)))throw Error("Unknown vehicle on record "+r.id+".");
+ }
+ validateReminders(out);
+ validateAttachments(out);validateSourceDocuments(out);
+ for(const p of out.inventory){const q=Number(p.quantity),r=Number(p.reservedQuantity||0),c=Number(p.unitCost??0);if(![q,r,c].every(Number.isFinite)||q<0||r<0||r>q||c<0)throw Error("Invalid stock balance or cost.");}
+ if(out.inventoryLedger.length){const issues=audit(out.inventoryLedger,out.inventory);if(issues.length)throw Error(issues.join("; "));}
+ return out;
+}
+// Independent inspection: never merge missing collections from the live database
+// and never resolve an attachment from local storage.
+async function inspect(input,maxSchemaVersion,audit){
+ if(!input||typeof input!=="object"||Array.isArray(input))throw Error("A complete portable backup is required.");
+ if(!Number.isInteger(input.schemaVersion)||input.schemaVersion<1||input.schemaVersion>maxSchemaVersion)throw Error("Unsupported backup schema.");
+ for(const k of keys)if(!Object.prototype.hasOwnProperty.call(input,k)||!Array.isArray(input[k]))throw Error("Missing or invalid backup collection: "+k);
+ if(!Number.isInteger(input.maintenanceSetupVersion)||input.maintenanceSetupVersion<0)throw Error("Invalid setup version.");
+ const checked=candidate({schemaVersion:maxSchemaVersion,...Object.fromEntries(keys.map(k=>[k,[]]))},input,audit);
+ const files=attachments(checked);
+ let attachmentBytes=0;
+ for(const a of files){
+  const data=a.dataUrl||a.data;
+  if(!validData(data))throw Error("Backup attachment is not portable.");
+  const encoded=data.slice(data.indexOf(",")+1);
+  let decoded;try{decoded=atob(encoded);}catch{throw Error("Invalid attachment encoding.");}
+  if(!decoded.length||btoa(decoded)!==encoded)throw Error("Invalid attachment encoding.");
+  attachmentBytes+=decoded.length;
+ }
+ return {schemaVersion:input.schemaVersion,counts:Object.fromEntries(keys.map(k=>[k,checked[k].length])),attachments:files.length,attachmentBytes,reminderCount:validateReminders(checked),portable:true};
+}
+// Compare the exact selected snapshot with current local records before a manual restore.
+const sha256=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+async function restoreFingerprint(state){
+ const snapshot={...state};delete snapshot.savedAt;
+ return sha256(new TextEncoder().encode(JSON.stringify(snapshot)));
+}
+async function reviewCloudRestore(bytes,id,local,maxSchemaVersion,audit){
+ if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.byteLength>16*1024*1024||!/^[a-f0-9]{64}$/.test(id)||await sha256(bytes)!==id)throw Error("Cloud backup checksum or size verification failed.");
+ const raw=new TextDecoder("utf-8",{fatal:true}).decode(bytes),input=JSON.parse(raw),report=await inspect(input,maxSchemaVersion,audit);
+ const localCounts={...Object.fromEntries(keys.map(k=>[k,(local[k]||[]).length])),sourceDocuments:(local.sourceDocuments||[]).length,attachments:attachments(local).length,reminders:validateReminders(local)};
+ const incomingCounts={...report.counts,sourceDocuments:(input.sourceDocuments||[]).length,attachments:report.attachments,reminders:report.reminderCount};
+ const comparison=Object.keys(localCounts).map(key=>({key,current:localCounts[key],incoming:incomingCounts[key]}));
+ const losses=comparison.filter(row=>row.incoming<row.current).map(row=>row.key);
+ const substantive=comparison.filter(row=>!["vehicles"].includes(row.key));
+ const emptyBackup=substantive.every(row=>row.incoming===0),localPopulated=substantive.some(row=>row.current>0);
+ return {raw,id,comparison,losses,blocked:emptyBackup&&localPopulated,localFingerprint:await restoreFingerprint(local),schemaVersion:report.schemaVersion,attachmentBytes:report.attachmentBytes};
+}
+// Local-only change journal: no transport or automatic merge is authorized.
+const journalKeys=[...keys,"sourceDocuments"];
+const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// Hydration can restore base64 at a different object key position. Compare
+// document values structurally while retaining exact equality for physical CAS.
+const canonicalDocumentValue=x=>Array.isArray(x)?x.map(canonicalDocumentValue):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonicalDocumentValue(x[k])])):x;
+const documentEqual=(a,b)=>equal(canonicalDocumentValue(a),canonicalDocumentValue(b));
+function indexRows(rows){
+ const indexed=new Map();
+ for(const row of rows){if(!row||!["string","number"].includes(typeof row.id)||!String(row.id).trim()||indexed.has(String(row.id)))return null;indexed.set(String(row.id),row);}
+ return indexed;
+}
+function buildChangeBatch(previous,next,{id,sequence,reason}){
+ if(!previous)return null; // First persisted state is a baseline, not a series of creates.
+ const operations=[];
+ for(const collection of journalKeys){
+  const before=previous[collection]||[],after=next[collection]||[];
+  const compare=collection==="sourceDocuments"?documentEqual:equal;
+  if(compare(before,after))continue;
+  const old=indexRows(before),updated=indexRows(after);
+  if(!old||!updated){operations.push({collection,kind:"replace-collection",before,after});continue;}
+  for(const [recordId,row] of old){if(!updated.has(recordId))operations.push({collection,kind:"delete",recordId,before:row});}
+  for(const [recordId,row] of updated){if(!old.has(recordId))operations.push({collection,kind:"create",recordId,after:row});else if(!compare(old.get(recordId),row))operations.push({collection,kind:"update",recordId,before:old.get(recordId),after:row});}
+  const oldOrder=[...old.keys()],newOrder=[...updated.keys()];
+  if(!equal(oldOrder,newOrder))operations.push({collection,kind:"order",before:oldOrder,after:newOrder});
+ }
+ for(const field of ["schemaVersion","maintenanceSetupVersion"]){if(!equal(previous[field],next[field]))operations.push({kind:"setting",field,before:previous[field]??null,after:next[field]??null});}
+ if(!operations.length&&reason!=="Backup recovery")return null;
+ if(typeof id!=="string"||!id||!Number.isSafeInteger(sequence)||sequence<1)throw Error("Invalid local change identity.");
+ return copy({version:1,id,sequence,createdAt:next.savedAt,reason,reviewRequired:reason==="Backup recovery",operations});
+}
+// Both state and journal entries share one IndexedDB transaction. Existing schema is unchanged.
+function persistJournaledState(db,state,reason,id,expectedSavedAt,prepared=null){
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(["state","meta"],"readwrite"),store=tx.objectStore("state"),meta=tx.objectStore("meta");
+  let failure,batch=null;
+  tx.oncomplete=()=>resolve(batch);tx.onabort=()=>reject(failure||tx.error||Error("State and journal write aborted."));tx.onerror=()=>reject(failure||tx.error||Error("State and journal write failed."));
+  const previous=store.get("current"),checkpoint=meta.get("sync-checkpoint-v1"),counter=meta.get("sync-journal-sequence-v1");
+  counter.onsuccess=()=>{try{
+   if((checkpoint.result||prepared)&&((previous.result?.value?.savedAt??null)!==(expectedSavedAt??null)))throw Error("Saved records changed on another tab or device. Reload before saving.");
+   const last=counter.result?.value??0;
+   if(!Number.isSafeInteger(last)||last<0||last>=Number.MAX_SAFE_INTEGER)throw Error("Invalid local journal sequence.");
+   const raw=previous.result?.value;
+   if(prepared && !equal(raw,prepared.raw))throw Error("Saved records changed during document preparation. Reload before saving.");
+   if(!prepared && (raw?.sourceDocuments||[]).some(row=>row?.source?.syncFileRef!==undefined))throw Error("Compact documents require verified hydration before saving.");
+   batch=buildChangeBatch(prepared?prepared.full:raw,state,{id,sequence:last+1,reason});
+   if(batch){meta.add({key:"sync-journal-v1:"+id,value:batch});meta.put({key:"sync-journal-sequence-v1",value:batch.sequence});}
+   store.put({key:"current",value:state});
+  }catch(e){failure=e;tx.abort();}};
+ });
+}
+// Read-only summary: do not expose record payloads or remove unacknowledged batches.
+function summarizeJournal(rows,limit=20){
+ const recent=[],seen=new Set();let batches=0,operations=0,reviewRequired=0,latestSequence=0;
+ for(const row of rows){
+  const b=row?.value;
+  if(!b||b.version!==1||typeof b.id!=="string"||row.key!=="sync-journal-v1:"+b.id||!Number.isSafeInteger(b.sequence)||b.sequence<1||seen.has(b.sequence)||!Array.isArray(b.operations))throw Error("Invalid local change journal.");
+  seen.add(b.sequence);batches++;operations+=b.operations.length;if(b.reviewRequired)reviewRequired++;
+  latestSequence=Math.max(latestSequence,b.sequence);
+  const counts={};for(const op of b.operations){const kind=op?.kind;if(!["create","update","delete","order","setting","replace-collection"].includes(kind))throw Error("Invalid journal operation.");counts[kind]=(counts[kind]||0)+1;}
+  recent.push({id:b.id,sequence:b.sequence,createdAt:b.createdAt,reviewRequired:!!b.reviewRequired,count:b.operations.length,counts});
+  recent.sort((a,b)=>b.sequence-a.sequence);if(recent.length>limit)recent.pop();
+ }
+ return {batches,operations,reviewRequired,latestSequence,recent};
+}
+async function readJournalSummary(db){
+ if(!db)throw Error("IndexedDB unavailable; change journal not active.");
+ const {scanJournal}=await import("./garage-sync-journal.mjs");
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction("meta","readonly"),store=tx.objectStore("meta");
+  let failure,result;
+  tx.oncomplete=()=>resolve(result);tx.onabort=()=>reject(failure||tx.error||Error("Journal read aborted."));
+  scanJournal(store,slots=>{result=summarizeJournal(slots.flatMap(slot=>slot.batch?[{key:"sync-journal-v1:"+slot.batch.id,value:{...slot.batch,operations:slot.batch.operations.map(op=>({kind:op?.kind}))}}]:[]));},e=>{failure=e;tx.abort();});
+ });
+}
+
+// Read-only detail for a single pending batch. Do not expose inline files, notes,
+// credentials or arbitrary nested record payloads in the diagnostic view.
+function describeJournalBatch(batch){
+ if(!batch||batch.version!==1||!Number.isSafeInteger(batch.sequence)||!Array.isArray(batch.operations))throw Error("Invalid journal batch.");
+ const visible=new Set(["quantity","reservedQuantity","unit","unitCost","status","date","mileage","partNumber","storageLocation","assignedVehicleId","vehicleId","name","title","description","displayDescription","onHand","reserved"]);
+ const display=v=>v===undefined?"Not present":v===null?"Not set":typeof v==="number"||typeof v==="boolean"?String(v):typeof v==="string"?v.slice(0,180):"Structured value";
+ const label=r=>String(r?.displayDescription||r?.description||r?.name||r?.title||r?.serviceType||r?.partNumber||"").slice(0,180);
+ return {id:batch.id,sequence:batch.sequence,createdAt:batch.createdAt,reason:String(batch.reason||"Saved change").slice(0,180),reviewRequired:batch.reviewRequired===true,count:batch.operations.length,operations:batch.operations.map((op,i)=>{
+  const row={index:i+1,kind:op.kind,collection:op.collection||op.field||"Settings",recordId:op.recordId||"",label:label(op.after)||label(op.before),changes:[],otherFields:[],protected:["inventory","inventoryLedger","sourceDocuments"].includes(op.collection)};
+  if(op.kind==="order"||op.kind==="replace-collection"){row.summary=(Array.isArray(op.before)?op.before.length:0)+" → "+(Array.isArray(op.after)?op.after.length:0)+" records";return row;}
+  if(op.kind==="setting"){row.changes=[{field:op.field,before:display(op.before),after:display(op.after)}];return row;}
+  const before=op.before||{},after=op.after||{};
+  const fields=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(k=>k!=="id"&&!equal(before[k],after[k]));
+  for(const k of fields){if(visible.has(k))row.changes.push({field:k,before:display(before[k]),after:display(after[k])});else if(op.collection==="inventoryLedger"&&["before","after","delta"].includes(k)){for(const q of ["onHand","reserved"]){if(before[k]?.[q]!==undefined||after[k]?.[q]!==undefined)row.changes.push({field:k+"."+q,before:display(before[k]?.[q]),after:display(after[k]?.[q])});}}else row.otherFields.push(k);}
+  return row;
+ })};
+}
+async function readJournalBatch(db,sequence){
+ if(!db||!Number.isSafeInteger(sequence)||sequence<1)throw Error("Select a journal batch.");
+ const {scanJournal}=await import("./garage-sync-journal.mjs");
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction("meta","readonly"),store=tx.objectStore("meta");let result,failure;
+  tx.oncomplete=()=>resolve(result);tx.onabort=()=>reject(failure||tx.error||Error("Journal detail read aborted."));
+  scanJournal(store,slots=>{try{const matches=slots.filter(slot=>slot.batch?.sequence===sequence);if(matches.length!==1)throw Error("Batch no longer pending. Refresh the journal.");result=describeJournalBatch(matches[0].batch);}catch(e){failure=e;tx.abort();}},e=>{failure=e;tx.abort();});
+ });
+}
+const api={portable,candidate,attachments,validData,inspect,restoreFingerprint,reviewCloudRestore,buildChangeBatch,persistJournaledState,summarizeJournal,readJournalSummary,describeJournalBatch,readJournalBatch};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
+})(typeof globalThis!=="undefined"?globalThis:this);
+
+const {describeAttachmentBytes}=(()=>{// Verified byte transfer; intentionally independent of record application.
+// Never overwrite existing local attachment bytes or acknowledge a record here.
+const MAX=15*1024*1024,HASH=/^[a-f0-9]{64}$/;
+const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),n=>n.toString(16).padStart(2,"0")).join("");
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+async function describeAttachmentBytes(blob){
+ if(!(blob instanceof Blob)||blob.size<1||blob.size>MAX)throw Error("Attachment exceeds verified transfer limit.");
+ const bytes=await blob.arrayBuffer();
+ if(bytes.byteLength!==blob.size)throw Error("Incomplete attachment bytes.");
+ return {sha256:await digest(bytes),size:blob.size};
+}
+;return {describeAttachmentBytes};})();
+const {normalizeAttachmentState,attachmentIssues}=(()=>{// Stable, content-addressed metadata shared by baseline, browser and Worker.
+const HASH=/^[a-f0-9]{64}$/,MAX=15*1024*1024;
+const types=new Set(["image/jpeg","image/png","image/webp","image/gif","image/heic","image/heif","application/pdf","application/octet-stream"]);
+function attachmentsOf(state){
+ const out=[];
+ for(const r of [...(state?.logs||[]),...(state?.projects||[])]){
+  if(r.attachments==null)continue;
+  if(!Array.isArray(r.attachments))throw Error("Invalid attachment collection");
+  out.push(...r.attachments);
+ }
+ return out;
+}
+function descriptor(att){
+ if(!att||typeof att.id!=="string"||!att.id||att.id.length>256||att.storageKey!==att.id||!HASH.test(att.syncSha256||"")||!Number.isSafeInteger(att.size)||att.size<1||att.size>MAX||!types.has(att.type)||att.dataUrl!=null||att.data!=null)throw Error("Attachment requires verified metadata");
+ return {id:att.id,sha256:att.syncSha256,size:att.size,type:att.type,name:typeof att.name==="string"?att.name:"Attachment"};
+}
+function attachmentDescriptors(state){
+ const byId=new Map();
+ for(const att of attachmentsOf(state)){
+  const d=descriptor(att),prior=byId.get(d.id);
+  if(prior&&(prior.sha256!==d.sha256||prior.size!==d.size||prior.type!==d.type))throw Error("Conflicting attachment identity");
+  byId.set(d.id,d);
+ }
+ return [...byId.values()];
+}
+function attachmentIssues(state){try{attachmentDescriptors(state);return [];}catch(e){return [e.message];}}
+function inlineBlob(att){
+ const data=att.dataUrl||att.data;
+ if(typeof data!=="string")return null;
+ const m=/^data:([^;,]+);base64,([A-Za-z0-9+/]+={0,2})$/.exec(data);
+ if(!m||!types.has(m[1])||m[2].length>Math.ceil(MAX/3)*4)throw Error("Invalid portable attachment");
+ const raw=atob(m[2]);if(!raw.length||btoa(raw)!==m[2])throw Error("Invalid portable attachment bytes");
+ return new Blob([Uint8Array.from(raw,c=>c.charCodeAt(0))],{type:m[1]});
+}
+// Do not discard any metadata except transport representation. The original
+// backup stays immutable; local records are only replaced during confirmed adoption.
+async function normalizeAttachmentState(state,readLocal=async()=>null){
+ // No transport fields to normalize: avoid cloning document-heavy states unnecessarily.
+ if(!attachmentsOf(state).length)return {state,files:[]};
+ const next=JSON.parse(JSON.stringify(state)),files=new Map();
+ for(const att of attachmentsOf(next)){
+  if(!att||typeof att.id!=="string"||!att.id||att.id.length>256||att.storageKey!=null&&att.storageKey!==att.id)throw Error("Legacy attachment identity requires review");
+  const blob=inlineBlob(att)||await readLocal(att.id);
+  if(!blob)throw Error("Original attachment unavailable: "+(att.name||att.id));
+  const {sha256,size}=await describeAttachmentBytes(blob),type=att.type||blob.type||"application/octet-stream";
+  if(!types.has(type)||blob.type&&blob.type!==type||att.syncSha256&&att.syncSha256!==sha256||att.size!=null&&Number(att.size)!==size)throw Error("Attachment metadata or bytes differ");
+  const prior=files.get(att.id);
+  if(prior&&(prior.sha256!==sha256||prior.type!==type))throw Error("Conflicting attachment identity");
+  delete att.dataUrl;delete att.data;Object.assign(att,{storageKey:att.id,syncSha256:sha256,size,type});
+  files.set(att.id,{...descriptor(att),blob});
+ }
+ attachmentDescriptors(next);
+ return {state:next,files:[...files.values()]};
+}
+;return {normalizeAttachmentState,attachmentIssues};})();
+const {validateSyncState}=(()=>{// Reuse the existing inventory engine in the Worker; no client-supplied validation.
+const collections=["vehicles","logs","projects","inventory","inventoryLedger","vendorOrders","toolInventory","maintenancePlans","archivedMaintenance","sourceDocuments"];
+function validateSyncState(state){
+ const errors=[];
+ if(!state||typeof state!=="object"||Array.isArray(state))return ["Invalid state"];
+ for(const key of collections){
+  const rows=state[key]??[];
+  if(!Array.isArray(rows)){errors.push("Invalid collection: "+key);continue;}
+  const ids=new Set();
+  for(const row of rows){
+   const id=row?.id;
+   if(!["string","number"].includes(typeof id)||!String(id).trim()||ids.has(String(id)))errors.push("Invalid record identity: "+key);
+   ids.add(String(id));
+  }
+ }
+ if(errors.length)return errors;
+ if(!Array.isArray(state.inventory)||!Array.isArray(state.inventoryLedger))return ["Missing inventory baseline"];
+ const engine=globalThis.MotorNoteInventoryEngine;
+ if(!engine)return ["Inventory validator unavailable"];
+ try{
+  const inspection=engine.inspectInventory(state.inventory,state.inventoryLedger,state);
+  errors.push(...inspection.issues.map(x=>x.message),...engine.audit(state.inventoryLedger,state.inventory));
+  for(const row of state.inventory){
+   if(row.stockAllocations?.length)engine.allocationPools(row,state);
+  }
+ }catch{return ["Inventory validation failed"];}
+ return errors;
+}
+;return {validateSyncState};})();
+const HASH=/^[a-f0-9]{64}$/;
+const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("");
+const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+const records=({savedAt,createdAt,snapshotReason,...state})=>state;
+const forwardStateFingerprint=state=>digest(new TextEncoder().encode(JSON.stringify(canonical(records(state)))));
+const PRIVATE_EXPORT_LIMIT=64*1024*1024;
+async function verifyPrivatePortableExport(bytes,expectedHash=null){
+ if(!(bytes instanceof Uint8Array)||bytes.byteLength<1||bytes.byteLength>PRIVATE_EXPORT_LIMIT)throw Error("Private size outside local review limit");
+ const sha256=await digest(bytes);
+ if(expectedHash!==null&&(!HASH.test(expectedHash)||sha256!==expectedHash))throw Error("Private checksum differs");
+ const state=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+ if(state.schemaVersion!==9)throw Error("Private schema differs");
+ const report=await globalThis.MotorNoteBackup.inspect(state,9,globalThis.MotorNoteInventoryEngine.audit);
+ if(validateSyncState(state).length)throw Error("Private records fail synchronization validation");
+ for(const row of state.sourceDocuments||[])if(row.source){
+  const raw=atob(row.source.base64),original=Uint8Array.from(raw,c=>c.charCodeAt(0));
+  if(original.byteLength!==row.source.size||await digest(original)!==row.source.sha256)throw Error("Private document checksum differs");
+ }
+ const normalized=await normalizeAttachmentState(state);
+ if(attachmentIssues(normalized.state).length)throw Error("Private attachment evidence invalid");
+ return {sha256,bytes:bytes.byteLength,report,state:normalized.state};
+}
+
+(function(){
+ const $=id=>document.getElementById(id),status=$("status"),button=$("verify"),file=$("file"),receipt=$("receipt");
+ const args=new URLSearchParams(location.hash.slice(1));
+ if(/^\d+$/.test(args.get("revision")||""))$("revision").value=args.get("revision");
+ if(/^[a-f0-9]{64}$/.test(args.get("fingerprint")||""))$("expected").value=args.get("fingerprint");
+ const set=(tone,text)=>{status.dataset.tone=tone;status.textContent=text;};
+ button.addEventListener("click",async()=>{
+  button.disabled=true; receipt.value="";$("receiptLabel").hidden=true;
+  try{
+   if(!globalThis.crypto?.subtle)throw Error("Open this downloaded HTML in a local desktop browser that supports cryptographic verification.");
+   const selected=file.files?.[0];if(!selected||selected.size<1||selected.size>PRIVATE_EXPORT_LIMIT)throw Error("Select a JSON backup within the 64 MiB local review limit.");
+   const revisionText=$("revision").value.trim(),expected=$("expected").value.trim();
+   if((revisionText||expected)&&(!/^[1-9]\d*$/.test(revisionText)||!Number.isSafeInteger(Number(revisionText))||!HASH.test(expected)))throw Error("Enter both the verified revision and exact lowercase fingerprint, or leave both blank.");
+   set("warn","Checking backup records and original file checksums on this device…");
+   const result=await verifyPrivatePortableExport(new Uint8Array(await selected.arrayBuffer())),fingerprint=await forwardStateFingerprint(result.state);
+   const match=expected&&fingerprint===expected;
+   const report={status:match?"private-export-matches-source":"private-export-verified",sha256:result.sha256,bytes:result.bytes,fingerprint,...(expected?{revision:Number(revisionText)}:{})};
+   if(expected&&!match){report.status="private-export-state-differs";set("bad","This backup is valid, but its records do not match the expected server revision. Keep it; do not use it to approve migration.");}
+   else if(match)set("ok","Verified. Backup records match the expected server revision "+revisionText+". Original file checksums passed.");
+   else set("warn","Backup integrity verified. Server revision match has not been checked.");
+   receipt.value=JSON.stringify(report,null,2);$("receiptLabel").hidden=false;
+  }catch(e){set("bad",e.message==="Private export document checksum differs"?"Original document checksum differs. Keep your backup; do not use it for migration.":"Verification failed. Keep the original file; no data was changed.");}
+  finally{button.disabled=false;}
+ });
+})();
+</script></body></html>

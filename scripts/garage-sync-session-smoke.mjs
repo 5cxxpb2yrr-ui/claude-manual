@@ -11,7 +11,7 @@ export async function verifySyncSession(page){
   const done=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>reject(t.error||Error("aborted"));});
   const validator=()=>[],baseline={schemaVersion:9,vehicles:[{id:"v",name:"Car"},{id:"w",name:"Other"}],inventory:[],inventoryLedger:[],logs:[],savedAt:"2026-12-10T10:00:00Z"};
   const bytes=new TextEncoder().encode(JSON.stringify(baseline)),hash=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),n=>n.toString(16).padStart(2,"0")).join(""),sourceSnapshotId=await hash(bytes);
-  const phone=crypto.randomUUID(),tablet=crypto.randomUUID(),staged=new Map();let server=null,lose=false,commits=0;const files=new Map();let corruptDownload=false,uploads=0,offline=false,unauthorized=false;const wireReceipts=new Map(),downloads=[];
+  const phone=crypto.randomUUID(),tablet=crypto.randomUUID(),staged=new Map();let server=null,lose=false,commits=0,directReceipts=0,forgeReceipt=false;const files=new Map();let corruptDownload=false,uploads=0,offline=false,unauthorized=false;const wireReceipts=new Map(),downloads=[];
   const json=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{"content-type":"application/json"}});
   const fetcher=async(path,opts)=>{
    if(offline)throw Error("Fixture offline");
@@ -45,14 +45,20 @@ export async function verifySyncSession(page){
     return json({id:batch.id,checksum,staged:true,applied:false});
    }
    if(p==="sync/commit"){
-    const {id,checksum,baseRevision}=JSON.parse(opts.body),row=staged.get(device+":"+id);
+    const {id,checksum,baseRevision,receiptPage}=JSON.parse(opts.body),row=staged.get(device+":"+id);
     if(!row||row.checksum!==checksum)return json({error:"stage missing"},400);
     const decoded=await createDocumentCodec({download:async({sha256})=>files.get(sha256)}).decodeBatch(row.batch);
     const plan=planReconciliation(server,decoded,{deviceId:device,baseRevision,validateState:validator});
     if(plan.status!=="candidate")return json(plan,409);
     server=plan.next;wireReceipts.set(server.revision,row.batch);commits++;
     if(lose){lose=false;throw Error("Simulated lost commit response");}
-    return json({status:"committed",applied:true,id,checksum,revision:server.revision});
+    const result={status:"committed",applied:true,id,checksum,revision:server.revision};
+    if(receiptPage===true&&server.revision===baseRevision+1){
+     directReceipts++;
+     result.receiptPage={status:"delta",sourceSnapshotId,after:baseRevision,through:server.revision,serverRevision:server.revision,next:server.revision,hasMore:false,documentWire:1,entries:[{revision:server.revision,deviceId:device,id,baseRevision,batch:forgeReceipt?{...row.batch,reason:"Forged receipt payload"}:row.batch}]};
+     forgeReceipt=false;
+    }
+    return json(result);
    }
    return json({error:"unexpected path"},404);
   };
@@ -156,7 +162,11 @@ export async function verifySyncSession(page){
    const B2=createSyncSession({db:target.db,deviceId:tablet,fetcher,validator});await B2.synchronize();
    const orderPeer=await readReviewSnapshot(target.db);
    const orderRecovery={pendingBefore:preOrder.pending.length,pendingIdentity:JSON.stringify(preOrder.pending)===JSON.stringify(reversed.pending),status:orderSync.status,sent:orderSync.sent,commits:commits-commitsBeforeOrder,pendingAfter:orderAfter.pending.length,peerProjects:orderPeer.localState.projects.length,peerPlans:orderPeer.localState.maintenancePlans.length,peerDocuments:orderPeer.localState.sourceDocuments.length,exactOriginals:orderPeer.localState.sourceDocuments.every(x=>[doc,doc2].some(d=>JSON.stringify(d)===JSON.stringify(x)))};
-   return {authorizationBlocked,setupChecks,homeJoin,attachmentResult,documentResult,orderRecovery,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits:commitsBeforeOrder};
+   await edit(a,"v","Receipt guard fixture");forgeReceipt=true;
+   const forged=await A.synchronize(),forgedPending=(await readReviewSnapshot(a)).pending.length;
+   const exactRetry=await A.synchronize(),forgedAfter=await readReviewSnapshot(a);
+   const receiptGuard={status:forged.status,code:forged.conflict?.code,pending:forgedPending,retrySent:exactRetry.sent,pendingAfter:forgedAfter.pending.length,directReceipts};
+   return {authorizationBlocked,setupChecks,homeJoin,attachmentResult,documentResult,orderRecovery,receiptGuard,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits:commitsBeforeOrder};
   }finally{for(const {db,name} of databases){db.close();await request(indexedDB.deleteDatabase(name));}}
  });
  assert.equal(result.authorizationBlocked,true);
@@ -173,4 +183,5 @@ export async function verifySyncSession(page){
  assert.equal(d.pendingDoc,1);assert.equal(d.retrySent,0);assert.equal(d.count,1);assert.equal(d.link,"receipt-log");
  assert.equal(d.originalUploads,1);assert.equal(d.senderDownloads,0);assert.equal(d.recipientDownloads,2);assert.ok(d.wireSize<4096);
  assert.deepEqual(result.orderRecovery,{pendingBefore:1,pendingIdentity:true,status:"synchronized",sent:1,commits:1,pendingAfter:0,peerProjects:2,peerPlans:2,peerDocuments:2,exactOriginals:true});
+ const guard=result.receiptGuard;assert.equal(guard.status,"review-required");assert.equal(guard.code,"unmatched-own-receipt");assert.equal(guard.pending,1);assert.equal(guard.retrySent,0);assert.equal(guard.pendingAfter,0);assert.ok(guard.directReceipts>=1);
 }

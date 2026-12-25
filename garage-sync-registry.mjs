@@ -100,7 +100,7 @@ export async function serveSyncRegistry(request,env,user,path){
      if(files.length&&env.GARAGE_SYNC_ATTACHMENTS!=="enabled")return json(503,{error:"Attachment synchronization is disabled."});
      for(const f of files){const stored=await bucket.get("sync-attachments/v1/"+user+"/"+f.sha256);if(!stored||stored.size!==f.size||await digest(await stored.arrayBuffer())!==f.sha256)return json(409,{status:"attachment-not-verified"});}
     }
-    const result=await persistRevision(bucket,user,batch,{deviceId:device,baseRevision:input.baseRevision,compactUnchangedDocuments:true,validateState:state=>[...validateSyncState(state),...attachmentIssues(state)]});
+    const result=await persistRevision(bucket,user,batch,{deviceId:device,baseRevision:input.baseRevision,compactUnchangedDocuments:true,returnReceiptPage:input.receiptPage===true&&env.GARAGE_SYNC_ATTACHMENTS==="enabled",validateState:state=>[...validateSyncState(state),...attachmentIssues(state)]});
     const applied=["committed","duplicate"].includes(result.status);
     const code=applied?200:result.status==="retry-required"?503:409;
     return json(code,{...result,id:input.id,checksum:input.checksum,applied});

@@ -4,6 +4,23 @@ import {SYNC_REVISION_MAX_BYTES,sizeLabel} from "./public/garage-sync-limits.mjs
 import {planReconciliation} from "./garage-sync-reconcile.mjs";
 const keyFor=user=>{if(!/^[a-f0-9]{64}$/.test(user))throw Error("Invalid sync principal");return "sync-revisions/v1/"+user+"/head.json";};
 const MAX=SYNC_REVISION_MAX_BYTES;
+const HASH=/^[a-f0-9]{64}$/;
+// Stored atomically with the authoritative head body by conditional R2 PUT.
+// No state/receipt payload or storage schema change.
+function revisionMetadata(value){
+ const revision=value.current?.revision,baseline=value.source?.snapshotId;
+ if(!Number.isSafeInteger(revision)||revision<0||!HASH.test(baseline||"")||value.history?.length!==revision||value.current?.applied?.length!==revision)return {};
+ return {customMetadata:{syncHeadMetadata:"1",syncRevision:String(revision),syncSourceSnapshotId:baseline,syncHistoryCount:String(revision),syncAppliedCount:String(revision)}};
+}
+// Only empty-delta responses can use this authoritative head metadata.
+// Legacy heads and any malformed metadata fall back to full verified reads.
+export async function readRevisionHeadMetadata(bucket,user){
+ if(typeof bucket.head!=="function")return null;
+ const object=await bucket.head(keyFor(user));if(!object||typeof object.etag!=="string"||!object.etag||!Number.isSafeInteger(object.size)||object.size<1||object.size>MAX)return null;
+ const m=object.customMetadata||{},revision=Number(m.syncRevision);
+ if(m.syncHeadMetadata!=="1"||!Number.isSafeInteger(revision)||revision<0||String(revision)!==m.syncRevision||m.syncHistoryCount!==m.syncRevision||m.syncAppliedCount!==m.syncRevision||!HASH.test(m.syncSourceSnapshotId||""))return null;
+ return {revision,sourceSnapshotId:m.syncSourceSnapshotId};
+}
 const encode=value=>{const bytes=new TextEncoder().encode(JSON.stringify(value));if(bytes.byteLength>MAX)throw Error("Revision storage limit");return bytes;};
 async function read(bucket,key){
  const object=await bucket.get(key);if(!object)return null;
@@ -17,8 +34,8 @@ export async function initializeRevision(bucket,user,state,validateState,source=
  if(typeof validateState!=="function"||!state||typeof state!=="object"||Array.isArray(state))throw Error("Invalid baseline");
  const issues=validateState(state);if(!Array.isArray(issues)||issues.length)throw Error("Invalid baseline");
  const codec=createStoredDocumentCodec(bucket,user),compactState=await codec.encodeState(state);
- const bytes=encode({version:1,current:{revision:0,state:compactState,tombstones:[],applied:[]},history:[],...(source?{source}:{})});
- const written=await bucket.put(key,bytes,{onlyIf:{etagDoesNotMatch:"*"},httpMetadata:{contentType:"application/json"}});
+ const value={version:1,current:{revision:0,state:compactState,tombstones:[],applied:[]},history:[],...(source?{source}:{})},bytes=encode(value);
+ const written=await bucket.put(key,bytes,{onlyIf:{etagDoesNotMatch:"*"},httpMetadata:{contentType:"application/json"},...revisionMetadata(value)});
  return {status:written?"initialized":"already-initialized"};
 }
 export async function readRevision(bucket,user,{compact=false}={}){
@@ -50,8 +67,18 @@ export async function persistRevision(bucket,user,batch,options){
   for(const receipt of result.next.applied)compactApplied.push({...receipt,batch:await codec.encodeBatch(receipt.batch,{allowReference:true})});
   const value={...stored.value,current:{...result.next,state:compactState,applied:compactApplied},history:[...stored.value.history,{revision:result.revision,deviceId:options.deviceId,batchId:batch.id,baseRevision:options.baseRevision}]};
   let bytes;try{bytes=encode(value);}catch(e){if(e.message!=="Revision storage limit")throw e;return {status:"review-required",conflict:{code:"revision-capacity",limitBytes:MAX},error:"Revision history has reached its "+sizeLabel(MAX)+" storage budget. Pending operations retained."};}
-  const written=await bucket.put(key,bytes,{onlyIf:{etagMatches:stored.etag},httpMetadata:{contentType:"application/json"}});
-  if(written)return {status:"committed",revision:result.revision};
+  const written=await bucket.put(key,bytes,{onlyIf:{etagMatches:stored.etag},httpMetadata:{contentType:"application/json"},...revisionMetadata(value)});
+  if(written){
+   const response={status:"committed",revision:result.revision};
+   // Exact persisted receipt; only contiguous CAS success may be used as
+   // a single-entry delta page. Duplicate/concurrent commits use normal pull.
+   if(options.returnReceiptPage===true&&result.revision===options.baseRevision+1&&HASH.test(value.source?.snapshotId||"")){
+    const r=compactApplied.at(-1);
+    if(r?.revision===result.revision&&r.id===batch.id&&r.deviceId===options.deviceId&&r.baseRevision===options.baseRevision)
+     response.receiptPage={status:"delta",sourceSnapshotId:value.source.snapshotId,after:options.baseRevision,through:result.revision,serverRevision:result.revision,next:result.revision,hasMore:false,documentWire:1,entries:[{revision:r.revision,deviceId:r.deviceId,id:r.id,baseRevision:r.baseRevision,batch:r.batch}]};
+   }
+   return response;
+  }
  }
  return {status:"retry-required"};
 }

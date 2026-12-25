@@ -1,0 +1,23 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {forwardStateFingerprint} from "../garage-sync-forward-audit.mjs";
+const html=readFileSync(new URL("../docs/garage-private-export-verifier.html",import.meta.url),"utf8");
+const script=html.slice(html.indexOf("<script>")+8,html.lastIndexOf("</script>"));
+const state={schemaVersion:9,maintenanceSetupVersion:2,vehicles:[{id:"v",name:"Fixture"}],logs:[{id:"l",vehicleId:"v",date:"2026-12-25"}],projects:[],inventory:[],inventoryLedger:[],vendorOrders:[],toolInventory:[],maintenancePlans:[],archivedMaintenance:[]};
+const bytes=Buffer.from(JSON.stringify({...state,savedAt:"2026-12-25T00:00:00Z"}));
+test("offline verifier uses exact server fingerprint and returns only safe receipt, with CSP network denial",async()=>{
+ assert.match(html,/connect-src 'none'/);assert.match(html,/form-action 'none'/);assert.doesNotMatch(html,/<script[^>]+src=/i);
+ const fingerprint=await forwardStateFingerprint(state),nodes=Object.fromEntries(["file","revision","expected","status","verify","receipt","receiptLabel"].map(id=>[id,{value:"",dataset:{},hidden:true}]));
+ let click;nodes.verify.addEventListener=(event,fn)=>{assert.equal(event,"click");click=fn;};
+ nodes.file.files=[{size:bytes.length,arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length)}];
+ const context={getElementById:id=>nodes[id]};
+ const network=()=>{throw Error("Offline verifier cannot use network");};
+ new Function("document","location","fetch",script)(context,{hash:"#revision=26&fingerprint="+fingerprint},network);
+ assert.equal(nodes.revision.value,"26");assert.equal(nodes.expected.value,fingerprint);
+ await click();assert.equal(nodes.status.dataset.tone,"ok");
+ const receipt=JSON.parse(nodes.receipt.value);assert.deepEqual(receipt,{status:"private-export-matches-source",sha256:createHash("sha256").update(bytes).digest("hex"),bytes:bytes.length,fingerprint,revision:26});
+ nodes.expected.value="f".repeat(64);await click();assert.equal(nodes.status.dataset.tone,"bad");assert.equal(JSON.parse(nodes.receipt.value).status,"private-export-state-differs");
+ nodes.expected.value="";nodes.revision.value="";await click();assert.equal(nodes.status.dataset.tone,"warn");assert.equal(JSON.parse(nodes.receipt.value).status,"private-export-verified");
+});

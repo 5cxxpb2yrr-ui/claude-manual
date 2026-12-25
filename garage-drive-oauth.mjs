@@ -1,5 +1,6 @@
 import {garageEnvironment} from "./garage-environment.mjs";
-import {mirrorDriveSnapshot} from "./garage-drive-backup.mjs";
+import {mirrorDriveSnapshot,mirrorDriveSnapshotChunks} from "./garage-drive-backup.mjs";
+import {getLargeBackupManifest,readLargeBackupChunk} from "./garage-large-backup.mjs";
 // Google OAuth connection. Refresh credentials stay encrypted at rest.
 const CLIENT_ID="73978672613-r5snrpnbtkk21uneq7eudtr6f634sde5.apps.googleusercontent.com";
 const SCOPE="https://www.googleapis.com/auth/drive.file";
@@ -105,10 +106,11 @@ export async function serveDriveOAuth(request,env,user,path,{fetcher=(url,option
    if(!folderIdPattern.test(credential.folderId||""))return reply(409,{error:"Authorize a backup folder first."});
    if(!/^[a-f0-9]{64}$/.test(data.id||""))return reply(400,{error:"Invalid R2 snapshot identifier."});
    const stored=await env.GARAGE_BACKUPS.get("v1/"+user+"/"+data.id);
-   if(!stored)return reply(404,{error:"R2 backup not found."});
-   if(stored.size>16*1024*1024)return reply(413,{error:"Snapshot exceeds Drive mirror limit."});
+   const large=stored?null:await getLargeBackupManifest(env.GARAGE_BACKUPS,user,data.id);
+   if(!stored&&!large)return reply(404,{error:"R2 backup not found."});
+   if(stored&&stored.size>16*1024*1024)return reply(413,{error:"Legacy snapshot exceeds Drive mirror limit."});
    if(refreshed.refresh_token)await saveCredential(env,user,{...credential,refreshToken:refreshed.refresh_token});
-   const result=await mirrorDriveSnapshot({token:refreshed.access_token,folderId:credential.folderId,bytes:new Uint8Array(await stored.arrayBuffer()),checksum:data.id,environment},fetcher);
+   const result=large?await mirrorDriveSnapshotChunks({token:refreshed.access_token,folderId:credential.folderId,manifest:large.manifest,readChunk:index=>readLargeBackupChunk(env.GARAGE_BACKUPS,user,large.manifest,index),environment},fetcher):await mirrorDriveSnapshot({token:refreshed.access_token,folderId:credential.folderId,bytes:new Uint8Array(await stored.arrayBuffer()),checksum:data.id,environment},fetcher);
    return reply(200,result);
   }catch(e){
    if(e?.safeCode==="invalid_grant"||e?.message?.startsWith("Google Drive authorization expired"))

@@ -89,6 +89,9 @@ test("supplemental outline comparison preserves exact factory evidence and never
  const packet=buildPreparationPacket({...scoped,reviewedGuide:reviewed});
  const html=planner.renderRepairPacketHtml(packet);
  assert.match(html,/Technician-reviewed supplemental guide/);assert.match(html,/https:\/\/example.org\/guide/);assert.match(html,/Unmatched tip/);
+ assert.match(html,/Factory reference \/v\/0\/0\/123 · step 1/);
+ assert.equal((html.match(/1\. Fixture operation/g)||[]).length,1,"Factory step appears exactly once in the printout");
+ assert.equal(packet.reviewedGuide.rows[0].factory.label,factory[0].label,"Saved factory reconciliation retains the exact label");
  assert.equal(packet.reviewedGuide.current,true);
  assert.equal(buildPreparationPacket({...revised,reviewedGuide:reviewed}).reviewedGuide.current,false);
 });

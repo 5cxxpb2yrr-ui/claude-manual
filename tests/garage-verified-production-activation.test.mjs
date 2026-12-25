@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {parseActivationRef,verifyActivationEvidence,createR2ReadClient,driveCredentialAvailability} from "../scripts/prepare-verified-production-activation.mjs";
+import {parseActivationRef,verifyActivationEvidence,createR2ReadClient,driveCredentialAvailability,sanitizedActivationFailure} from "../scripts/prepare-verified-production-activation.mjs";
 const owner="c".repeat(64),repo="5cxxpb2yrr-ui/claude-manual",actor="5cxxpb2yrr-ui",commit="a".repeat(40),nonce="b".repeat(16),ref="production-activate/"+commit+"/"+nonce,now=Date.parse("2026-12-25T00:00:00Z"),enc=new TextEncoder(),sha=b=>createHash("sha256").update(b).digest("hex"),bytes=x=>enc.encode(JSON.stringify(x)),SOURCE="motornote-backups-preview",DEST="motornote-backups";
 const event={repository:repo,actor,owner:actor,eventName:"create",event:{ref_type:"branch",ref,repository:{full_name:repo}},sha:commit,ref:"refs/heads/"+ref};
 const job=parseActivationRef(event);
@@ -106,4 +106,18 @@ test("Drive diagnostics report boolean readiness only without relaxing existing 
  assert.deepEqual(driveCredentialAvailability({}),{clientSecretPresent:false,encryptionKeyValid:false});
  assert.deepEqual(driveCredentialAvailability({GOOGLE_DRIVE_CLIENT_SECRET:"x".repeat(16),GOOGLE_DRIVE_ENCRYPTION_KEY:"a".repeat(64)}),{clientSecretPresent:true,encryptionKeyValid:true});
  assert.deepEqual(driveCredentialAvailability({GOOGLE_DRIVE_CLIENT_SECRET:"short",GOOGLE_DRIVE_ENCRYPTION_KEY:"bad"}),{clientSecretPresent:false,encryptionKeyValid:false});
+});
+
+test("diagnostic output preserves exact R2 stage codes including digits and redacts any unapproved exception",async()=>{
+ const f=fixture();
+ for(const code of ["r2-read-authorization-unavailable","r2-network-unavailable","r2-network-timeout","r2-object-size-unverified"]){
+  try{await f.verify({read:async()=>{throw new Error(code);}});assert.fail("Expected read failure");}
+  catch(e){assert.equal(sanitizedActivationFailure(e),"activation-marker-read:"+code);}
+  assert.equal(sanitizedActivationFailure(new Error(code)),code);
+ }
+ assert.equal(sanitizedActivationFailure(new Error("source-original-list:r2-list-json-invalid")),"source-original-list:r2-list-json-invalid");
+ assert.equal(sanitizedActivationFailure(new Error("production-drive-credentials-required")),"production-drive-credentials-required");
+ const generic="Private activation evidence unavailable; production not activated.";
+ for(const raw of ["private-token-value","activation-marker-read:private-token-value","arbitrary-stage:r2-network-unavailable","r2-network-unavailable:secret","activation-marker-read:r2-network-unavailable:secret","secret 123 https://example.invalid/credential","r2-network-unavailable\nprivate-secret"])assert.equal(sanitizedActivationFailure(new Error(raw)),generic);
+ assert.equal(sanitizedActivationFailure(null),generic);
 });

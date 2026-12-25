@@ -1,0 +1,93 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {auditSyncMigration} from "../garage-sync-migration-audit.mjs";
+import {auditForwardMigration} from "../garage-sync-forward-audit.mjs";
+import {previewOrigin,productionOrigin} from "../garage-environment.mjs";
+import {confirmBaseline} from "../garage-sync-baseline.mjs";
+import {persistRevision,readRevision} from "../garage-sync-persistence.mjs";
+import {validateSyncState} from "../garage-sync-validator.mjs";
+import {planClientPull} from "../public/garage-sync-client.mjs";
+
+const owner="c".repeat(64),device="12345678-1234-4234-8234-123456789abc";
+const sourceOrigin=previewOrigin,destinationOrigin=productionOrigin;
+const headKey="sync-revisions/v1/"+owner+"/head.json",digest=bytes=>createHash("sha256").update(bytes).digest("hex");
+const date="2026-12-17T00:00:00.000Z";
+function fixtureBucket(){
+ const objects=new Map();let sequence=0,writes=0;
+ const bucket={get:async key=>objects.get(key)||null,list:async({prefix})=>({objects:[...objects.keys()].filter(k=>k.startsWith(prefix)).map(key=>({key})),truncated:false}),put:async(key,bytes,{onlyIf}={})=>{
+  writes++;const previous=objects.get(key);
+  if(onlyIf?.etagDoesNotMatch==="*"&&previous||onlyIf?.etagMatches&&previous?.etag!==onlyIf.etagMatches)return null;
+  const value=Uint8Array.from(bytes),etag=String(++sequence);
+  objects.set(key,{etag,size:value.byteLength,text:async()=>new TextDecoder().decode(value),arrayBuffer:async()=>value.buffer.slice(0)});
+  return {etag};
+ }};
+ return {objects,bucket,writes:()=>writes};
+}
+async function fixture(){
+ const source=fixtureBucket(),target=fixtureBucket();
+ const pdf=Buffer.concat([Buffer.from("%PDF-1.4\n% disposable original\n"),Buffer.alloc(1024*1024+9,65),Buffer.from("\n%%EOF")]);
+ const sha256=digest(pdf),fileKey="sync-attachments/v1/"+owner+"/"+sha256;
+ const log={id:"service-fixture",vehicleId:"v",date:"2026-12-17"};
+ const document={id:"document-"+sha256,textHash:digest("Fixture receipt"),text:"Fixture receipt",kind:"invoice",links:[{kind:"service",id:log.id,label:"Fixture service"}],source:{sha256,size:pdf.length,type:"application/pdf",name:"fixture.pdf",base64:pdf.toString("base64")}};
+ const obsolete={id:"obsolete",name:"Spare"};
+ const baseline={schemaVersion:9,maintenanceSetupVersion:2,vehicles:[{id:"v",name:"Scion"},obsolete],inventory:[],inventoryLedger:[],logs:[log],projects:[],maintenancePlans:[],archivedMaintenance:[],vendorOrders:[],toolInventory:[],sourceDocuments:[document]};
+ const bytes=Buffer.from(JSON.stringify(baseline)),backupKey="v1/"+owner+"/"+digest(bytes);
+ await source.bucket.put(backupKey,bytes);
+ assert.equal((await confirmBaseline(source.bucket,owner,digest(bytes),device,{attachmentsEnabled:true})).status,"initialized");
+ const edit={version:1,id:"edit",sequence:1,reason:"Fixture edit",reviewRequired:false,createdAt:date,operations:[{kind:"delete",collection:"vehicles",recordId:obsolete.id,before:obsolete}]};
+ assert.equal((await persistRevision(source.bucket,owner,edit,{deviceId:device,baseRevision:0,validateState:validateSyncState})).status,"committed");
+ const input={source:source.bucket,destination:target.bucket,owner,sourceOrigin,destinationOrigin,expectedRevision:1,deviceChecks:[{origin:sourceOrigin,revision:1,pending:0}]};
+ const copy=async key=>target.bucket.put(key,new Uint8Array(await source.objects.get(key).arrayBuffer()));
+ return {source,target,input,backupKey,fileKey,pdf,document,copy};
+}
+async function forwardFixture(){
+ const f=await fixture();
+ await f.copy(f.backupKey);await f.copy(f.fileKey);await f.copy(headKey);
+ // The previous destination has a fully committed revision 1.
+ const old=await readRevision(f.source.bucket,owner),log=old.current.state.logs[0];
+ const batch={version:1,id:"next-edit",sequence:2,reason:"Fixture service note",reviewRequired:false,createdAt:date,operations:[{kind:"update",collection:"logs",recordId:log.id,before:log,after:{...log,notes:"New preview-only service record"}}]};
+ assert.equal((await persistRevision(f.source.bucket,owner,batch,{deviceId:device,baseRevision:1,validateState:validateSyncState})).status,"committed");
+ const state=(await readRevision(f.source.bucket,owner)).current.state,backup=Buffer.from(JSON.stringify({...state,savedAt:"2026-12-25T00:00:00Z"})),freshBackupId=digest(backup);
+ await f.source.bucket.put("v1/"+owner+"/"+freshBackupId,backup);
+ await f.source.bucket.put("devices/v1/"+owner+"/"+device,Buffer.from("{}"));
+ const input={source:f.source.bucket,destination:f.target.bucket,owner,expectedRevision:2,expectedDestinationRevision:1,freshBackupId,deviceChecks:[{id:device,origin:previewOrigin,revision:2,pending:0,conflicts:0,paused:true}]};
+ return {...f,input,freshBackupId};
+}
+test("forward read-only audit proves full replay, ancestor, retained old head, and immutable copy plan",async()=>{
+ const f=await forwardFixture(),before=[f.source.writes(),f.target.writes()];
+ const r=await auditForwardMigration(f.input);
+ assert.equal(r.status,"forward-ancestry-verified-no-copy",JSON.stringify(r));
+ assert.equal(r.sourceRevision,2);assert.equal(r.destinationRevision,1);
+ assert.equal(r.sourceBackups,2);assert.equal(r.sourceAttachments,1);
+ assert.equal(r.sourceDevices,1);assert.equal(r.productionActivationAuthorized,false);
+ assert.equal(r.destinationHead.etag,f.target.objects.get(headKey).etag);
+ assert.equal(r.sourceHead.etag,f.source.objects.get(headKey).etag);
+ assert.equal(r.immutable.find(x=>x.key.endsWith(f.freshBackupId)).copy,"create-only");
+ assert.equal(r.immutable.find(x=>x.key===f.fileKey).copy,"retain");
+ assert.match(r.retainOldHeadAt,/migration-recovery\/v1\//);
+ assert.deepEqual([f.source.writes(),f.target.writes()],before);
+ // The established release audit still rejects the old destination.
+ assert.equal((await auditSyncMigration({...f.input,sourceOrigin:previewOrigin,destinationOrigin:productionOrigin})).code,"destination-head-differs");
+});
+test("forward audit refuses unpaused/missing device, wrong fresh snapshot, and drift",async()=>{
+ const f=await forwardFixture();
+ for(const change of [{deviceChecks:[]},{deviceChecks:[{...f.input.deviceChecks[0],paused:false}]},{deviceChecks:[{...f.input.deviceChecks[0],pending:1}]},{deviceChecks:[{...f.input.deviceChecks[0],conflicts:1}]}])
+  assert.equal((await auditForwardMigration({...f.input,...change})).code,"device-barrier");
+ assert.equal((await auditForwardMigration({...f.input,freshBackupId:f.backupKey.split("/").at(-1)})).code,"fresh-backup-differs");
+ await f.source.bucket.put("devices/v1/"+owner+"/old-device",Buffer.from("{}"));
+ assert.equal((await auditForwardMigration(f.input)).code,"device-barrier");
+ f.source.objects.delete("devices/v1/"+owner+"/old-device");
+ const old=f.target.objects.get(headKey),bad=JSON.parse(await old.text());bad.current.state.logs[0].notes="Divergent production-only edit";
+ await f.target.bucket.put(headKey,Buffer.from(JSON.stringify(bad)));
+ assert.equal((await auditForwardMigration(f.input)).code,"destination-not-ancestor");
+});
+test("forward audit refuses corrupted destination object, changed head or source listing",async()=>{
+ const f=await forwardFixture(),original=f.target.objects.get(f.fileKey);
+ await f.target.bucket.put(f.fileKey,Buffer.alloc(f.pdf.length,17));
+ assert.equal((await auditForwardMigration(f.input)).status,"blocked");
+ f.target.objects.set(f.fileKey,original);
+ const target=f.target.bucket,head=target.get;let count=0;
+ const moving={...target,get:async key=>{const object=await head(key);if(key===headKey&&++count>=3)return {...object,etag:"moved"};return object;}};
+ assert.equal((await auditForwardMigration({...f.input,destination:moving})).code,"source-or-destination-moved");
+});

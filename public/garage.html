@@ -412,7 +412,7 @@
 			<!-- ================= BOTTOM TAB BAR (PRIMARY MOBILE NAVIGATION) ================= -->
 <nav class="mn-nav fixed bottom-0 left-0 right-0 z-50" aria-label="MotorNote navigation">
  <button type="button" @click="currentTab='dashboard'" :aria-current="currentTab==='dashboard'?'page':null"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8v10H14v-7h-4v7H3z"/></svg><span>Home</span></button>
- <button type="button" @click="currentTab='projects'" :aria-current="currentTab==='projects'?'page':null"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v4H8zM6 6H4v15h16V6h-2M8 12h8M8 16h8"/></svg><span>Projects</span></button>
+ <button type="button" @click="openServiceWorkspace('upcoming')" :aria-current="isServiceWorkspace?'page':null"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v4H8zM6 6H4v15h16V6h-2M8 12h8M8 16h8"/></svg><span>Service</span></button>
  <button type="button" @click="modals.captureMenu=true" class="mn-capture" aria-label="Capture" :aria-expanded="modals.captureMenu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg><span>Capture</span></button>
  <button type="button" @click="currentTab='inventory'" :aria-current="currentTab==='inventory'?'page':null"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 7 9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10"/></svg><span>Inventory</span></button>
  <a :href="manualLink('/')" aria-label="Manuals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z"/></svg><span>Manuals</span></a>
@@ -439,7 +439,8 @@
 	x-transition:leave="transition ease-in duration-150"
 	x-transition:leave-start="translate-y-0"
 	x-transition:leave-end="translate-y-full"
-	class="fixed bottom-0 left-0 right-0 z-50 bg-zinc-900 border-t border-amber-500/30 rounded-t-2xl shadow-2xl max-h-[75vh] overflow-y-auto no-scrollbar"
+	role="dialog" aria-modal="true" aria-label="More destinations" @keydown.escape.window="modals.navMenu=false"
+ class="fixed bottom-0 left-0 right-0 z-50 bg-zinc-900 border-t border-amber-500/30 rounded-t-2xl shadow-2xl max-h-[75vh] overflow-y-auto no-scrollbar"
 	style="display: none; padding-bottom: env(safe-area-inset-bottom);"
 >
 	<div class="sticky top-0 bg-zinc-900 flex justify-between items-center px-4 pt-4 pb-3 border-b border-zinc-800/80">
@@ -447,9 +448,11 @@
 		<button type="button" aria-label="Close more menu" @click="modals.navMenu = false" class="text-zinc-500 hover:text-white p-2.5 -m-1 rounded-lg leading-none garage-labeled-close">Close</button>
 	</div>
 
-	<div class="p-3 space-y-3">
- <template x-for="group in groupedMoreTabs" :key="group.name"><section><h3 class="text-[10px] uppercase tracking-wide text-zinc-400 font-bold mb-1" x-text="group.name"></h3><div class="grid grid-cols-2 gap-2"><template x-for="tab in group.tabs" :key="tab.id"><button type="button" @click="currentTab=tab.id;modals.navMenu=false" class="garage-tap text-left px-3 py-2 rounded-lg text-xs font-bold bg-zinc-950 text-zinc-200 flex gap-2 items-center" :aria-current="currentTab===tab.id?'page':null"><span x-text="tab.icon"></span><span x-text="tab.label"></span></button></template></div></section></template>
- <button type="button" @click="openDocumentLibrary()" class="garage-tap w-full rounded-lg border border-amber-500/50 text-amber-300 font-bold">Document library</button><button type="button" @click="modals.navMenu=false;modals.serviceImport=true;serviceImportRows=[];serviceImportError='';serviceImportSummary=''" class="garage-tap w-full rounded-lg bg-amber-500 text-zinc-950 text-xs font-bold">Import Service History</button><div class="grid grid-cols-2 gap-2"><button type="button" @click="modals.navMenu=false;modals.importExport=true;checkDriveConnection(false)" class="garage-tap rounded-lg bg-zinc-950 text-xs font-bold text-zinc-200">Backup & export</button><a :href="dockUrl" class="garage-tap rounded-lg bg-zinc-950 flex items-center justify-center text-xs font-bold text-zinc-200">System Deck</a></div>
+	<div class="p-3 grid grid-cols-2 gap-2" data-more-destinations>
+ <button type="button" @click="openServiceWorkspace('completed')" class="garage-tap rounded-xl border border-zinc-700 bg-zinc-950 p-3 text-left font-bold text-white">Service History</button>
+ <button type="button" @click="currentTab='profile';modals.navMenu=false" class="garage-tap rounded-xl border border-zinc-700 bg-zinc-950 p-3 text-left font-bold text-white">Reference</button>
+ <button type="button" @click="currentTab='reports';modals.navMenu=false" class="garage-tap rounded-xl border border-zinc-700 bg-zinc-950 p-3 text-left font-bold text-white">Reports</button>
+ <button type="button" @click="currentTab='database';modals.navMenu=false" class="garage-tap rounded-xl border border-zinc-700 bg-zinc-950 p-3 text-left font-bold text-white">Data Management</button>
  </div></div>
  <template x-if="modals.documentLibrary"><div role="dialog" aria-modal="true" aria-label="Document library" class="fixed inset-0 z-[65] bg-zinc-950 flex justify-center"><div class="w-full max-w-2xl h-[100dvh] flex flex-col"><header class="p-3 border-b border-zinc-800 flex items-center justify-between gap-2 pt-[max(.75rem,env(safe-area-inset-top))]"><div><h2 class="text-lg font-bold text-amber-300">Document library</h2><p class="text-xs text-zinc-400">Private local originals and linked records</p></div><button type="button" @click="modals.documentLibrary=false" class="garage-tap border rounded-lg border-zinc-700 px-4 font-bold">Exit</button></header><main class="flex-1 overflow-y-auto p-3 space-y-3 pb-[max(.75rem,env(safe-area-inset-bottom))]"><template x-if="!selectedDocumentKey"><div class="space-y-3"><button type="button" @click="modals.documentLibrary=false;modals.captureMenu=true" class="garage-tap w-full rounded-lg bg-amber-500 text-zinc-950 font-bold">+ Import document</button><input type="search" aria-label="Search documents" x-model="documentLibraryQuery" placeholder="Filename, supplier, part number, text…" class="garage-tap w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3"><div class="grid grid-cols-3 gap-2"><template x-for="f in ['All','Shared','Receipts']" :key="f"><button type="button" @click="documentLibraryFilter=f" :aria-pressed="documentLibraryFilter===f" class="garage-tap rounded-lg border text-xs font-bold" :class="documentLibraryFilter===f?'border-amber-400 text-amber-300':'border-zinc-700 text-zinc-400'" x-text="f"></button></template></div><p class="text-xs text-zinc-400" x-text="filteredDocumentLibrary.length+' documents'"></p><details class="rounded-xl border border-zinc-700 p-3 space-y-2"><summary class="text-sm font-bold text-white">Offline originals · storage preparation</summary><p class="text-xs text-zinc-400">Optional: verify and cache original files before local storage migration. This temporarily uses additional storage. Existing records, backups and synchronization history stay unchanged.</p><button type="button" @click="verifyDocumentOriginals()" :disabled="documentVaultBusy||documentCommitBusy||syncWorking||backupBusy||syncReloadRequired" class="garage-tap w-full rounded-xl border border-amber-500 text-amber-300 font-bold">Verify and cache originals</button><p role="status" class="text-sm break-words" x-text="documentVaultMessage"></p><template x-if="documentVaultReport"><div class="text-xs text-zinc-300 space-y-1"><p x-text="documentVaultReport.originals+' unique originals verified'"></p><p x-text="(documentVaultReport.verifiedBytes/1048576).toFixed(2)+' MiB of verified original files'"></p><p>Live document record format retained for recovery compatibility.</p></div></template><div class="border-t border-zinc-700 pt-3 space-y-2"><p class="text-xs text-zinc-400">Reduce repeated file copies in inactive journal history already covered by your adopted baseline. Live documents, active changes and backups remain untouched. Reversible from verified originals.</p><button type="button" @click="maintainDocumentHistory(false)" :disabled="documentVaultBusy||syncWorking||backupBusy||syncReloadRequired" class="garage-tap w-full rounded-xl border border-amber-500 text-amber-300 font-bold">Compact covered history</button><button type="button" @click="maintainDocumentHistory(true)" :disabled="documentVaultBusy||syncWorking||backupBusy||syncReloadRequired" class="garage-tap w-full rounded-xl border border-zinc-700 text-sm">Restore inline history</button><p role="status" class="text-sm break-words" x-text="documentHistoryMessage"></p></div></details><template x-for="doc in filteredDocumentLibrary" :key="doc.key"><button type="button" @click="selectedDocumentKey=doc.key" class="garage-tap w-full text-left rounded-xl border border-zinc-800 bg-zinc-900 p-3 space-y-1"><strong class="block break-words" x-text="doc.name"></strong><p class="text-xs text-zinc-400" x-text="[doc.invoice?.vendor,doc.invoice?.date,doc.links.length+' linked records'].filter(Boolean).join(' · ')"></p><p class="text-xs text-amber-300" x-text="doc.legacy?'Existing receipt':'Shared document'"></p></button></template><p x-show="!filteredDocumentLibrary.length" class="text-sm text-zinc-400">No matching documents.</p></div></template><template x-if="selectedLibraryDocument"><div class="space-y-3"><button type="button" @click="selectedDocumentKey=null" class="garage-tap text-amber-300 font-bold">← All documents</button><h3 class="text-lg font-bold break-words" x-text="selectedLibraryDocument.name"></h3><p class="text-sm text-zinc-400" x-text="[selectedLibraryDocument.invoice?.vendor,selectedLibraryDocument.invoice?.orderNumber,selectedLibraryDocument.invoice?.date].filter(Boolean).join(' · ')"></p><p x-show="selectedLibraryDocument.invoice?.totals?.total!=null" class="text-sm" x-text="'Source total: '+inventoryMoney(selectedLibraryDocument.invoice?.totals?.total)"></p><button type="button" @click="downloadUniversalSource(selectedLibraryDocument)" class="garage-tap w-full rounded-lg bg-amber-500 text-zinc-950 font-bold">Open original document</button><section class="rounded-lg border border-zinc-800 p-3 space-y-2"><h4 class="font-bold">Linked records</h4><template x-for="link in selectedLibraryDocument.links" :key="link.kind+':'+link.id"><button type="button" :disabled="!documentRecordTarget(link)" @click="openDocumentRecord(link)" class="garage-tap block w-full text-left border-t border-zinc-800 text-sm text-amber-300 disabled:text-zinc-500" x-text="link.kind+': '+link.label+(documentRecordTarget(link)?' →':' · unavailable')"></button></template></section><button x-show="!selectedLibraryDocument.legacy&&selectedLibraryDocument.kind!=='product-lookup'" type="button" @click="reopenSharedDocument(selectedLibraryDocument.id)" class="garage-tap w-full rounded-lg border border-amber-500/60 text-amber-300 font-bold">Create additional linked records</button><template x-for="spec in selectedLibraryDocument.productEvidence||[]" :key="spec.sourceUrl"><section class="rounded-lg border border-zinc-800 p-3 space-y-2"><h4 class="font-bold">Retrieved product metadata</h4><strong x-text="spec.description"></strong><pre class="whitespace-pre-wrap break-words text-xs text-zinc-400" x-text="JSON.stringify(spec,null,2)"></pre></section></template><details class="rounded-lg border border-zinc-800 p-3"><summary class="garage-tap text-sm font-bold">Extracted text</summary><pre class="whitespace-pre-wrap break-words text-xs text-zinc-400" x-text="selectedLibraryDocument.text||'No extracted text retained.'"></pre></details></div></template></main></div></div></template>
 <template x-if="modals.captureMenu"><div class="fixed inset-0 z-[60] bg-black/75 flex items-end justify-center" @click.self="modals.captureMenu=false" @keydown.escape.window="modals.captureMenu=false" role="dialog" aria-modal="true" aria-label="Capture menu"><div class="w-full max-w-md bg-zinc-900 rounded-t-2xl border border-zinc-800 p-3 space-y-2 overflow-y-auto max-h-[85dvh]" style="padding-bottom:max(12px,env(safe-area-inset-bottom))">
@@ -554,7 +557,14 @@
 <template x-if="historicalStockDraft"><div role="dialog" aria-modal="true" aria-label="Register historical stock" class="fixed inset-0 z-[75] bg-black/85 flex items-center justify-center p-3"><div class="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-zinc-900 border border-blue-400/40 rounded-2xl p-4 space-y-3"><div class="flex justify-between items-center"><h3 class="font-bold">Register stock on hand</h3><button type="button" @click="historicalStockDraft=null" :disabled="historicalStockBusy" class="garage-tap px-3">Exit</button></div><p class="font-bold break-words" x-text="historicalStockDraft.description"></p><p class="text-xs text-zinc-400" x-text="historicalStockDraft.vendor+' · '+historicalStockDraft.orderedDate"></p><p class="text-xs text-amber-300">Count only items physically on hand today. Do not include installed or previously consumed items. This is not a new purchase or order receipt.</p><label class="block text-sm">Quantity from this purchase still on hand<input type="number" min="0" step="any" inputmode="decimal" x-model="historicalStockDraft.quantity" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg p-3"></label><p class="text-xs text-zinc-400" x-text="'Maximum unallocated purchase quantity: '+historicalStockDraft.remaining+' '+historicalStockDraft.unit"></p><label class="block text-sm">Confirmed vehicle compatibility<select x-model="historicalStockDraft.fitment" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg p-3" x-mn-picker="Vehicle compatibility"><option value="">Choose vehicle</option><option>Universal</option><template x-for="v in vehicles" :key="v.id"><option :value="v.name" x-text="v.name"></option></template></select></label><label class="block text-sm">Manufacturer part number (optional)<input x-model="historicalStockDraft.partNumber" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg p-3"></label><div class="space-y-2"><p class="font-bold text-sm">Existing stock reconciliation</p><input type="search" x-model="historicalStockDraft.search" placeholder="Search inventory name or part number" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg p-3"><button type="button" @click="historicalStockDraft.stockId=''" :aria-pressed="!historicalStockDraft.stockId" class="garage-tap w-full border rounded-lg p-2 text-left" :class="!historicalStockDraft.stockId?'border-blue-400':'border-zinc-700'">Create new stock record</button><template x-for="part in historicalStockCandidates" :key="part.id"><button type="button" @click="historicalStockDraft.stockId=String(part.id)" :aria-pressed="historicalStockDraft.stockId===String(part.id)" class="garage-tap w-full border rounded-lg p-2 text-left" :class="historicalStockDraft.stockId===String(part.id)?'border-blue-400':'border-zinc-700'"><strong class="block break-words" x-text="part.displayDescription||part.description"></strong><small class="block text-zinc-400" x-text="(part.partNumber||'No part number')+' · '+part.quantity+' '+(part.unit||'each')+' already recorded'"></small></button></template><p class="text-xs text-zinc-400" x-text="historicalStockDraft.stockId?'Link existing stock only; its balance and cost stay unchanged.':'New stock uses the explicitly counted quantity and original item price.'"></p></div><label class="garage-tap flex gap-2 items-center"><input type="checkbox" x-model="historicalStockDraft.verified" class="w-5 h-5">I confirm the physical count and item identity.</label><p role="alert" class="text-sm text-rose-300" x-text="historicalStockError"></p><button type="button" @click="saveHistoricalStock()" :disabled="historicalStockBusy||!historicalStockDraft.verified" class="garage-tap w-full rounded-xl bg-blue-600 text-white font-bold disabled:opacity-40">Confirm stock reconciliation</button></div></div></template>
 <!-- ================= MAIN CONTENT AREA ================= -->
 			<main class="garage-main flex-1 px-4 sm:px-6 pt-5 pb-24 z-10">
-				<!-- 1. DASHBOARD TAB -->
+				<section x-show="isServiceWorkspace" data-service-workspace class="space-y-3 mb-4">
+ <div><p class="mn-eyebrow">GarageNote</p><h1 class="text-xl font-black text-white">Service</h1><p class="text-xs text-zinc-400">Recommendations, active repairs and completed work in one place.</p></div>
+ <div class="grid grid-cols-3 gap-2" role="group" aria-label="Service workspace">
+ <button type="button" @click="openServiceWorkspace('upcoming')" :aria-pressed="serviceWorkspaceView==='upcoming'" :class="serviceWorkspaceView==='upcoming'?'border-amber-400 text-amber-300 bg-amber-500/10':'border-zinc-700 text-zinc-300'" class="garage-tap rounded-xl border text-xs font-bold px-1">Upcoming</button>
+ <button type="button" @click="openServiceWorkspace('active')" :aria-pressed="serviceWorkspaceView==='active'" :class="serviceWorkspaceView==='active'?'border-amber-400 text-amber-300 bg-amber-500/10':'border-zinc-700 text-zinc-300'" class="garage-tap rounded-xl border text-xs font-bold px-1">Active work</button>
+ <button type="button" @click="openServiceWorkspace('completed')" :aria-pressed="serviceWorkspaceView==='completed'" :class="serviceWorkspaceView==='completed'?'border-amber-400 text-amber-300 bg-amber-500/10':'border-zinc-700 text-zinc-300'" class="garage-tap rounded-xl border text-xs font-bold px-1">Completed</button>
+ </div></section>
+ <!-- 1. DASHBOARD TAB -->
 				<template x-if="currentTab === 'dashboard'"><div class="space-y-6" data-garage-tab="dashboard">
 					<div class="space-y-3"><template x-for="mission in [garageMission]" :key="'garage-mission'"><section class="space-y-3" x-data="{missionGroup:''}">
  <div class="mn-mission-heading"><div><p class="mn-eyebrow">MotorNote</p><h1>Mission Control</h1></div><span>All vehicles</span></div>
@@ -627,7 +637,7 @@
    <section x-show="vehiclePanel==='Scheduled maintenance'" aria-label="Schedule details">						<div class="mt-2 pt-3 border-t border-zinc-800 space-y-3">
 							<div class="flex items-start justify-between gap-3">
 								<p class="text-xs text-zinc-400">Nearest upcoming factory interval; low-confidence estimates need service-history confirmation.</p>
-								<button type="button" @click="$refs.vehicleDialog.close();currentTab = 'predictive'" class="garage-tap text-sm font-bold text-amber-400 shrink-0">View Schedule →</button>
+								<button type="button" @click="$refs.vehicleDialog.close();openServiceWorkspace('upcoming')" class="garage-tap text-sm font-bold text-amber-400 shrink-0">View Schedule →</button>
 							</div>
 							<template x-if="nextScheduledMaintenance">
 							<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -655,7 +665,7 @@
 				<!-- 2. ADVANCED ANALYTICS DASHBOARD TAB -->
 				<template x-if="currentTab === 'analytics'"><div class="space-y-6" data-garage-tab="analytics">
 					<div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-						<div><h2 class="text-xl font-bold text-white">Advanced Analytics & Cost Forecasting 2.0</h2><p class="text-xs text-zinc-400">Ownership cost, spending trends, cost-per-mile, fleet efficiency and projected maintenance liability.</p></div>
+						<div><button type="button" @click="currentTab='reports'" class="garage-tap text-amber-300 font-bold">← Service reports</button><h2 class="text-xl font-bold text-white">Advanced Analytics & Cost Forecasting 2.0</h2><p class="text-xs text-zinc-400">Ownership cost, spending trends, cost-per-mile, fleet efficiency and projected maintenance liability.</p></div>
 						<div class="flex gap-2"><select x-model="analyticsPeriod" class="bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white" x-mn-picker="Analytics period"><option value="3m">Last 3 Months</option><option value="6m">Last 6 Months</option><option value="12m">Last 12 Months</option><option value="all">All Time</option></select><select x-model="analyticsVehicleId" class="bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white" x-mn-picker="Analytics vehicle"><option value="all">All Vehicles</option><template x-for="v in vehicles" :key="'analytics-v-'+v.id"><option :value="v.id" x-text="v.name"></option></template></select></div>
 					</div>
 
@@ -681,43 +691,27 @@
 				</div></template>
 
 				<!-- 3. PREDICTIVE MAINTENANCE ENGINE TAB -->
-				<template x-if="currentTab === 'predictive'"><div class="space-y-6" data-garage-tab="predictive">
-					<div class="flex justify-between items-center">
-						<div>
-							<h2 class="text-xl font-bold text-white">
-								Dynamic Predictive Maintenance Engine
-							</h2>
-							<p class="text-xs text-zinc-400">
-								Automated service projections calculated against
-								current odometer reading & historical log dates
-							</p>
-						</div>
-					</div>
-
-					<section class="glass-panel p-3 space-y-2" aria-label="Installed components"><div class="flex justify-between items-center gap-2"><h3 class="font-bold text-sm">Installed components</h3><button type="button" @click="openInstalledComponent()" class="garage-tap text-amber-300 font-bold">+ Register</button></div><p x-show="!(activeVehicle?.motorNoteInstalledComponentsV1||[]).length" class="text-xs text-zinc-400">No components registered.</p><template x-for="c in (activeVehicle?.motorNoteInstalledComponentsV1||[])" :key="c.id"><div class="rounded-lg border border-zinc-700 p-3 space-y-1"><p class="font-bold break-words" x-text="c.name"></p><p class="text-xs text-zinc-400" x-text="c.kind+' · '+(c.date||'Installation date unknown')+' · '+(c.mileage==null?'Mileage unknown':c.mileage.toLocaleString()+' mi')"></p><p x-show="c.schedule" class="text-xs text-emerald-300" x-text="c.retiredAt?'Historical component':c.schedule?.serviceName+' · '+c.schedule?.intervalMiles+' mi / '+c.schedule?.intervalDays+' days'"></p><p x-show="c.retiredAt" class="text-xs text-zinc-400">Retired from active service</p><button type="button" x-show="!c.retiredAt" @click="retireInstalledComponent(activeVehicle.id,c.id)" :disabled="installedComponentBusy" class="garage-tap text-amber-300">Retire component</button></div></template></section>
-<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-<template x-for="item in predictiveItems.map(p=>({...p,vehicleId:activeVehicle.id,vehicleName:activeVehicle.name}))" :key="item.id"><div x-html="predictiveCardMarkup"></div></template>
-					</div>
-				</div></template>
+				<template x-if="currentTab === 'predictive'"><div data-garage-tab="predictive" x-init="openServiceWorkspace('upcoming')"></div></template>
 
 				<!-- MAINTENANCE WORKFLOW 2.0 -->
 				<template x-if="currentTab === 'maintenance'"><div class="space-y-6" data-garage-tab="maintenance">
 					<div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-						<div><h2 class="text-xl font-bold text-white">Maintenance Planner 2.0</h2><p class="text-xs text-zinc-400">Turn predictive maintenance into planned, trackable work.</p></div>
-						<button @click="openMaintenancePlanner()" class="px-4 py-2 rounded-xl bg-amber-500 text-zinc-950 text-xs font-black">＋ Plan Maintenance</button>
+						<div><h2 class="text-xl font-bold text-white">Upcoming &amp; recommended</h2><p class="text-xs text-zinc-400">Vehicle-specific service recommendations based on recorded history, dates and mileage; not completed work.</p></div>
+						<button @click="openMaintenancePlanner()" class="garage-tap px-4 py-2 rounded-xl bg-amber-500 text-zinc-950 text-xs font-black">＋ Plan Maintenance</button>
 					</div>
 					<div class="grid grid-cols-3 gap-2 sm:gap-3">
 						<div class="glass-panel p-3 sm:p-4"><span class="text-[9px] sm:text-[10px] uppercase font-bold text-zinc-500">Overdue</span><div class="text-lg sm:text-2xl font-black text-rose-400" x-text="maintenancePlannerSummary.overdue"></div></div>
 						<div class="glass-panel p-3 sm:p-4"><span class="text-[9px] sm:text-[10px] uppercase font-bold text-zinc-500">Due Soon</span><div class="text-lg sm:text-2xl font-black text-amber-400" x-text="maintenancePlannerSummary.soon"></div></div>
 						<div class="glass-panel p-3 sm:p-4"><span class="text-[9px] sm:text-[10px] uppercase font-bold text-zinc-500">Active Plans</span><div class="text-lg sm:text-2xl font-black text-purple-400" x-text="maintenancePlannerSummary.planned"></div></div>
 					</div>
-					<details class="glass-panel p-3 space-y-2" open><summary class="garage-tap font-bold text-amber-300">Service history reconciliation</summary><p class="text-xs text-zinc-400">Maintenance reminders start August 1, 2026. Earlier service records remain in history but do not set due dates. No service, cost or stock movement is created by this baseline.</p><template x-for="row in historyReconciliationRows" :key="row.id"><div class="rounded-xl border border-zinc-700 bg-zinc-950 p-3 space-y-2"><div class="flex justify-between gap-2"><strong class="text-sm text-white" x-text="row.serviceName"></strong><span class="text-xs text-amber-300" x-text="row.archive?'Archived':row.status==='Red'?'Due / overdue':row.status==='Green'?'On track':'Due soon'"></span></div><template x-if="row.lastLogId!=null"><div><p class="text-xs text-zinc-300" x-text="'Last documented completion: '+row.lastPerformedDate+' · '+row.lastPerformedMileage.toLocaleString()+' mi'"></p><button type="button" class="garage-tap text-sm text-amber-300 w-full text-left" @click="handleSmartSearchResult({target:{logId:row.lastLogId,vehicleId:activeVehicle.id}})">Open matched service record →</button><p class="text-xs text-zinc-400" x-text="'Next interval: '+row.nextDueMileage.toLocaleString()+' mi · '+row.nextDueDate"></p></div></template><p x-show="!row.hasHistory" class="text-xs text-zinc-400">Reminder baseline: August 1, 2026. No service completion recorded since the reset.</p><p x-show="!row.mileageBaselineKnown" class="text-xs text-zinc-400">Calendar-based until a dated odometer reading is recorded.</p><p x-show="!row.hasHistory" class="text-xs text-zinc-400" x-text="'Next due: '+row.nextDueDate"></p><template x-for="p in row.partialHistory.slice(0,2)" :key="p.id"><button type="button" class="garage-tap w-full text-left text-xs text-amber-300" @click="handleSmartSearchResult({target:{logId:p.id,vehicleId:activeVehicle.id}})" x-text="'Partial evidence · '+p.date+' · '+p.serviceType"></button></template><template x-for="p in row.reviewHistory.slice(0,2)" :key="p.id"><button type="button" class="garage-tap w-full text-left text-xs text-amber-300" @click="handleSmartSearchResult({target:{logId:p.id,vehicleId:activeVehicle.id}})" x-text="'Needs verification · '+p.date+' · '+p.serviceType"></button></template><p x-show="row.plan" class="text-xs text-zinc-400">Existing maintenance plan retained. Review its scope before closing it.</p><button type="button" x-show="row.archive" class="garage-tap w-full rounded-lg border border-amber-500/40 text-amber-300 text-sm font-bold" :disabled="maintenanceMutationBusy" @click="unarchiveMaintenanceItem(row.archive.id)">Restore recommendation to schedule</button></div></template></details>
+					<details class="glass-panel p-3 space-y-2"><summary class="garage-tap font-bold text-amber-300">Service history reconciliation</summary><p class="text-xs text-zinc-400">Maintenance reminders start August 1, 2026. Earlier service records remain in history but do not set due dates. No service, cost or stock movement is created by this baseline.</p><template x-for="row in historyReconciliationRows" :key="row.id"><div class="rounded-xl border border-zinc-700 bg-zinc-950 p-3 space-y-2"><div class="flex justify-between gap-2"><strong class="text-sm text-white" x-text="row.serviceName"></strong><span class="text-xs text-amber-300" x-text="row.archive?'Archived':row.status==='Red'?'Due / overdue':row.status==='Green'?'On track':'Due soon'"></span></div><template x-if="row.lastLogId!=null"><div><p class="text-xs text-zinc-300" x-text="'Last documented completion: '+row.lastPerformedDate+' · '+row.lastPerformedMileage.toLocaleString()+' mi'"></p><button type="button" class="garage-tap text-sm text-amber-300 w-full text-left" @click="handleSmartSearchResult({target:{logId:row.lastLogId,vehicleId:activeVehicle.id}})">Open matched service record →</button><p class="text-xs text-zinc-400" x-text="'Next interval: '+row.nextDueMileage.toLocaleString()+' mi · '+row.nextDueDate"></p></div></template><p x-show="!row.hasHistory" class="text-xs text-zinc-400">Reminder baseline: August 1, 2026. No service completion recorded since the reset.</p><p x-show="!row.mileageBaselineKnown" class="text-xs text-zinc-400">Calendar-based until a dated odometer reading is recorded.</p><p x-show="!row.hasHistory" class="text-xs text-zinc-400" x-text="'Next due: '+row.nextDueDate"></p><template x-for="p in row.partialHistory.slice(0,2)" :key="p.id"><button type="button" class="garage-tap w-full text-left text-xs text-amber-300" @click="handleSmartSearchResult({target:{logId:p.id,vehicleId:activeVehicle.id}})" x-text="'Partial evidence · '+p.date+' · '+p.serviceType"></button></template><template x-for="p in row.reviewHistory.slice(0,2)" :key="p.id"><button type="button" class="garage-tap w-full text-left text-xs text-amber-300" @click="handleSmartSearchResult({target:{logId:p.id,vehicleId:activeVehicle.id}})" x-text="'Needs verification · '+p.date+' · '+p.serviceType"></button></template><p x-show="row.plan" class="text-xs text-zinc-400">Existing maintenance plan retained. Review its scope before closing it.</p><button type="button" x-show="row.archive" class="garage-tap w-full rounded-lg border border-amber-500/40 text-amber-300 text-sm font-bold" :disabled="maintenanceMutationBusy" @click="unarchiveMaintenanceItem(row.archive.id)">Restore recommendation to schedule</button></div></template></details>
  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
 						<template x-for="item in maintenancePlannerItems" :key="item.id">
-							<div :data-garage-search-target="'schedule:'+item.id" :class="garageSearchFocus==='schedule:'+item.id?'ring-1 ring-amber-400':''" class="glass-panel p-5 space-y-4">
-								<div class="flex justify-between gap-3"><div><span class="text-[10px] uppercase font-bold px-2 py-0.5 rounded border" :class="getStatusBadgeClass(item.status)" x-text="item.status"></span><h3 class="text-base font-bold text-white mt-2" x-text="item.serviceName"></h3><p class="text-xs text-zinc-400" x-text="(!item.mileageBaselineKnown?'Calendar-based':item.remainingMiles < 0 ? Math.abs(item.remainingMiles).toLocaleString() + ' mi overdue' : item.remainingMiles.toLocaleString() + ' mi remaining') + ' • due ' + item.nextDueDate"></p></div><div class="text-right text-xs text-zinc-400" x-text="item.confidence + ' confidence'"></div></div>
-								<div x-show="item.plan" class="bg-zinc-950 rounded-xl p-3 border border-purple-500/20"><div class="flex justify-between"><span class="text-[10px] uppercase font-bold text-purple-400">Plan</span><span class="text-[10px] text-zinc-400" x-text="item.plan?.status || 'Not Planned'"></span></div><div class="mt-2 text-xs text-white" x-text="(item.plan?.completion ?? 0) + '% complete'"></div><div class="h-1.5 bg-zinc-800 rounded-full mt-2 overflow-hidden"><div class="h-full bg-purple-500" :style="`width:${item.plan?.completion ?? 0}%`"></div></div></div>
-								<div class="flex gap-2 flex-wrap"><button x-show="!item.plan" @click="openMaintenancePlanner(item)" class="px-3 py-1.5 rounded-lg bg-amber-500 text-zinc-950 text-xs font-bold">Plan Service</button><button x-show="!item.plan?.projectId" @click="createProjectFromMaintenanceItem(item)" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">＋ Create Project</button><button x-show="item.plan?.status === 'Planned'" @click="startMaintenancePlan(item.plan)" class="px-3 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold">Start Service</button><button x-show="['Parts Reserved','In Progress','Paused'].includes(item.plan?.status)" @click="openCompleteMaintenance(item.plan)" class="px-3 py-1.5 rounded-lg bg-emerald-500 text-zinc-950 text-xs font-bold">Complete</button><button x-show="item.plan?.status !== 'Completed'" @click="cancelMaintenancePlan(item.plan)" class="px-3 py-1.5 rounded-lg border border-zinc-700 text-zinc-300 text-xs font-bold">Cancel</button></div>
+							<div data-service-recommendation :data-garage-search-target="'schedule:'+item.id" :class="garageSearchFocus==='schedule:'+item.id?'ring-1 ring-amber-400':''" class="glass-panel p-5 space-y-4">
+								<div class="flex justify-between gap-3"><div><span class="text-[10px] uppercase font-bold px-2 py-0.5 rounded border" :class="getStatusBadgeClass(item.status)" x-text="({Red:'Overdue',Orange:'Due soon',Yellow:'Upcoming',Green:'On track'})[item.status]||item.status"></span><h3 class="text-base font-bold text-white mt-2" x-text="item.serviceName"></h3><p class="text-xs text-zinc-400" x-text="(!item.mileageBaselineKnown?'Calendar-based':item.remainingMiles < 0 ? Math.abs(item.remainingMiles).toLocaleString() + ' mi overdue' : item.remainingMiles.toLocaleString() + ' mi remaining') + ' • due ' + item.nextDueDate"></p></div><div class="text-right text-xs text-zinc-400" x-text="item.confidence + ' confidence'"></div></div>
+								<details class="rounded-lg border border-zinc-800 p-2"><summary class="garage-tap text-sm font-bold">Recommendation details</summary><div class="space-y-2 text-xs text-zinc-300"><p x-text="'Standard interval: '+item.intervalMiles.toLocaleString()+' mi'"></p><p x-text="'Basis: '+(item.basis==='mileage'?'Mileage':'Time')+' · '+item.confidence+' confidence'"></p><p x-text="'Remaining days: '+item.remainingDays"></p><p x-show="!item.hasHistory" x-text="'Reminder baseline: '+item.baselineStart+(item.mileageBaselineDate?' · mileage from '+item.mileageBaselineDate:' · calendar only')"></p><p x-text="'Urgency: '+item.urgencyScore+'%'"></p></div></details>
+ <div x-show="item.plan" class="bg-zinc-950 rounded-xl p-3 border border-purple-500/20"><div class="flex justify-between"><span class="text-[10px] uppercase font-bold text-purple-400">Plan</span><span class="text-[10px] text-zinc-400" x-text="item.plan?.status || 'Not Planned'"></span></div><div class="mt-2 text-xs text-white" x-text="(item.plan?.completion ?? 0) + '% complete'"></div><div class="h-1.5 bg-zinc-800 rounded-full mt-2 overflow-hidden"><div class="h-full bg-purple-500" :style="`width:${item.plan?.completion ?? 0}%`"></div></div></div>
+								<div class="flex gap-2 flex-wrap"><button type="button" @click="openPredictiveService(item)" class="garage-tap rounded-lg bg-emerald-500 px-3 text-zinc-950 text-xs font-bold">Log Service / Use Inventory</button><button x-show="isScionOilMission(item)" type="button" @click="openScionOilMission(item)" :disabled="oilMissionBusy||inventorySaving" class="garage-tap rounded-lg bg-amber-500 px-3 text-zinc-950 text-xs font-bold">Start guided oil change</button><button x-show="!item.plan" @click="openMaintenancePlanner(item)" class="px-3 py-1.5 rounded-lg bg-amber-500 text-zinc-950 text-xs font-bold">Plan Service</button><button x-show="!item.plan?.projectId" @click="createProjectFromMaintenanceItem(item)" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">＋ Create Project</button><button x-show="item.plan?.status === 'Planned'" @click="startMaintenancePlan(item.plan)" class="px-3 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold">Start Service</button><button x-show="['Parts Reserved','In Progress','Paused'].includes(item.plan?.status)" @click="openCompleteMaintenance(item.plan)" class="px-3 py-1.5 rounded-lg bg-emerald-500 text-zinc-950 text-xs font-bold">Complete</button><button x-show="item.plan && item.plan.status !== 'Completed'" @click="cancelMaintenancePlan(item.plan)" class="px-3 py-1.5 rounded-lg border border-zinc-700 text-zinc-300 text-xs font-bold">Cancel</button></div>
 							</div>
 						</template>
 					</div>
@@ -734,7 +728,7 @@
 						</template>
 					</div>
 					<div class="glass-panel p-5 space-y-3" x-show="activeMaintenancePlans.length">
-						<h3 class="font-bold text-white">Active Maintenance Plans</h3>
+						<h3 class="font-bold text-white">Maintenance plans &amp; linked work</h3><button type="button" @click="openServiceWorkspace('active')" class="garage-tap text-amber-300 font-bold">View active repair projects →</button>
 						<template x-for="plan in activeMaintenancePlans" :key="plan.id">
 							<div :data-garage-search-target="'plan:'+plan.id" data-maintenance-plan-card class="bg-zinc-950 border border-zinc-800 rounded-xl p-3">
 								<div class="mn-maintenance-plan-head">
@@ -765,6 +759,7 @@
 							</div>
 						</template>
 					</div>
+				<section class="glass-panel p-3 space-y-2" aria-label="Installed components"><div class="flex justify-between items-center gap-2"><h3 class="font-bold text-sm">Installed components</h3><button type="button" @click="openInstalledComponent()" class="garage-tap text-amber-300 font-bold">+ Register</button></div><p x-show="!(activeVehicle?.motorNoteInstalledComponentsV1||[]).length" class="text-xs text-zinc-400">No components registered.</p><template x-for="c in (activeVehicle?.motorNoteInstalledComponentsV1||[])" :key="c.id"><div class="rounded-lg border border-zinc-700 p-3 space-y-1"><p class="font-bold break-words" x-text="c.name"></p><p class="text-xs text-zinc-400" x-text="c.kind+' · '+(c.date||'Installation date unknown')+' · '+(c.mileage==null?'Mileage unknown':c.mileage.toLocaleString()+' mi')"></p><p x-show="c.schedule" class="text-xs text-emerald-300" x-text="c.retiredAt?'Historical component':c.schedule?.serviceName+' · '+c.schedule?.intervalMiles+' mi / '+c.schedule?.intervalDays+' days'"></p><p x-show="c.retiredAt" class="text-xs text-zinc-400">Retired from active service</p><button type="button" x-show="!c.retiredAt" @click="retireInstalledComponent(activeVehicle.id,c.id)" :disabled="installedComponentBusy" class="garage-tap text-amber-300">Retire component</button></div></template></section>
 				</div></template>
 
 				<!-- MAINTENANCE PLAN MODAL -->
@@ -815,25 +810,26 @@
 					>
 						<div>
 							<h2 class="text-lg font-bold text-white">
-								Enhanced Service Timeline
+								Completed service timeline
 							</h2>
 							<p class="text-xs text-zinc-400">
 								Filter, search, and review historical
-								maintenance records
+								repair, diagnostic and maintenance records
 							</p>
 						</div>
 						<button
 							@click="sortOrder = sortOrder === 'desc' ? 'asc' : 'desc'"
-							class="px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-bold text-amber-400 flex items-center space-x-1"
+							class="garage-tap px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-bold text-amber-400 flex items-center space-x-1"
 						>
 							<span>Sort:</span>
 							<span
-								x-text="sortOrder === 'desc' ? 'Highest mi ↓' : 'Lowest mi ↑'"
+								x-text="sortOrder === 'desc' ? 'Newest first ↓' : 'Oldest first ↑'"
 							></span>
 						</button>
 					</div>
 
-					<!-- Filter Controls Bar -->
+					<div class="grid grid-cols-2 gap-2"><button type="button" @click="openNewRepairModal()" class="garage-tap rounded-xl bg-amber-500 text-zinc-950 font-bold">+ New Service Log</button><button type="button" @click="modals.serviceImport=true;serviceImportRows=[];serviceImportError='';serviceImportSummary=''" class="garage-tap rounded-xl border border-zinc-700 font-bold">Import Service History</button></div>
+ <!-- Filter Controls Bar -->
 					<div
 						class="glass-panel p-3 grid grid-cols-1 sm:grid-cols-4 gap-2"
 					>
@@ -857,7 +853,7 @@
 							x-model="timelineVehicleFilter"
 							class="bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-white focus:border-amber-500 focus:outline-none"
 						 x-mn-picker="Timeline vehicle">
-							<option value="all">All Vehicles</option>
+							<option value="selected">Selected vehicle</option><option value="all">All Vehicles</option>
 							<template x-for="v in vehicles" :key="v.id">
 								<option
 									:value="v.name"
@@ -876,19 +872,20 @@
 						</select>
 					</div>
 
-					<div class="space-y-3">
+					<p x-show="!filteredTimelineLogs.length" class="text-sm text-zinc-400">No matching completed service records.</p>
+ <div class="space-y-3" data-completed-timeline>
 						<template
 							x-for="log in filteredTimelineLogs"
 							:key="log?.id"
 						>
-							<div
+							<button type="button" data-completed-service-record
 								@click="openRepairDetail(log)"
-								class="glass-panel p-4 cursor-pointer hover:border-amber-500/50 relative"
+								class="garage-tap w-full text-left glass-panel p-3 cursor-pointer hover:border-amber-500/50 relative"
 							>
 								<div
-									class="flex items-start justify-between mb-2"
+									class="flex flex-wrap items-start justify-between gap-2 mb-2"
 								>
-									<div class="flex items-center space-x-2">
+									<div class="flex flex-wrap items-center gap-2">
 										<span
 											class="px-2.5 py-1 rounded-lg font-mono text-xs font-bold bg-zinc-950 text-amber-400 border border-amber-500/30"
 											x-text="log?.mileage==null ? 'Mileage unknown' : Number(log.mileage).toLocaleString() + ' mi'"
@@ -927,32 +924,10 @@
 									class="text-xs text-zinc-300 leading-relaxed line-clamp-2"
 									x-text="log?.notes || 'No notes logged.'"
 								></p>
-							</div>
+							</button>
 						</template>
 					</div>
-				</div></template>
-
-				<!-- 5. REPAIRS & DIAGNOSTICS TAB -->
-				<template x-if="currentTab === 'repairs'"><div class="space-y-4" data-garage-tab="repairs">
-					<div class="flex justify-between items-center">
-						<div>
-							<h2 class="text-lg font-bold text-white">
-								Repairs & Diagnostic Records
-							</h2>
-							<p class="text-xs text-zinc-400">
-								Step-by-step diagnostic workflows & complete
-								maintenance history
-							</p>
-						</div>
-						<button
-							@click="openNewRepairModal()"
-							class="px-3 py-1.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-bold shadow-md shadow-amber-500/20"
-						>
-							+ New Service Log
-						</button>
-					</div>
-
-					<details class="glass-panel p-3 space-y-3"><summary class="font-bold text-amber-300 text-sm">Personal repair knowledge · <span x-text="personalRepairHistory.summary.recordCount+' records'"></span></summary>
+ <details class="glass-panel p-3 space-y-3"><summary class="font-bold text-amber-300 text-sm">Personal repair knowledge · <span x-text="personalRepairHistory.summary.recordCount+' records'"></span></summary>
  <p class="text-xs text-zinc-400">Current vehicle only. Completed service records are evidence of recorded work, not proof of present fitment, torque or mechanical condition.</p>
  <div class="grid grid-cols-2 gap-2 text-xs"><div class="rounded border border-zinc-800 p-2"><p class="text-zinc-400">Recorded expenses</p><b x-text="inventoryMoney(personalRepairHistory.summary.costTotal)"></b><p class="text-[10px] text-zinc-400" x-text="personalRepairHistory.summary.costCount+' records with cost'"></p></div><div class="rounded border border-zinc-800 p-2"><p class="text-zinc-400">Recorded work time</p><b x-text="historyDuration(personalRepairHistory.summary.durationMs)"></b><p class="text-[10px] text-zinc-400" x-text="personalRepairHistory.summary.durationCount+' timed records'"></p></div></div>
  <p x-show="personalRepairHistory.summary.duplicateIds" class="text-xs text-amber-300">Duplicate service record IDs exist; ambiguous records are excluded.</p>
@@ -967,58 +942,22 @@
  <p x-show="!personalRepairHistory.filtered.length" class="text-xs text-zinc-400">No matching service history.</p>
  <details class="border border-zinc-800 rounded p-2"><summary class="text-xs font-bold">Previously installed part numbers</summary><template x-for="(part,i) in personalRepairHistory.parts" :key="i"><p class="text-xs py-1" x-text="part.partNumber+' · '+part.description+' · '+part.quantity+' '+part.unit+' across '+part.records.length+' records'"></p></template><p x-show="!personalRepairHistory.parts.length" class="text-xs text-zinc-400">No recorded installed part numbers.</p></details>
  <details class="border border-zinc-800 rounded p-2"><summary class="text-xs font-bold">Repeat service review</summary><p class="text-[10px] text-zinc-400">Matching service titles, not a confirmed recurring failure. Routine maintenance may repeat normally.</p><template x-for="(group,i) in personalRepairHistory.repeat" :key="i"><div class="text-xs py-1"><p x-text="group.name+' · '+group.records.length+' records'"></p><template x-for="record in group.records" :key="record.id"><button type="button" @click="openRepairDetail(record.log)" class="block text-amber-300" x-text="record.date||'Unknown date'"></button></template></div></template></details>
- <details class="border border-zinc-800 rounded p-2"><summary class="text-xs font-bold">Scheduled maintenance review</summary><p class="text-[10px] text-zinc-400">Uses existing maintenance schedule predictions with recorded service history, not inferred failure intervals.</p><template x-for="item in personalRepairHistory.schedule" :key="item.id"><p class="text-xs py-1" x-text="item.name+' · '+item.status+' · last '+(item.lastPerformedDate||'unknown')+' · projected '+(item.nextDueDate||'unknown')"></p></template><p x-show="!personalRepairHistory.schedule.length" class="text-xs text-zinc-400">No due/overdue predictions with confirmed history.</p><button type="button" @click="currentTab='predictive'" class="text-xs text-amber-300">Open maintenance schedule →</button></details>
+ <details class="border border-zinc-800 rounded p-2"><summary class="text-xs font-bold">Scheduled maintenance review</summary><p class="text-[10px] text-zinc-400">Uses existing maintenance schedule predictions with recorded service history, not inferred failure intervals.</p><template x-for="item in personalRepairHistory.schedule" :key="item.id"><p class="text-xs py-1" x-text="item.name+' · '+item.status+' · last '+(item.lastPerformedDate||'unknown')+' · projected '+(item.nextDueDate||'unknown')"></p></template><p x-show="!personalRepairHistory.schedule.length" class="text-xs text-zinc-400">No due/overdue predictions with confirmed history.</p><button type="button" @click="openServiceWorkspace('upcoming')" class="text-xs text-amber-300">Open maintenance schedule →</button></details>
  </details>
- <div class="space-y-3">
-						<template
-							x-for="repair in activeRepairsList"
-							:key="repair.id"
-						>
-							<div
-								@click="openRepairDetail(repair)"
-								class="glass-panel p-4 cursor-pointer hover:border-amber-500/50"
-							>
-								<div
-									class="flex justify-between items-start mb-2"
-								>
-									<div class="flex items-center space-x-2">
-										<span
-											class="px-2 py-0.5 rounded font-mono text-xs font-bold bg-zinc-950 text-amber-400 border border-zinc-800"
-											x-text="repair.mileage.toLocaleString() + ' mi'"
-										></span>
-										<span
-											class="text-xs font-bold px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20"
-											x-text="repair.category || 'Repair'"
-										></span>
-									</div>
-									<span
-										class="text-xs font-mono font-bold text-emerald-400"
-										x-text="String.fromCharCode(36) + repair.cost.toFixed(2)"
-									></span>
-								</div>
-								<h4
-									class="text-sm font-bold text-white mb-1"
-									x-text="repair.serviceType"
-								></h4>
-								<p
-									class="text-xs text-zinc-400 line-clamp-2"
-									x-text="repair.notes"
-								></p>
-							</div>
-						</template>
-					</div>
 				</div></template>
+
+				<!-- 5. REPAIRS & DIAGNOSTICS TAB -->
+				<template x-if="currentTab === 'repairs'"><div data-garage-tab="repairs" x-init="openServiceWorkspace('completed')"></div></template>
 
 				<!-- 6. KANBAN PROJECTS TAB -->
 				<template x-if="currentTab === 'projects'"><div class="space-y-4" data-garage-tab="projects">
 					<div class="flex justify-between items-center">
 						<div>
 							<h2 class="text-lg font-bold text-white">
-								Kanban Project Management Notebook
+								Active repairs &amp; projects
 							</h2>
 							<p class="text-xs text-zinc-400">
-								Track major automotive builds, multi-stage
-								overhauls, and dynamic budget variances
+								Track planned jobs, guided repairs and work waiting for parts.
 							</p>
 						</div>
 						<button
@@ -1034,7 +973,7 @@
 					<div class="sm:hidden space-y-3">
 						<div class="flex gap-2 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
 							<template
-								x-for="status in ['Planned', 'In Progress', 'Waiting for Parts', 'Completed', 'Cancelled']"
+								x-for="status in ['Active', 'Planned', 'In Progress', 'Waiting for Parts', 'Completed', 'Cancelled']"
 								:key="'chip-'+status"
 							>
 								<button
@@ -1494,7 +1433,8 @@
 						</div>
 					</div>
 
-					<!-- Quick Shortcut Buttons -->
+					<button type="button" @click="currentTab='profile'" class="garage-tap text-amber-300 font-bold">← Vehicle reference</button>
+ <!-- Quick Shortcut Buttons -->
 					<div
 						class="flex space-x-2 overflow-x-auto no-scrollbar pb-1"
 					>
@@ -1575,7 +1515,8 @@
 
 				<!-- 10. SERVICE EXPENSE REPORTING TAB -->
 				<template x-if="currentTab === 'reports'"><div class="space-y-6" data-garage-tab="reports" data-service-report>
-					<div class="flex justify-between items-center">
+					<button type="button" @click="currentTab='analytics'" class="garage-tap text-amber-300 font-bold">Analytics &amp; cost forecasting →</button>
+ <div class="flex justify-between items-center">
 						<div>
 							<h2 class="text-lg font-bold text-white">
 								Service Expense Reporting
@@ -1743,6 +1684,7 @@
                             <p class="text-xs text-zinc-400">Specifications &amp; factory references</p>
                         </div>
                         <div class="flex gap-2 flex-wrap">
+                            <button type="button" @click="currentTab='advisor'" class="garage-tap px-3 rounded-xl border border-zinc-700 text-amber-300 text-xs font-bold">Garage Advisor</button><button type="button" @click="openDocumentLibrary()" class="garage-tap px-3 rounded-xl border border-zinc-700 text-amber-300 text-xs font-bold">Document library</button>
                             <button type="button" @click="openServiceManuals()" class="garage-tap px-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-400 text-xs font-bold" aria-label="Service manuals">Manuals <span aria-hidden="true" x-text="manualInfo?.guides.length||0"></span></button>
                             <button type="button" @click="openEditVehicleModal()" class="garage-tap px-3 rounded-xl bg-amber-500 text-zinc-950 text-xs font-bold">Edit Specs</button>
                         </div>
@@ -1811,7 +1753,7 @@
 				<template x-if="currentTab === 'database'"><div class="space-y-4" data-garage-tab="database">
 					<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
 						<div>
-							<h2 class="text-lg font-bold text-white">Database Health & Data Integrity</h2>
+							<h2 class="text-lg font-bold text-white">Data Management</h2>
 							<p class="text-xs text-zinc-400">Migration safeguards, storage diagnostics, record validation, and recovery tools.</p>
 						</div>
 						<div class="flex gap-2">
@@ -1820,7 +1762,8 @@
 						</div>
 					</div>
 
-					<section class="glass-panel p-4 space-y-3" aria-label="Synchronization and backups" data-database-sync>
+					<div class="grid grid-cols-2 gap-2" aria-label="Data management actions"><button type="button" @click="openDocumentLibrary()" class="garage-tap rounded-xl border border-zinc-700 font-bold">Document library</button><button type="button" @click="currentTab='attachments'" class="garage-tap rounded-xl border border-zinc-700 font-bold">Receipts &amp; attachments</button><button type="button" @click="modals.serviceImport=true;serviceImportRows=[];serviceImportError='';serviceImportSummary=''" class="garage-tap rounded-xl border border-zinc-700 font-bold">Import Service History</button><a :href="dockUrl" class="garage-tap rounded-xl border border-zinc-700 flex items-center justify-center font-bold">System Deck</a></div>
+ <section class="glass-panel p-4 space-y-3" aria-label="Synchronization and backups" data-database-sync>
  <div class="flex items-center justify-between gap-2"><h3 class="text-base font-bold text-white">Synchronization</h3><span class="text-xs text-zinc-400" x-text="syncAutoEnabled?'Automatic · opt-in':'Manual'"></span></div>
  <p class="text-sm text-white" x-text="backupDeviceName||'This device'"></p><p class="text-xs text-zinc-400" x-text="(navigator.standalone===true||matchMedia('(display-mode: standalone)').matches)?'Home Screen app · separate local records':'Browser app · local records'"></p>
  <p class="text-xs text-zinc-400" x-text="syncLastSuccess?'Last successful sync: '+new Date(syncLastSuccess).toLocaleString():'Last successful sync: Not available'"></p>
@@ -3293,7 +3236,7 @@
 					smartQuery: '', garageSearchCategory:'All', garageSearchExpanded:{}, garageSearchVehicle:'all', garageSearchFocus:null,
 					timelineSearch: '',
 					timelineCategoryFilter: 'all',
-					timelineVehicleFilter: 'all',
+					timelineVehicleFilter: 'selected',
 					timelineCostFilter: 'all',
 					attachmentSearch: '',
 					attachmentCategoryFilter: 'all',
@@ -3344,10 +3287,10 @@
 					get moreNavTabs() {
 						return this.navTabs.filter(t => !this.primaryTabIds.includes(t.id));
 					},
-					get groupedMoreTabs(){
- const groups=[{name:"Service",ids:["maintenance","predictive"]},{name:"History",ids:["timeline","repairs","attachments"]},{name:"Reference",ids:["profile","advisor"]},{name:"Reports & data",ids:["analytics","reports","database"]}];
- return groups.map(g=>({name:g.name,tabs:g.ids.map(id=>this.moreNavTabs.find(t=>t.id===id)).filter(Boolean)}));
- },
+					get groupedMoreTabs(){return [{name:"More",tabs:[{id:"timeline",label:"Service History"},{id:"profile",label:"Reference"},{id:"reports",label:"Reports"},{id:"database",label:"Data Management"}]}];},
+ get isServiceWorkspace(){return ["maintenance","predictive","projects","timeline","repairs"].includes(this.currentTab);},
+ get serviceWorkspaceView(){return ["timeline","repairs"].includes(this.currentTab)?"completed":this.currentTab==="projects"?"active":"upcoming";},
+ openServiceWorkspace(view="upcoming"){this.modals.navMenu=false;if(view==="active"){this.kanbanStatusFilter="Active";this.currentTab="projects";}else if(view==="completed"){this.sortOrder="desc";this.currentTab="timeline";}else this.currentTab="maintenance";},
  intakeText:"",intakeKind:"",intakeType:"",intakeError:"",intakeSource:null,intakeBusy:false,intakeProgress:"",intakePasteOpen:false,sourceDocuments:[],documentLibraryQuery:"",documentLibraryFilter:"All",documentVaultBusy:false,documentVaultMessage:"",documentVaultReport:null,liveDocumentStorageReport:null,liveDocumentStorageMessage:"",documentHistoryMessage:"",selectedDocumentKey:null,reopenedDocumentId:null,documentReview:null,documentCommitBusy:false,documentImportStatus:"",
  get documentLibraryRows(){
  const shared=(this.sourceDocuments||[]).map(d=>({...d,key:"shared:"+d.id,legacy:false}));
@@ -5889,7 +5832,7 @@
  if(target.consumableId!=null){this.openConsumable(target.consumableId);return;}
  if(target.vehicleId!=null&&this.vehicles.some(v=>String(v.id)===String(target.vehicleId)))this.switchVehicle(this.vehicles.find(v=>String(v.id)===String(target.vehicleId)).id);
  if(target.tab==="inventory"&&target.view){this.inventoryView=target.view;if(target.view==="shopping")this.inventoryForecastHorizon=20;}
- this.currentTab=target.tab;
+ if(target.tab==="predictive"||target.tab==="maintenance")this.openServiceWorkspace("upcoming");else if(target.tab==="repairs"||target.tab==="timeline")this.openServiceWorkspace("completed");else this.currentTab=target.tab;
  if(target.projectId!=null){const project=(this.projects||[]).find(p=>String(p.id)===String(target.projectId));if(project){this.openProjectDetail(project);if(target.view==="parts"){this.projectDetailView="parts";this.closeProjectRequirementReview();const req=project.partRequirements?.find(r=>String(r.id)===String(target.requirementId));if(target.review&&this.projectReviewEligible(project,req))this.openProjectRequirementReview(project,req);}}}
  },
  get vehicleLogs() {
@@ -6446,7 +6389,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 						if (!v) return [];
 						const predicted = this.predictiveForVehicle(v).map(item => {
 							const existing = this.maintenancePlans.find(p => p.vehicleId === v.id && p.scheduleId === item.id && !['Completed','Cancelled'].includes(p.status));
-							return { ...item, planned: !!existing, plan: existing || null };
+							return { ...item, vehicleId:v.id, vehicleName:v.name, planned: !!existing, plan: existing || null };
 						});
 						return predicted;
 					},
@@ -6735,16 +6678,17 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 							const category = this.normalizeVehicleReference(this.timelineCategoryFilter);
 							result = result.filter(l => this.normalizeVehicleReference(l?.category) === category);
 						}
-						if (this.timelineVehicleFilter === 'all') {
+						if (this.timelineVehicleFilter === 'selected') {
 							if (this.activeVehicle) result = result.filter(l => this.isLogForVehicle(l, this.activeVehicle));
-						} else {
+						} else if(this.timelineVehicleFilter !== 'all') {
 							const selectedVehicle = this.getVehicleByReference(this.timelineVehicleFilter);
 							if (selectedVehicle) result = result.filter(l => this.isLogForVehicle(l, selectedVehicle));
 						}
 						if (this.timelineCostFilter === 'diy') result = result.filter(l => Number(l?.cost || 0) === 0);
 						else if (this.timelineCostFilter === 'under100') result = result.filter(l => { const c=Number(l?.cost||0); return c>0 && c<=100; });
 						else if (this.timelineCostFilter === 'over100') result = result.filter(l => Number(l?.cost||0)>100);
-						return result.sort((a,b) => this.sortOrder === 'desc' ? Number(b?.mileage||0)-Number(a?.mileage||0) : Number(a?.mileage||0)-Number(b?.mileage||0));
+						const stamp=log=>{const parsed=Date.parse(String(log?.date||""));return Number.isFinite(parsed)?parsed:null;};
+ return result.sort((a,b)=>{const ad=stamp(a),bd=stamp(b);if(ad===null||bd===null)return ad===bd?0:ad===null?1:-1;return this.sortOrder==='desc'?bd-ad:ad-bd;});
 					},
 
 					get filteredVendorReceipts(){
@@ -6868,7 +6812,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 				window.addEventListener('storage',event=>{if(event.key==='lifeos.repair.carts.v1')this.refreshRepairCartLinks();});
 				window.addEventListener('resize',()=>this.isMobileView=window.innerWidth<768);
 				// Deep link: yourapp.html#specs opens the Specs tab (used by the Manual Explorer's "Back" link)
-				const goHash=()=>{const h=location.hash.replace('#','').toLowerCase();if(h==='specs'||h==='profile')this.currentTab='profile';else if(["dashboard","projects","inventory"].includes(h))this.currentTab=h;else if(h==="capture"){this.modals.captureMenu=true;history.replaceState(history.state,"",location.pathname+location.search);}};
+				const goHash=()=>{const h=location.hash.replace('#','').toLowerCase();if(h==='specs'||h==='profile')this.currentTab='profile';else if(["dashboard","projects","inventory"].includes(h))this.currentTab=h;else if(["service","maintenance","predictive"].includes(h))this.openServiceWorkspace("upcoming");else if(["timeline","repairs","history"].includes(h))this.openServiceWorkspace("completed");else if(h==="capture"){this.modals.captureMenu=true;history.replaceState(history.state,"",location.pathname+location.search);}};
 				goHash();window.addEventListener('hashchange',goHash);
 				window.addEventListener('online',()=>this.processOfflineQueue());
 				window.addEventListener('offline',()=>console.log('Offline mode active'));
@@ -7262,7 +7206,7 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 					},
 
 					getProjectsByStatus(status) {
-						return this.projects.filter(p => p.status === status && (this.projectVehicleScope === 'all' || (this.activeVehicle?.id != null && String(p.vehicleId) === String(this.activeVehicle.id))));
+						return this.projects.filter(p => (status==='Active'?!['Completed','Cancelled'].includes(p.status):p.status===status) && (this.projectVehicleScope === 'all' || (this.activeVehicle?.id != null && String(p.vehicleId) === String(this.activeVehicle.id))));
 					},
 
 					openProjectDetail(proj) {

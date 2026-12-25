@@ -153,11 +153,31 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
    await lifecycle.uploadBatch(batch);
    const checksum=await digest(bytes),staged=await call("sync/batches",body,{"x-sync-sha256":checksum});
    if(staged.staged!==true||staged.applied!==false||staged.id!==batch.id||staged.checksum!==checksum)throw Error("Staged operation receipt mismatch.");
-   const committed=await call("sync/commit",{id:batch.id,checksum,baseRevision:incoming.revision});
+   const committed=await call("sync/commit",{id:batch.id,checksum,baseRevision:incoming.revision,receiptPage:incoming.documentWire===true});
    if(committed.applied!==true||committed.id!==batch.id||committed.checksum!==checksum||!["committed","duplicate"].includes(committed.status))throw Error("Commit receipt mismatch. Retain local journal.");
-   // Only a verified delta receipt may acknowledge the journal. A lost
-   // response is recovered on the next pull rather than blindly resending.
-   sent++;
+   // A contiguous CAS can return the exact persisted receipt as a delta
+   // page. The same independent decoder, planner and atomic writer used by
+   // pull must still verify it. Legacy servers, duplicates and concurrent
+   // commits fall back to the regular delta path; no blind acknowledgement.
+   const receipt=committed.receiptPage;
+   if(receipt!==undefined){
+    if(committed.status!=="committed"||committed.revision!==incoming.revision+1||receipt?.documentWire!==1||
+     receipt.status!=="delta"||receipt.sourceSnapshotId!==snapshot.checkpoint.sourceSnapshotId||receipt.after!==incoming.revision||
+     receipt.through!==committed.revision||receipt.next!==committed.revision||receipt.serverRevision!==committed.revision||
+     receipt.hasMore!==false||!Array.isArray(receipt.entries)||receipt.entries.length!==1||receipt.entries[0]?.id!==batch.id||
+     receipt.entries[0]?.deviceId!==deviceId||receipt.entries[0]?.baseRevision!==incoming.revision)
+     throw Error("Commit delta receipt mismatch. Local journal retained.");
+    const decoded=await decodeDocumentPage(receipt,documentCodec(),{deviceId,pending:snapshot.pending,freshCodec:documentCodec});
+    const latest=await readReviewSnapshot(db),verified=planClientPull({...latest,page:decoded,deviceId,validateState:validator});
+    if(verified.status!=="candidate"||verified.acknowledged.length!==1||verified.acknowledged[0]!==batch.id)return {...verified,sent,pulled};
+    await lifecycle.prepareIncoming(verified.localState);
+    const applied=await applyClientDelta(db,{page:decoded,deviceId,validateState:validator});
+    if(applied.status!=="applied")return {...applied,sent,pulled};
+    pulled++;
+   }
+   // Yield between committed batches; no blind retry and no change to
+   // receipt identity or the explicit synchronization action.
+   sent++;await new Promise(resolve=>setTimeout(resolve,250));
   }
   const incoming=await pull(maxPages);return {...incoming,sent,pulled:pulled+(incoming.applied||0),status:incoming.status==="pulled"?"more-work":incoming.status};
  }

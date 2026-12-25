@@ -101,7 +101,16 @@ export function createDocumentCodec({upload,download,verify}){
    checked.set(s.sha256,s.size);
   }
  }
- return {encodeBatch:(b,options)=>batch(b,r=>encode(r,options)),decodeBatch:b=>batch(b,decode),encodeState:(s,options)=>state(s,r=>encode(r,options)),decodeState:s=>state(s,decode),seedBatch,verifyCompactState};
+ async function verifyCompactBatch(b){
+  const rows=[];
+  for(const op of b.operations||[]){
+   if(op.collection!=="sourceDocuments"||!["create","update","delete"].includes(op.kind))continue;
+   for(const field of ["before","after"])if(Object.hasOwn(op,field))rows.push(op[field]);
+  }
+  if(rows.some(row=>row?.source&&(row.source.syncFileRef!==1||Object.hasOwn(row.source,"base64"))))return false;
+  await verifyCompactState({sourceDocuments:rows});return true;
+ }
+ return {verifyCompactBatch,encodeBatch:(b,options)=>batch(b,r=>encode(r,options)),decodeBatch:b=>batch(b,decode),encodeState:(s,options)=>state(s,r=>encode(r,options)),decodeState:s=>state(s,decode),seedBatch,verifyCompactState};
 }
 export async function decodeDocumentPage(page,codec,{deviceId,pending,freshCodec}={}){
  if(!page||!Array.isArray(page.entries))return page;

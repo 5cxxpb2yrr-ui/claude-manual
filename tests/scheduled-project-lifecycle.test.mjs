@@ -33,3 +33,25 @@ test("scheduled project opens work and prepares a review draft without automatic
  const body=html.slice(html.indexOf("openProjectDetail(proj) {"),html.indexOf("async linkProjectToMaintenance(project)"));
  assert.match(body,/proj.category==="Scheduled Maintenance"/);assert.match(body,/this.projectDetailView="work"/);assert.match(body,/void this.prepareExistingGuided\(proj\)/);assert.doesNotMatch(body,/attachExistingGuided\(proj\)/);
 });
+
+test("real Subaru navigation resolves spark-plug side-specific removal and installation rather than generic inspection tables",()=>{
+ const tree=JSON.parse(readFileSync(new URL("../public/data/subaru-repair.json",import.meta.url),"utf8"));
+ for(const scope of ["Replace spark plugs","Spark Plug Replacement"]){
+  const [section]=planner.resolveSections(tree,scope);
+  assert.equal(section.component,"Spark Plug");
+  assert.deepEqual(section.pages.map(p=>p.page),[8368,8369,8370,8371]);
+  assert.ok(section.pages.every(p=>p.nestedSide));
+ }
+});
+
+test("saving scheduled maintenance creates linked plan and project in one write, never reserving stock",async()=>{
+ const start=html.indexOf("async saveMaintenancePlan()"),end=html.indexOf("maintenanceLinkedProject(plan)",start);
+ const makeSave=new Function("alert","return ({"+html.slice(start,end)+"})");
+ const messages=[],app=Object.assign(makeSave(m=>messages.push(m)),{maintenancePlanForm:{vehicleId:"v",scheduleId:"spark",title:"Spark Plug Replacement",parts:[{inventoryId:"p",quantity:4,reserved:false}]},vehicles:[{id:"v"}],maintenancePlans:[],projects:[],inventory:[{id:"p",quantity:4,reservedQuantity:0}],modals:{maintenancePlan:true},writes:0,saveToStorage:async function(){this.writes++;return true;},openProjectDetail(){}});
+ assert.equal(await app.saveMaintenancePlan(),true);
+ assert.equal(app.writes,1);assert.equal(app.projects.length,1);assert.equal(app.maintenancePlans[0].projectId,app.projects[0].id);
+ assert.equal(app.projects[0].partRequirements[0].quantity,4);assert.equal(app.maintenancePlans[0].parts.length,0);
+ assert.equal(app.inventory[0].reservedQuantity,0);assert.equal(await app.saveMaintenancePlan(),false);assert.equal(app.writes,1);
+ app.maintenancePlanForm.scheduleId="another";app.saveToStorage=async()=>false;
+ assert.equal(await app.saveMaintenancePlan(),false);assert.equal(app.maintenancePlans.length,1);assert.equal(app.projects.length,1);
+});

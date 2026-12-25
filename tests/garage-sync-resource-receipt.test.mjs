@@ -58,3 +58,15 @@ test("native R2 digest verifies exact immutable original, legacy fallback still 
  await assert.rejects(createStoredDocumentCodec(bucket,owner).verifyCompactState(state),/integrity/);assert.equal(gets,0);
  checksum=null;await createStoredDocumentCodec(bucket,owner).verifyCompactState(state);assert.equal(gets,1);
 });
+
+test("compact wire verifies before and after originals, legacy inline stays on full path",async()=>{
+ const bytes=new TextEncoder().encode("verified"),digest=await crypto.subtle.digest("SHA-256",bytes),sha=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+ const source={sha256:sha,size:bytes.length,type:"text/plain",name:"original",syncFileRef:1};
+ let heads=0;const codec=createStoredDocumentCodec({head:async()=>{heads++;return {size:bytes.length,checksums:{sha256:digest}};}},owner);
+ const batch={operations:[{kind:"update",collection:"sourceDocuments",before:{id:"doc",source},after:{id:"doc",source:{...source,name:"same original"}}}]};
+ assert.equal(await codec.verifyCompactBatch(batch),true);assert.equal(heads,1);
+ const legacy={operations:[{kind:"create",collection:"sourceDocuments",after:{id:"old",source:{sha256:sha,size:bytes.length,type:"text/plain",name:"old",base64:"dmVyaWZpZWQ="}}}]};
+ assert.equal(await codec.verifyCompactBatch(legacy),false);assert.equal(heads,1);
+ const invalid={operations:[{kind:"delete",collection:"sourceDocuments",before:{id:"bad",source:{...source,sha256:"f".repeat(64)}}}]};
+ await assert.rejects(codec.verifyCompactBatch(invalid),/integrity/);
+});

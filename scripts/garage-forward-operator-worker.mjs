@@ -3,6 +3,7 @@
 // protection AND a one-time operator bearer secret are mandatory.
 import {verifyCorpusAccess} from "../factory-corpus-gateway.mjs";
 import {executeForwardCopy} from "../garage-sync-forward-operator.mjs";
+import {executeForwardStep} from "../garage-sync-forward-bounded.mjs";
 const HASH=/^[a-f0-9]{64}$/;
 const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("");
 const eq=(a,b)=>{if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;let result=0;for(let i=0;i<a.length;i++)result|=a.charCodeAt(i)^b.charCodeAt(i);return result===0;};
@@ -22,7 +23,7 @@ export async function serveForwardOperator(request,env,{authenticate=verifyCorpu
  const origin=env.OPERATOR_ORIGIN,approvalHash=env.FORWARD_APPROVAL_SHA256,tokenHash=env.FORWARD_OPERATOR_TOKEN_SHA256;
  if(typeof origin!=="string"||!/^https:\/\/motornote-forward-[a-z0-9-]+-claude-manual\.phillipstg\.workers\.dev$/.test(origin)||
   !HASH.test(approvalHash||"")||!HASH.test(tokenHash||"")||!env.SOURCE||!env.DESTINATION)return reply(503,{error:"Operator unavailable."});
- if(url.origin!==origin||url.pathname!=="/execute"||request.method!=="POST"||request.headers.get("origin")!==origin||request.headers.get("sec-fetch-site")==="cross-site")return reply(404,{error:"Not found."});
+ if(url.origin!==origin||!["/execute","/step"].includes(url.pathname)||request.method!=="POST"||request.headers.get("origin")!==origin||request.headers.get("sec-fetch-site")==="cross-site")return reply(404,{error:"Not found."});
  if(!await authenticate(request,env))return reply(403,{error:"Access authorization required."});
  const token=request.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
  if(!token||!eq(await sha(new TextEncoder().encode(token)),tokenHash))return reply(403,{error:"Operator authorization required."});
@@ -35,16 +36,16 @@ export async function serveForwardOperator(request,env,{authenticate=verifyCorpu
  const owner=input.owner,headKey="sync-revisions/v1/"+owner+"/head.json",recovery=input.plan?.retainOldHeadAt;
  const allowImmutable=new Set(input.plan?.immutable?.filter(row=>row.key==="v1/"+owner+"/"+row.sha256||row.key==="sync-attachments/v1/"+owner+"/"+row.sha256).map(row=>row.key)||[]);
  if(recovery!=="migration-recovery/v1/"+owner+"/"+input.plan?.destinationHead?.sha256+".json")return reply(400,{error:"Invalid recovery identity."});
- const source={get:key=>env.SOURCE.get(key),list:opts=>env.SOURCE.list(opts)};
- const destination={get:key=>env.DESTINATION.get(key),put:(key,bytes,options)=>{
+ const source={get:key=>env.SOURCE.get(key),head:key=>env.SOURCE.head(key),list:opts=>env.SOURCE.list(opts)};
+ const destination={get:key=>env.DESTINATION.get(key),head:key=>env.DESTINATION.head(key),put:(key,bytes,options)=>{
   const condition=options?.onlyIf;
   if(key===headKey){if(!condition?.etagMatches||condition.etagMatches!==input.plan.destinationHead.etag||condition.etagDoesNotMatch!==undefined)throw Error("Head CAS required");}
   else if(!(key===recovery||allowImmutable.has(key))||condition?.etagDoesNotMatch!=="*"||condition.etagMatches!==undefined)throw Error("Create-only immutable write required");
   return env.DESTINATION.put(key,bytes,options);
  }};
  try{
-  const result=await execute({...input,source,destination});
-  return reply(result.status==="forward-copy-verified"?200:409,result);
+  const result=await (url.pathname==="/step"?executeForwardStep:execute)({...input,source,destination});
+  return reply(["forward-copy-verified","rollback-retained","immutable-verified","head-published-review-required"].includes(result.status)?200:409,result);
  }catch{return reply(502,{error:"Operator outcome requires independent verification."});}
 }
 export default {fetch:(request,env)=>serveForwardOperator(request,env)};

@@ -5,6 +5,7 @@ import {readFileSync,writeFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
 import {pathToFileURL} from "node:url";
 import {approvalCheck,validateHead,validateActivationEnvelope,verifyActivationMetadata} from "../garage-activation-evidence.mjs";
+import {verifyViaProtectedWorker} from "./activation-protected-verifier-client.mjs";
 const REPO="5cxxpb2yrr-ui/claude-manual",OWNER="5cxxpb2yrr-ui",SOURCE="motornote-backups-preview",DEST="motornote-backups";
 const HASH=/^[a-f0-9]{64}$/,MAX_RECEIPT=64*1024,MAX_HEAD=32*1024*1024,MAX_OBJECT=16*1024*1024;
 const sha=b=>createHash("sha256").update(b).digest("hex");
@@ -17,7 +18,7 @@ async function stage(label,fn){try{return await fn();}catch(e){const safe=SAFE_R
 // Publish only the exact internal codes produced by this verifier, including
 // literal R2 digits. A broad character-pattern check can both hide real
 // codes and accidentally expose a native exception that resembles a code.
-const SAFE_DIRECT_CODES=new Set([...SAFE_READ_CODES,...["activation-approval-moved","activation-approval-unverified","activation-git-ref-check-failed","activation-proof-read-unavailable","activation-receipt-checksum","activation-receipt-unverified","activation-ref-rejected","device-roster-moved","github-event-read-unavailable","head-checksum-differs","head-history-unverified","head-moved","head-proof-unverified","immutable-manifest-unverified","immutable-metadata-moved","production-configuration-prepare-failed","production-drive-credentials-required","recovery-checksum-differs","recovery-history-differs","recovery-moved","recovery-proof-unverified","required-original-checksum-differs","required-originals-unverified","roster-unverified","activation-marker-json-invalid","activation-receipt-json-invalid","destination-head-json-invalid","destination-recovery-json-invalid","github-event-json-invalid","activation-proof-json-invalid"]]);
+const SAFE_DIRECT_CODES=new Set([...SAFE_READ_CODES,"activation-verifier-bindings-unverified","activation-verifier-response-unverified","activation-verifier-credentials-unavailable","activation-verifier-api-unavailable","activation-verifier-access-unverified","activation-verifier-request-blocked","activation-verifier-token-revocation-unverified",...["activation-approval-moved","activation-approval-unverified","activation-git-ref-check-failed","activation-proof-read-unavailable","activation-receipt-checksum","activation-receipt-unverified","activation-ref-rejected","device-roster-moved","github-event-read-unavailable","head-checksum-differs","head-history-unverified","head-moved","head-proof-unverified","immutable-manifest-unverified","immutable-metadata-moved","production-configuration-prepare-failed","production-drive-credentials-required","recovery-checksum-differs","recovery-history-differs","recovery-moved","recovery-proof-unverified","required-original-checksum-differs","required-originals-unverified","roster-unverified","activation-marker-json-invalid","activation-receipt-json-invalid","destination-head-json-invalid","destination-recovery-json-invalid","github-event-json-invalid","activation-proof-json-invalid"]]);
 const SAFE_STAGE_LABELS=new Set(["activation-marker-read","activation-receipt-read","source-backup-list","destination-backup-list","source-original-list","destination-original-list","source-device-roster-list","destination-device-roster-list","source-head-metadata","destination-head-metadata","destination-recovery-metadata","source-head-read","destination-head-read","destination-recovery-read","source-required-original-read","destination-required-original-read","activation-marker-recheck"]);
 export function sanitizedActivationFailure(error){
  const code=typeof error?.message==="string"?error.message:"";
@@ -102,7 +103,7 @@ async function run(){
  if(mode!==undefined&&mode!=="--verify-only")return fail("activation-ref-rejected");
  let priorProof=null;if(mode==="--verify-only"){let data;try{data=readFileSync(proofPath);}catch{return fail("activation-proof-read-unavailable");}priorProof=json(data,"activation-proof");}
  const client=createR2ReadClient({account:env.CLOUDFLARE_ACCOUNT_ID,token:env.CLOUDFLARE_API_TOKEN});
- const result=await verifyActivationEvidence({job,...client,priorProof});assertPinned(job);
+ let result;try{result=await verifyActivationEvidence({job,...client,priorProof});}catch(e){if(e?.message!=="activation-marker-read:r2-read-authorization-unavailable")throw e;console.log("Direct R2 authorization unavailable; checking exact pre-provisioned read-only verifier.");assertPinned(job);result=await verifyViaProtectedWorker({job,env,priorProof});}assertPinned(job);
  if(mode!=="--verify-only"){
   if(!drive.clientSecretPresent||!drive.encryptionKeyValid)return fail("production-drive-credentials-required");
   writeFileSync(proofPath,JSON.stringify(result.proof),{mode:0o600,flag:"wx"});

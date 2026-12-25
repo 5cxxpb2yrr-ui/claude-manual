@@ -141,7 +141,22 @@ export async function verifySyncSession(page){
     return "data:application/pdf;base64,"+btoa(String.fromCharCode(...new Uint8Array(entry.bytes)));
    });
    const documentResult={lostDoc,pendingDoc,retrySent:retryDoc.sent,badDoc,rejectedUnchanged:beforeReceive.checkpoint.current.revision===rejectedDoc.checkpoint.current.revision&&!rejectedDoc.localState.sourceDocuments?.length,count:reopened.localState.sourceDocuments.length,link:reopened.localState.sourceDocuments[0].links[0].id,exactBytes:backup.sourceDocuments[0].source.base64===doc.source.base64,originalUploads:uploads-attachmentResult.uploads,senderDownloads:downloads.filter(d=>d.device===phone&&d.sha===fullHash).length,recipientDownloads:downloads.filter(d=>d.device===tablet&&d.sha===fullHash).length,wireSize:JSON.stringify(wireReceipts.get(server.revision)).length};
-   return {authorizationBlocked,setupChecks,homeJoin,attachmentResult,documentResult,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits};
+   // Jarvis regression: the committed database contains exactly the records
+   // represented by an existing journal, but three display collections have
+   // reordered since their creation. Do not synthesize or discard a batch.
+   offline=false;const commitsBeforeOrder=commits;
+   const orderedBefore=await readReviewSnapshot(a),tiny=new Uint8Array([8,9,10]),tinyHash=await hash(tiny),tinyText="Second source";
+   const doc2={id:"document-"+tinyHash,text:tinyText,textHash:await hash(new TextEncoder().encode(tinyText)),kind:"invoice",links:[{kind:"service",id:"receipt-log",label:"Linked service"}],source:{sha256:tinyHash,size:tiny.length,type:"application/pdf",name:"Second.pdf",base64:btoa(String.fromCharCode(...tiny))}};
+   const intended={...orderedBefore.localState,savedAt:new Date(Math.max(Date.now(),Date.parse(orderedBefore.localState.savedAt)+1)).toISOString(),projects:[{id:"p1",vehicleId:"v",title:"One"},{id:"p2",vehicleId:"v",title:"Two"}],maintenancePlans:[{id:"m1",vehicleId:"v",title:"One"},{id:"m2",vehicleId:"v",title:"Two"}],sourceDocuments:[doc,doc2]};
+   await window.MotorNoteBackup.persistJournaledState(a,intended,"Save projects, plans and originals",crypto.randomUUID(),orderedBefore.localState.savedAt);
+   const preOrder=await readReviewSnapshot(a),rawTx=a.transaction("state","readwrite"),rawEnd=done(rawTx),rawStore=rawTx.objectStore("state");
+   const raw=await request(rawStore.get("current"));for(const key of ["projects","maintenancePlans","sourceDocuments"])raw.value[key]=[...raw.value[key]].reverse();rawStore.put(raw);await rawEnd;
+   const reversed=await readReviewSnapshot(a);
+   const orderSync=await A.synchronize(),orderAfter=await readReviewSnapshot(a);
+   const B2=createSyncSession({db:target.db,deviceId:tablet,fetcher,validator});await B2.synchronize();
+   const orderPeer=await readReviewSnapshot(target.db);
+   const orderRecovery={pendingBefore:preOrder.pending.length,pendingIdentity:JSON.stringify(preOrder.pending)===JSON.stringify(reversed.pending),status:orderSync.status,sent:orderSync.sent,commits:commits-commitsBeforeOrder,pendingAfter:orderAfter.pending.length,peerProjects:orderPeer.localState.projects.length,peerPlans:orderPeer.localState.maintenancePlans.length,peerDocuments:orderPeer.localState.sourceDocuments.length,exactOriginals:orderPeer.localState.sourceDocuments.every(x=>[doc,doc2].some(d=>JSON.stringify(d)===JSON.stringify(x)))};
+   return {authorizationBlocked,setupChecks,homeJoin,attachmentResult,documentResult,orderRecovery,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits:commitsBeforeOrder};
   }finally{for(const {db,name} of databases){db.close();await request(indexedDB.deleteDatabase(name));}}
  });
  assert.equal(result.authorizationBlocked,true);
@@ -157,4 +172,5 @@ export async function verifySyncSession(page){
  assert.ok(d.lostDoc&&d.badDoc&&d.rejectedUnchanged&&d.exactBytes);
  assert.equal(d.pendingDoc,1);assert.equal(d.retrySent,0);assert.equal(d.count,1);assert.equal(d.link,"receipt-log");
  assert.equal(d.originalUploads,1);assert.equal(d.senderDownloads,0);assert.equal(d.recipientDownloads,2);assert.ok(d.wireSize<4096);
+ assert.deepEqual(result.orderRecovery,{pendingBefore:1,pendingIdentity:true,status:"synchronized",sent:1,commits:1,pendingAfter:0,peerProjects:2,peerPlans:2,peerDocuments:2,exactOriginals:true});
 }

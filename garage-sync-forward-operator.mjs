@@ -7,7 +7,7 @@ const HASH=/^[a-f0-9]{64}$/;
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
 const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("");
-export const forwardOperatorAuthorizationDigest=({owner,plan,deviceChecks,inactiveDevices=[],freshBackupReceipt})=>digest(new TextEncoder().encode(JSON.stringify(canonical({owner,plan,deviceChecks,inactiveDevices,freshBackupReceipt}))));
+export const forwardOperatorAuthorizationDigest=({owner,plan,deviceChecks,inactiveDevices=[],retainedDevices=[],freshBackupReceipt})=>digest(new TextEncoder().encode(JSON.stringify(canonical({owner,plan,deviceChecks,inactiveDevices,retainedDevices,freshBackupReceipt}))));
 const fail=(code,headPublished=false)=>({status:headPublished?"head-published-review-required":"blocked",code,headPublished,productionActivationAuthorized:false});
 async function getVerified(bucket,expected,max,{etag=true}={}){
  const object=await bucket.get(expected.key);
@@ -27,7 +27,7 @@ function sameApprovedPlan(actual,approved){
  // needed for this idempotent completion. Retained objects may not move.
  return b.every((row,i)=>row.copy==="retain"?a[i].copy==="retain"&&a[i].destinationEtag===row.destinationEtag:["retain","create-only"].includes(a[i].copy));
 }
-export async function executeForwardCopy({source,destination,owner,plan,deviceChecks,inactiveDevices=[],freshBackupReceipt,approval}={}){
+export async function executeForwardCopy({source,destination,owner,plan,deviceChecks,inactiveDevices=[],retainedDevices=[],freshBackupReceipt,approval}={}){
  if(!source?.get||!source?.list||!destination?.get||!destination?.put||source===destination||!HASH.test(owner||"")||
   plan?.status!=="forward-ancestry-verified-no-copy"||plan.productionActivationAuthorized!==false||!Array.isArray(plan.immutable)||
   freshBackupReceipt?.ownerAttested!==true||approval?.confirmation!=="PUBLISH VERIFIED FORWARD HEAD"||
@@ -35,9 +35,9 @@ export async function executeForwardCopy({source,destination,owner,plan,deviceCh
   !HASH.test(approval?.authorizationSha256||""))return fail("explicit-approval-required");
  let published=false,casAttempted=false,stage="approved-plan-differs";
  try{
-  const auth=await forwardOperatorAuthorizationDigest({owner,plan,deviceChecks,inactiveDevices,freshBackupReceipt});
+  const auth=await forwardOperatorAuthorizationDigest({owner,plan,deviceChecks,inactiveDevices,retainedDevices,freshBackupReceipt});
   if(auth!==approval.authorizationSha256)return fail(stage);
-  const input={source,destination,owner,expectedRevision:plan.sourceRevision,expectedDestinationRevision:plan.destinationRevision,deviceChecks,inactiveDevices,freshBackupId:freshBackupReceipt.sha256,freshBackupReceipt};
+  const input={source,destination,owner,expectedRevision:plan.sourceRevision,expectedDestinationRevision:plan.destinationRevision,deviceChecks,inactiveDevices,retainedDevices,freshBackupId:freshBackupReceipt.sha256,freshBackupReceipt};
   const current=await auditForwardMigration(input);
   if(!sameApprovedPlan(current,plan))return fail(stage);
   const headKey="sync-revisions/v1/"+owner+"/head.json",recoveryKey="migration-recovery/v1/"+owner+"/"+plan.destinationHead.sha256+".json";
@@ -91,7 +91,7 @@ export async function executeForwardCopy({source,destination,owner,plan,deviceCh
   await getVerified(destination,retained,SYNC_REVISION_MAX_BYTES,{etag:false});
   // Independent post-copy audit on the real destination; source movement
   // blocks activation, retaining both heads and source. Never auto-rollback.
-  const post=await rehearseForwardRelease({source,destination,owner,expectedRevision:plan.sourceRevision,deviceChecks,inactiveDevices,expectedSourceHead:plan.sourceHead});
+  const post=await rehearseForwardRelease({source,destination,owner,expectedRevision:plan.sourceRevision,deviceChecks,inactiveDevices,retainedDevices,expectedSourceHead:plan.sourceHead});
   if(post.status!=="server-copy-verified")return fail(post.code||stage,true);
   // Verify ALL historical backup objects, not merely baseline/originals
   // required by the synchronization release audit.

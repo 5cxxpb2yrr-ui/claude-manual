@@ -64,7 +64,7 @@ export async function persistRevision(bucket,user,batch,options){
   for(const receipt of current.applied)applied.push(receipt.deviceId===options.deviceId&&receipt.id===batch.id?{...receipt,batch:await codec.decodeBatch(receipt.batch)}:receipt);
   // Compact before/after rows preserve exact document metadata and verified
   // SHA-256 identity; duplicates still compare the original decoded batch.
-  const candidateBatch=compactOnly?await codec.encodeBatch(batch):batch;
+  const candidateBatch=compactOnly?(options.verifiedCompactWire===true?batch:await codec.encodeBatch(batch)):(options.verifiedCompactWire===true?await codec.decodeBatch(batch):batch);
   const result=planReconciliation({...current,state,applied},candidateBatch,{...options,ownedInput:true});
   if(result.status!=="candidate")return result;
   const compactState=compactOnly?result.next.state:await codec.encodeState(result.next.state),compactApplied=[];

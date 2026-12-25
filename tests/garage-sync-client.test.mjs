@@ -71,3 +71,21 @@ test("only omitted and empty optional source-document collections compare equall
  const nonempty={...cp,current:{...cp.current,state:{...state,sourceDocuments:[{id:"doc"}]}}};
  assert.equal(planClientPull({checkpoint:nonempty,localState:state,pending:[],page:page([]),deviceId:"phone",validateState:()=>[]}).conflict.code,"local-state-diverged");
 });
+
+test("Jarvis order-only local replay for projects, source documents and plans preserves pending receipts",()=>{
+ const start={...state,projects:[{id:"p1",tasks:[{id:"a"},{id:"b"}]}],sourceDocuments:[{id:"d1",source:{base64:"QQ=="}}],maintenancePlans:[{id:"m1",tasks:[{id:"one"}]}],inventoryLedger:[{id:"l1"},{id:"l2"}]};
+ const cp={...checkpoint,current:{...checkpoint.current,state:start}};
+ const added={projects:{id:"p2"},sourceDocuments:{id:"d2",source:{base64:"Qg=="}},maintenancePlans:{id:"m2"}};
+ const b={version:1,id:"jarvis",sequence:71,reason:"Saved changes",reviewRequired:false,operations:Object.entries(added).map(([collection,row])=>({kind:"create",collection,recordId:row.id,after:row}))};
+ const localState={...start,...Object.fromEntries(Object.entries(added).map(([collection,row])=>[collection,[row,...start[collection]]]))};
+ const input={checkpoint:cp,localState,pending:[b],page:page([]),deviceId:"phone",validateState:()=>[]};
+ const before=JSON.stringify(input),result=planClientPull(input);assert.equal(result.status,"candidate");assert.deepEqual(result.pending,[b]);assert.equal(JSON.stringify(input),before);
+ const acknowledged=planClientPull({...input,page:page([entry(b,"phone")])});assert.equal(acknowledged.status,"candidate");assert.deepEqual(acknowledged.acknowledged,["jarvis"]);assert.deepEqual(acknowledged.checkpoint.current.state.sourceDocuments,[start.sourceDocuments[0],added.sourceDocuments]);
+ for(const changed of [
+  {...localState,projects:[added.projects,{...start.projects[0],tasks:[...start.projects[0].tasks].reverse()}]},
+  {...localState,sourceDocuments:[added.sourceDocuments]},
+  {...localState,sourceDocuments:[{...added.sourceDocuments,source:{base64:"Qw=="}},start.sourceDocuments[0]]},
+  {...localState,maintenancePlans:[added.maintenancePlans,added.maintenancePlans]},
+  {...localState,inventoryLedger:[...start.inventoryLedger].reverse()}
+ ])assert.equal(planClientPull({...input,localState:changed}).conflict.code,"local-state-diverged");
+});

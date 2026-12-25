@@ -4,8 +4,16 @@ import { readFileSync } from 'node:fs';
 
 const workflow = readFileSync(new URL('../.github/workflows/deploy-cloudflare.yml', import.meta.url), 'utf8');
 
-test('production deployment is restricted to main', () => {
-  assert.match(workflow, /if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/);
+const productionGate=workflow.slice(workflow.indexOf('  deploy:'),workflow.indexOf('  deploy-preview:')).match(/^    if: (.+)$/m)?.[1];
+const manualGate="github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deployment_target == 'production'";
+const explicitActivationGate="github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'production-activate/') && github.actor == github.repository_owner && github.repository == '5cxxpb2yrr-ui/claude-manual'";
+test('production deployment is restricted to reviewed main manual or explicit owner activation ref', () => {
+  assert.equal(productionGate,"("+manualGate+") || ("+explicitActivationGate+")");
+  const validate=workflow.slice(workflow.indexOf('  validate:'),workflow.indexOf('  deploy:'));
+  assert.ok(validate.includes('^production-activate/([a-f0-9]{40})/[a-f0-9]{16,32}$'));
+  assert.ok(validate.includes('test "$GITHUB_REF" = "refs/heads/$RELEASE_REF"'));
+  assert.ok(validate.includes('ls-remote origin refs/heads/main'));
+  assert.ok(validate.includes('ls-remote origin "$GITHUB_REF"'));
 });
 
 test('deployment waits for tests and bundle validation', () => {
@@ -91,7 +99,9 @@ test('superseded roadmap CI cancels while main and production remain protected',
   const concurrency=workflow.slice(workflow.indexOf('concurrency:'),workflow.indexOf('jobs:'));
   assert.ok(concurrency.includes('group: claude-manual-${{ github.head_ref || github.ref_name }}'));
   assert.ok(concurrency.includes("cancel-in-progress: ${{ (github.head_ref || github.ref_name) == 'feat/v25-v28-roadmap' }}"));
-  assert.match(workflow, /if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/);
+  assert.equal(productionGate,'('+manualGate+') || ('+explicitActivationGate+')');
+  assert.ok(workflow.includes('group: claude-manual-production-publication'));
+  assert.ok(workflow.includes('cancel-in-progress: false'));
 });
 
 
@@ -109,4 +119,8 @@ test("activation is explicit, private, dry-run first, and cannot leak into defau
  assert.ok(production.includes("rm -f .motornote-production.generated.json .motornote-production.secrets.json"));
  assert.ok(workflow.includes("node scripts/prepare-production-config.mjs --fixture"));
  assert.ok(!workflow.slice(workflow.indexOf("  deploy-preview:")).includes(".motornote-production.generated.json"));
+ assert.ok(activation.indexOf("node scripts/prepare-verified-production-activation.mjs")<activation.indexOf("deploy --dry-run --config .motornote-production.generated.json"));
+ assert.ok(activation.indexOf("deploy --dry-run --config .motornote-production.generated.json")<activation.indexOf("node scripts/prepare-verified-production-activation.mjs --verify-only"));
+ assert.ok(activation.indexOf("node scripts/prepare-verified-production-activation.mjs --verify-only")<activation.indexOf("deploy --config .motornote-production.generated.json --secrets-file"));
+ assert.ok(activation.includes("destination device review still required"));
 });

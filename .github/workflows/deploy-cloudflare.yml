@@ -48,7 +48,7 @@ concurrency:
 jobs:
   validate:
     name: Test and validate Worker bundle
-    if: github.event_name != 'create' || (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'preview-release/') && github.actor == github.repository_owner && github.repository == '5cxxpb2yrr-ui/claude-manual')
+    if: github.event_name != 'create' || (github.event.ref_type == 'branch' && (startsWith(github.event.ref, 'preview-release/') || startsWith(github.event.ref, 'production-activate/')) && github.actor == github.repository_owner && github.repository == '5cxxpb2yrr-ui/claude-manual')
     # Official version-matched image includes both browsers and their OS libraries.
     runs-on: ubuntu-24.04
     container:
@@ -69,14 +69,19 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Verify reviewed preview release ref is exact current main
+      - name: Verify reviewed explicit release ref is exact current main
         if: github.event_name == 'create'
         env:
           RELEASE_REF: ${{ github.event.ref }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_REF" =~ ^preview-release/([a-f0-9]{40})$ ]]
-          REVIEWED_SHA="${BASH_REMATCH[1]}"
+          if [[ "$RELEASE_REF" =~ ^preview-release/([a-f0-9]{40})$ ]]; then
+            REVIEWED_SHA="${BASH_REMATCH[1]}"
+          elif [[ "$RELEASE_REF" =~ ^production-activate/([a-f0-9]{40})/[a-f0-9]{16,32}$ ]]; then
+            REVIEWED_SHA="${BASH_REMATCH[1]}"
+          else
+            exit 1
+          fi
           test "$GITHUB_REF" = "refs/heads/$RELEASE_REF"
           test "$REVIEWED_SHA" = "$GITHUB_SHA"
           test "$REVIEWED_SHA" = "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)"
@@ -168,16 +173,19 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          trap 'rm -f .motornote-production.generated.json .motornote-production.secrets.json' EXIT
+          trap 'rm -f .motornote-production.generated.json .motornote-production.secrets.json .motornote-production.verified-receipt.json' EXIT
           node scripts/prepare-production-config.mjs --fixture
           npx --yes wrangler@4 deploy --dry-run --config .motornote-production.generated.json --outdir .wrangler/activation-check
 
   deploy:
     name: Deploy production Worker
     needs: validate
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deployment_target == 'production'
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deployment_target == 'production') || (github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'production-activate/') && github.actor == github.repository_owner && github.repository == '5cxxpb2yrr-ui/claude-manual')
     runs-on: ubuntu-latest
     environment: production
+    concurrency:
+      group: claude-manual-production-publication
+      cancel-in-progress: false
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -198,7 +206,7 @@ jobs:
           MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET: ${{ secrets.MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET }}
           FACTORY_ACCESS_ISSUER: ${{ vars.FACTORY_ACCESS_ISSUER }}
           FACTORY_ACCESS_AUD: ${{ vars.FACTORY_ACCESS_AUD }}
-          MOTORNOTE_PRODUCTION_MODE: ${{ inputs.production_mode }}
+          MOTORNOTE_PRODUCTION_MODE: ${{ github.event_name == 'create' && 'verified-migration' || inputs.production_mode }}
           MOTORNOTE_PRODUCTION_MIGRATION_AUDIT: ${{ secrets.MOTORNOTE_PRODUCTION_MIGRATION_AUDIT }}
           GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
           GOOGLE_DRIVE_ENCRYPTION_KEY: ${{ secrets.GOOGLE_DRIVE_ENCRYPTION_KEY }}
@@ -224,10 +232,31 @@ jobs:
             verified-migration)
               # Operator must privately supply current verified audit evidence and
               # separate Drive credentials; the script never prints these values.
-              node scripts/prepare-production-config.mjs
+              if [[ "$GITHUB_EVENT_NAME" == "create" ]]; then
+                # Activation is one-time. Never overwrite an already-active production release through this path.
+                curl --fail --silent --show-error --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/claude-manual/settings" -o "$CHECK_DIR/current-settings"
+                node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(a.success!==true||!Array.isArray(a.result?.bindings)||a.result.bindings.some(b=>["GARAGE_PRODUCTION_BACKUPS","GARAGE_RELEASE"].includes(b.name)))process.exit(1)' "$CHECK_DIR/current-settings"
+                node scripts/prepare-verified-production-activation.mjs
+              else
+                node scripts/prepare-production-config.mjs
+              fi
               node -e 'const s=JSON.parse(require("fs").readFileSync(".motornote-production.secrets.json","utf8"));console.log("::add-mask::"+s.GARAGE_BASELINE_SHA256)'
               npx --yes wrangler@4 deploy --dry-run --config .motornote-production.generated.json --outdir "$CHECK_DIR/activation-check" --var "FACTORY_ACCESS_ISSUER:$FACTORY_ACCESS_ISSUER" --var "FACTORY_ACCESS_AUD:$FACTORY_ACCESS_AUD" --var 'FACTORY_ACCESS_DIAGNOSTICS:false'
+              if [[ "$GITHUB_EVENT_NAME" == "create" ]]; then
+                # Recheck exact main, private approval and live heads after dry-run.
+                node scripts/prepare-verified-production-activation.mjs --verify-only
+                curl --fail --silent --show-error --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/claude-manual/settings" -o "$CHECK_DIR/current-settings"
+                node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(a.success!==true||!Array.isArray(a.result?.bindings)||a.result.bindings.some(b=>["GARAGE_PRODUCTION_BACKUPS","GARAGE_RELEASE"].includes(b.name)))process.exit(1)' "$CHECK_DIR/current-settings"
+              fi
               npx --yes wrangler@4 deploy --config .motornote-production.generated.json --secrets-file .motornote-production.secrets.json --var "FACTORY_ACCESS_ISSUER:$FACTORY_ACCESS_ISSUER" --var "FACTORY_ACCESS_AUD:$FACTORY_ACCESS_AUD" --var 'FACTORY_ACCESS_DIAGNOSTICS:false'
+              if [[ "$GITHUB_EVENT_NAME" == "create" ]]; then
+                curl --fail --silent --show-error --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/claude-manual/settings" -o "$CHECK_DIR/activated-settings"
+                node -e 'const fs=require("fs"),a=JSON.parse(fs.readFileSync(process.argv[1],"utf8")),p=JSON.parse(fs.readFileSync(".motornote-production.verified-receipt.json","utf8")),b=a.result?.bindings;if(a.success!==true||!Array.isArray(b))process.exit(1);const get=n=>b.find(x=>x.name===n);if(get("GARAGE_RELEASE")?.text!=="production"||get("GARAGE_MIN_REVISION")?.text!==String(p.revision)||get("GARAGE_PRODUCTION_BACKUPS")?.bucket_name!=="motornote-backups"||!["GARAGE_SYNC_STAGING","GARAGE_SYNC_REVISIONS","GARAGE_SYNC_ATTACHMENTS"].every(n=>get(n)?.text==="enabled")||!["GARAGE_BASELINE_SHA256","GOOGLE_DRIVE_CLIENT_SECRET","GOOGLE_DRIVE_ENCRYPTION_KEY"].every(n=>get(n)?.type==="secret_text"))process.exit(1)' "$CHECK_DIR/activated-settings"
+                echo 'Verified production activation settings; destination device review still required.'
+              fi
               ;;
             *) echo "::error::Explicit production deployment mode required"; exit 1 ;;
           esac

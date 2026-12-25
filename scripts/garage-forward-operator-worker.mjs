@@ -33,9 +33,10 @@ export async function serveForwardOperator(request,env,{authenticate=verifyCorpu
  let input;try{
   const requestInput=await readBounded(request);
   if(sealed){
-   const build=env.OPERATOR_BUILD_SHA,nonce=env.OPERATOR_NONCE,count=Number(env.FORWARD_PLAN_PART_COUNT);
+   const build=env.OPERATOR_BUILD_SHA,nonce=env.OPERATOR_NONCE,count=Number(env.FORWARD_PLAN_PART_COUNT),expires=Number(env.OPERATOR_EXPIRES_AT);
    if(!/^[a-f0-9]{40}$/.test(build)||! /^[a-f0-9]{16,32}$/.test(nonce||"")||
       origin!=="https://motornote-forward-"+nonce+"-claude-manual.phillipstg.workers.dev"||
+      !Number.isSafeInteger(expires)||expires<=Date.now()||expires>Date.now()+24*60*60*1000||String(expires)!==env.OPERATOR_EXPIRES_AT||
       !Number.isSafeInteger(count)||count<1||count>16||String(count)!==env.FORWARD_PLAN_PART_COUNT||
       requestInput.reviewedSha!==build||requestInput.nonce!==nonce||
       !["status","retain","copy","publish"].includes(requestInput.step)||

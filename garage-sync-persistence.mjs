@@ -55,16 +55,28 @@ export async function persistRevision(bucket,user,batch,options){
   // identities and inventory/attachment integrity without needing inline bytes.
   // Legacy inline documents and changes to documents retain full validation.
   const docs=current.state.sourceDocuments;
+  const prior=current.applied.find(r=>r.deviceId===options.deviceId&&r.id===batch.id);
   const compactOnly=options.compactUnchangedDocuments===true&&
    (docs===undefined||Array.isArray(docs)&&docs.every(row=>!row?.source||row.source.syncFileRef===1&&!Object.hasOwn(row.source,"base64")))&&
-   batch.operations.every(op=>op.collection!=="sourceDocuments");
+   !prior;
   if(compactOnly)await codec.verifyCompactState(current.state);
   const state=compactOnly?current.state:await codec.decodeState(current.state),applied=[];
   for(const receipt of current.applied)applied.push(receipt.deviceId===options.deviceId&&receipt.id===batch.id?{...receipt,batch:await codec.decodeBatch(receipt.batch)}:receipt);
-  const result=planReconciliation({...current,state,applied},batch,options);
+  // Compact before/after rows preserve exact document metadata and verified
+  // SHA-256 identity; duplicates still compare the original decoded batch.
+  const candidateBatch=compactOnly?(options.verifiedCompactWire===true?batch:await codec.encodeBatch(batch)):(options.verifiedCompactWire===true?await codec.decodeBatch(batch):batch);
+  const result=planReconciliation({...current,state,applied},candidateBatch,{...options,ownedInput:true});
   if(result.status!=="candidate")return result;
-  const compactState=await codec.encodeState(result.next.state,{allowReference:compactOnly}),compactApplied=[];
-  for(const receipt of result.next.applied)compactApplied.push({...receipt,batch:await codec.encodeBatch(receipt.batch,{allowReference:true})});
+  const compactState=compactOnly?result.next.state:await codec.encodeState(result.next.state),compactApplied=[];
+  // Previous receipts are immutable. Only legacy/compact source-document
+  // receipts need the existing descriptor validation/conversion; ordinary
+  // receipts remain byte-identical without rebuilding their operation lists.
+  for(const receipt of current.applied){
+   if(receipt.batch.operations?.some(op=>op.collection==="sourceDocuments"))compactApplied.push({...receipt,batch:await codec.encodeBatch(receipt.batch,{allowReference:true})});
+   else compactApplied.push(receipt);
+  }
+  const latest=result.next.applied.at(-1);
+  compactApplied.push({...latest,batch:compactOnly?latest.batch:await codec.encodeBatch(latest.batch,{allowReference:true})});
   const value={...stored.value,current:{...result.next,state:compactState,applied:compactApplied},history:[...stored.value.history,{revision:result.revision,deviceId:options.deviceId,batchId:batch.id,baseRevision:options.baseRevision}]};
   let bytes;try{bytes=encode(value);}catch(e){if(e.message!=="Revision storage limit")throw e;return {status:"review-required",conflict:{code:"revision-capacity",limitBytes:MAX},error:"Revision history has reached its "+sizeLabel(MAX)+" storage budget. Pending operations retained."};}
   const written=await bucket.put(key,bytes,{onlyIf:{etagMatches:stored.etag},httpMetadata:{contentType:"application/json"},...revisionMetadata(value)});

@@ -17,7 +17,7 @@ function bytesOf(source){
  if(bytes.length!==source.size||base64(bytes)!==source.base64)throw Error("Original document size or encoding mismatch.");
  return bytes;
 }
-export function createDocumentCodec({upload,download}){
+export function createDocumentCodec({upload,download,verify}){
  const cache=new Map();
  async function remember(s){
   const prior=cache.get(s.sha256);
@@ -93,12 +93,24 @@ export function createDocumentCodec({upload,download}){
    const s=row.source;check(s);
    if(s.syncFileRef!==1||Object.hasOwn(s,"base64"))throw Error("Expected compact original document reference.");
    if(checked.has(s.sha256)){if(checked.get(s.sha256)!==s.size)throw Error("Conflicting original document size.");continue;}
-   const bytes=await download({sha256:s.sha256,size:s.size}),d=await describeAttachmentBytes(new Blob([bytes]));
-   if(d.sha256!==s.sha256||d.size!==s.size)throw Error("Original document checksum mismatch.");
+   if(verify)await verify({sha256:s.sha256,size:s.size});
+   else{
+    const bytes=await download({sha256:s.sha256,size:s.size}),d=await describeAttachmentBytes(new Blob([bytes]));
+    if(d.sha256!==s.sha256||d.size!==s.size)throw Error("Original document checksum mismatch.");
+   }
    checked.set(s.sha256,s.size);
   }
  }
- return {encodeBatch:(b,options)=>batch(b,r=>encode(r,options)),decodeBatch:b=>batch(b,decode),encodeState:(s,options)=>state(s,r=>encode(r,options)),decodeState:s=>state(s,decode),seedBatch,verifyCompactState};
+ async function verifyCompactBatch(b){
+  const rows=[];
+  for(const op of b.operations||[]){
+   if(op.collection!=="sourceDocuments"||!["create","update","delete"].includes(op.kind))continue;
+   for(const field of ["before","after"])if(Object.hasOwn(op,field))rows.push(op[field]);
+  }
+  if(rows.some(row=>row?.source&&(row.source.syncFileRef!==1||Object.hasOwn(row.source,"base64"))))return false;
+  await verifyCompactState({sourceDocuments:rows});return true;
+ }
+ return {verifyCompactBatch,encodeBatch:(b,options)=>batch(b,r=>encode(r,options)),decodeBatch:b=>batch(b,decode),encodeState:(s,options)=>state(s,r=>encode(r,options)),decodeState:s=>state(s,decode),seedBatch,verifyCompactState};
 }
 export async function decodeDocumentPage(page,codec,{deviceId,pending,freshCodec}={}){
  if(!page||!Array.isArray(page.entries))return page;

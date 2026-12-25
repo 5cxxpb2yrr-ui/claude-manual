@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {mkdtemp,writeFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {fileURLToPath} from "node:url";
 import {spawn} from "node:child_process";
 import {createServer} from "node:net";
 const tmp=await mkdtemp(join(tmpdir(),"motornote-sync-metadata-workerd-"));
@@ -11,9 +12,29 @@ const socket=createServer();await new Promise(r=>socket.listen(0,"127.0.0.1",r))
 const origin="http://127.0.0.1:"+port;
 let child,output="";
 try{
- await writeFile(join(tmp,"fixture.mjs"),`export default {async fetch(request,env){
+ await writeFile(join(tmp,"fixture.mjs"),`import {persistRevision} from ${JSON.stringify(fileURLToPath(new URL("../garage-sync-persistence.mjs",import.meta.url)))};
+ export default {async fetch(request,env){
   const u=new URL(request.url),bucket=env.TEST_BUCKET;
   if(u.pathname==="/ready")return new Response("ready");
+  if(u.pathname==="/large"&&request.method==="POST"){
+   const owner="a".repeat(64),device="fixture",key="sync-revisions/v1/"+owner+"/head.json",applied=[],history=[];
+   const bytes=new TextEncoder().encode("private synthetic document"),sha=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+   const documentKey="sync-attachments/v1/"+owner+"/"+sha;
+   await bucket.put(documentKey,bytes,{onlyIf:{etagDoesNotMatch:"*"},sha256:sha});
+   const meta=await bucket.head(documentKey);
+   if(Array.from(new Uint8Array(meta.checksums.sha256),x=>x.toString(16).padStart(2,"0")).join("")!==sha)throw Error("Native checksum unavailable");
+   for(let i=1;i<=61;i++){
+    const id="receipt-"+i,batch={version:1,id,sequence:i,reason:"Fixture",reviewRequired:false,operations:[{kind:"create",collection:"logs",recordId:"l"+i,after:{id:"l"+i,notes:"x".repeat(22000)}}]};
+    applied.push({revision:i,deviceId:device,id,baseRevision:i-1,batch});history.push({revision:i,deviceId:device,batchId:id,baseRevision:i-1});
+   }
+   const state={inventory:[],inventoryLedger:[],logs:applied.map(r=>r.batch.operations[0].after),vendorOrders:[{id:"large-order",legacyReceipt:"x".repeat(6500000)}],sourceDocuments:[{id:"doc",source:{sha256:sha,size:bytes.length,type:"text/plain",name:"fixture",syncFileRef:1}}]};
+   const original={version:1,source:{snapshotId:"b".repeat(64)},current:{revision:61,state,tombstones:[],applied},history};
+   const initialBytes=new TextEncoder().encode(JSON.stringify(original));await bucket.put(key,initialBytes,{onlyIf:{etagDoesNotMatch:"*"}});
+   const batch={version:1,id:"next",sequence:62,reason:"Fixture next",reviewRequired:false,operations:[{kind:"create",collection:"logs",recordId:"l62",after:{id:"l62"}}]};
+   const start=Date.now(),result=await persistRevision(bucket,owner,batch,{deviceId:device,baseRevision:61,compactUnchangedDocuments:true,returnReceiptPage:true,validateState:state=>state.inventory.length===0?[]:["fixture changed"]}),elapsedMs=Date.now()-start;
+   const next=JSON.parse(await (await bucket.get(key)).text());
+   return Response.json({status:result.status,revision:result.revision,bytes:initialBytes.length,elapsedMs,historyExact:JSON.stringify(next.history.slice(0,-1))===JSON.stringify(history),receiptsExact:JSON.stringify(next.current.applied.slice(0,-1))===JSON.stringify(applied),vendorExact:next.current.state.vendorOrders[0].legacyReceipt===state.vendorOrders[0].legacyReceipt,documentExact:JSON.stringify(next.current.state.sourceDocuments)===JSON.stringify(state.sourceDocuments),receiptExact:result.receiptPage.entries[0].id===batch.id});
+  }
   if(u.pathname!=="/cas"||request.method!=="POST")return new Response(null,{status:404});
   const enc=new TextEncoder(),old=enc.encode("old fixture"),next=enc.encode("new fixture"),head="head",retained="recovery";
   const first=await bucket.put(head,old,{onlyIf:{etagDoesNotMatch:"*"},customMetadata:{syncRevision:"40"}});
@@ -36,5 +57,8 @@ try{
  assert.ok(ready,"Local workerd unavailable: "+output);
  const r=await fetch(origin+"/cas",{method:"POST"}),result=await r.json();assert.equal(r.status,200);
  assert.deepEqual(result,{retained:true,duplicateRefused:true,wrongRefused:true,oldUnchanged:true,cas:true,staleRefused:true,headExact:true,rollbackExact:true,oldMetadata:true,newMetadata:true});
+ const large=await fetch(origin+"/large",{method:"POST"});assert.equal(large.status,200);
+ const report=await large.json();assert.equal(report.status,"committed");assert.equal(report.revision,62);assert.ok(report.bytes>9000000);for(const field of ["historyExact","receiptsExact","vendorExact","documentExact","receiptExact"])assert.equal(report[field],true,field);
+ console.log("Native R2 synthetic 61-receipt commit",report);
  console.log("Local native R2 verified atomic custom metadata and body on CAS; wrong/stale ETags cannot change metadata.");
 }finally{if(child?.pid){try{process.kill(-child.pid,"SIGTERM");}catch{}await Promise.race([new Promise(r=>child.once("exit",r)),new Promise(r=>setTimeout(r,3000))]);try{process.kill(-child.pid,"SIGKILL");}catch{}}await rm(tmp,{recursive:true,force:true});}

@@ -23,9 +23,11 @@ export function verifyOperatorBindings(bindings,job){
     map.get("SOURCE")?.type!=="r2_bucket"||map.get("SOURCE").bucket_name!=="motornote-backups-preview"||
     map.get("DESTINATION")?.type!=="r2_bucket"||map.get("DESTINATION").bucket_name!=="motornote-backups"||
     !secret(TOKEN_BINDING)||!secret("FORWARD_APPROVAL_SHA256"))return reject();
+ const expiry=Number(map.get("OPERATOR_EXPIRES_AT")?.text);
+ if(!Number.isSafeInteger(expiry)||expiry<=Date.now()||expiry>Date.now()+24*60*60*1000||!text("OPERATOR_EXPIRES_AT",String(expiry)))return reject();
  const count=Number(map.get("FORWARD_PLAN_PART_COUNT")?.text);
  if(!Number.isSafeInteger(count)||count<1||count>16||!text("FORWARD_PLAN_PART_COUNT",String(count)))return reject();
- const allowed=new Set(["OPERATOR_BUILD_SHA","OPERATOR_NONCE","OPERATOR_ORIGIN","SOURCE","DESTINATION","FORWARD_PLAN_PART_COUNT","FORWARD_APPROVAL_SHA256",TOKEN_BINDING,"FACTORY_ACCESS_ISSUER","FACTORY_ACCESS_AUD","FACTORY_ACCESS_DIAGNOSTICS"]);
+ const allowed=new Set(["OPERATOR_BUILD_SHA","OPERATOR_NONCE","OPERATOR_ORIGIN","OPERATOR_EXPIRES_AT","SOURCE","DESTINATION","FORWARD_PLAN_PART_COUNT","FORWARD_APPROVAL_SHA256",TOKEN_BINDING,"FACTORY_ACCESS_ISSUER","FACTORY_ACCESS_AUD","FACTORY_ACCESS_DIAGNOSTICS"]);
  for(let i=0;i<count;i++){if(!secret("FORWARD_PLAN_PART_"+i))return reject();allowed.add("FORWARD_PLAN_PART_"+i);}
  if([...map.keys()].some(k=>!allowed.has(k)))return reject();
  if(!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(map.get("FACTORY_ACCESS_ISSUER")?.text||"")||!/^[a-f0-9]{64}$/.test(map.get("FACTORY_ACCESS_AUD")?.text||""))return reject();

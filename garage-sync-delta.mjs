@@ -1,10 +1,15 @@
 import {createStoredDocumentCodec} from "./garage-sync-document-store.mjs";
 // Ordered immutable operation receipts; no local application or queue clearing.
-import {readRevision} from "./garage-sync-persistence.mjs";
+import {readRevision,readRevisionHeadMetadata} from "./garage-sync-persistence.mjs";
 const valid=n=>Number.isSafeInteger(n)&&n>=0;
 const LIMIT=25,MAX_BYTES=1536*1024;
 export async function readDelta(bucket,user,{after,through,limit=LIMIT,documentWire=false}){
  if(!valid(after)||(through!==undefined&&(!valid(through)||through<after))||!valid(limit)||limit<1||limit>LIMIT)return {status:"invalid-cursor"};
+ // Empty delta can use metadata atomically written with the current R2 head.
+ // Never use it to acknowledge a receipt or serve a nonempty history page.
+ const metadata=await readRevisionHeadMetadata(bucket,user);
+ if(metadata&&after===metadata.revision&&(through===undefined||through===after))
+  return {status:"delta",sourceSnapshotId:metadata.sourceSnapshotId,after,through:after,serverRevision:after,next:after,hasMore:false,entries:[],...(documentWire?{documentWire:1}:{})};
  const saved=await readRevision(bucket,user,{compact:true});
  if(!saved)return {status:"baseline-required"};
  const current=saved.current.revision,target=through??current;

@@ -58,3 +58,16 @@ test("Scion oil mission is vehicle and scope bound, with reference-only specific
  assert.equal(planner.scionOilMissionProfile({...scion,scope:"CVT oil change"}),null);
  assert.equal(planner.scionOilMissionProfile({...scion,vehicleId:"subaru-crosstrek"}),null);
 });
+
+test("completed repair print is read-only and preserves recorded dates, mileage, notes and actual consumption",()=>{
+ const history={status:"Completed",date:"2026-12-18",mileage:141265,notes:"Recorded inspection & completion",parts:[{description:"Sensor",consumedQuantity:1,unit:"each"}]};
+ const project={repairPlan:{...plan,documents:[{...doc,pageIllustrations:["images/page-only.png"]}]},status:"Completed",history};
+ const before=JSON.stringify(project);
+ const packet=buildPreparationPacket(project.repairPlan,history);
+ const html=planner.renderRepairPacketHtml(packet,{});
+ assert.equal(JSON.stringify(project),before);
+ assert.match(html,/Recorded service history/);assert.match(html,/2026-12-18/);assert.match(html,/141265 mi/);
+ assert.match(html,/Recorded inspection &amp; completion/);assert.match(html,/Actual use: 1 each/);
+ assert.match(html,/Original page illustration/);assert.match(html,/Illustration not embedded/);
+ assert.equal(buildPreparationPacket({...plan,documents:[]},history).history.status,"Completed");
+});

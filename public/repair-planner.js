@@ -11,6 +11,24 @@ function resolveSections(tree,scope,scionRearBrakes=false){
  let query=norm(scope).replace(/\b(upstream|downstream)\b/g,m=>m==="upstream"?"front":"rear").replace(/\b(o2|oxygen sensors)\b/g,"oxygen sensor").replace(/\b(alternators?)\b/g,"generator").replace(/\b(a f|air fuel ratio)\b/g,"front oxygen");
  const words=query.split(" ").filter(w=>w&&!stop.has(w)).map(w=>w.replace(/s$/,""));
  if(!words.length)return [];
+ // Some factory procedures are nested by side under Removal/Installation.
+ // Require an exact component ancestor and explicit operation; never treat
+ // generic inspection-reference tables as executable replacement instructions.
+ const sideGroups=new Map(), keyOfPart=s=>norm(s).split(" ").filter(w=>w&&!stop.has(w)).map(w=>w.replace(/s$/,"")).join(" ");
+ const wantedPart=words.join(" ");
+ function sideScan(n,path=[]){for(const c of n.c||[]){
+  const trail=[...path,String(c.n||"")];if(c.c)sideScan(c,trail);
+  if(!Number.isSafeInteger(c.p)||c.p<=0||/other variant|different variant|labor times|specifications|map -|diagnostic trouble/i.test(trail.join(" ")))continue;
+  const i=path.map(keyOfPart).lastIndexOf(wantedPart);
+  if(i<0||i!==path.length-2||! /^(removal|installation)$/i.test(path[i+1])||! /^(rh|lh|right|left)(?: side)?$/i.test(c.n))continue;
+  const key=JSON.stringify(path.slice(0,i+1)),group=sideGroups.get(key)||{component:path[i],path:path.slice(0,i+1),score:words.length*10+40,pages:[]};
+  const operation=path[i+1],label=c.n;
+  if(!group.pages.some(p=>p.operation===operation&&norm(p.title)===norm(label)))group.pages.push({page:c.p,title:label,operation,nestedSide:true});
+  sideGroups.set(key,group);
+ }}
+ sideScan(tree);
+ const completeSide=[...sideGroups.values()].filter(g=>["Removal","Installation"].every(op=>g.pages.filter(p=>p.operation.toLowerCase()===op.toLowerCase()).length>=2)).sort((a,b)=>b.pages.length-a.pages.length);
+ if(completeSide.length)return [completeSide[0]];
  const sections=new Map();
  function walk(n,path){for(const c of n.c||[]){if(c.p===undefined){walk(c,[...path,c.n]);continue;}
  if(!path.length||!action.test(c.n)||/different variant|other variant|map -|diagnostic trouble|connector end view|wiring diagram/i.test([...path,c.n].join(" ")))continue;
@@ -47,6 +65,15 @@ function resolveSections(tree,scope,scionRearBrakes=false){
  direct.sort((a,b)=>b.rank-a.rank||a.page-b.page);
  const unique=[...new Map(direct.map(d=>[d.page,d])).values()];
  return [{component:unique[0].name,path:unique[0].path,score:words.length*10+20,pages:unique.slice(0,8).map(d=>({page:d.page,title:d.title,direct:true}))}];
+}
+// Page-level illustrations remain source-bound reference evidence, not step assignments.
+function pageIllustrations(html){
+ const found=[];
+ for(const m of mainHtml(html).matchAll(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi)){
+  const src=m[1].trim();if(!/^(?:(?:\.\.\/|\/)?images\/)[a-z0-9_ .\/%-]+\.(?:png|jpe?g|gif|webp)$/i.test(src)||/\/(?:icon|logo|nav|arrow|bullet|spacer)[_./-]/i.test(src))continue;
+  if(!found.includes(src))found.push(src);if(found.length>=24)break;
+ }
+ return found;
 }
 function mainHtml(html){const i=String(html).search(/<div\b[^>]*class=["'][^"']*\bmain\b[^"']*["']/i);return i>=0?html.slice(i):html;}
 function supportingLinks(html,scionRearBrakes=false){
@@ -215,14 +242,16 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
   const route="#/v/"+cfg.vi+"/0/"+p.page;
   try{const html=mainHtml(await(await get(url)).text()),facts=engine.extractProcedure(html);
    if(!facts.title||facts.title==="Manual procedure")throw Error("Missing factory title");
+   if(role==="component"&&p.nestedSide&&!((` ${norm(facts.title)} `).includes(` ${norm(component)} `)||norm(facts.title)===norm(p.title)))throw Error("Nested operation identity could not be verified: "+facts.title);
+
    // Compare explicit component-operation titles when the navigation contains one.
    // Generic index labels and supporting-link captions are not document identities.
    if(role==="component"&&p.direct&&!(` ${norm(facts.title)} `).includes(` ${norm(component)} `))throw Error("Direct component page identity could not be verified: "+facts.title);
     if(role==="component"&&String(p.title).includes(":")&&norm(p.title)!==norm(facts.title))throw Error("Factory page title does not match navigation: "+p.title+" / "+facts.title);
    const steps=engine.extractFactoryListSteps?.(html)||[];
-   const requiresSteps=role==="component"&&(scionRearBrakes&&/disassembly|inspection|reassembly/i.test(p.title)||vehicleId==="scion-xb"&&/\b(?:generator|alternator)\s*:\s*(?:removal|installation)\s*$/i.test(facts.title));
+   const requiresSteps=role==="component"&&(p.nestedSide||scionRearBrakes&&/disassembly|inspection|reassembly/i.test(p.title)||vehicleId==="scion-xb"&&/\b(?:generator|alternator)\s*:\s*(?:removal|installation)\s*$/i.test(facts.title));
    if((requiresSteps||p.direct&&/\b(replac\w*|chang\w*|new)\b/i.test(text))&&!steps.length)unavailable.push({page:p.page,title:p.title,reason:"Complete numbered factory outline could not be extracted; consult full source."});
-   pages.set(p.page,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,title:facts.title,component,role,route,sourcePath:route.slice(1),sourceLabel:"Factory manual #"+p.page,url,facts,steps:steps.map(s=>({number:s.number,title:s.title})),structuredSteps:structuredFactorySteps(steps,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,route,title:facts.title,sourceLabel:"Factory manual #"+p.page},engine),links:supportingLinks(html,scionRearBrakes)});
+   pages.set(p.page,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,title:facts.title,component,role,route,sourcePath:route.slice(1),sourceLabel:"Factory manual #"+p.page,url,facts,steps:steps.map(s=>({number:s.number,title:s.title})),structuredSteps:structuredFactorySteps(steps,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,route,title:facts.title,sourceLabel:"Factory manual #"+p.page},engine),links:supportingLinks(html,scionRearBrakes),pageIllustrations:pageIllustrations(html)});
   }catch(e){unavailable.push({page:p.page,title:p.title,reason:e.message});}
  };
  for(const section of sections){
@@ -265,7 +294,7 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
  const tasks=[{name:"Confirm diagnosis, repair scope and part fitment",source:"Preparation"},{name:"Review factory precautions and prepare tools",source:"Preparation"},...docs.filter(p=>/inspection|removal|installation|replacement|service and repair|disassembly|reassembly|bleeding|adjustment/i.test(p.title)).map(p=>({name:(scionRearBrakes?"Review applicable factory steps: ":"Review / perform: ")+p.title,source:p.sourceLabel,route:p.route})),{name:"Verify completed work and record results",source:"Verification"}];
  const specificationReview=reviewCrossDocumentTorque(docs);
  const applicabilityReview=discoverApplicabilityReferences(tree,vehicleId,text);
- return {vehicleId,scope:text,specificationReview,applicabilityReview,title:sections.map(s=>s.component).join(" + ")+(replacement?" Replacement":" Repair"),sections:sections.map(s=>s.component),documents:docs.map(p=>({id:p.id,title:p.title,sourceLabel:p.sourceLabel,sourcePath:p.sourcePath,route:p.route,role:p.role,steps:p.steps,structuredSteps:p.structuredSteps,specs:specs.filter(s=>s.page===p.page).map(s=>s.text)})),parts,tools:[...tools.values()],warnings,specs,tasks,unavailable,limitations:[...(scionRearBrakes?["The factory rear-brake section covers the full drum, shoes and wheel-cylinder overhaul. Confirm which operations apply; do not assume cylinder disassembly, hydraulic work or replacement is necessary for a shoe-only job. Review the complete factory documents and diagrams; numbered outlines are references, not an approved job-specific procedure."]:[]),"Candidate parts are not confirmed failures or verified part numbers.","Review factory diagrams, fastener assignments and procedure dependencies before work.","No prices or tool ownership verified."]};
+ return {vehicleId,scope:text,specificationReview,applicabilityReview,title:sections.map(s=>s.component).join(" + ")+(replacement?" Replacement":" Repair"),sections:sections.map(s=>s.component),documents:docs.map(p=>({id:p.id,title:p.title,sourceLabel:p.sourceLabel,sourcePath:p.sourcePath,route:p.route,role:p.role,steps:p.steps,structuredSteps:p.structuredSteps,pageIllustrations:p.pageIllustrations,specs:specs.filter(s=>s.page===p.page).map(s=>s.text)})),parts,tools:[...tools.values()],warnings,specs,tasks,unavailable,limitations:[...(scionRearBrakes?["The factory rear-brake section covers the full drum, shoes and wheel-cylinder overhaul. Confirm which operations apply; do not assume cylinder disassembly, hydraulic work or replacement is necessary for a shoe-only job. Review the complete factory documents and diagrams; numbered outlines are references, not an approved job-specific procedure."]:[]),"Candidate parts are not confirmed failures or verified part numbers.","Review factory diagrams, fastener assignments and procedure dependencies before work.","No prices or tool ownership verified."]};
 }
 
 function chargingReferences(tree){
@@ -534,7 +563,7 @@ async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.Lif
 
 /* Read-only preparation packet. It preserves evidence identities and never
    converts candidates, external tips or source order into approved work. */
-function buildPreparationPacket(plan){
+function buildPreparationPacket(plan,history=null){
  if(!plan||!configs[plan.vehicleId])return null;
  const copy=value=>JSON.parse(JSON.stringify(value));
  const arr=value=>Array.isArray(value)?value:[];
@@ -554,8 +583,7 @@ function buildPreparationPacket(plan){
   }))
  }));
  const references=docs.map(d=>({id:d.id,title:d.title,sourceLabel:d.sourceLabel,sourcePath:d.sourcePath,
-  figures:arr(d.structuredSteps).filter(s=>s.source?.documentId===d.id&&s.source?.route===d.route)
-   .flatMap(s=>[s,...arr(s.substeps)].flatMap(x=>arr(x.images).filter(f=>typeof f==="string"&&f.trim()).map(f=>({step:s.title,number:s.number,src:f}))))
+  figures:(()=>{const step=arr(d.structuredSteps).filter(s=>s.source?.documentId===d.id&&s.source?.route===d.route).flatMap(s=>[s,...arr(s.substeps)].flatMap(x=>arr(x.images).filter(f=>typeof f==="string"&&f.trim()).map(f=>({step:s.title,number:s.number,src:f}))));return [...step,...arr(d.pageIllustrations).filter(f=>typeof f==="string"&&f.trim()&&!step.some(x=>x.src===f)).map(src=>({step:"Original page illustration — verify context",number:null,src}))];})()
  }));
  const parts=arr(plan.parts).filter(x=>x&&x.name),materials=parts.filter(x=>x.relationship==="consumable");
  const gaps=[];
@@ -565,7 +593,7 @@ function buildPreparationPacket(plan){
  if(!arr(plan.specs).length)gaps.push("No torque evidence extracted; check applicability in the original source.");
  if(!references.some(r=>r.figures.length))gaps.push("Illustration evidence not mapped; review original factory pages.");
  return copy({version:1,vehicleId:plan.vehicleId,title:plan.title||plan.scope||"Repair",scope:plan.scope||"",
-  review:"candidate",executionEnabled:false,overview,parts:parts.filter(x=>x.relationship!=="consumable"),materials,
+  review:"candidate",executionEnabled:false,history:history?{status:history.status||"",date:history.date||"",mileage:history.mileage??null,notes:history.notes||"",parts:arr(history.parts).map(p=>({name:String(p.name||p.description||"Recorded part"),quantity:p.consumedQuantity??p.usedQuantity??null,unit:String(p.unit||"")}))}:null,overview,parts:parts.filter(x=>x.relationship!=="consumable"),materials,
   tools:arr(plan.tools),torques:arr(plan.specs).map(x=>({...x,review:"candidate",executionEnabled:false})),
   warnings:arr(plan.warnings),references,gaps,jobProfile:scionOilMissionProfile(plan),externalReview:supplementalGuideReview(plan),printReview:{status:"not-generated"}});
 }
@@ -620,8 +648,9 @@ function renderRepairPacketHtml(packet,images={}){
   const source=packet.references.find(r=>r.id===d.id);
   return '<h3>'+e(d.title)+'</h3><p class="source">'+e(source?.sourceLabel||d.sourcePath)+'</p>'+ (d.steps.length?d.steps.map(s=>'<article><h4>☐ '+e(s.number+". "+s.title)+'</h4>'+ (s.detail?'<p>'+e(s.detail)+'</p>':'<p class="gap">Read original factory page for full instructions.</p>')+ s.substeps.map(x=>'<p>☐ '+e(x.label+" "+x.detail)+'</p>').join("")+(source?source.figures.filter(f=>f.step===s.title&&Number(f.number)===Number(s.number)).map(f=>fig(source,f)).join(""):"")+'</article>').join(""):'<p class="gap">No numbered instructions mapped. Review complete source.</p>');}).join("")+'</section>').join("");
  const job=packet.jobProfile?'<h2>Vehicle-specific job review</h2><p>'+e(packet.jobProfile.vehicle)+'</p><p>'+e(packet.jobProfile.notice)+'</p>'+list(packet.jobProfile.specs,r=>e(r.label+" — "+r.value))+'<h3>Materials to verify</h3>'+list(packet.jobProfile.materials,e)+'<h3>Work checkpoints — review only</h3>'+list(packet.jobProfile.checkpoints,e):"";
+ const historical=packet.history?'<h2>Recorded service history — read only</h2><p>'+e([packet.history.status,packet.history.date,packet.history.mileage==null?"":packet.history.mileage+" mi"].filter(Boolean).join(" · "))+'</p><p>'+e(packet.history.notes)+'</p>'+list(packet.history.parts,r=>e(r.name+" · Actual use: "+(r.quantity??"Not recorded")+" "+r.unit)):"";
  const appendix=packet.references.flatMap(source=>source.figures.filter(f=>!usedFigures.has(JSON.stringify([source.id,f.src,f.number,f.step]))).map(f=>fig(source,f))).join("");
- return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; img-src data:; style-src &apos;unsafe-inline&apos;"><title>'+e(packet.title)+' — repair review</title><style>@page{size:letter;margin:.65in}*{box-sizing:border-box}body{font:12pt/1.5 system-ui,sans-serif;color:#111;background:white;max-width:8.5in;margin:auto;padding:24px}h1{font-size:22pt;line-height:1.15}h2{font-size:16pt;border-bottom:1px solid #555;margin-top:1.4em}h3,h4{break-after:avoid}p{white-space:pre-wrap;overflow-wrap:anywhere}li{margin-bottom:.3em}figure{margin:12px 0;break-inside:avoid}img{display:block;max-width:100%;max-height:3in;object-fit:contain}figcaption,.source{font-size:10pt}.gap{border-left:3px solid #555;padding-left:8px}article{margin-bottom:1em}section{break-before:auto}.notice{border:2px solid #111;padding:10px;font-weight:bold}@media print{body{padding:0;max-width:none}.screen-only{display:none}}</style></head><body><h1>'+e(packet.title)+'</h1><p>'+e(configs[packet.vehicleId]?.name||packet.vehicleId)+'</p><p class="notice">REVIEW DRAFT — not an approved executable repair guide. Verify exact vehicle, procedure order, applicability and specifications in the original factory sources. Missing evidence remains unresolved.</p><p class="screen-only">Use your browser Print command to print or save as PDF. Images shown below are embedded; missing illustrations are listed.</p>'+job+'<h2>Preparation</h2><h3>Parts</h3>'+list(packet.parts,part)+'<h3>Materials</h3>'+list(packet.materials,part)+'<h3>Tools</h3>'+list(packet.tools,r=>e(r.name))+'<h3>Torque evidence — candidates only</h3>'+list(packet.torques,r=>e(r.text+" · "+r.source))+'<h3>Precautions and evidence gaps</h3>'+list(packet.warnings,r=>e(r.text+" · "+r.source))+list(packet.gaps,e)+'<h3>Supplemental guide review</h3>'+list(packet.externalReview.findings,r=>e(r.title+" — "+r.summary+" ("+r.url+")"))+'<h2>Work overview and source instructions</h2>'+overview+(appendix?'<h2>Additional factory illustrations — review source context</h2>'+appendix:'')+'<h2>Completion notes</h2><p>Service date: ____________________    Mileage: ____________________</p><p>Actual parts used / inspection results: __________________________________________</p><p>________________________________________________________________________</p><p>Original factory sources:</p>'+list(packet.references,r=>e(r.title+" · "+r.sourceLabel+" · "+r.sourcePath))+'</body></html>';
+ return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; img-src data:; style-src &apos;unsafe-inline&apos;"><title>'+e(packet.title)+' — repair review</title><style>@page{size:letter;margin:.65in}*{box-sizing:border-box}body{font:12pt/1.5 system-ui,sans-serif;color:#111;background:white;max-width:8.5in;margin:auto;padding:24px}h1{font-size:22pt;line-height:1.15}h2{font-size:16pt;border-bottom:1px solid #555;margin-top:1.4em}h3,h4{break-after:avoid}p{white-space:pre-wrap;overflow-wrap:anywhere}li{margin-bottom:.3em}figure{margin:12px 0;break-inside:avoid}img{display:block;max-width:100%;max-height:3in;object-fit:contain}figcaption,.source{font-size:10pt}.gap{border-left:3px solid #555;padding-left:8px}article{margin-bottom:1em}section{break-before:auto}.notice{border:2px solid #111;padding:10px;font-weight:bold}@media print{body{padding:0;max-width:none}.screen-only{display:none}}</style></head><body><h1>'+e(packet.title)+'</h1><p>'+e(configs[packet.vehicleId]?.name||packet.vehicleId)+'</p>'+historical+'<p class="notice">REVIEW DRAFT — not an approved executable repair guide. Verify exact vehicle, procedure order, applicability and specifications in the original factory sources. Missing evidence remains unresolved.</p><p class="screen-only">Use your browser Print command to print or save as PDF. Images shown below are embedded; missing illustrations are listed.</p>'+job+'<h2>Preparation</h2><h3>Parts</h3>'+list(packet.parts,part)+'<h3>Materials</h3>'+list(packet.materials,part)+'<h3>Tools</h3>'+list(packet.tools,r=>e(r.name))+'<h3>Torque evidence — candidates only</h3>'+list(packet.torques,r=>e(r.text+" · "+r.source))+'<h3>Precautions and evidence gaps</h3>'+list(packet.warnings,r=>e(r.text+" · "+r.source))+list(packet.gaps,e)+'<h3>Supplemental guide review</h3>'+list(packet.externalReview.findings,r=>e(r.title+" — "+r.summary+" ("+r.url+")"))+'<h2>Work overview and source instructions</h2>'+overview+(appendix?'<h2>Additional factory illustrations — review source context</h2>'+appendix:'')+'<h2>Completion notes</h2><p>Service date: ____________________    Mileage: ____________________</p><p>Actual parts used / inspection results: __________________________________________</p><p>________________________________________________________________________</p><p>Original factory sources:</p>'+list(packet.references,r=>e(r.title+" · "+r.sourceLabel+" · "+r.sourcePath))+'</body></html>';
 }
 const api={buildPreparationPacket,scionOilMissionProfile,supplementalGuideReview,renderRepairPacketHtml,reconcileFactoryProgress,resolveFactoryDependencies,assertFactoryHistoryCompatible,refreshSavedFactorySteps,chargingWorkCoverage,discoverApplicabilityReferences,reviewCrossDocumentTorque,stepResources,stepTorqueAssociations,structuredFactorySteps,reviewToolRecovery,applyToolRecovery,resolveSections,supportingLinks,generate,buildGuidedPhases,chargingReferences,electricalReferences,guidedDocumentGroups,guidedDocumentSequence,guidedPrimaryDocumentSequence};root.MotorNoteRepairPlanner=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

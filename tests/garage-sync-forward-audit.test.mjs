@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {auditSyncMigration} from "../garage-sync-migration-audit.mjs";
-import {auditForwardMigration} from "../garage-sync-forward-audit.mjs";
+import {auditForwardMigration,verifyPrivatePortableExport} from "../garage-sync-forward-audit.mjs";
 import {previewOrigin,productionOrigin} from "../garage-environment.mjs";
 import {confirmBaseline} from "../garage-sync-baseline.mjs";
 import {persistRevision,readRevision} from "../garage-sync-persistence.mjs";
@@ -90,4 +90,22 @@ test("forward audit refuses corrupted destination object, changed head or source
  const target=f.target.bucket,head=target.get;let count=0;
  const moving={...target,get:async key=>{const object=await head(key);if(key===headKey&&++count>=3)return {...object,etag:"moved"};return object;}};
  assert.equal((await auditForwardMigration({...f.input,destination:moving})).code,"source-or-destination-moved");
+});
+test("a verified private manual export can satisfy the backup barrier without any cloud upload",async()=>{
+ const f=await forwardFixture(),key="v1/"+owner+"/"+f.freshBackupId,object=f.source.objects.get(key);
+ const freshBackupBytes=new Uint8Array(await object.arrayBuffer());f.source.objects.delete(key);
+ const r=await auditForwardMigration({...f.input,freshBackupBytes});
+ assert.equal(r.status,"forward-ancestry-verified-no-copy",JSON.stringify(r));assert.equal(r.freshBackupKind,"private-manual-export");
+ assert.equal(r.sourceBackups,1);assert.ok(r.immutable.every(x=>x.key!==key));
+ assert.equal((await auditForwardMigration({...f.input,freshBackupBytes:Buffer.from("{broken}")})).code,"fresh-backup-differs");
+});
+test("private export verifier accepts >16 MiB composed from small verified original files without uploading",async()=>{
+ const f=await fixture(),state=(await readRevision(f.source.bucket,owner)).current.state;
+ const originals=[65,66].map(value=>{const bytes=Buffer.alloc(7*1024*1024,value),sha256=digest(bytes);return {id:"document-"+sha256,textHash:digest("Large fixture "+value),text:"Large fixture "+value,kind:"invoice",links:[{kind:"service",id:state.logs[0].id,label:"Fixture service"}],source:{sha256,size:bytes.length,type:"application/pdf",name:"large-fixture-"+value+".pdf",base64:bytes.toString("base64")}};});
+ const bytes=Buffer.from(JSON.stringify({...state,sourceDocuments:originals}));
+ assert.ok(bytes.length>16*1024*1024);
+ const result=await verifyPrivatePortableExport(bytes,digest(bytes));
+ assert.equal(result.bytes,bytes.length);assert.equal(result.sha256,digest(bytes));assert.equal(result.report.portable,true);
+ const corrupt=JSON.parse(bytes);corrupt.sourceDocuments[0].source.base64="QkJC"+corrupt.sourceDocuments[0].source.base64.slice(4);
+ await assert.rejects(verifyPrivatePortableExport(Buffer.from(JSON.stringify(corrupt))),/document checksum differs/);
 });

@@ -2280,14 +2280,69 @@ async function run(name,launcher){
   const detail=await page.evaluate(async()=>{const r=await navigator.serviceWorker.getRegistration(),c=navigator.serviceWorker.controller;return {controller:c?.state??null,active:r?.active?.state??null,waiting:r?.waiting?.state??null,installing:r?.installing?.state??null,caches:await caches.keys()};});
   throw Error("Timed out waiting for "+label+": "+JSON.stringify(detail));
  };
+ // Derive exact cache bytes from each independently built fixture rather than
+ // trusting a cache name or the first HTML entry. The generated worker rewrites
+ // only the document and module imports; other responses remain byte-identical.
+ const expectedPinnedShell=async version=>{
+  const dir=version===recoveryShell?rollbackRoot:root,source=await readFile(resolve(dir,"garage-sw.js"),"utf8");
+  assert.equal(source.match(/const VERSION = "([a-f0-9]{64})";/)?.[1],version);
+  const assets=JSON.parse(source.match(/const ASSETS = (\[[\s\S]*?\]);/)[1]);
+  const entrypoints=JSON.parse(source.match(/const MODULE_ENTRYPOINTS = (\[[\s\S]*?\]);/)?.[1]||"[]");
+  const imports=JSON.parse(source.match(/const MODULE_IMPORTS = (\{[\s\S]*?\});/)?.[1]||"{}");
+  const query="?garage-offline="+version,expected={};
+  for(const path of assets){
+   let bytes=await readFile(resolve(dir,"."+ (path==="/garage"?"/garage.html":path)));
+   if(path==="/garage"){
+    let html=bytes.toString("utf8");
+    for(const ref of assets.slice(1)){
+     if(ref.endsWith(".mjs")){
+      if(entrypoints.includes(ref))for(const spec of [ref,"."+ref])html=html.split('import("'+spec+'")').join('import("'+ref+query+'")');
+     }else{
+      const attr=ref.endsWith(".css")?"href":"src";
+      html=html.replace(attr+'="'+ref+'"',attr+'="'+ref+query+'"');
+     }
+    }
+    bytes=Buffer.from(html);
+   }else if(Object.hasOwn(imports,path)){
+    let module=bytes.toString("utf8");
+    for(const dep of imports[path])module=module.replace('"'+ "."+dep+'"','"'+ "."+dep+query+'"');
+    bytes=Buffer.from(module);
+   }
+   expected[path==="/garage"?path:path+query]=createHash("sha256").update(bytes).digest("hex");
+  }
+  assert.equal(Object.keys(expected).length,assets.length);
+  return expected;
+ };
  const awaitInstalled=async version=>{
+  const expected=await expectedPinnedShell(version);
   await page.evaluate(async()=>{const r=await navigator.serviceWorker.getRegistration();if(!r)throw Error("No Garage registration");await r.update();});
-  await waitForLifecycle("installed "+version,async({prefix,version})=>{
+  await waitForLifecycle("installed "+version,async({prefix,version,expected,engine})=>{
    const r=await navigator.serviceWorker.getRegistration(),keys=(await caches.keys()).filter(k=>k.startsWith(prefix)),key=prefix+version;
    if(!keys.includes(key))return false;
-   const cache=await caches.open(key),html=await cache.match(location.origin+"/garage");
-   return !!html&&(r?.waiting?.state==="installed"||(keys.length===1&&r?.active?.state==="activated"));
-  },{prefix,version});
+   // WebKit can retain a stale state on a waiting ServiceWorker wrapper after
+   // moving it out of installing. Accept that state only for a distinct waiting
+   // worker on the registered script while the previous controller is active.
+   // Exact complete cache verification is required in every case, followed by
+   // the unchanged strict activation/claim and cold offline checks.
+   const waiting=r?.waiting,controller=navigator.serviceWorker.controller;
+   const staleWaiting=engine==="webkit"&&waiting?.state==="installing"&&!r.installing&&
+    waiting.scriptURL===location.origin+"/garage-sw.js"&&r.scope===location.origin+"/"&&
+    !!controller&&controller===r.active&&controller!==waiting&&controller.state==="activated"&&keys.length===2;
+   if(!(waiting?.state==="installed"||staleWaiting||(keys.length===1&&r?.active?.state==="activated")))return false;
+   const cache=await caches.open(key),actual=(await cache.keys()).map(request=>request.url).sort();
+   const expectedUrls=Object.keys(expected).map(path=>location.origin+path).sort();
+   if(actual.length!==expectedUrls.length||actual.some((url,i)=>url!==expectedUrls[i]))return false;
+   for(const [path,digest] of Object.entries(expected)){
+    const response=await cache.match(location.origin+path);
+    if(!response||response.status!==200)return false;
+    const bytes=await response.arrayBuffer();
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+    if(hash!==digest)return false;
+   }
+   if(staleWaiting)console.info("WebKit waiting wrapper stale; complete pinned shell verified before strict activation",version);
+   return true;
+  },{prefix,version,expected,engine:name});
+  console.log(name,"verified complete installed shell cache",version,Object.keys(expected).length,"assets");
  };
  const activate=async(version,url)=>{
   // Release the previous Garage document before observing the replacement.

@@ -20,23 +20,27 @@ function indexed(rows){
 }
 const validRevision=n=>Number.isSafeInteger(n)&&n>=0&&n<Number.MAX_SAFE_INTEGER;
 const key=(collection,id)=>JSON.stringify([collection,id]);
-export function planReconciliation(current,batch,{baseRevision,deviceId,validateState}={}){
+export function planReconciliation(current,batch,{baseRevision,deviceId,validateState,ownedInput=false}={}){
  const fail=(code,detail={})=>({status:"review-required",revision:current?.revision,conflict:{code,...detail}});
  if(!current||!validRevision(current.revision)||!current.state||!Array.isArray(current.tombstones)||!Array.isArray(current.applied))return fail("invalid-baseline");
  if(!batch||batch.version!==1||typeof batch.id!=="string"||!batch.id||typeof deviceId!=="string"||!deviceId||!validRevision(baseRevision)||baseRevision>current.revision||!Array.isArray(batch.operations)||!batch.operations.length)return fail("invalid-batch");
  if(batch.reviewRequired!==false||batch.reason==="Backup recovery")return fail("restore-review");
  const prior=current.applied.find(x=>x.deviceId===deviceId&&x.id===batch.id);
  if(prior)return eq(prior.batch,batch)&&prior.baseRevision===baseRevision?{status:"duplicate",revision:current.revision,appliedRevision:prior.revision}:fail("operation-id-reuse");
- const state=copy(current.state),tombstones=copy(current.tombstones),deleted=new Map(tombstones.map(t=>[key(t.collection,t.recordId),t]));
+ // The server exclusively owns a freshly parsed JSON head and uses a read-only validator.
+ // Copy mutable collection arrays, never mutate existing records or receipts. The browser
+ // and other callers retain isolated deep-copy semantics by default.
+ const state=ownedInput?{...current.state}:copy(current.state),tombstones=ownedInput?[...current.tombstones]:copy(current.tombstones),deleted=new Map(tombstones.map(t=>[key(t.collection,t.recordId),t]));
  const revision=current.revision+1;
  if(!validRevision(revision))return fail("revision-exhausted");
- const touched=new Set(),orders=new Map();
+ const touched=new Set(),orders=new Map(),copiedCollections=new Set();
  for(const op of batch.operations){
   if(!op||typeof op!=="object")return fail("invalid-operation");
   const {kind,collection,recordId}=op;
   if(kind==="setting"||kind==="replace-collection")return fail("collection-review",{collection,kind});
   if(!collections.includes(collection)||!Array.isArray(state[collection]??[]))return fail("invalid-collection",{collection});
   if(!has(state,collection))state[collection]=[];
+  if(ownedInput&&!copiedCollections.has(collection)){state[collection]=[...state[collection]];copiedCollections.add(collection);}
   const rows=state[collection];
   if(kind==="order"){
    if(orders.has(collection)||!Array.isArray(op.before)||!Array.isArray(op.after)||![...op.before,...op.after].every(x=>typeof x==="string")||new Set(op.before).size!==op.before.length||new Set(op.after).size!==op.after.length)return fail("invalid-order",{collection});
@@ -98,5 +102,5 @@ export function planReconciliation(current,batch,{baseRevision,deviceId,validate
   const issues=validateState(state);
   if(!Array.isArray(issues)||issues.length)return fail("state-integrity");
  }catch{return fail("state-integrity");}
- return {status:"candidate",revision,next:{revision,state,tombstones,applied:[...copy(current.applied),{deviceId,id:batch.id,baseRevision,revision,batch:copy(batch)}]}};
+ return {status:"candidate",revision,next:{revision,state,tombstones,applied:[...(ownedInput?current.applied:copy(current.applied)),{deviceId,id:batch.id,baseRevision,revision,batch:copy(batch)}]}};
 }

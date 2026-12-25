@@ -115,12 +115,48 @@ async function inspect(input,maxSchemaVersion,audit){
 }
 // Compare the exact selected snapshot with current local records before a manual restore.
 const sha256=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+// Large snapshots preserve the exact portable JSON bytes in a bounded chunk
+// transport. Browser validates the full portable state before upload and again
+// before restore; the Worker verifies every chunk and whole-file SHA-256.
+const largeChunkBytes=4*1024*1024,largeBackupMaxBytes=64*1024*1024;
+async function uploadChunkedSnapshot(bytes,deviceHeaders={},progress=()=>{},fetcher=fetch){
+ if(!(bytes instanceof Uint8Array)||bytes.length<=16*1024*1024||bytes.length>largeBackupMaxBytes)throw Error("Large backup exceeds the 64 MiB local review limit. Use manual JSON export.");
+ const id=await sha256(bytes),chunks=[];
+ for(let start=0;start<bytes.length;start+=largeChunkBytes){
+  const part=bytes.subarray(start,Math.min(start+largeChunkBytes,bytes.length)),hash=await sha256(part);
+  const response=await fetcher("/api/garage-backup/large-snapshots/chunks/"+hash,{method:"PUT",credentials:"same-origin",redirect:"error",headers:{"content-type":"application/octet-stream"},body:part});
+  const result=await response.json();
+  if(!response.ok||result.verified!==true||result.sha256!==hash||result.bytes!==part.length)throw Error(result.error||"Backup chunk not verified. Retry safely.");
+  chunks.push({sha256:hash,bytes:part.length});progress(Math.min(start+part.length,bytes.length),bytes.length);
+ }
+ const response=await fetcher("/api/garage-backup/large-snapshots",{method:"POST",credentials:"same-origin",redirect:"error",headers:{"content-type":"application/json",...deviceHeaders},body:JSON.stringify({version:1,format:"portable-json-chunks",id,bytes:bytes.length,chunks})});
+ const result=await response.json();
+ if(!response.ok||result.verified!==true||result.id!==id||result.bytes!==bytes.length||result.format!=="portable-json-chunks")throw Error(result.error||"Complete large backup not verified.");
+ return result;
+}
+async function downloadChunkedSnapshot(row,fetcher=fetch){
+ if(!/^[a-f0-9]{64}$/.test(row?.id||"")||!Number.isSafeInteger(row.bytes)||row.bytes<=16*1024*1024||row.bytes>largeBackupMaxBytes)throw Error("Large backup size or identity invalid.");
+ const base="/api/garage-backup/large-snapshots/"+row.id,options={credentials:"same-origin",redirect:"error",cache:"no-store"};
+ const response=await fetcher(base,options),m=await response.json();
+ if(!response.ok||m.version!==1||m.format!=="portable-json-chunks"||m.id!==row.id||m.bytes!==row.bytes||!Array.isArray(m.chunks)||m.chunks.length!==Math.ceil(row.bytes/largeChunkBytes))throw Error("Large backup manifest differs.");
+ const bytes=new Uint8Array(row.bytes);
+ for(let i=0;i<m.chunks.length;i++){
+  const chunk=m.chunks[i],offset=i*largeChunkBytes,expected=Math.min(largeChunkBytes,row.bytes-offset);
+  if(!/^[a-f0-9]{64}$/.test(chunk?.sha256||"")||chunk.bytes!==expected)throw Error("Large backup chunk descriptor invalid.");
+  const r=await fetcher(base+"/chunk/"+i,options);
+  if(!r.ok||r.headers.get("x-backup-chunk-sha256")!==chunk.sha256)throw Error("Large backup chunk unavailable.");
+  const part=new Uint8Array(await r.arrayBuffer());if(part.length!==expected||await sha256(part)!==chunk.sha256)throw Error("Large backup chunk checksum differs.");
+  bytes.set(part,offset);
+ }
+ if(await sha256(bytes)!==row.id)throw Error("Complete backup checksum differs.");
+ return bytes;
+}
 async function restoreFingerprint(state){
  const snapshot={...state};delete snapshot.savedAt;
  return sha256(new TextEncoder().encode(JSON.stringify(snapshot)));
 }
-async function reviewCloudRestore(bytes,id,local,maxSchemaVersion,audit){
- if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.byteLength>16*1024*1024||!/^[a-f0-9]{64}$/.test(id)||await sha256(bytes)!==id)throw Error("Cloud backup checksum or size verification failed.");
+async function reviewCloudRestore(bytes,id,local,maxSchemaVersion,audit,{chunked=false}={}){
+ if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.byteLength>(chunked?largeBackupMaxBytes:16*1024*1024)||!/^[a-f0-9]{64}$/.test(id)||await sha256(bytes)!==id)throw Error("Cloud backup checksum or size verification failed.");
  const raw=new TextDecoder("utf-8",{fatal:true}).decode(bytes),input=JSON.parse(raw),report=await inspect(input,maxSchemaVersion,audit);
  const localCounts={...Object.fromEntries(keys.map(k=>[k,(local[k]||[]).length])),sourceDocuments:(local.sourceDocuments||[]).length,attachments:attachments(local).length,reminders:validateReminders(local)};
  const incomingCounts={...report.counts,sourceDocuments:(input.sourceDocuments||[]).length,attachments:report.attachments,reminders:report.reminderCount};
@@ -232,5 +268,5 @@ async function readJournalBatch(db,sequence){
   scanJournal(store,slots=>{try{const matches=slots.filter(slot=>slot.batch?.sequence===sequence);if(matches.length!==1)throw Error("Batch no longer pending. Refresh the journal.");result=describeJournalBatch(matches[0].batch);}catch(e){failure=e;tx.abort();}},e=>{failure=e;tx.abort();});
  });
 }
-const api={portable,candidate,attachments,validData,inspect,restoreFingerprint,reviewCloudRestore,buildChangeBatch,persistJournaledState,summarizeJournal,readJournalSummary,describeJournalBatch,readJournalBatch};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
+const api={portable,candidate,attachments,validData,inspect,restoreFingerprint,reviewCloudRestore,uploadChunkedSnapshot,downloadChunkedSnapshot,largeBackupMaxBytes,buildChangeBatch,persistJournaledState,summarizeJournal,readJournalSummary,describeJournalBatch,readJournalBatch};root.MotorNoteBackup=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

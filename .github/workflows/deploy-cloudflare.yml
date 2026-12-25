@@ -246,8 +246,17 @@ jobs:
               if [[ "$GITHUB_EVENT_NAME" == "create" ]]; then
                 # Recheck exact main, private approval and live heads after dry-run.
                 node scripts/prepare-verified-production-activation.mjs --verify-only
+                curl --fail --silent --show-error --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/claude-manual/settings" -o "$CHECK_DIR/current-settings"
+                node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(a.success!==true||!Array.isArray(a.result?.bindings)||a.result.bindings.some(b=>["GARAGE_PRODUCTION_BACKUPS","GARAGE_RELEASE"].includes(b.name)))process.exit(1)' "$CHECK_DIR/current-settings"
               fi
               npx --yes wrangler@4 deploy --config .motornote-production.generated.json --secrets-file .motornote-production.secrets.json --var "FACTORY_ACCESS_ISSUER:$FACTORY_ACCESS_ISSUER" --var "FACTORY_ACCESS_AUD:$FACTORY_ACCESS_AUD" --var 'FACTORY_ACCESS_DIAGNOSTICS:false'
+              if [[ "$GITHUB_EVENT_NAME" == "create" ]]; then
+                curl --fail --silent --show-error --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/claude-manual/settings" -o "$CHECK_DIR/activated-settings"
+                node -e 'const fs=require("fs"),a=JSON.parse(fs.readFileSync(process.argv[1],"utf8")),p=JSON.parse(fs.readFileSync(".motornote-production.verified-receipt.json","utf8")),b=a.result?.bindings;if(a.success!==true||!Array.isArray(b))process.exit(1);const get=n=>b.find(x=>x.name===n);if(get("GARAGE_RELEASE")?.text!=="production"||get("GARAGE_MIN_REVISION")?.text!==String(p.revision)||get("GARAGE_PRODUCTION_BACKUPS")?.bucket_name!=="motornote-backups"||!["GARAGE_SYNC_STAGING","GARAGE_SYNC_REVISIONS","GARAGE_SYNC_ATTACHMENTS"].every(n=>get(n)?.text==="enabled")||!["GARAGE_BASELINE_SHA256","GOOGLE_DRIVE_CLIENT_SECRET","GOOGLE_DRIVE_ENCRYPTION_KEY"].every(n=>get(n)?.type==="secret_text"))process.exit(1)' "$CHECK_DIR/activated-settings"
+                echo 'Verified production activation settings; destination device review still required.'
+              fi
               ;;
             *) echo "::error::Explicit production deployment mode required"; exit 1 ;;
           esac

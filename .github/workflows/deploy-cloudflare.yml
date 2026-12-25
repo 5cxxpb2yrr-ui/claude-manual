@@ -114,6 +114,10 @@ jobs:
           path: browser-diagnostics/
           if-no-files-found: ignore
 
+      - name: Verify native R2 CAS in disposable local workerd
+        timeout-minutes: 5
+        run: node scripts/garage-forward-cas-workerd-smoke.mjs
+
       - name: Validate Wrangler deployment bundle
         run: npx --yes wrangler@4 deploy --dry-run --outdir .wrangler/deploy-check
 

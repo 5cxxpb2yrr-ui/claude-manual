@@ -1,4 +1,5 @@
 import {garageEnvironment,productionReady} from "./garage-environment.mjs";
+import {serveLargeBackup,LARGE_BACKUP_MAX_BYTES} from "./garage-large-backup.mjs";
 import {serveSyncRegistry} from "./garage-sync-registry.mjs";
 import {serveDriveOAuth} from "./garage-drive-oauth.mjs";
 import {verifyCorpusAccess} from "./factory-corpus-gateway.mjs";
@@ -42,6 +43,7 @@ export async function serveGarageBackup(request,env,{identify=owner}={}){
  try{
  // Device registration is separate from immutable recovery snapshots.
  if(path.startsWith("sync/"))return await serveSyncRegistry(request,env,user,path);
+ if(path==="large-snapshots"||path.startsWith("large-snapshots/"))return await serveLargeBackup(request,bucket,user,path);
  const devicePrefix="devices/v1/"+user+"/";
  const activityPrefix="device-activity/v1/"+user+"/";
  if(path==="devices"&&request.method==="GET"){
@@ -74,7 +76,7 @@ export async function serveGarageBackup(request,env,{identify=owner}={}){
   if(!stored)return reply(502,{error:"Device contact verification failed."});
   return reply(200,{id,lastContactAt:stored.uploaded.toISOString()});
  }
- if(path==="status"&&request.method==="GET")return reply(200,{configured:true,maxBytes:LIMIT,environment});
+ if(path==="status"&&request.method==="GET")return reply(200,{configured:true,maxBytes:LIMIT,largeBackupMaxBytes:LARGE_BACKUP_MAX_BYTES,environment});
  if(path==="snapshots"&&request.method==="GET"){
   const cursor=url.searchParams.get("cursor")||undefined;
   const list=await bucket.list({prefix,limit:100,cursor,include:["customMetadata"]});

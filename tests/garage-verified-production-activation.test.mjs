@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {parseActivationRef,verifyActivationEvidence,createR2ReadClient} from "../scripts/prepare-verified-production-activation.mjs";
+import {parseActivationRef,verifyActivationEvidence,createR2ReadClient,driveCredentialAvailability} from "../scripts/prepare-verified-production-activation.mjs";
 const owner="c".repeat(64),repo="5cxxpb2yrr-ui/claude-manual",actor="5cxxpb2yrr-ui",commit="a".repeat(40),nonce="b".repeat(16),ref="production-activate/"+commit+"/"+nonce,now=Date.parse("2026-12-25T00:00:00Z"),enc=new TextEncoder(),sha=b=>createHash("sha256").update(b).digest("hex"),bytes=x=>enc.encode(JSON.stringify(x)),SOURCE="motornote-backups-preview",DEST="motornote-backups";
 const event={repository:repo,actor,owner:actor,eventName:"create",event:{ref_type:"branch",ref,repository:{full_name:repo}},sha:commit,ref:"refs/heads/"+ref};
 const job=parseActivationRef(event);
@@ -79,4 +79,31 @@ test("Cloudflare R2 object path retains literal slash delimiters and escapes eac
  assert.equal(requested[0],base+"migration-activation/v1/receipts/"+"f".repeat(64)+".json");
  assert.equal(requested[1],base+"nested/path%20with%20spaces/a%2Bb%23%3F%25/%C3%B8.json");
  assert.ok(requested.every(url=>!url.includes("%2F")));
+});
+
+test("diagnostic stages redact native exceptions and identify invalid private JSON without emitting contents",async()=>{
+ const f=fixture(),nativeSecret="never-print-a-private-object-name-or-token";
+ await assert.rejects(f.verify({read:async()=>{throw new Error(nativeSecret);}}),e=>e.message==="activation-marker-read:unavailable"&&!e.message.includes(nativeSecret));
+ await assert.rejects(f.verify({read:async()=>{throw new Error("r2-read-authorization-unavailable");}}),e=>e.message==="activation-marker-read:r2-read-authorization-unavailable");
+ const invalid=fixture();invalid.objects[DEST].get(invalid.markerKey).data=enc.encode("private malformed response");
+ await assert.rejects(invalid.verify(),e=>e.message==="activation-marker-json-invalid");
+ const later=fixture();await assert.rejects(later.verify({read:async(bucket,key,max)=>{if(key===later.headKey&&bucket===SOURCE)throw new Error(nativeSecret);return later.read(bucket,key,max);}}),e=>e.message==="source-head-read:unavailable");
+});
+test("R2 transport uses identity encoding, sanitized timeout/network/parse diagnostics and rejects malformed tokens",async()=>{
+ const config={account:"e".repeat(32),token:"dummy"};
+ assert.throws(()=>createR2ReadClient({...config,token:"dummy\n"}),/r2-token-format-invalid/);
+ const nativeSecret="private URL with authorization";
+ for(const [name,expected] of [["TypeError","r2-network-unavailable"],["TimeoutError","r2-network-timeout"]]){
+  const c=createR2ReadClient({...config,fetcher:async()=>{const e=new Error(nativeSecret);e.name=name;throw e;}});
+  await assert.rejects(c.read(DEST,"private",10),e=>e.message===expected&&!e.message.includes(nativeSecret));
+ }
+ let requestHeaders;
+ const badList=createR2ReadClient({...config,fetcher:async(url,options)=>{requestHeaders=options.headers;return new Response("not-json", {status:200});}});
+ await assert.rejects(badList.list(DEST,"private"),/r2-list-json-invalid/);
+ assert.equal(requestHeaders["Accept-Encoding"],"identity");
+});
+test("Drive diagnostics report boolean readiness only without relaxing existing credential gate",()=>{
+ assert.deepEqual(driveCredentialAvailability({}),{clientSecretPresent:false,encryptionKeyValid:false});
+ assert.deepEqual(driveCredentialAvailability({GOOGLE_DRIVE_CLIENT_SECRET:"x".repeat(16),GOOGLE_DRIVE_ENCRYPTION_KEY:"a".repeat(64)}),{clientSecretPresent:true,encryptionKeyValid:true});
+ assert.deepEqual(driveCredentialAvailability({GOOGLE_DRIVE_CLIENT_SECRET:"short",GOOGLE_DRIVE_ENCRYPTION_KEY:"bad"}),{clientSecretPresent:false,encryptionKeyValid:false});
 });

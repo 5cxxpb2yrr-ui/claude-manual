@@ -7,6 +7,21 @@ const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 // empty collection semantically; every nonempty collection and record stays exact.
 export const comparableSyncState=state=>{const s={...state};delete s.savedAt;if(Array.isArray(s.sourceDocuments)&&s.sourceDocuments.length===0)delete s.sourceDocuments;return s;};
 const comparable=comparableSyncState;
+// Display ordering is not identity for these three record collections.
+// Apply only to saved-local versus reconstructed-local comparison, never
+// to operation receipts, checkpoint adoption, ledger or nested arrays.
+const UNORDERED_LOCAL_COLLECTIONS=["projects","sourceDocuments","maintenancePlans"];
+function sameLocalReplay(a,b){
+ const left=comparable(a),right=comparable(b);
+ for(const key of UNORDERED_LOCAL_COLLECTIONS){
+  const l=left[key],r=right[key];if(l===undefined&&r===undefined)continue;
+  if(!Array.isArray(l)||!Array.isArray(r)||l.length!==r.length)return false;
+  const index=rows=>{const seen=new Map();for(const row of rows){if(!row||!["string","number"].includes(typeof row.id)||!String(row.id).trim()||seen.has(String(row.id)))return null;seen.set(String(row.id),row);}return seen;};
+  const lm=index(l),rm=index(r);if(!lm||!rm||[...lm].some(([id,row])=>!rm.has(id)||!equal(row,rm.get(id))))return false;
+  delete left[key];delete right[key];
+ }
+ return equal(left,right);
+}
 const valid=n=>Number.isSafeInteger(n)&&n>=0;
 const hash=/^[a-f0-9]{64}$/;
 export function planClientPull({checkpoint,localState,pending,page,deviceId,validateState}={}){
@@ -92,11 +107,11 @@ export function planClientPull({checkpoint,localState,pending,page,deviceId,vali
   };
   const original=replay(checkpoint.current,queue);
   if(!original.current)return fail("local-journal-conflict",{id:original.id,reason:original.conflict.code,diagnostic:original.diagnostic});
-  if(!equal(comparable(original.current.state),comparable(localState))){
+  if(!sameLocalReplay(original.current.state,localState)){
    const ordered=replay(checkpoint.current,queue,true);
    // Strict full-state comparison still applies. A missing or altered record,
    // attachment, setting, or unexplained order cannot be silently accepted.
-   if(!ordered.current||!equal(comparable(ordered.current.state),comparable(localState))){
+   if(!ordered.current||!sameLocalReplay(ordered.current.state,localState)){
     const expected=comparable(ordered.current?.state||original.current.state),actual=comparable(localState);
     const differences=[...new Set([...Object.keys(expected),...Object.keys(actual)])].filter(k=>!equal(expected[k],actual[k])).slice(0,20).map(k=>{
      if(!Array.isArray(expected[k])||!Array.isArray(actual[k]))return {field:k,kind:"setting"};

@@ -12,7 +12,7 @@ const socket=createServer();await new Promise(r=>socket.listen(0,"127.0.0.1",r))
 const origin="http://127.0.0.1:"+port;
 let child,output="";
 try{
- await writeFile(join(tmp,"fixture.mjs"),`import {executeForwardStep} from ${JSON.stringify(fileURLToPath(new URL("../garage-sync-forward-bounded.mjs",import.meta.url)))};
+ await writeFile(join(tmp,"fixture.mjs"),`import {serveForwardOperator} from ${JSON.stringify(fileURLToPath(new URL("../scripts/garage-forward-operator-worker.mjs",import.meta.url)))};
  import {forwardOperatorAuthorizationDigest} from ${JSON.stringify(fileURLToPath(new URL("../garage-sync-forward-operator.mjs",import.meta.url)))};
  export default {async fetch(request,env){
   const u=new URL(request.url),bucket=env.TEST_BUCKET;
@@ -26,7 +26,10 @@ try{
    await source.put("devices/v1/"+owner+"/fixture",enc.encode("{}"));
    const plan={status:"forward-ancestry-verified-no-copy",productionActivationAuthorized:false,sourceRevision:96,destinationRevision:19,baseline:baselineSha,sourceHead,destinationHead,retainOldHeadAt:"migration-recovery/v1/"+owner+"/"+destinationHead.sha256+".json",immutable:[{...b,copy:"retain",destinationEtag:d.etag},{...f,copy:"create-only",destinationEtag:null}]};
    const input={source,destination,owner,plan,deviceChecks,freshBackupReceipt},approval={confirmation:"PUBLISH VERIFIED FORWARD HEAD",sourceRevision:96,destinationRevision:19,authorizationSha256:await forwardOperatorAuthorizationDigest(input)};
-   const run=(step,index)=>executeForwardStep({...input,approval,step,index});
+   const nonce="abcdef0123456789",build="c".repeat(40),operatorOrigin="https://motornote-forward-"+nonce+"-claude-manual.phillipstg.workers.dev",token="d".repeat(64),privatePlan=JSON.stringify({owner,plan,deviceChecks,freshBackupReceipt,approval});
+   const sealedEnv={SOURCE:source,DESTINATION:destination,OPERATOR_ORIGIN:operatorOrigin,OPERATOR_BUILD_SHA:build,OPERATOR_NONCE:nonce,OPERATOR_EXPIRES_AT:String(Date.now()+600000),FORWARD_PLAN_PART_COUNT:"1",FORWARD_PLAN_PART_0:privatePlan,FORWARD_APPROVAL_SHA256:approval.authorizationSha256,FORWARD_OPERATOR_TOKEN_SHA256:await hash(enc.encode(token))};
+   const run=async(step,index)=>{const request=new Request(operatorOrigin+"/sealed-step",{method:"POST",headers:{Origin:operatorOrigin,Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({reviewedSha:build,nonce,step,...(index===undefined?{}:{index})})});return (await serveForwardOperator(request,sealedEnv,{authenticate:async()=>true})).json();};
+   const ready=await run("status");if(ready.status!=="operator-ready"||ready.copyIndices[0]!==1)throw Error("sealed preflight failed");
    const retained=await run("retain"),missing=await run("publish"),copied=await run("copy",1),published=await run("publish");
    return Response.json({retained:retained.status,missing:missing.code,copied:copied.status,published:published.status,headExact:await (await destination.get(head)).text()==="new fixture",rollbackExact:await (await destination.get(plan.retainOldHeadAt)).text()==="old fixture",fileHash:Array.from(new Uint8Array((await destination.head(fileKey)).checksums.sha256),x=>x.toString(16).padStart(2,"0")).join("")===payloadSha,sourceStillExact:await (await source.get(head)).text()==="new fixture"});
   }

@@ -1,0 +1,26 @@
+name: Explicit private forward copy
+on:
+  create:
+permissions:
+  contents: read
+jobs:
+  forward-copy:
+    if: github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'forward-copy/') && github.actor == github.repository_owner && github.repository == '5cxxpb2yrr-ui/claude-manual'
+    runs-on: ubuntu-latest
+    environment: preview
+    timeout-minutes: 30
+    concurrency:
+      group: motornote-private-forward-copy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify exact current main and invoke pre-provisioned sealed operator
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MOTORNOTE_ACCESS_CLIENT_ID: ${{ secrets.MOTORNOTE_ACCESS_CLIENT_ID }}
+          MOTORNOTE_ACCESS_CLIENT_SECRET: ${{ secrets.MOTORNOTE_ACCESS_CLIENT_SECRET }}
+        run: node scripts/run-forward-copy-ci.mjs

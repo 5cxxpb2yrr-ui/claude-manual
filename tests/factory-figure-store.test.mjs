@@ -52,3 +52,10 @@ test("offline figure module is pinned and Guided Repair only uses local bytes of
  const offline=garage.indexOf("if(!navigator.onLine)",garage.indexOf("guidedSubstepIllustrations(project,doc,sub)"));
  assert.ok(offline>0&&garage.slice(offline,offline+700).includes("guidedOfflineFigureUrls"));
 });
+
+
+test("offline package validator requires a real positive page number",()=>{
+ const source=readFileSync(new URL("../public/factory-figure-store.mjs",import.meta.url),"utf8");
+ assert.ok(source.includes("/^[1-9]\\d*$/"));
+ assert.ok(!source.includes("/^[1-9]\\\\d*$/"));
+});

@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
+import {serveActivationVerifier} from "../scripts/garage-activation-verifier-worker.mjs";
+import {verifyReady,verifyFinished} from "../scripts/activation-protected-verifier-client.mjs";
 import {parseActivationRef,verifyActivationEvidence,createR2ReadClient,driveCredentialAvailability,sanitizedActivationFailure} from "../scripts/prepare-verified-production-activation.mjs";
 const owner="c".repeat(64),repo="5cxxpb2yrr-ui/claude-manual",actor="5cxxpb2yrr-ui",commit="a".repeat(40),nonce="b".repeat(16),ref="production-activate/"+commit+"/"+nonce,now=Date.parse("2026-12-25T00:00:00Z"),enc=new TextEncoder(),sha=b=>createHash("sha256").update(b).digest("hex"),bytes=x=>enc.encode(JSON.stringify(x)),SOURCE="motornote-backups-preview",DEST="motornote-backups";
 const event={repository:repo,actor,owner:actor,eventName:"create",event:{ref_type:"branch",ref,repository:{full_name:repo}},sha:commit,ref:"refs/heads/"+ref};
@@ -120,4 +122,24 @@ test("diagnostic output preserves exact R2 stage codes including digits and reda
  const generic="Private activation evidence unavailable; production not activated.";
  for(const raw of ["private-token-value","activation-marker-read:private-token-value","arbitrary-stage:r2-network-unavailable","r2-network-unavailable:secret","activation-marker-read:r2-network-unavailable:secret","secret 123 https://example.invalid/credential","r2-network-unavailable\nprivate-secret"])assert.equal(sanitizedActivationFailure(new Error(raw)),generic);
  assert.equal(sanitizedActivationFailure(null),generic);
+});
+
+test("bounded protected verifier checks every exact object and rejects forged or missing attestations",async()=>{
+ const f=fixture(),a=f.authorize(f.receipt,{expiresAt:Date.now()+3600000}),token="f".repeat(64),origin="https://motornote-activate-"+nonce+"-claude-manual.phillipstg.workers.dev";
+ const bucket=name=>({get:async key=>{const r=f.objects[name].get(key);return r?{etag:r.etag,size:r.bytes,arrayBuffer:async()=>r.data.buffer.slice(r.data.byteOffset,r.data.byteOffset+r.data.byteLength)}:null;},list:async({prefix})=>({truncated:false,objects:[...f.objects[name].values()].filter(x=>x.key.startsWith(prefix)).map(x=>({key:x.key,size:x.bytes,etag:x.etag}))})});
+ const env={VERIFIER_NONCE:nonce,VERIFIER_BUILD_SHA:commit,VERIFIER_ORIGIN:origin,VERIFIER_EXPIRES_AT:String(Date.now()+3600000),VERIFIER_REVISION:"2",VERIFIER_APPROVAL_SHA256:sha(f.objects[DEST].get(f.markerKey).data),VERIFIER_RECEIPT_SHA256:a.marker.receiptSha256,VERIFIER_HEAD_SHA256:a.marker.expectedHeadSha256,VERIFIER_TOKEN_SHA256:sha(enc.encode(token)),VERIFIER_ATTESTATION_KEY:"e".repeat(64),SOURCE:bucket(SOURCE),DESTINATION:bucket(DEST)};
+ const invoke=async(step,payload={},options={})=>{const req=new Request(origin+"/verify",{method:"POST",headers:{Origin:origin,Authorization:"Bearer "+(options.token||token),"Content-Type":"application/json"},body:JSON.stringify({reviewedSha:commit,nonce,step,...payload})});return serveActivationVerifier(req,{...env,...options.env},{authenticate:async()=>options.access!==false});};
+ assert.equal((await invoke("status",{},{access:false})).status,403);
+ assert.equal((await invoke("status",{},{token:"a".repeat(64)})).status,403);
+ assert.equal((await invoke("status",{},{env:{VERIFIER_EXPIRES_AT:String(Date.now()-1)}})).status,503);
+ assert.equal((await invoke("status",{key:f.headKey})).status,400);
+ const readyResponse=await invoke("status"),ready=await readyResponse.json(),id=verifyReady(ready,job,2);
+ assert.equal(readyResponse.status,200);assert.equal(ready.checks,7);
+ const proofs=[];for(let i=0;i<ready.checks;i++){const r=await invoke("check",{index:i});assert.equal(r.status,200);const v=await r.json();proofs.push({index:i,prefix:v.prefix,signature:v.signature});}
+ assert.equal((await invoke("finish",{proofs:proofs.slice(0,-1)})).status,409);
+ assert.equal((await invoke("finish",{proofs:[...proofs.slice(0,-1),{...proofs.at(-1),signature:"f".repeat(64)}]})).status,409);
+ const result=await invoke("finish",{proofs}),response=await result.json();assert.equal(result.status,200);assert.deepEqual(verifyFinished(response,id,null).audit,f.receipt.audit);
+ assert.throws(()=>verifyFinished({...response,headSha256:"a".repeat(64)},id,null),/response-unverified/);
+ f.objects[SOURCE].get(f.headKey).etag="moved";
+ assert.equal((await invoke("finish",{proofs})).status,409);
 });

@@ -4,6 +4,8 @@ import {createHash} from "node:crypto";
 import {readFileSync,writeFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
 import {pathToFileURL} from "node:url";
+import {approvalCheck,validateHead,validateActivationEnvelope,verifyActivationMetadata} from "../garage-activation-evidence.mjs";
+import {verifyViaProtectedWorker} from "./activation-protected-verifier-client.mjs";
 const REPO="5cxxpb2yrr-ui/claude-manual",OWNER="5cxxpb2yrr-ui",SOURCE="motornote-backups-preview",DEST="motornote-backups";
 const HASH=/^[a-f0-9]{64}$/,MAX_RECEIPT=64*1024,MAX_HEAD=32*1024*1024,MAX_OBJECT=16*1024*1024;
 const sha=b=>createHash("sha256").update(b).digest("hex");
@@ -16,7 +18,7 @@ async function stage(label,fn){try{return await fn();}catch(e){const safe=SAFE_R
 // Publish only the exact internal codes produced by this verifier, including
 // literal R2 digits. A broad character-pattern check can both hide real
 // codes and accidentally expose a native exception that resembles a code.
-const SAFE_DIRECT_CODES=new Set([...SAFE_READ_CODES,...["activation-approval-moved","activation-approval-unverified","activation-git-ref-check-failed","activation-proof-read-unavailable","activation-receipt-checksum","activation-receipt-unverified","activation-ref-rejected","device-roster-moved","github-event-read-unavailable","head-checksum-differs","head-history-unverified","head-moved","head-proof-unverified","immutable-manifest-unverified","immutable-metadata-moved","production-configuration-prepare-failed","production-drive-credentials-required","recovery-checksum-differs","recovery-history-differs","recovery-moved","recovery-proof-unverified","required-original-checksum-differs","required-originals-unverified","roster-unverified","activation-marker-json-invalid","activation-receipt-json-invalid","destination-head-json-invalid","destination-recovery-json-invalid","github-event-json-invalid","activation-proof-json-invalid"]]);
+const SAFE_DIRECT_CODES=new Set([...SAFE_READ_CODES,"activation-verifier-bindings-unverified","activation-verifier-response-unverified","activation-verifier-credentials-unavailable","activation-verifier-api-unavailable","activation-verifier-access-unverified","activation-verifier-request-blocked","activation-verifier-token-revocation-unverified","activation-verifier-auth-denied",...["approval","receipt","metadata","checksum","history","recovery-history","attestations"].map(x=>"activation-verifier-"+x+"-blocked"),...["activation-approval-moved","activation-approval-unverified","activation-git-ref-check-failed","activation-proof-read-unavailable","activation-receipt-checksum","activation-receipt-unverified","activation-ref-rejected","device-roster-moved","github-event-read-unavailable","head-checksum-differs","head-history-unverified","head-moved","head-proof-unverified","immutable-manifest-unverified","immutable-metadata-moved","production-configuration-prepare-failed","production-drive-credentials-required","recovery-checksum-differs","recovery-history-differs","recovery-moved","recovery-proof-unverified","required-original-checksum-differs","required-originals-unverified","roster-unverified","activation-marker-json-invalid","activation-receipt-json-invalid","destination-head-json-invalid","destination-recovery-json-invalid","github-event-json-invalid","activation-proof-json-invalid"]]);
 const SAFE_STAGE_LABELS=new Set(["activation-marker-read","activation-receipt-read","source-backup-list","destination-backup-list","source-original-list","destination-original-list","source-device-roster-list","destination-device-roster-list","source-head-metadata","destination-head-metadata","destination-recovery-metadata","source-head-read","destination-head-read","destination-recovery-read","source-required-original-read","destination-required-original-read","activation-marker-recheck"]);
 export function sanitizedActivationFailure(error){
  const code=typeof error?.message==="string"?error.message:"";
@@ -34,73 +36,14 @@ export function parseActivationRef({repository,actor,owner,eventName,event,sha:c
  if(!m||commit!==m[1]||ref!=="refs/heads/"+event.ref)return fail("activation-ref-rejected");
  return {sha:m[1],nonce:m[2],ref:event.ref};
 }
-const sorted=rows=>rows.slice().sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);
-const view=row=>({key:row.key,bytes:row.bytes,etag:row.etag});
-const validObject=(row,max)=>!!row&&typeof row.key==="string"&&Number.isSafeInteger(row.bytes)&&row.bytes>0&&row.bytes<=max&&typeof row.etag==="string"&&!!row.etag&&HASH.test(row.sha256||"");
-function approvalCheck(a,job,now){
- if(a?.version!==1||a.confirmation!=="ACTIVATE VERIFIED PRODUCTION SYNC"||a.reviewedMainSha!==job.sha||a.nonce!==job.nonce||
- !HASH.test(a.receiptSha256||"")||!HASH.test(a.expectedHeadSha256||"")||!Number.isSafeInteger(a.expectedRevision)||a.expectedRevision<1||
- !Number.isSafeInteger(a.expiresAt)||a.expiresAt<=now||a.expiresAt>now+24*60*60*1000)return fail("activation-approval-unverified");
- return a;
-}
-function validateHead(head,audit){
- const n=audit.revision;
- if(head?.version!==1||head.source?.snapshotId!==audit.baseline||head.current?.revision!==n||
- !Array.isArray(head.history)||head.history.length!==n||!Array.isArray(head.current.applied)||head.current.applied.length!==n||
- !Array.isArray(head.current.tombstones)||head.current.tombstones.length!==audit.tombstones)return fail("head-history-unverified");
- const seen=new Set();
- for(let i=0;i<n;i++){
-  const h=head.history[i],r=head.current.applied[i],key=JSON.stringify([r?.deviceId,r?.id]);
-  if(h?.revision!==i+1||r?.revision!==i+1||h.deviceId!==r.deviceId||h.batchId!==r.id||h.baseRevision!==r.baseRevision||
-   !Number.isSafeInteger(r.baseRevision)||r.baseRevision<0||r.baseRevision>=r.revision||typeof r.id!=="string"||!r.id||typeof r.deviceId!=="string"||!r.deviceId||r.batch?.id!==r.id||!Array.isArray(r.batch.operations)||seen.has(key))return fail("head-history-unverified");
-  seen.add(key);
- }
-}
 export async function verifyActivationEvidence({job,read,list,now=Date.now(),priorProof=null}={}){
  if(!job||typeof read!=="function"||typeof list!=="function")return fail("activation-approval-unverified");
  const markerKey="migration-activation/v1/"+job.nonce+"/approval.json";
  const markerBytes=await stage("activation-marker-read",()=>read(DEST,markerKey,MAX_RECEIPT)),approval=approvalCheck(json(markerBytes,"activation-marker"),job,now);
  const receiptKey="migration-activation/v1/receipts/"+approval.receiptSha256+".json",receiptBytes=await stage("activation-receipt-read",()=>read(DEST,receiptKey,MAX_RECEIPT));
  if(sha(receiptBytes)!==approval.receiptSha256)return fail("activation-receipt-checksum");
- const receipt=json(receiptBytes,"activation-receipt"),audit=receipt?.audit,v=receipt?.actualVerification;
- if(audit?.status!=="server-copy-verified"||audit.revision!==approval.expectedRevision||audit.receipts!==audit.revision||
- !Number.isSafeInteger(audit.tombstones)||audit.tombstones<0||!Number.isSafeInteger(audit.originalFiles)||audit.originalFiles<0||
- audit.requiredDestinationObjects!==audit.originalFiles+1||audit.verifiedDestinationObjects!==audit.requiredDestinationObjects||
- audit.sourceRetained!==true||audit.destinationDeviceReviewRequired!==true||!HASH.test(audit.baseline||"")||
- v?.productionActivationAuthorized!==false||v.operatorCleanupVerified!==true||v.sourceInventoryAndRosterUnchanged!==true||v.destinationRosterUnchanged!==true||v.destinationDeviceReviewRequired!==true||
- v.sourceRevision!==audit.revision||v.destinationRevision!==audit.revision||!Number.isSafeInteger(v.ancestorRevision)||v.ancestorRevision<1||v.ancestorRevision>=audit.revision||!Number.isSafeInteger(v.copyRun)||v.copyRun<1)return fail("activation-receipt-unverified");
- const headKey=v.sourceHead?.key,m=/^sync-revisions\/v1\/([a-f0-9]{64})\/head\.json$/.exec(headKey||"");
- if(!m||v.destinationHead?.key!==headKey||!validObject(v.sourceHead,MAX_HEAD)||!validObject(v.destinationHead,MAX_HEAD)||
- v.sourceHead.sha256!==v.destinationHead.sha256||v.sourceHead.sha256!==approval.expectedHeadSha256||v.sourceHead.bytes!==v.destinationHead.bytes||
- audit.sourceHeadSha256!==v.sourceHead.sha256||audit.destinationHeadSha256!==v.destinationHead.sha256)return fail("head-proof-unverified");
- const owner=m[1],backupPrefix="v1/"+owner+"/",filePrefix="sync-attachments/v1/"+owner+"/",devicePrefix="devices/v1/"+owner+"/",baselineKey=backupPrefix+audit.baseline;
- const recovery=v.retainedOldHead;
- if(!validObject(recovery,MAX_HEAD)||recovery.key!=="migration-recovery/v1/"+owner+"/"+recovery.sha256+".json"||recovery.sha256!==audit.retainedPredecessorSha256)return fail("recovery-proof-unverified");
- const manifest=v.allImmutableObjects;
- if(!Array.isArray(manifest)||manifest.length!==audit.verifiedAllImmutableObjects||manifest.length<audit.requiredDestinationObjects||manifest.length>1000)return fail("immutable-manifest-unverified");
- const keys=new Set();
- for(const row of manifest){
-  if(!HASH.test(row?.sha256||"")||!(row.key===backupPrefix+row.sha256||row.key===filePrefix+row.sha256)||keys.has(row.key)||
-   !Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>MAX_OBJECT||typeof row.sourceEtag!=="string"||!row.sourceEtag||typeof row.destinationEtag!=="string"||!row.destinationEtag||!["retain","create-only"].includes(row.copy))return fail("immutable-manifest-unverified");
-  keys.add(row.key);
- }
- const required=manifest.filter(row=>row.key===baselineKey||row.key.startsWith(filePrefix));
- if(required.length!==audit.requiredDestinationObjects||!required.some(row=>row.key===baselineKey)||required.filter(row=>row.key.startsWith(filePrefix)).length!==audit.originalFiles)return fail("required-originals-unverified");
- if(!Array.isArray(v.sourceRoster)||!Array.isArray(v.destinationRoster)||v.sourceRoster.length!==audit.sourceDevices||
- !Number.isSafeInteger(audit.activeDevices)||audit.activeDevices<1||!Number.isSafeInteger(audit.retainedPausedDevices)||!Number.isSafeInteger(audit.inactiveDevices)||
- audit.activeDevices+audit.retainedPausedDevices+audit.inactiveDevices!==audit.sourceDevices||audit.inactiveRegistrationsRetained!==true)return fail("roster-unverified");
- const sourceExpected=sorted(manifest.map(r=>({key:r.key,bytes:r.bytes,etag:r.sourceEtag}))),destExpected=sorted(manifest.map(r=>({key:r.key,bytes:r.bytes,etag:r.destinationEtag})));
- async function verifyMetadata(){
-  for(const [bucket,expected,roster,head] of [[SOURCE,sourceExpected,v.sourceRoster,v.sourceHead],[DEST,destExpected,v.destinationRoster,v.destinationHead]]){
-   const label=bucket===SOURCE?"source":"destination";
-   const actual=sorted([...(await stage(label+"-backup-list",()=>list(bucket,backupPrefix))),...(await stage(label+"-original-list",()=>list(bucket,filePrefix)))].map(view));
-   if(!same(actual,expected))return fail("immutable-metadata-moved");
-   const currentRoster=sorted((await stage(label+"-device-roster-list",()=>list(bucket,devicePrefix))).map(view));
-   if(!same(currentRoster,sorted(roster.map(view))))return fail("device-roster-moved");
-   if(!same((await stage(label+"-head-metadata",()=>list(bucket,headKey))).map(view),[view(head)]))return fail("head-moved");
-  }
-  if(!same((await stage("destination-recovery-metadata",()=>list(DEST,recovery.key))).map(view),[view(recovery)]))return fail("recovery-moved");
- }
+ const receipt=json(receiptBytes,"activation-receipt"),envelope=validateActivationEnvelope(receipt,approval),{audit,v,headKey,recovery,required}=envelope;
+ const verifyMetadata=()=>verifyActivationMetadata(envelope,list,stage);
  await verifyMetadata();
  const sourceHeadBytes=await stage("source-head-read",()=>read(SOURCE,headKey,MAX_HEAD)),destHeadBytes=await stage("destination-head-read",()=>read(DEST,headKey,MAX_HEAD));
  if(sourceHeadBytes.byteLength!==v.sourceHead.bytes||destHeadBytes.byteLength!==v.destinationHead.bytes||sha(sourceHeadBytes)!==v.sourceHead.sha256||sha(destHeadBytes)!==v.destinationHead.sha256)return fail("head-checksum-differs");
@@ -160,7 +103,7 @@ async function run(){
  if(mode!==undefined&&mode!=="--verify-only")return fail("activation-ref-rejected");
  let priorProof=null;if(mode==="--verify-only"){let data;try{data=readFileSync(proofPath);}catch{return fail("activation-proof-read-unavailable");}priorProof=json(data,"activation-proof");}
  const client=createR2ReadClient({account:env.CLOUDFLARE_ACCOUNT_ID,token:env.CLOUDFLARE_API_TOKEN});
- const result=await verifyActivationEvidence({job,...client,priorProof});assertPinned(job);
+ let result;try{result=await verifyActivationEvidence({job,...client,priorProof});}catch(e){if(e?.message!=="activation-marker-read:r2-read-authorization-unavailable")throw e;console.log("Direct R2 authorization unavailable; checking exact pre-provisioned read-only verifier.");assertPinned(job);result=await verifyViaProtectedWorker({job,env,priorProof});}assertPinned(job);
  if(mode!=="--verify-only"){
   if(!drive.clientSecretPresent||!drive.encryptionKeyValid)return fail("production-drive-credentials-required");
   writeFileSync(proofPath,JSON.stringify(result.proof),{mode:0o600,flag:"wx"});

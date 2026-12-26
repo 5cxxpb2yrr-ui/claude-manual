@@ -5175,8 +5175,13 @@
    if(run!==(this.guidedOfflineFigureRun||0)||String(this.selectedProject?.id)!==projectId||!this.modals.projectDetail)return;
    if(!pack){this.guidedOfflineFigureErrors[sourceId]="No saved figure package. Connect and save the figures from the project Manual tab.";return;}
    const urls={};
-   for(const figure of pack.figures)urls[figure.path]=URL.createObjectURL(new Blob([figure.bytes],{type:figure.mime}));
-   this.guidedOfflineFigureUrls[sourceId]=urls;
+   try{
+    for(const figure of pack.figures)urls[figure.path]=URL.createObjectURL(new Blob([figure.bytes],{type:figure.mime}));
+    this.guidedOfflineFigureUrls[sourceId]=urls;
+   }catch(error){
+    for(const url of Object.values(urls))URL.revokeObjectURL(url);
+    throw error;
+   }
   }catch(e){
    if(run===(this.guidedOfflineFigureRun||0))this.guidedOfflineFigureErrors[sourceId]="Saved figures failed integrity validation or are unavailable. Reconnect and save them again.";
   }finally{if(run===(this.guidedOfflineFigureRun||0))this.guidedOfflineFigureLoading[sourceId]=false;}

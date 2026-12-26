@@ -15,6 +15,7 @@ test("figure store rejects unsafe paths and cross-origin URLs before fetching",a
  for(const d of [
   {path:"images/../secret.gif"},
   {url:"https://evil.example/images/G04227375.gif"},
+  {url:"/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/images/G04227375.gif"},
   {url:"/m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/G04227375.gif"},
   {extension:"svg",path:"images/G04227375.svg"}
  ]) await assert.rejects(store.save(adapter(pack(d)),vehicle,sourceId));
@@ -29,6 +30,10 @@ test("figure store rejects failed, redirected, and mismatched media responses",a
   const store=createFactoryFigureStore({indexedDB:null,origin,fetcher:async()=>response});
   await assert.rejects(store.save(adapter(),vehicle,sourceId));
  }
+});
+test("figure store rejects image bytes that do not match the declared raster format",async()=>{
+ const store=createFactoryFigureStore({indexedDB:null,origin,fetcher:async()=>new Response(new Uint8Array([60,104,116,109,108,62]),{status:200,headers:{"content-type":"image/gif"}})});
+ await assert.rejects(store.save(adapter(),vehicle,sourceId),/content signature mismatch/);
 });
 test("figure store requires IndexedDB and never reports success without a committed package",async()=>{
  const store=createFactoryFigureStore({indexedDB:null,origin,fetcher:async()=>new Response(new Uint8Array([71,73,70,56,57,97]),{status:200,headers:{"content-type":"image/gif"}})});

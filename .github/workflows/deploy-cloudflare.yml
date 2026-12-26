@@ -48,7 +48,7 @@ concurrency:
 jobs:
   validate:
     name: Test and validate Worker bundle
-    if: github.event_name != 'create' || (github.event.ref_type == 'branch' && (startsWith(github.event.ref, 'preview-release/') || startsWith(github.event.ref, 'production-activate/')) && github.actor == github.repository_owner && github.repository == '5cxxpb2yrr-ui/claude-manual')
+    if: github.event_name != 'create' || (github.event.ref_type == 'branch' && (startsWith(github.event.ref, 'preview-release/') || startsWith(github.event.ref, 'production-activate/') || startsWith(github.event.ref, 'production-release/')) && github.actor == github.repository_owner && github.repository == '5cxxpb2yrr-ui/claude-manual')
     # Official version-matched image includes both browsers and their OS libraries.
     runs-on: ubuntu-24.04
     container:
@@ -76,6 +76,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$RELEASE_REF" =~ ^preview-release/([a-f0-9]{40})$ ]]; then
+            REVIEWED_SHA="${BASH_REMATCH[1]}"
+          elif [[ "$RELEASE_REF" =~ ^production-release/([a-f0-9]{40})$ ]]; then
             REVIEWED_SHA="${BASH_REMATCH[1]}"
           elif [[ "$RELEASE_REF" =~ ^production-activate/([a-f0-9]{40})/[a-f0-9]{16,32}$ ]]; then
             REVIEWED_SHA="${BASH_REMATCH[1]}"
@@ -176,6 +178,13 @@ jobs:
           trap 'rm -f .motornote-production.generated.json .motornote-production.secrets.json .motornote-production.verified-receipt.json' EXIT
           node scripts/prepare-production-config.mjs --fixture
           npx --yes wrangler@4 deploy --dry-run --config .motornote-production.generated.json --outdir .wrangler/activation-check
+
+      - name: Dry-run active production code-only version with synthetic bindings
+        run: |
+          set -euo pipefail
+          trap 'rm -f .motornote-active.generated.json' EXIT
+          node scripts/prepare-active-production-release.mjs --fixture
+          npx --yes wrangler@4 versions upload --dry-run --config .motornote-active.generated.json --keep-vars --outdir .wrangler/active-release-check
 
   deploy:
     name: Deploy production Worker
@@ -280,6 +289,77 @@ jobs:
           case "$status" in
             302|303|307|308|401|403) echo "Anonymous cloud backup access denied" ;;
             *) echo "::error::Anonymous cloud backup access not blocked ($status)"; exit 1 ;;
+          esac
+
+  deploy-active:
+    name: Publish reviewed active production code only
+    needs: validate
+    if: github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'production-release/') && github.actor == github.repository_owner && github.repository == '5cxxpb2yrr-ui/claude-manual'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: claude-manual-production-publication
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Prepare local PDF receipt reader
+        run: npm run build
+
+      - name: Verify and upload code-only version, then publish
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID: ${{ secrets.MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID }}
+          MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET: ${{ secrets.MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET }}
+          CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false"
+        run: |
+          set -euo pipefail
+          umask 077
+          CHECK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$CHECK_DIR"; rm -f .motornote-active.generated.json' EXIT
+          node scripts/prepare-active-production-release.mjs prepare "$CHECK_DIR/proof"
+          # No secret file, no secret variables, no cloud storage or trigger mutation.
+          # Dry-run and exact active-state recheck precede an immutable version upload.
+          npx --yes wrangler@4 versions upload --dry-run --config .motornote-active.generated.json --outdir "$CHECK_DIR/bundle" --keep-vars >"$CHECK_DIR/dry-log" 2>&1 || { echo "::error::Active version bundle failed"; exit 1; }
+          node scripts/prepare-active-production-release.mjs preupload "$CHECK_DIR/proof"
+          export WRANGLER_OUTPUT_FILE_PATH="$CHECK_DIR/upload.jsonl"
+          npx --yes wrangler@4 versions upload --config .motornote-active.generated.json --keep-vars --strict --message "Reviewed code-only $GITHUB_SHA" >"$CHECK_DIR/upload-log" 2>&1 || { echo "::error::Active version upload failed; no deploy attempted"; exit 1; }
+          unset WRANGLER_OUTPUT_FILE_PATH
+          VERSION="$(node scripts/prepare-active-production-release.mjs candidate "$CHECK_DIR/proof" "$CHECK_DIR/upload.jsonl")"
+          # Verify the undeployed version exactly preserved the live configuration.
+          # The script also rechecks current main and that the previous version remains active.
+          npx --yes wrangler@4 versions deploy "$VERSION@100%" --yes --config .motornote-active.generated.json --message "Reviewed code-only $GITHUB_SHA" >"$CHECK_DIR/deploy-log" 2>&1 || { echo "::error::Deployment result uncertain; inspect actual version before retry"; exit 1; }
+          node scripts/prepare-active-production-release.mjs published "$CHECK_DIR/proof" "$CHECK_DIR/upload.jsonl"
+          echo "Active production settings preserved; deployed version $VERSION"
+          BASE="https://claude-manual.phillipstg.workers.dev"
+          ACCESS_HEADERS=(-H "CF-Access-Client-Id: $MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET")
+          for asset in garage garage-sw.js garage-sync-session.mjs garage-sync-local-baseline.mjs; do
+            expected="public/$asset"
+            if [[ "$asset" == garage ]]; then expected=public/garage.html; fi
+            verified=false
+            for attempt in 1 2 3 4 5 6; do
+              status=$(curl "${ACCESS_HEADERS[@]}" --silent --show-error --max-time 60 -o "$CHECK_DIR/asset" -w '%{http_code}' "$BASE/$asset?reviewed=$GITHUB_SHA-$attempt")
+              if [[ "$status" == 200 ]] && cmp -s "$CHECK_DIR/asset" "$expected"; then verified=true; break; fi
+              if (( attempt < 6 )); then sleep 5; fi
+            done
+            test "$verified" = true || { echo "::error::Exact production asset check failed: $asset"; exit 1; }
+            status=$(curl --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' "$BASE/$asset")
+            case "$status" in
+              302|303|307|308|401|403) echo "Verified protected exact production asset: $asset" ;;
+              *) echo "::error::Anonymous production asset not blocked"; exit 1 ;;
+            esac
+          done
+          status=$(curl --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' "$BASE/api/garage-backup/status")
+          case "$status" in
+            302|303|307|308|401|403) echo "Anonymous cloud backup access denied" ;;
+            *) echo "::error::Anonymous cloud backup access not blocked"; exit 1 ;;
           esac
 
   deploy-preview:

@@ -166,9 +166,30 @@ export async function verifySyncSession(page){
    const forged=await A.synchronize(),forgedPending=(await readReviewSnapshot(a)).pending.length;
    const exactRetry=await A.synchronize(),forgedAfter=await readReviewSnapshot(a);
    const receiptGuard={status:forged.status,code:forged.conflict?.code,pending:forgedPending,retrySent:exactRetry.sent,pendingAfter:forgedAfter.pending.length,directReceipts};
-   return {authorizationBlocked,setupChecks,homeJoin,attachmentResult,documentResult,orderRecovery,receiptGuard,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits:commitsBeforeOrder};
+
+   // Divergent origin: no server write, retain exact old state/journal and a
+   // legacy original larger than the old cloud snapshot cap. Verify originals
+   // through the actual session replay, then reopen the adopted DB offline.
+   const oldAttach=diff.transaction("attachments","readwrite"),oldEnd=done(oldAttach);
+   oldAttach.objectStore("attachments").add({id:"legacy-large",bytes:new Uint8Array(18*1024*1024).fill(42).buffer,type:"application/octet-stream"});await oldEnd;
+   const beforeSwitch=await D.reviewMainSwitch(),originalDiff=await readReviewSnapshot(diff);
+   let unapproved=false;try{await D.confirmMainSwitch(beforeSwitch,false);}catch(e){unapproved=/Explicit/.test(e.message);}
+   await edit(diff,"w","Additional local change");
+   let staleSwitch=false;try{await D.confirmMainSwitch(beforeSwitch,true);}catch(e){staleSwitch=/changed/.test(e.message);}
+   const nextReview=await D.reviewMainSwitch(),beforeConfirm=await readReviewSnapshot(diff),commitsBeforeSwitch=commits,uploadsBeforeSwitch=uploads;
+   corruptDownload=true;let badSwitch=false;try{await D.confirmMainSwitch(nextReview,true);}catch(e){badSwitch=/checksum/.test(e.message);}
+   corruptDownload=false;
+   const afterBlocked=await readReviewSnapshot(diff);
+   const adoptedMain=await D.confirmMainSwitch(nextReview,true);
+   const {readMainAdoptionArchive,mainAdoptionArchiveBlob}=await import("/garage-sync-local-baseline.mjs");
+   const diffEntry=databases.find(x=>x.db===diff);diff.close();offline=true;
+   diffEntry.db=await request(indexedDB.open(diffEntry.name,1));
+   const adoptedState=await readReviewSnapshot(diffEntry.db),archive=await readMainAdoptionArchive(diffEntry.db),archiveBlob=await mainAdoptionArchiveBlob(diffEntry.db);
+   const mainSwitch={unapproved,staleSwitch,badSwitch,blockedUnchanged:JSON.stringify(beforeConfirm)===JSON.stringify(afterBlocked),status:adoptedMain.status,revision:adoptedState.checkpoint.current.revision,expectedRevision:server.revision,pending:adoptedState.pending.length,oldState:JSON.stringify(archive.stateRows.find(x=>x.key==="current").value)===JSON.stringify(beforeConfirm.localState),oldJournal:archive.metaRows.filter(x=>x.key.startsWith("sync-journal-v1:")).length,oldOriginals:archive.attachmentRows.length,oldBytes:archive.attachmentRows.find(x=>x.id==="legacy-large").bytes.byteLength,archiveDownload:archiveBlob.size>18*1024*1024,docs:adoptedState.localState.sourceDocuments.length,noWrites:commits===commitsBeforeSwitch&&uploads===uploadsBeforeSwitch,sourceNames:adoptedState.localState.vehicles.map(x=>x.name),originalDiffPending:originalDiff.pending.length};
+   return {mainSwitch,authorizationBlocked,setupChecks,homeJoin,attachmentResult,documentResult,orderRecovery,receiptGuard,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits:commitsBeforeOrder};
   }finally{for(const {db,name} of databases){db.close();await request(indexedDB.deleteDatabase(name));}}
  });
+ const m=result.mainSwitch;assert.ok(m.unapproved&&m.staleSwitch&&m.badSwitch&&m.blockedUnchanged&&m.oldState&&m.archiveDownload&&m.noWrites);assert.equal(m.status,"main-adopted");assert.equal(m.revision,m.expectedRevision);assert.equal(m.pending,0);assert.equal(m.oldJournal,2);assert.equal(m.oldOriginals,1);assert.equal(m.oldBytes,18*1024*1024);assert.equal(m.docs,2);assert.equal(m.originalDiffPending,1);assert.deepEqual(m.sourceNames,["Receipt guard fixture","Tablet"]);
  assert.equal(result.authorizationBlocked,true);
  assert.deepEqual(result.setupChecks,{midRevision:1,adopted:1,final:2,names:["Phone","Tablet"],difference:["name"],unchanged:true,noCheckpoint:true});
  assert.deepEqual(result.homeJoin,{revision:2,adopted:2,covered:1,blocked:true,unchanged:true,same:true,retained:true,pending:0,sent:0});

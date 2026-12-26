@@ -6,7 +6,7 @@ import {createAttachmentLifecycle} from "./garage-sync-attachment-lifecycle.mjs"
 import {readReviewSnapshot} from "./garage-sync-review.mjs";
 import {applyClientDelta} from "./garage-sync-storage.mjs";
 import {planClientPull,comparableSyncState} from "./garage-sync-client.mjs";
-import {verifyBaselineBytes,adoptConfirmedBaseline} from "./garage-sync-local-baseline.mjs";
+import {verifyBaselineBytes,adoptConfirmedBaseline,adoptReviewedMain,captureMainArchive,verifyArchiveAfterPreparation} from "./garage-sync-local-baseline.mjs";
 import {planExplicitResolution,planDeletedInventoryRecovery} from "./garage-sync-resolution.mjs";
 import {applyExplicitResolution,applyDeletedInventoryRecovery} from "./garage-sync-resolution-storage.mjs";
 import {validateSyncState} from "./garage-sync-validator.mjs";
@@ -64,12 +64,13 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
  }
  // Read-only reconstruction of a selected server revision. A restored
  // second device can match the current server even when revision zero differs.
- async function inspectBaseline(id,{targetRevision,persist=false}={}){
+ async function inspectBaseline(id,{targetRevision,persist=false,switchMain=false}={}){
   if(!HASH.test(id||""))throw Error("Select a verified backup.");
   const local=await readReviewSnapshot(db);
   if(local.checkpoint)throw Error("This device already has a synchronization checkpoint.");
   const remote=await status();
   if(remote.initialized&&remote.sourceSnapshotId!==id)throw Error("Select the existing server baseline, not a different backup.");
+  if(switchMain&&!remote.initialized)throw Error("Verified Main is not initialized.");
   const serverReview=!remote.initialized?await call("sync/baseline/review?snapshotId="+id):null;
   const response=await fetcher(root+"snapshots/"+id,{...opts,headers});
   if(!response.ok||response.headers.get("x-backup-sha256")!==id)throw Error("Baseline backup download could not be verified.");
@@ -77,7 +78,7 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   if(validator(prepared.remote).length||!local.localState)throw Error("Local synchronization integrity validation failed. No records were replaced.");
   let current={revision:0,state:prepared.remote,tombstones:[],applied:[]};
   const matches=()=>comparable(prepared.local)===comparable(current.state);
-  const target=targetRevision??(matches()?0:remote.initialized?remote.revision:0);
+  const target=targetRevision??(switchMain?remote.revision:matches()?0:remote.initialized?remote.revision:0);
   if(!Number.isSafeInteger(target)||target<0||target>(remote.initialized?remote.revision:0))throw Error("Reviewed server revision is unavailable. Review again.");
   for(let i=0;current.revision<target&&i<100;i++){
    const page=await delta(current.revision,target,[]);
@@ -86,7 +87,7 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
    if(plan.status!=="candidate")throw Error("Server history could not be verified: "+(plan.conflict?.code||plan.status));
    // First validate the complete page. Then inspect each earlier revision
    // only when searching for a match; confirmation always pins one revision.
-   if(targetRevision===undefined&&page.entries.length>1){
+   if(!switchMain&&targetRevision===undefined&&page.entries.length>1){
     for(const entry of page.entries.slice(0,-1)){
      const step={...page,after:current.revision,next:entry.revision,hasMore:entry.revision<page.through,entries:[entry]};
      const candidate=planClientPull({checkpoint:{sourceSnapshotId:id,current},localState:current.state,pending:[],page:step,deviceId:"baseline-replay",validateState:validator});
@@ -97,10 +98,10 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
     if(matches())break;
    }
    current=plan.checkpoint.current;
-   if(targetRevision===undefined&&matches())break;
+   if(!switchMain&&targetRevision===undefined&&matches())break;
   }
-  if(current.revision!==target&&!matches())throw Error("Server history exceeds the safe review limit. No records were replaced.");
-  if(!matches()){
+  if(current.revision!==target&&(switchMain||!matches()))throw Error("Server history exceeds the safe review limit. No records were replaced.");
+  if(!switchMain&&!matches()){
    const difference=describeBaselineDifferences(prepared.local,current.state,current.revision);
    const error=Error("Local records differ from verified server revision "+current.revision+". Review "+(difference.groups.map(g=>g.collection).join(", ")||"additional metadata")+". No records were replaced.");
    error.baselineDifference=difference;throw error;
@@ -113,6 +114,31 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   const {bytes,local,prepared,current}=await inspectBaseline(id,{targetRevision,persist:true});
   const receipt=await call("sync/baseline/confirm",{snapshotId:id,confirmation:"INITIALIZE FROM THIS BACKUP"});
   return adoptConfirmedBaseline(db,{bytes,snapshotId:id,receipt,confirmation:"ADOPT MATCHING BASELINE",validateState:validator,prepare:async()=>({state:current.state,local:prepared.local,original:local.localState,current})});
+ }
+
+ const fingerprint=async value=>digest(new TextEncoder().encode(JSON.stringify(canonical(value))));
+ async function reviewMainSwitch(){
+  const remote=await status();if(!remote.initialized||!HASH.test(remote.sourceSnapshotId||"")||remote.revision<1)throw Error("Main has no verified revision.");
+  const reviewed=await inspectBaseline(remote.sourceSnapshotId,{targetRevision:remote.revision,switchMain:true});
+  const {local,current,prepared}=reviewed,archive=await captureMainArchive(db),latest=await status();
+  if(latest.revision!==current.revision||latest.sourceSnapshotId!==remote.sourceSnapshotId)throw Error("Main changed during review. Review again.");
+  const differences=describeBaselineDifferences(prepared.local,current.state,current.revision);
+  for(const group of differences.groups){
+   const ids=new Set((current.state[group.collection]||[]).map(x=>String(x.id)));
+   group.localCandidates=(prepared.local[group.collection]||[]).filter(x=>!ids.has(String(x.id))).slice(0,50).map(x=>({label:String(x.title||x.description||x.name||x.serviceType||x.serviceName||"Local record").slice(0,120)}));
+  }
+  return {snapshotId:remote.sourceSnapshotId,revision:current.revision,archiveFingerprint:archive.fingerprint,localFingerprint:await fingerprint({local:local.localState,pending:local.pending}),serverFingerprint:await fingerprint(current),differences,pendingCount:local.pending.length};
+ }
+ async function confirmMainSwitch(reviewed,confirmed){
+  if(confirmed!==true||!reviewed||!HASH.test(reviewed.snapshotId||"")||!HASH.test(reviewed.localFingerprint||"")||!HASH.test(reviewed.serverFingerprint||""))throw Error("Explicit Main switch approval required.");
+  const {local,current}=await inspectBaseline(reviewed.snapshotId,{targetRevision:reviewed.revision,switchMain:true});
+  if(await fingerprint({local:local.localState,pending:local.pending})!==reviewed.localFingerprint||await fingerprint(current)!==reviewed.serverFingerprint)throw Error("Local or Main records changed. Review again.");
+  const archiveBefore=await captureMainArchive(db);if(archiveBefore.fingerprint!==reviewed.archiveFingerprint)throw Error("Local archived data changed. Review again.");
+  await lifecycle.prepareIncoming(current.state);
+  const archiveAfter=await captureMainArchive(db);verifyArchiveAfterPreparation(archiveBefore.rows,archiveAfter.rows);
+  const latest=await status();
+  if(latest.revision!==reviewed.revision||latest.sourceSnapshotId!==reviewed.snapshotId)throw Error("Main advanced. Review its latest revision first.");
+  return adoptReviewedMain(db,{current,snapshotId:reviewed.snapshotId,expectedLocal:local.localState,expectedPending:local.pending,archiveBefore:archiveBefore.rows,archiveAfter:archiveAfter.rows,validateState:validator,confirmed:true});
  }
  async function pull(maxPages=100){
   let through,applied=0;
@@ -226,5 +252,5 @@ export function createSyncSession({db,deviceId,fetcher=fetch,validator=safeState
   if(fingerprint!==(reviewed.documentFingerprint??null))return {status:"review-required",conflict:{code:"recovery-document-review-changed"}};
   return applyDeletedInventoryRecovery(db,{page,deviceId,reviewed,newId,validateState:validator,verifiedDocuments});
  }
- return {status,reviewBaseline,confirmBaseline,synchronize,resolutionOffer,resolve,reviewDeletedInventory,recoverDeletedInventory};
+ return {status,reviewBaseline,confirmBaseline,reviewMainSwitch,confirmMainSwitch,synchronize,resolutionOffer,resolve,reviewDeletedInventory,recoverDeletedInventory};
 }

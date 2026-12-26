@@ -31,3 +31,33 @@ test("restore and malformed operations cannot enter staging",async()=>{
  const h=harness();for(const b of [{...batch,reviewRequired:true},{...batch,reason:"Backup recovery"},{...batch,operations:[{kind:"delete",collection:"inventory",recordId:"different",before:{id:"p"}}]},{...batch,sequence:0}])assert.equal((await h.call(post(b))).status,400);
  assert.equal(h.writes(),0);
 });
+
+test("production status uses exact authoritative head metadata without reading body; malformed or legacy falls back to full gate",async()=>{
+ const production="https://claude-manual.phillipstg.workers.dev",snapshotId="c".repeat(64),key="sync-revisions/v1/"+owner+"/head.json";
+ const baseMeta={syncHeadMetadata:"1",syncRevision:"96",syncSourceSnapshotId:snapshotId,syncHistoryCount:"96",syncAppliedCount:"96"};
+ const history=Array.from({length:96},(_,i)=>({revision:i+1})),value={version:1,source:{snapshotId},current:{revision:96,applied:history,tombstones:[],state:{}},history};
+ let reads=0,headReads=0,metadata=baseMeta,body=value,registered=true;
+ const bucket={async head(k){assert.equal(k,key);headReads++;return {etag:"verified",size:9800000,customMetadata:metadata};},async get(k){if(k.startsWith("devices/v1/"))return registered?{}:null;if(k===key){reads++;return {size:9800000,text:async()=>JSON.stringify(body)};}return null;},async put(){throw Error("Status must not write");}};
+ const env={GARAGE_PRODUCTION_BACKUPS:bucket,GARAGE_RELEASE:"production",GARAGE_MIN_REVISION:"96",GARAGE_BASELINE_SHA256:snapshotId,GARAGE_SYNC_STAGING:"enabled",GARAGE_SYNC_REVISIONS:"enabled",GARAGE_SYNC_ATTACHMENTS:"enabled"};
+ const call=(path="sync/revisions",method="GET")=>serveGarageBackup(new Request(production+"/api/garage-backup/"+path,{method,headers:{"x-backup-device-id":device}}),env,{identify:async()=>owner});
+ const expected={initialized:true,revision:96,sourceSnapshotId:snapshotId};
+ assert.deepEqual(await (await call()).json(),expected);assert.equal(reads,0);assert.equal(headReads,1);
+ for(const m of [{},{...baseMeta,syncHistoryCount:"95"},{...baseMeta,syncSourceSnapshotId:"d".repeat(64)},{...baseMeta,syncRevision:"95",syncHistoryCount:"95",syncAppliedCount:"95"}]){
+  metadata=m;const n=reads;assert.deepEqual(await (await call()).json(),expected);assert.equal(reads,n+1);
+ }
+ registered=false;metadata=baseMeta;assert.equal((await call()).status,403);registered=true;
+ metadata={...baseMeta,syncAppliedCount:"95"};body={...value,history:[]};assert.equal((await call()).status,503);
+ // A valid metadata record cannot replace the full production readiness
+ // gate for non-GET status or any unrelated route.
+ metadata=baseMeta;const n=reads;assert.equal((await call("sync/revisions","POST")).status,503);assert.equal((await call("status")).status,503);assert.equal(reads,n+2);
+});
+test("preview status metadata preserves response shape and legacy fallback",async()=>{
+ const h=harness(),key="sync-revisions/v1/"+owner+"/head.json",snapshotId="c".repeat(64);
+ h.env.GARAGE_SYNC_REVISIONS="enabled";let reads=0;
+ const prior=h.env.GARAGE_BACKUPS.get;
+ h.env.GARAGE_BACKUPS.get=async k=>{if(k===key){reads++;return {size:1,text:async()=>JSON.stringify({version:1,source:{snapshotId},current:{revision:0,applied:[],tombstones:[]},history:[]})};}return prior(k);};
+ h.env.GARAGE_BACKUPS.head=async()=>({size:1,etag:"verified",customMetadata:{syncHeadMetadata:"1",syncRevision:"0",syncSourceSnapshotId:snapshotId,syncHistoryCount:"0",syncAppliedCount:"0"}});
+ const status=()=>h.call(new Request(origin+"/api/garage-backup/sync/revisions",{headers:{"x-backup-device-id":device}}));
+ assert.deepEqual(await (await status()).json(),{initialized:true,revision:0,sourceSnapshotId:snapshotId});assert.equal(reads,0);
+ h.env.GARAGE_BACKUPS.head=async()=>({size:1,etag:"verified",customMetadata:{}});assert.deepEqual(await (await status()).json(),{initialized:true,revision:0,sourceSnapshotId:snapshotId});assert.equal(reads,1);assert.equal(h.writes(),0);
+});

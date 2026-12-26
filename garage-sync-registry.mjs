@@ -4,7 +4,7 @@ import {attachmentDescriptors,attachmentIssues} from "./public/garage-sync-attac
 import {serveSyncAttachment} from "./garage-sync-attachments.mjs";
 import {readDelta} from "./garage-sync-delta.mjs";
 import {reviewBaseline,confirmBaseline} from "./garage-sync-baseline.mjs";
-import {readRevision,persistRevision} from "./garage-sync-persistence.mjs";
+import {readRevision,persistRevision,readRevisionHeadMetadata} from "./garage-sync-persistence.mjs";
 import {validateSyncState} from "./garage-sync-validator.mjs";
 // Staging transport only. Never apply records, acknowledge local queues, or assign a global revision here.
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -34,7 +34,7 @@ async function bounded(req){
  const chunks=[];let length=0;try{while(true){const {done,value}=await reader.read();if(done)break;length+=value.byteLength;if(length>MAX){await reader.cancel();throw Error("size");}chunks.push(value);}}finally{reader.releaseLock();}
  const bytes=new Uint8Array(length);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.byteLength;}return bytes;
 }
-export async function serveSyncRegistry(request,env,user,path){
+export async function serveSyncRegistry(request,env,user,path,{verifiedProductionStatus=null}={}){
  if(env.GARAGE_SYNC_STAGING!=="enabled")return json(503,{error:"Synchronization transport is disabled."});
  const bucket=env.GARAGE_BACKUPS,url=new URL(request.url);
  if(!bucket||!HASH.test(user||"")||!garageEnvironment(url,env))return json(403,{error:"Protected sync origin required."});
@@ -79,6 +79,12 @@ export async function serveSyncRegistry(request,env,user,path){
     return json(result.status==="initialized"?201:result.status==="already-initialized"?200:result.status==="not-found"?404:result.status==="retry-required"?503:409,result);
    }
    if(path==="sync/revisions"&&request.method==="GET"){
+    if(garageEnvironment(url,env)==="production"&&verifiedProductionStatus)
+     return json(200,{initialized:true,revision:verifiedProductionStatus.revision,sourceSnapshotId:verifiedProductionStatus.snapshotId});
+    if(garageEnvironment(url,env)==="preview"){
+     let metadata=null;try{metadata=await readRevisionHeadMetadata(bucket,user);}catch{}
+     if(metadata)return json(200,{initialized:true,revision:metadata.revision,sourceSnapshotId:metadata.sourceSnapshotId});
+    }
     const saved=await readRevision(bucket,user,{compact:true});
     return json(200,{initialized:!!saved,revision:saved?.current.revision??null,sourceSnapshotId:saved?.source?.snapshotId??null});
    }

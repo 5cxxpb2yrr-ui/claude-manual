@@ -8,6 +8,7 @@ const ROOTS=Object.freeze({
  "subaru-crosstrek":"/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/"
 });
 const assert=(v,m)=>{if(!v)throw Error(m);};
+const safeFigurePath=p=>typeof p==="string"&&p.startsWith("images/")&&!/[\\?#:\u0000-\u001f]/.test(p)&&p.split("/").every(x=>x&&x!=="."&&x!=="..");
 const keyOf=(vehicle,sourceId)=>[CORPUS_REVISION,vehicle,sourceId];
 async function digest(bytes){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");}
 function open(factory){
@@ -33,7 +34,7 @@ function validateManifest(pack,vehicle,sourceId){
  assert(pack.figures.length<=64,"Too many factory illustrations");
  const paths=new Set();
  for(const f of pack.figures){
-  assert(f&&typeof f.id==="string"&&typeof f.label==="string"&&typeof f.path==="string"&&f.path.startsWith("images/")&&!/[\\?#:\u0000-\u001f]/.test(f.path)&&f.path.split("/").every(x=>x&&x!=="."&&x!==".."),"Invalid factory illustration path");
+  assert(f&&typeof f.id==="string"&&typeof f.label==="string"&&safeFigurePath(f.path),"Invalid factory illustration path");
   assert(Object.hasOwn(MIME,f.extension)&&f.path.toLowerCase().endsWith("."+f.extension),"Unsupported factory illustration format");
   const expected=ROOTS[vehicle]+f.path.split("/").map(encodeURIComponent).join("/");
   assert(typeof f.url==="string"&&f.url===expected,"Foreign or unsafe factory illustration URL");
@@ -66,10 +67,10 @@ async function readImage(fetcher,descriptor,origin){
  return {id:descriptor.id,label:descriptor.label,path:descriptor.path,extension:descriptor.extension,mime:MIME[descriptor.extension],size,sha256:await digest(bytes),bytes};
 }
 async function verify(record){
- assert(record?.corpusRevision===CORPUS_REVISION&&ROOTS[record.vehicleId]&&typeof record.sourceId==="string"&&Array.isArray(record.figures)&&record.figures.length===record.figureCount&&record.figureCount>0&&record.figureCount<=64,"Offline illustration integrity mismatch");
+ assert(record?.corpusRevision===CORPUS_REVISION&&ROOTS[record.vehicleId]&&typeof record.sourceId==="string"&&record.sourceId.startsWith(record.vehicleId+":page:")&&/^[1-9]\\d*$/.test(record.sourceId.slice((record.vehicleId+":page:").length))&&Array.isArray(record.figures)&&record.figures.length===record.figureCount&&record.figureCount>0&&record.figureCount<=64,"Offline illustration integrity mismatch");
  let total=0;const paths=new Set();
  for(const f of record.figures){
-  assert(f&&typeof f.id==="string"&&typeof f.label==="string"&&typeof f.path==="string"&&f.path.startsWith("images/")&&!/[\\\\?#:\\u0000-\\u001f]/.test(f.path)&&f.path.split("/").every(x=>x&&x!=="."&&x!=="..")&&Object.hasOwn(MIME,f.extension)&&f.path.toLowerCase().endsWith("."+f.extension)&&f.mime===MIME[f.extension]&&!paths.has(f.path),"Offline illustration integrity mismatch");
+  assert(f&&typeof f.id==="string"&&typeof f.label==="string"&&safeFigurePath(f.path)&&Object.hasOwn(MIME,f.extension)&&f.path.toLowerCase().endsWith("."+f.extension)&&f.mime===MIME[f.extension]&&!paths.has(f.path),"Offline illustration integrity mismatch");
   assert(f.bytes instanceof Uint8Array&&f.bytes.byteLength===f.size&&f.size>0&&f.size<=MAX_FIGURE&&await digest(f.bytes)===f.sha256,"Offline illustration integrity mismatch");
   paths.add(f.path);total+=f.size;
  }

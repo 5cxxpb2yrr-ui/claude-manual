@@ -463,25 +463,35 @@ jobs:
             export MOTORNOTE_PREVIEW_ACCESS_REQUIRED=true
             BUILD_ID="$(git rev-parse HEAD)"
             [[ "$BUILD_ID" =~ ^[a-f0-9]{40}$ ]] || exit 1
-            UPLOAD_LOG="$(mktemp)"
-            trap 'rm -f "$UPLOAD_LOG"' EXIT
-            # Legacy V23 keeps immutable-only verification; the current repair branch
-            # also verifies a stable acceptance origin to preserve IndexedDB.
-            PREVIEW_ALIAS_ARGS=()
-            if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then PREVIEW_ALIAS_ARGS=(--preview-alias "$ALIAS"); fi
-            npx --yes wrangler@4 versions upload --config wrangler.jsonc "${PREVIEW_ALIAS_ARGS[@]}" --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:825cfa27069769c01937a798cabde16f4ef0d8c5c7ec71f77b50d52938528f1a' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID" | tee "$UPLOAD_LOG"
-            VERSION_ID="$(sed -nE 's/^Worker Version ID: ([a-f0-9-]{36})[[:space:]]*$/\1/p' "$UPLOAD_LOG")"
-            [[ "$VERSION_ID" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || { echo "::error::Unable to establish immutable Worker version"; exit 1; }
-            VERSION_BASE="https://${VERSION_ID:0:8}-claude-manual.phillipstg.workers.dev"
-            rm -f "$UPLOAD_LOG"
-            trap - EXIT
-          else
-            npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS"
-          fi
+            if [[ "$BRANCH" == "fix/guided-repair-factory-illustrations-20261226" ]]; then
+              # Real branch-isolated Worker Preview: never upload a Version URL or deploy the persistent preview Worker.
+              PREVIEW_CONFIG=".wrangler-preview.generated.jsonc"
+              PREVIEW_LOG="$RUNNER_TEMP/motornote-worker-preview.log"
+              node scripts/prepare-wrangler-preview.mjs "$BUILD_ID" "$PREVIEW_CONFIG"
+              npx --yes wrangler@4.135.0 preview --config "$PREVIEW_CONFIG" --name "$ALIAS" --message "Guided Repair factory figures $BUILD_ID" --ignore-base-config | tee "$PREVIEW_LOG"
+              VERSION_BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"
+              grep -Fq "$VERSION_BASE" "$PREVIEW_LOG" || { echo "::error::Wrangler did not report the expected protected Preview URL"; exit 1; }
+              rm -f "$PREVIEW_CONFIG" "$PREVIEW_LOG"
+            else
+              UPLOAD_LOG="$(mktemp)"
+              trap 'rm -f "$UPLOAD_LOG"' EXIT
+              PREVIEW_ALIAS_ARGS=()
+              if [[ "$BRANCH" == "feat/v22-factory-intelligence" ]]; then PREVIEW_ALIAS_ARGS=(--preview-alias "$ALIAS"); fi
+              npx --yes wrangler@4 versions upload --config wrangler.jsonc "${PREVIEW_ALIAS_ARGS[@]}" --var 'FACTORY_ACCESS_ISSUER:https://phoenix-65w-pages.cloudflareaccess.com' --var 'FACTORY_ACCESS_AUD:825cfa27069769c01937a798cabde16f4ef0d8c5c7ec71f77b50d52938528f1a' --var 'FACTORY_ACCESS_DIAGNOSTICS:true' --var "FACTORY_BUILD_ID:$BUILD_ID" | tee "$UPLOAD_LOG"
+              VERSION_ID="$(sed -nE 's/^Worker Version ID: ([a-f0-9-]{36})[[:space:]]*$/\1/p' "$UPLOAD_LOG")"
+              [[ "$VERSION_ID" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || { echo "::error::Unable to establish immutable Worker version"; exit 1; }
+              VERSION_BASE="https://${VERSION_ID:0:8}-claude-manual.phillipstg.workers.dev"
+              rm -f "$UPLOAD_LOG"
+              trap - EXIT
+            fi
           echo "UI asset hashes after Wrangler build:"
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
-          BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"
-          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" || "$BRANCH" == "integration/motornote-unified-20261214" || "$BRANCH" == "feat/guided-repair-preparation-packet" || "$BRANCH" == "preview/main-reviewed" || "$BRANCH" == "feat/garage-guided-maintenance-history-20261225" ]]; then
+          if [[ "$BRANCH" == "fix/guided-repair-factory-illustrations-20261226" ]]; then
+            BASE="$VERSION_BASE"
+          else
+            BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"
+          fi
+          if [[ "$BRANCH" == "feat/v22-factory-intelligence" || "$BRANCH" == "feat/v23-complete-repair-intelligence" || "$BRANCH" == "feat/v25-v28-roadmap" || "$BRANCH" == "integration/motornote-unified-20261214" || "$BRANCH" == "feat/guided-repair-preparation-packet" || "$BRANCH" == "preview/main-reviewed" || "$BRANCH" == "feat/garage-guided-maintenance-history-20261225" || "$BRANCH" == "fix/guided-repair-factory-illustrations-20261226" ]]; then
             # Verify the immutable origin first; alias failures remain a release gate.
             ALIAS_OK=true
             IDENTITY_BASES=("$VERSION_BASE")
@@ -639,7 +649,7 @@ jobs:
             elif [[ "$BRANCH" == "feat/garage-guided-maintenance-history-20261225" || "$BRANCH" == "fix/guided-repair-factory-illustrations-20261226" ]]; then
               # PR72 and Guided Repair figure work verify the immutable protected origin only; no dedicated preview redeploy or sync binding.
               MOTORNOTE_AUDIT_BASE="$VERSION_BASE" node scripts/audit-factory-illustrations.mjs
-              echo "Verified GarageNote immutable preview: $VERSION_BASE/garage" >> "$GITHUB_STEP_SUMMARY"
+              echo "Verified isolated Worker Preview: $VERSION_BASE/garage" >> "$GITHUB_STEP_SUMMARY"
             else
               echo "Verified V23 immutable preview: $VERSION_BASE/garage"
               echo "V23 verified version preview: $VERSION_BASE/garage" >> "$GITHUB_STEP_SUMMARY"

@@ -484,6 +484,9 @@ jobs:
               rm -f "$UPLOAD_LOG"
               trap - EXIT
             fi
+          else
+            npx --yes wrangler@4 versions upload --config wrangler.jsonc --preview-alias "$ALIAS"
+          fi
           echo "UI asset hashes after Wrangler build:"
           sha256sum public/garage-ui-v1/garage.css public/garage-ui-v1/alpine.min.js
           if [[ "$BRANCH" == "fix/guided-repair-factory-illustrations-20261226" ]]; then

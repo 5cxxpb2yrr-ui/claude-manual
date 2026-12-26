@@ -15,10 +15,10 @@ function resolveSections(tree,scope,scionRearBrakes=false){
  // Require an exact component ancestor and explicit operation; never treat
  // generic inspection-reference tables as executable replacement instructions.
  const sideGroups=new Map(), keyOfPart=s=>norm(s).split(" ").filter(w=>w&&!stop.has(w)).map(w=>w.replace(/s$/,"")).join(" ");
- const operationWord=/^(?:replace\\w*|replac\\w*|change\\w*|remove\\w*|install\\w*|inspect\\w*|check\\w*|test\\w*|service|repair|fix|disassembl\\w*|reassembl\\w*|assembl\\w*|component\\w*|specification\\w*)$/i;
+ const operationWord=/^(?:replace\w*|replac\w*|change\w*|remove\w*|install\w*|inspect\w*|check\w*|test\w*|service|repair|fix|disassembl\w*|reassembl\w*|assembl\w*|component\w*|specification\w*)$/i;
  const wantedPart=words.filter(w=>!operationWord.test(w)).join(" ");
- const wantsReplacement=/\\b(?:replac\\w*|chang\\w*)\\b/i.test(query)||/\\bremov\\w*\\b/i.test(query)&&/\\binstall\\w*\\b/i.test(query);
- const operationIntent=wantsReplacement?["Removal","Installation"]:/\\bremov\\w*\\b/i.test(query)?["Removal"]:/\\binstall\\w*\\b/i.test(query)?["Installation"]:[];
+ const wantsReplacement=/\b(?:replac\w*|chang\w*)\b/i.test(query)||/\bremov\w*\b/i.test(query)&&/\binstall\w*\b/i.test(query);
+ const operationIntent=wantsReplacement?["Removal","Installation"]:/\bremov\w*\b/i.test(query)?["Removal"]:/\binstall\w*\b/i.test(query)?["Installation"]:[];
  function sideScan(n,path=[]){for(const c of n.c||[]){
   const trail=[...path,String(c.n||"")];if(c.c)sideScan(c,trail);
   if(!Number.isSafeInteger(c.p)||c.p<=0||/other variant|different variant|labor times|specifications|map -|diagnostic trouble/i.test(trail.join(" ")))continue;

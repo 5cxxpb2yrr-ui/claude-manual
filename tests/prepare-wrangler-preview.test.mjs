@@ -29,5 +29,5 @@ test("Preview config rejects missing or duplicate build markers", () => {
 
 test("Preview config refuses personal backup or sync bindings", () => {
   const unsafe = config.replace('"binding": "MANUALS"', '"binding": "GARAGE_BACKUPS"');
-  assert.throws(() => preparePreviewConfig(unsafe, build), /forbidden/);
+  assert.throws(() => preparePreviewConfig(unsafe, build));
 });

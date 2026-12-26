@@ -157,12 +157,12 @@ test("Spark Plug replacement selects actual removal and installation side pages,
  const titles={8368:"Spark Plug: Removal RH Side",8369:"Spark Plug: Removal LH Side",8370:"Spark Plug: Installation RH Side",8371:"Spark Plug: Installation LH Side"};
  const fetcher=async url=>{
   if(url==="/api/navigation/subaru-repair.json")return {ok:true,json:async()=>tree};
-  const page=Number(url.match(/(\\d+)\\.html$/)?.[1]);
+  const page=Number(url.match(/(\d+)\.html$/)?.[1]);
   if(!titles[page])return {ok:false,text:async()=>""};
   return {ok:true,text:async()=>`<div class="main"><h1>${titles[page]}</h1><img src="images/G${page}.png"></div>`};
  };
  const engine={
-  extractProcedure:html=>({title:html.match(/<h1>(.*?)<\\/h1>/)?.[1]||"Manual procedure"}),
+  extractProcedure:html=>({title:html.match(/<h1>(.*?)<\/h1>/)?.[1]||"Manual procedure"}),
   extractFactoryListSteps:()=>[{id:"factory-step-1",number:1,title:"Spark plug operation",detail:"Follow the page-specific factory instruction."}]
  };
  const result=await planner.generate({vehicleId:"subaru-crosstrek",scope:"Spark plug replacement",fetcher,engine});

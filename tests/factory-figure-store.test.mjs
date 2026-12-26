@@ -62,7 +62,7 @@ test("offline figure module is pinned and Guided Repair only uses local bytes of
  assert.ok(garage.includes('this.kanbanStatusFilter="Cancelled";this.closeProjectDetail();this.selectedProject={};'));
  assert.ok(garage.includes('this.closeProjectDetail();this.selectedProject={};return true;'));
  const offline=garage.indexOf("if(globalThis.navigator?.onLine===false)",garage.indexOf("guidedSubstepIllustrations(project,doc,sub)"));
- assert.ok(offline>0&&garage.slice(offline,offline+700).includes("guidedOfflineFigureUrls"));
+ assert.ok(offline>0&&garage.slice(offline,garage.indexOf("\n },",offline)).includes("guidedOfflineFigureUrls"));
 });
 
 

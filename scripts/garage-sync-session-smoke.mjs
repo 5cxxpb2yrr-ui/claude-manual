@@ -167,6 +167,17 @@ export async function verifySyncSession(page){
    const exactRetry=await A.synchronize(),forgedAfter=await readReviewSnapshot(a);
    const receiptGuard={status:forged.status,code:forged.conflict?.code,pending:forgedPending,retrySent:exactRetry.sent,pendingAfter:forgedAfter.pending.length,directReceipts};
 
+   // A representative current state: ten source documents (eight with
+   // independent originals), plus the existing receipt attachment.
+   const additionalDocs=[];
+   for(let i=0;i<8;i++){
+    const txt="Additional synthetic document "+i,txHash=await hash(new TextEncoder().encode(txt)),d={id:"main-switch-doc-"+i,text:txt,textHash:txHash,kind:"invoice",name:"Main fixture "+i,links:[]};
+    if(i<6){const data=new Uint8Array(16+i).fill(80+i),sha256=await hash(data);d.source={sha256,size:data.length,type:"application/pdf",name:d.name+".pdf",base64:btoa(String.fromCharCode(...data))};}
+    additionalDocs.push(d);
+   }
+   const beforeMany=await readReviewSnapshot(a);
+   await window.MotorNoteBackup.persistJournaledState(a,{...beforeMany.localState,savedAt:new Date(Math.max(Date.now(),Date.parse(beforeMany.localState.savedAt)+1)).toISOString(),sourceDocuments:[...beforeMany.localState.sourceDocuments,...additionalDocs]},"Add current reviewed originals",crypto.randomUUID(),beforeMany.localState.savedAt);
+   const many=await A.synchronize();if(many.status!=="synchronized")throw Error("Representative current history not committed");
    // Divergent origin: no server write, retain exact old state/journal and a
    // legacy original larger than the old cloud snapshot cap. Verify originals
    // through the actual session replay, then reopen the adopted DB offline.
@@ -189,7 +200,7 @@ export async function verifySyncSession(page){
    return {mainSwitch,authorizationBlocked,setupChecks,homeJoin,attachmentResult,documentResult,orderRecovery,receiptGuard,review,adoptA,adoptB,lost,retained,retried,merged,names,staleBlocked,conflict:conflict.status,offer,resolved,finalA,finalB,lastNamesA:lastA.localState.vehicles.map(v=>v.name),lastNamesB:lastB.localState.vehicles.map(v=>v.name),pendingA:lastA.pending.length,pendingB:lastB.pending.length,history:history.count,commits:commitsBeforeOrder};
   }finally{for(const {db,name} of databases){db.close();await request(indexedDB.deleteDatabase(name));}}
  });
- const m=result.mainSwitch;assert.ok(m.unapproved&&m.staleSwitch&&m.badSwitch&&m.blockedUnchanged&&m.oldState&&m.archiveDownload&&m.noWrites);assert.equal(m.status,"main-adopted");assert.equal(m.revision,m.expectedRevision);assert.equal(m.pending,0);assert.equal(m.oldJournal,2);assert.equal(m.oldOriginals,1);assert.equal(m.oldBytes,18*1024*1024);assert.equal(m.docs,2);assert.equal(m.originalDiffPending,1);assert.deepEqual(m.sourceNames,["Receipt guard fixture","Tablet"]);
+ const m=result.mainSwitch;assert.ok(m.unapproved&&m.staleSwitch&&m.badSwitch&&m.blockedUnchanged&&m.oldState&&m.archiveDownload&&m.noWrites);assert.equal(m.status,"main-adopted");assert.equal(m.revision,m.expectedRevision);assert.equal(m.pending,0);assert.equal(m.oldJournal,2);assert.equal(m.oldOriginals,1);assert.equal(m.oldBytes,18*1024*1024);assert.equal(m.docs,10);assert.equal(m.originalDiffPending,1);assert.deepEqual(m.sourceNames,["Receipt guard fixture","Tablet"]);
  assert.equal(result.authorizationBlocked,true);
  assert.deepEqual(result.setupChecks,{midRevision:1,adopted:1,final:2,names:["Phone","Tablet"],difference:["name"],unchanged:true,noCheckpoint:true});
  assert.deepEqual(result.homeJoin,{revision:2,adopted:2,covered:1,blocked:true,unchanged:true,same:true,retained:true,pending:0,sent:0});

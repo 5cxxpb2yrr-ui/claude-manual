@@ -85,7 +85,7 @@ export function createFactoryFigureStore({indexedDB=globalThis.indexedDB,fetcher
   const row=await tx(indexedDB,"readonly",(s,done)=>{const r=s.get(keyOf(vehicle,sourceId));r.onsuccess=()=>done(r.result);});
   if(!row)return null;
   const valid=await verify(row);
-  return {vehicleId,sourceId,figures:valid.figures.map(f=>({id:f.id,label:f.label,path:f.path,mime:f.mime,size:f.size,sha256:f.sha256,bytes:f.bytes.slice()})),bytes:valid.bytes,offlineReady:true};
+  return {vehicleId:vehicle,sourceId,figures:valid.figures.map(f=>({id:f.id,label:f.label,path:f.path,mime:f.mime,size:f.size,sha256:f.sha256,bytes:f.bytes.slice()})),bytes:valid.bytes,offlineReady:true};
  }
  async function list(vehicle){
   const rows=await tx(indexedDB,"readonly",(s,done)=>{const r=s.getAll();r.onsuccess=()=>done(r.result);});

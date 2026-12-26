@@ -66,13 +66,14 @@ async function readImage(fetcher,descriptor,origin){
  return {id:descriptor.id,label:descriptor.label,path:descriptor.path,extension:descriptor.extension,mime:MIME[descriptor.extension],size,sha256:await digest(bytes),bytes};
 }
 async function verify(record){
- assert(record?.corpusRevision===CORPUS_REVISION&&Array.isArray(record.figures)&&record.figures.length===record.figureCount,"Offline illustration integrity mismatch");
- let total=0;
+ assert(record?.corpusRevision===CORPUS_REVISION&&ROOTS[record.vehicleId]&&typeof record.sourceId==="string"&&Array.isArray(record.figures)&&record.figures.length===record.figureCount&&record.figureCount>0&&record.figureCount<=64,"Offline illustration integrity mismatch");
+ let total=0;const paths=new Set();
  for(const f of record.figures){
-  assert(f.bytes instanceof Uint8Array&&f.bytes.byteLength===f.size&&f.size>0&&f.size<=MAX_FIGURE&&f.mime===MIME[f.extension]&&await digest(f.bytes)===f.sha256,"Offline illustration integrity mismatch");
-  total+=f.size;
+  assert(f&&typeof f.id==="string"&&typeof f.label==="string"&&typeof f.path==="string"&&f.path.startsWith("images/")&&!/[\\\\?#:\\u0000-\\u001f]/.test(f.path)&&f.path.split("/").every(x=>x&&x!=="."&&x!=="..")&&Object.hasOwn(MIME,f.extension)&&f.path.toLowerCase().endsWith("."+f.extension)&&f.mime===MIME[f.extension]&&!paths.has(f.path),"Offline illustration integrity mismatch");
+  assert(f.bytes instanceof Uint8Array&&f.bytes.byteLength===f.size&&f.size>0&&f.size<=MAX_FIGURE&&await digest(f.bytes)===f.sha256,"Offline illustration integrity mismatch");
+  paths.add(f.path);total+=f.size;
  }
- assert(total===record.bytes&&total<=MAX_PACKAGE,"Offline illustration integrity mismatch");
+ assert(Number.isSafeInteger(record.bytes)&&record.bytes===total&&total>0&&total<=MAX_PACKAGE,"Offline illustration integrity mismatch");
  return record;
 }
 export function createFactoryFigureStore({indexedDB=globalThis.indexedDB,fetcher=(url,opts)=>globalThis.fetch(url,opts),origin=globalThis.location?.origin}={}){
@@ -88,7 +89,7 @@ export function createFactoryFigureStore({indexedDB=globalThis.indexedDB,fetcher
   return tx(indexedDB,"readwrite",(s,done,fail)=>{
    const req=s.getAll();req.onsuccess=()=>{
     const all=req.result,old=all.find(x=>x.corpusRevision===CORPUS_REVISION&&x.vehicleId===vehicle&&x.sourceId===sourceId);
-    const total=all.reduce((n,x)=>n+(Number.isSafeInteger(x.bytes)?x.bytes:MAX_PACKAGE),0)-(old?.bytes||0)+bytes;
+    const total=all.reduce((n,x)=>n+(Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=MAX_PACKAGE?x.bytes:MAX_PACKAGE),0)-(old?.bytes||0)+bytes;
     if((!old&&all.length>=MAX_PACKAGES)||total>MAX_TOTAL){fail(Error("Offline illustration storage full; remove saved packages"));return;}
     const put=s.put(record);put.onsuccess=()=>done({sourceId,figureCount:figures.length,bytes,alreadySaved:false});
    };
@@ -111,7 +112,7 @@ export function createFactoryFigureStore({indexedDB=globalThis.indexedDB,fetcher
  async function remove(vehicle,sourceId){return tx(indexedDB,"readwrite",(s,done)=>{const r=s.delete(keyOf(vehicle,sourceId));r.onsuccess=()=>done(true);});}
  async function inventory(){
   const rows=await tx(indexedDB,"readonly",(s,done)=>{const r=s.getAll();r.onsuccess=()=>done(r.result);});
-  const bytes=rows.reduce((n,x)=>n+(Number.isSafeInteger(x.bytes)?x.bytes:MAX_PACKAGE),0);
+  const bytes=rows.reduce((n,x)=>n+(Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=MAX_PACKAGE?x.bytes:MAX_PACKAGE),0);
   return {count:rows.length,bytes,maxCount:MAX_PACKAGES,maxBytes:MAX_TOTAL};
  }
  return Object.freeze({save,read,list,remove,inventory});

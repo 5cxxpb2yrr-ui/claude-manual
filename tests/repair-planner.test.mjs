@@ -141,6 +141,37 @@ test("owned tool editing keeps its ID and rejects duplicate names",async()=>{
  const incomplete=await planner.generate({vehicleId:"scion-xb",scope:"Replace rear brakes",fetcher,engine});assert.ok(incomplete.unavailable.some(x=>x.page===1272));
  });
 
+test("Spark Plug replacement selects actual removal and installation side pages, not inspection references",async()=>{
+ const makeSparkPlug=pages=>({n:"Spark Plug",c:[
+  {n:"Removal",c:[{n:"RH Side",p:pages[0]},{n:"LH Side",p:pages[1]}]},
+  {n:"Installation",c:[{n:"RH Side",p:pages[2]},{n:"LH Side",p:pages[3]}]},
+  {n:"Inspection",p:pages[4]}
+ ]});
+ const tree={c:[
+  {n:"Engine Performance",c:[
+   {n:"Engine Ignition System",c:[makeSparkPlug([8368,8369,8370,8371,8372])]},
+   {n:"Tune-Up",c:[{n:"Engine Ignition System",c:[makeSparkPlug([10492,10493,10494,10495,10496])]}]}
+  ]},
+  {n:"General Information",c:[{n:"OEM General Information",c:[{n:"General Information & Specifications",c:[{n:"Periodic Maintenance Services",c:[{n:"Spark Plug",c:[{n:"Replacement",p:11945}]}]}]}]}]}
+ ]};
+ const titles={8368:"Spark Plug: Removal RH Side",8369:"Spark Plug: Removal LH Side",8370:"Spark Plug: Installation RH Side",8371:"Spark Plug: Installation LH Side"};
+ const fetcher=async url=>{
+  if(url==="/api/navigation/subaru-repair.json")return {ok:true,json:async()=>tree};
+  const page=Number(url.match(/(\\d+)\\.html$/)?.[1]);
+  if(!titles[page])return {ok:false,text:async()=>""};
+  return {ok:true,text:async()=>`<div class="main"><h1>${titles[page]}</h1><img src="images/G${page}.png"></div>`};
+ };
+ const engine={
+  extractProcedure:html=>({title:html.match(/<h1>(.*?)<\\/h1>/)?.[1]||"Manual procedure"}),
+  extractFactoryListSteps:()=>[{id:"factory-step-1",number:1,title:"Spark plug operation",detail:"Follow the page-specific factory instruction."}]
+ };
+ const result=await planner.generate({vehicleId:"subaru-crosstrek",scope:"Spark plug replacement",fetcher,engine});
+ assert.deepEqual(result.documents.map(d=>d.page),[8368,8369,8370,8371]);
+ assert.ok(result.documents.every(d=>d.role==="component"&&d.structuredSteps.length===1));
+ assert.ok(result.documents.every(d=>d.pageIllustrations.length===1&&d.pageIllustrations[0].startsWith("images/")));
+ assert.deepEqual(planner.resolveSections(tree,"Spark plug inspection")[0].pages.map(p=>p.page),[8372]);
+});
+
 test("resolver keeps both explicitly requested front and rear oxygen sensors",()=>{
  const tree={c:["Front Oxygen (A/F) Sensor","Rear Oxygen Sensor"].map(n=>({n,c:[{n:"Removal",p:n.startsWith("Front")?1:2}]}))};
  assert.deepEqual(planner.resolveSections(tree,"Replace front and rear oxygen sensors").map(s=>s.component).sort(),["Front Oxygen (A/F) Sensor","Rear Oxygen Sensor"]);

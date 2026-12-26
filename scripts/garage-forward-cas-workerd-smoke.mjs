@@ -13,10 +13,28 @@ const origin="http://127.0.0.1:"+port;
 let child,output="";
 try{
  await writeFile(join(tmp,"fixture.mjs"),`import {serveForwardOperator} from ${JSON.stringify(fileURLToPath(new URL("../scripts/garage-forward-operator-worker.mjs",import.meta.url)))};
+ import {serveActivationVerifier} from ${JSON.stringify(fileURLToPath(new URL("../scripts/garage-activation-verifier-worker.mjs",import.meta.url)))};
  import {forwardOperatorAuthorizationDigest} from ${JSON.stringify(fileURLToPath(new URL("../garage-sync-forward-operator.mjs",import.meta.url)))};
  export default {async fetch(request,env){
   const u=new URL(request.url),bucket=env.TEST_BUCKET;
   if(u.pathname==="/ready")return new Response("ready");
+  if(u.pathname==="/activation-verify"&&request.method==="POST"){
+   const source=env.SOURCE,dest=env.DESTINATION,owner="c".repeat(64),nonce="abcdef0123456789",build="a".repeat(40),origin="https://motornote-activate-"+nonce+"-claude-manual.phillipstg.workers.dev",enc=new TextEncoder(),bytes=x=>enc.encode(JSON.stringify(x)),hash=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),x=>x.toString(16).padStart(2,"0")).join("");
+   const put=async(bucket,key,b)=>{const sha256=await hash(b),r=await bucket.put(key,b,{sha256,onlyIf:{etagDoesNotMatch:"*"}});return {key,bytes:b.length,etag:r.etag,sha256};};
+   const copy=async(key,b)=>{const s=await put(source,key,b),d=await put(dest,key,b);return {key,bytes:b.length,sha256:s.sha256,sourceEtag:s.etag,destinationEtag:d.etag,copy:"retain"};};
+   const baseline=enc.encode("fixture baseline"),baseHash=await hash(baseline),baseKey="v1/"+owner+"/"+baseHash,payload=new Uint8Array(10*1024*1024);payload.fill(66);const fileKey="sync-attachments/v1/"+owner+"/"+await hash(payload);
+   const immutable=[await copy(baseKey,baseline),await copy(fileKey,payload)],history=[{revision:1,deviceId:"fixture",batchId:"a",baseRevision:0},{revision:2,deviceId:"fixture",batchId:"b",baseRevision:1}],applied=history.map(x=>({revision:x.revision,deviceId:x.deviceId,id:x.batchId,baseRevision:x.baseRevision,batch:{id:x.batchId,operations:[{}]}}));
+   const h={version:1,source:{snapshotId:baseHash},history,current:{revision:2,applied,tombstones:[],state:{logs:[]}}},old={...h,history:history.slice(0,1),current:{...h.current,revision:1,applied:applied.slice(0,1)}},headKey="sync-revisions/v1/"+owner+"/head.json",headBytes=bytes(h),oldBytes=bytes(old),oldHash=await hash(oldBytes);
+   const sourceHead=await put(source,headKey,headBytes),destinationHead=await put(dest,headKey,headBytes),recovery=await put(dest,"migration-recovery/v1/"+owner+"/"+oldHash+".json",oldBytes),device=await put(source,"devices/v1/"+owner+"/fixture",bytes({}));
+   const audit={status:"server-copy-verified",revision:2,receipts:2,tombstones:0,originalFiles:1,verifiedDestinationObjects:2,requiredDestinationObjects:2,destinationDeviceReviewRequired:true,sourceRetained:true,baseline:baseHash,sourceDevices:1,activeDevices:1,retainedPausedDevices:0,inactiveDevices:0,inactiveRegistrationsRetained:true,verifiedAllImmutableObjects:2,sourceHeadSha256:sourceHead.sha256,destinationHeadSha256:destinationHead.sha256,retainedPredecessorSha256:oldHash};
+   const receipt={audit,actualVerification:{sourceHead,destinationHead,retainedOldHead:recovery,sourceRevision:2,destinationRevision:2,ancestorRevision:1,sourceInventoryAndRosterUnchanged:true,destinationRosterUnchanged:true,sourceRoster:[device],destinationRoster:[],destinationDeviceReviewRequired:true,allImmutableObjects:immutable,copyRun:1,operatorCleanupVerified:true,productionActivationAuthorized:false}};
+   const receiptBytes=bytes(receipt),receiptHash=await hash(receiptBytes);await put(dest,"migration-activation/v1/receipts/"+receiptHash+".json",receiptBytes);
+   const marker=bytes({version:1,confirmation:"ACTIVATE VERIFIED PRODUCTION SYNC",reviewedMainSha:build,nonce,receiptSha256:receiptHash,expectedHeadSha256:sourceHead.sha256,expectedRevision:2,expiresAt:Date.now()+3600000}),m=await put(dest,"migration-activation/v1/"+nonce+"/approval.json",marker),token="b".repeat(64);
+   const verifierEnv={SOURCE:source,DESTINATION:dest,VERIFIER_NONCE:nonce,VERIFIER_BUILD_SHA:build,VERIFIER_ORIGIN:origin,VERIFIER_EXPIRES_AT:String(Date.now()+3600000),VERIFIER_REVISION:"2",VERIFIER_APPROVAL_SHA256:m.sha256,VERIFIER_RECEIPT_SHA256:receiptHash,VERIFIER_HEAD_SHA256:sourceHead.sha256,VERIFIER_TOKEN_SHA256:await hash(enc.encode(token)),VERIFIER_ATTESTATION_KEY:"e".repeat(64)};
+   const invoke=async(step,payload={})=>{const r=await serveActivationVerifier(new Request(origin+"/verify",{method:"POST",headers:{Origin:origin,Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({reviewedSha:build,nonce,step,...payload})}),verifierEnv,{authenticate:async()=>true});if(!r.ok)throw Error("native verifier blocked "+(await r.json()).stage);return r.json();};
+   const ready=await invoke("status"),proofs=[];for(let i=0;i<ready.checks;i++){const p=await invoke("check",{index:i});proofs.push({index:i,prefix:p.prefix,signature:p.signature});}
+   const done=await invoke("finish",{proofs});return Response.json({verified:done.status==="activation-evidence-verified",checks:ready.checks,revision:done.revision,headStillExact:(await dest.head(headKey)).etag===destinationHead.etag,sourceStillExact:(await source.head(headKey)).etag===sourceHead.etag});
+  }
   if(u.pathname==="/bounded"&&request.method==="POST"){
    const source=env.SOURCE,destination=env.DESTINATION,owner="a".repeat(64),head="sync-revisions/v1/"+owner+"/head.json",enc=new TextEncoder(),hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
    const old=enc.encode("old fixture"),next=enc.encode("new fixture"),baseline=enc.encode("baseline"),payload=new Uint8Array(10*1024*1024);payload.fill(65);
@@ -57,6 +75,8 @@ try{
  assert.deepEqual(result,{retained:true,duplicateRefused:true,wrongRefused:true,oldUnchanged:true,cas:true,staleRefused:true,headExact:true,rollbackExact:true});
  const bounded=await fetch(origin+"/bounded",{method:"POST"}),r2=await bounded.json();assert.equal(bounded.status,200);
  assert.deepEqual(r2,{retained:"rollback-retained",missing:"copy-incomplete",copied:"immutable-verified",published:"head-published-review-required",headExact:true,rollbackExact:true,fileHash:true,sourceStillExact:true});
+ const readOnly=await fetch(origin+"/activation-verify",{method:"POST"});assert.equal(readOnly.status,200);assert.deepEqual(await readOnly.json(),{verified:true,checks:7,revision:2,headStillExact:true,sourceStillExact:true});
+ console.log("Local native read-only activation verifier rehashed 10MiB original, verified signed checks and preserved both heads.");
  console.log("Local native R2 CAS streamed 10 MiB content-addressed object, retained predecessor and published exact head last.");
  console.log("Local native R2 CAS verified wrong/stale ETag rejection, predecessor retention and immutable create-only.");
 }finally{if(child?.pid){try{process.kill(-child.pid,"SIGTERM");}catch{}await Promise.race([new Promise(r=>child.once("exit",r)),new Promise(r=>setTimeout(r,3000))]);try{process.kill(-child.pid,"SIGKILL");}catch{}}await rm(tmp,{recursive:true,force:true});}

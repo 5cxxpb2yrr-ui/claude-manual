@@ -15,7 +15,10 @@ function resolveSections(tree,scope,scionRearBrakes=false){
  // Require an exact component ancestor and explicit operation; never treat
  // generic inspection-reference tables as executable replacement instructions.
  const sideGroups=new Map(), keyOfPart=s=>norm(s).split(" ").filter(w=>w&&!stop.has(w)).map(w=>w.replace(/s$/,"")).join(" ");
- const wantedPart=words.join(" ");
+ const operationWord=/^(?:replace\\w*|replac\\w*|change\\w*|remove\\w*|install\\w*|inspect\\w*|check\\w*|test\\w*|service|repair|fix|disassembl\\w*|reassembl\\w*|assembl\\w*|component\\w*|specification\\w*)$/i;
+ const wantedPart=words.filter(w=>!operationWord.test(w)).join(" ");
+ const wantsReplacement=/\\b(?:replac\\w*|chang\\w*)\\b/i.test(query)||/\\bremov\\w*\\b/i.test(query)&&/\\binstall\\w*\\b/i.test(query);
+ const operationIntent=wantsReplacement?["Removal","Installation"]:/\\bremov\\w*\\b/i.test(query)?["Removal"]:/\\binstall\\w*\\b/i.test(query)?["Installation"]:[];
  function sideScan(n,path=[]){for(const c of n.c||[]){
   const trail=[...path,String(c.n||"")];if(c.c)sideScan(c,trail);
   if(!Number.isSafeInteger(c.p)||c.p<=0||/other variant|different variant|labor times|specifications|map -|diagnostic trouble/i.test(trail.join(" ")))continue;
@@ -26,8 +29,10 @@ function resolveSections(tree,scope,scionRearBrakes=false){
   if(!group.pages.some(p=>p.operation===operation&&norm(p.title)===norm(label)))group.pages.push({page:c.p,title:label,operation,nestedSide:true});
   sideGroups.set(key,group);
  }}
- sideScan(tree);
- const completeSide=[...sideGroups.values()].filter(g=>["Removal","Installation"].every(op=>g.pages.filter(p=>p.operation.toLowerCase()===op.toLowerCase()).length>=2)).sort((a,b)=>b.pages.length-a.pages.length);
+ if(operationIntent.length&&wantedPart)sideScan(tree);
+ const completeSide=[...sideGroups.values()].map(g=>({...g,pages:g.pages.filter(p=>operationIntent.includes(p.operation))}))
+  .filter(g=>operationIntent.length&&operationIntent.every(op=>g.pages.filter(p=>p.operation.toLowerCase()===op.toLowerCase()).length>=2))
+  .sort((a,b)=>b.pages.length-a.pages.length||a.path.length-b.path.length);
  if(completeSide.length)return [completeSide[0]];
  const sections=new Map();
  function walk(n,path){for(const c of n.c||[]){if(c.p===undefined){walk(c,[...path,c.n]);continue;}
@@ -255,7 +260,10 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
   const route="#/v/"+cfg.vi+"/0/"+p.page;
   try{const html=mainHtml(await(await get(url)).text()),facts=engine.extractProcedure(html);
    if(!facts.title||facts.title==="Manual procedure")throw Error("Missing factory title");
-   if(role==="component"&&p.nestedSide&&!((` ${norm(facts.title)} `).includes(` ${norm(component)} `)||norm(facts.title)===norm(p.title)))throw Error("Nested operation identity could not be verified: "+facts.title);
+   const nestedTitle=norm(facts.title),sideTitle=norm(p.title),operationTitle=norm(p.operation||"");
+   const sideAliases=/^(?:rh|right)(?: side)?$/i.test(p.title)?["rh side","right side"]:/^(?:lh|left)(?: side)?$/i.test(p.title)?["lh side","left side"]:[sideTitle];
+   const nestedSideMatch=nestedTitle===sideTitle||sideAliases.some(label=>nestedTitle.includes(label)&&nestedTitle.includes(operationTitle));
+   if(role==="component"&&p.nestedSide&&!((` ${nestedTitle} `).includes(` ${norm(component)} `)||nestedSideMatch))throw Error("Nested operation identity could not be verified: "+facts.title);
 
    // Compare explicit component-operation titles when the navigation contains one.
    // Generic index labels and supporting-link captions are not document identities.

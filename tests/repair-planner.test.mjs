@@ -166,7 +166,7 @@ test("Spark Plug replacement selects actual removal and installation side pages,
   extractFactoryListSteps:()=>[{id:"factory-step-1",number:1,title:"Spark plug operation",detail:"Follow the page-specific factory instruction."}]
  };
  const result=await planner.generate({vehicleId:"subaru-crosstrek",scope:"Spark plug replacement",fetcher,engine});
- assert.deepEqual(result.documents.map(d=>d.page),[8368,8369,8370,8371]);
+ assert.deepEqual(result.documents.map(d=>Number(d.sourcePath.split("/").at(-1))),[8368,8369,8370,8371]);
  assert.ok(result.documents.every(d=>d.role==="component"&&d.structuredSteps.length===1));
  assert.ok(result.documents.every(d=>d.pageIllustrations.length===1&&d.pageIllustrations[0].startsWith("images/")));
  assert.deepEqual(planner.resolveSections(tree,"Spark plug inspection")[0].pages.map(p=>p.page),[8372]);

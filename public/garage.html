@@ -5095,6 +5095,7 @@
   const source=this.hybridReusableGuides(project).find(p=>p.id===row.id);if(!source||!confirm("Reuse this reviewed supplemental map? Exact factory references still require applicability review for this job."))return false;
   return this.saveHybridGuide(project,source.guide);
  },
+ guidedOfflineFigureUrls:{},guidedOfflineFigureLoading:{},guidedOfflineFigureErrors:{},
  guidedPrintBusy:false,guidedPrintMessage:"",
  async openPrintableRepairReview(project,download=false,history=null){
   if(this.guidedPrintBusy||!project?.repairPlan)return false;
@@ -5137,6 +5138,20 @@
   const history={status:project?.status||"Recorded service",date:record.date||project?.completedAt,mileage:record.mileage,notes:record.notes,parts:project?.partRequirements||[]};
   return this.openPrintableRepairReview({vehicleId:vehicle.id,repairPlan:plan},false,history);
  },
+ async ensureGuidedOfflineFigures(project,sourceId){
+  if(!project||!sourceId||navigator.onLine||this.guidedOfflineFigureUrls[sourceId]||this.guidedOfflineFigureLoading[sourceId])return;
+  this.guidedOfflineFigureLoading[sourceId]=true;this.guidedOfflineFigureErrors[sourceId]="";
+  try{
+   const {createFactoryFigureStore}=await import("/factory-figure-store.mjs");
+   const pack=await createFactoryFigureStore().read(project.vehicleId,sourceId);
+   if(!pack){this.guidedOfflineFigureErrors[sourceId]="No saved figure package. Connect and save the figures from the project Manual tab.";return;}
+   const urls={};
+   for(const figure of pack.figures)urls[figure.path]=URL.createObjectURL(new Blob([figure.bytes],{type:figure.mime}));
+   this.guidedOfflineFigureUrls[sourceId]=urls;
+  }catch(e){
+   this.guidedOfflineFigureErrors[sourceId]="Saved figures failed integrity validation or are unavailable. Reconnect and save them again.";
+  }finally{this.guidedOfflineFigureLoading[sourceId]=false;}
+ },
  guidedSubstepIllustrations(project,doc,sub){
   const vehicle=project?.vehicleId;
   const source=this.factoryInstructionUrl(this.manualLink(doc?.sourcePath),vehicle);
@@ -5152,7 +5167,16 @@
     const rootAsset=/^(?:\.\/)?(?:images|icons|assets)\//i.test(src);
     const assetSrc=/^\/(?:images|icons|assets|pages)\//i.test(src)?root+src.slice(1):rootAsset?root+src.replace(/^\.\//,""):src;
     const resolved=new URL(assetSrc,source);
-    if(!resolved.search&&!resolved.hash&&/\.(?:png|jpe?g|gif|webp|svg)$/i.test(resolved.pathname))url=this.factoryInstructionUrl(resolved.href,vehicle);
+    if(!resolved.search&&!resolved.hash&&/\.(?:png|jpe?g|gif|webp|svg)$/i.test(resolved.pathname)){
+     if(!navigator.onLine){
+      const page=source.pathname.match(/\/pages\/([1-9]\d*)\.html$/i),sourceId=page?vehicle+":page:"+page[1]:"";
+      if(sourceId){
+       this.ensureGuidedOfflineFigures(project,sourceId);
+       const relative=decodeURIComponent(resolved.pathname.slice(root.length));
+       url=this.guidedOfflineFigureUrls[sourceId]?.[relative]||null;
+      }
+     }else url=this.factoryInstructionUrl(resolved.href,vehicle);
+    }
    }}catch{}
    return {index:i,url:url?.href||null,label:exact?captions[i]:"Original illustration "+(i+1)};
   });

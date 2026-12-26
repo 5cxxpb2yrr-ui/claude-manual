@@ -44,9 +44,10 @@ test("figure store requires IndexedDB and never reports success without a commit
 test("offline figure module is pinned and Guided Repair only uses local bytes offline",()=>{
  const worker=readFileSync(new URL("../scripts/garage-sw.template.js",import.meta.url),"utf8");
  const garage=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
- assert.match(worker,/["']\\/factory-figure-store\\.mjs["']/);
- assert.match(worker,/["']\\/factory-figure-store\\.mjs["']:\\s*\\[["']\\/factory-corpus-adapter\\.mjs["']\\]/);
- assert.match(garage,/async refreshOfflineFactoryFigures\\(project\\)/);
- assert.match(garage,/Figures offline-ready \\(verified\\)/);
- assert.match(garage,/if\\(!navigator\\.onLine\\)[\\s\\S]{0,700}guidedOfflineFigureUrls/);
+ assert.ok(worker.includes('"/factory-figure-store.mjs"'));
+ assert.ok(worker.includes('"/factory-figure-store.mjs": ["/factory-corpus-adapter.mjs"]'));
+ assert.ok(garage.includes("async refreshOfflineFactoryFigures(project)"));
+ assert.ok(garage.includes("Figures offline-ready (verified)"));
+ const offline=garage.indexOf("if(!navigator.onLine)",garage.indexOf("guidedSubstepIllustrations(project,doc,sub)"));
+ assert.ok(offline>0&&garage.slice(offline,offline+700).includes("guidedOfflineFigureUrls"));
 });

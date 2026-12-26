@@ -5202,7 +5202,7 @@
     const assetSrc=/^\/(?:images|icons|assets|pages)\//i.test(src)?root+src.slice(1):rootAsset?root+src.replace(/^\.\//,""):src;
     const resolved=new URL(assetSrc,source);
     if(!resolved.search&&!resolved.hash&&/\.(?:png|jpe?g|gif|webp|svg)$/i.test(resolved.pathname)){
-     if(!navigator.onLine){
+     if(globalThis.navigator?.onLine===false){
       const page=source.pathname.match(/\/pages\/([1-9]\d*)\.html$/i),sourceId=page?vehicle+":page:"+page[1]:"";
       if(sourceId){
        this.ensureGuidedOfflineFigures(project,sourceId);

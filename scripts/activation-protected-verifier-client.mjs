@@ -23,8 +23,8 @@ export function verifyFinished(v,ready,priorProof){
 }
 export async function verifyViaProtectedWorker({job,env=process.env,priorProof=null,fetcher=fetch}={}){
  if(!/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID||"")||!env.CLOUDFLARE_API_TOKEN)return fail("activation-verifier-credentials-unavailable");
- const accessId=env.MOTORNOTE_ACCESS_CLIENT_ID||env.MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID,accessSecret=env.MOTORNOTE_ACCESS_CLIENT_SECRET||env.MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET;
- if(!accessId||!accessSecret||!!env.MOTORNOTE_ACCESS_CLIENT_ID!==!!env.MOTORNOTE_ACCESS_CLIENT_SECRET)return fail("activation-verifier-credentials-unavailable");
+ const accessId=env.MOTORNOTE_PRODUCTION_ACCESS_CLIENT_ID,accessSecret=env.MOTORNOTE_PRODUCTION_ACCESS_CLIENT_SECRET;
+ if(!accessId||!accessSecret)return fail("activation-verifier-credentials-unavailable");
  const name="motornote-activate-"+job.nonce+"-claude-manual",base="https://api.cloudflare.com/client/v4/accounts/"+env.CLOUDFLARE_ACCOUNT_ID+"/workers/scripts/"+name;
  const api=async(path,body)=>{try{const r=await fetcher(base+path,{method:body?"PUT":"GET",headers:{Authorization:"Bearer "+env.CLOUDFLARE_API_TOKEN,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:"error",signal:AbortSignal.timeout(90000)});const v=await r.json();if(!r.ok||v.success!==true)return fail("activation-verifier-api-unavailable");return v.result;}catch{return fail("activation-verifier-api-unavailable");}};
  const {origin,revision}=verifyVerifierBindings((await api("/settings")).bindings,job);

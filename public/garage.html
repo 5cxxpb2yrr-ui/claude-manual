@@ -5125,7 +5125,8 @@
     // The original manual Worker rewrites vehicle-root image paths before rendering.
     // Structured steps may retain the original, unrewritten source attribute.
     const root=source.pathname.replace(/pages\/\d+\.html$/i,"");
-    const assetSrc=/^\/(?:images|icons|assets|pages)\//.test(src)?root+src.slice(1):src;
+    const rootAsset=/^(?:\.\/)?(?:images|icons|assets)\//i.test(src);
+    const assetSrc=/^\/(?:images|icons|assets|pages)\//i.test(src)?root+src.slice(1):rootAsset?root+src.replace(/^\.\//,""):src;
     const resolved=new URL(assetSrc,source);
     if(!resolved.search&&!resolved.hash&&/\.(?:png|jpe?g|gif|webp|svg)$/i.test(resolved.pathname))url=this.factoryInstructionUrl(resolved.href,vehicle);
    }}catch{}

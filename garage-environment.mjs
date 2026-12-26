@@ -1,3 +1,4 @@
+import {readRevisionHeadMetadata} from "./garage-sync-persistence.mjs";
 export const previewOrigin="https://motornote-preview.phillipstg.workers.dev";
 export const productionOrigin="https://claude-manual.phillipstg.workers.dev";
 
@@ -10,9 +11,16 @@ export function garageEnvironment(url,env){
 
 // Production accepts only an already migrated owner. Never initialize a new
 // baseline from the empty browser storage of a different origin.
-export async function productionRevisionReceipt(bucket,user,env){
+export async function productionRevisionReceipt(bucket,user,env,{statusOnly=false}={}){
  const floor=Number(env.GARAGE_MIN_REVISION);
  if(!Number.isSafeInteger(floor)||floor<1||!/^[a-f0-9]{64}$/.test(env.GARAGE_BASELINE_SHA256||""))return null;
+ // Only non-mutating status may rely on metadata atomically committed with
+ // the authoritative head. Legacy or malformed metadata still requires the
+ // existing full verification. Every write/confirmation keeps that gate.
+ if(statusOnly===true){
+  let metadata=null;try{metadata=await readRevisionHeadMetadata(bucket,user);}catch{}
+  if(metadata?.sourceSnapshotId===env.GARAGE_BASELINE_SHA256&&metadata.revision>=floor)return {snapshotId:metadata.sourceSnapshotId,revision:metadata.revision};
+ }
  try{
   const object=await bucket.get("sync-revisions/v1/"+user+"/head.json");
   if(!object)return null;

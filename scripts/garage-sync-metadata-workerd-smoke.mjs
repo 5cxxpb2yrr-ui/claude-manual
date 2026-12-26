@@ -13,6 +13,7 @@ const origin="http://127.0.0.1:"+port;
 let child,output="";
 try{
  await writeFile(join(tmp,"fixture.mjs"),`import {persistRevision} from ${JSON.stringify(fileURLToPath(new URL("../garage-sync-persistence.mjs",import.meta.url)))};
+ import {serveGarageBackup} from ${JSON.stringify(fileURLToPath(new URL("../garage-backup-gateway.mjs",import.meta.url)))};
  export default {async fetch(request,env){
   const u=new URL(request.url),bucket=env.TEST_BUCKET;
   if(u.pathname==="/ready")return new Response("ready");
@@ -34,6 +35,27 @@ try{
    const start=Date.now(),result=await persistRevision(bucket,owner,batch,{deviceId:device,baseRevision:61,compactUnchangedDocuments:true,returnReceiptPage:true,validateState:state=>state.inventory.length===0?[]:["fixture changed"]}),elapsedMs=Date.now()-start;
    const next=JSON.parse(await (await bucket.get(key)).text());
    return Response.json({status:result.status,revision:result.revision,bytes:initialBytes.length,elapsedMs,historyExact:JSON.stringify(next.history.slice(0,-1))===JSON.stringify(history),receiptsExact:JSON.stringify(next.current.applied.slice(0,-1))===JSON.stringify(applied),vendorExact:next.current.state.vendorOrders[0].legacyReceipt===state.vendorOrders[0].legacyReceipt,documentExact:JSON.stringify(next.current.state.sourceDocuments)===JSON.stringify(state.sourceDocuments),receiptExact:result.receiptPage.entries[0].id===batch.id});
+  }
+
+  if(u.pathname==="/status-large"&&request.method==="POST"){
+   const owner="d".repeat(64),snapshotId="e".repeat(64),device="12345678-1234-4234-8234-123456789abc",key="sync-revisions/v1/"+owner+"/head.json",history=[],applied=[];
+   for(let i=1;i<=96;i++){
+    const id="status-receipt-"+i,batch={version:1,id,sequence:i,reason:"Fixture",reviewRequired:false,operations:[{kind:"create",collection:"logs",recordId:"l"+i,after:{id:"l"+i,notes:"x".repeat(17000)}}]};
+    applied.push({revision:i,deviceId:device,id,baseRevision:i-1,batch});history.push({revision:i,deviceId:device,batchId:id,baseRevision:i-1});
+   }
+   const value={version:1,source:{snapshotId},current:{revision:96,state:{logs:applied.map(r=>r.batch.operations[0].after),vendorOrders:[{id:"legacy-order",legacyReceipt:"x".repeat(6500000)}]},tombstones:[],applied},history};
+   const bytes=new TextEncoder().encode(JSON.stringify(value)),metadata={syncHeadMetadata:"1",syncRevision:"96",syncSourceSnapshotId:snapshotId,syncHistoryCount:"96",syncAppliedCount:"96"};
+   const written=await bucket.put(key,bytes,{onlyIf:{etagDoesNotMatch:"*"},customMetadata:metadata});
+   await bucket.put("devices/v1/"+owner+"/"+device,"fixture",{onlyIf:{etagDoesNotMatch:"*"}});
+   let bodyReads=0,headReads=0,mode="valid";
+   const adapter={get:async k=>{if(k===key)bodyReads++;return bucket.get(k);},head:async k=>{headReads++;const o=await bucket.head(k);if(mode==="valid")return o;return {etag:o.etag,size:o.size,customMetadata:mode==="legacy"?{}:{...o.customMetadata,syncAppliedCount:"95"}};},put:async()=>{throw Error("Status attempted write");}};
+   const productionEnv={GARAGE_PRODUCTION_BACKUPS:adapter,GARAGE_RELEASE:"production",GARAGE_MIN_REVISION:"96",GARAGE_BASELINE_SHA256:snapshotId,GARAGE_SYNC_STAGING:"enabled",GARAGE_SYNC_REVISIONS:"enabled",GARAGE_SYNC_ATTACHMENTS:"enabled"};
+   const call=async()=>{const r=await serveGarageBackup(new Request("https://claude-manual.phillipstg.workers.dev/api/garage-backup/sync/revisions",{headers:{"x-backup-device-id":device}}),productionEnv,{identify:async()=>owner});return {status:r.status,body:await r.json()};};
+   const start=Date.now(),fast=await call(),elapsed=Date.now()-start,fastReads=bodyReads;
+   mode="legacy";const legacy=await call(),legacyReads=bodyReads-fastReads;
+   mode="tampered";const tampered=await call(),tamperedReads=bodyReads-fastReads-legacyReads;
+   const final=await bucket.head(key);
+   return Response.json({bytes:bytes.length,elapsed,fast,legacy,tampered,fastReads,legacyReads,tamperedReads,headReads,unchanged:written.etag===final.etag});
   }
   if(u.pathname!=="/cas"||request.method!=="POST")return new Response(null,{status:404});
   const enc=new TextEncoder(),old=enc.encode("old fixture"),next=enc.encode("new fixture"),head="head",retained="recovery";
@@ -59,6 +81,12 @@ try{
  assert.deepEqual(result,{retained:true,duplicateRefused:true,wrongRefused:true,oldUnchanged:true,cas:true,staleRefused:true,headExact:true,rollbackExact:true,oldMetadata:true,newMetadata:true});
  const large=await fetch(origin+"/large",{method:"POST"});assert.equal(large.status,200);
  const report=await large.json();assert.equal(report.status,"committed");assert.equal(report.revision,62);assert.ok(report.bytes>9000000);for(const field of ["historyExact","receiptsExact","vendorExact","documentExact","receiptExact"])assert.equal(report[field],true,field);
+ const status=await fetch(origin+"/status-large",{method:"POST"});assert.equal(status.status,200);
+ const checked=await status.json(),expected={status:200,body:{initialized:true,revision:96,sourceSnapshotId:"e".repeat(64)}};
+ assert.ok(checked.bytes>9800000&&checked.bytes<10000000,"Representative 9.8MB head");
+ assert.deepEqual(checked.fast,expected);assert.deepEqual(checked.legacy,expected);assert.deepEqual(checked.tampered,expected);
+ assert.equal(checked.fastReads,0);assert.equal(checked.legacyReads,1);assert.equal(checked.tamperedReads,1);assert.equal(checked.headReads,3);assert.equal(checked.unchanged,true);
+ console.log("Native R2 96-receipt production status: authoritative metadata zero body reads, fallback verified",checked.bytes,checked.elapsed);
  console.log("Native R2 synthetic 61-receipt commit",report);
  console.log("Local native R2 verified atomic custom metadata and body on CAS; wrong/stale ETags cannot change metadata.");
 }finally{if(child?.pid){try{process.kill(-child.pid,"SIGTERM");}catch{}await Promise.race([new Promise(r=>child.once("exit",r)),new Promise(r=>setTimeout(r,3000))]);try{process.kill(-child.pid,"SIGKILL");}catch{}}await rm(tmp,{recursive:true,force:true});}

@@ -1,4 +1,4 @@
-import {garageEnvironment,productionReady} from "./garage-environment.mjs";
+import {garageEnvironment,productionReady,productionRevisionReceipt} from "./garage-environment.mjs";
 import {serveSyncRegistry} from "./garage-sync-registry.mjs";
 import {serveDriveOAuth} from "./garage-drive-oauth.mjs";
 import {verifyCorpusAccess} from "./factory-corpus-gateway.mjs";
@@ -33,15 +33,19 @@ export async function serveGarageBackup(request,env,{identify=owner}={}){
  const environment=garageEnvironment(url,env);
  if(!environment||environment==="preview"&&!env.GARAGE_BACKUPS||environment==="production"&&env.GARAGE_BACKUPS)return reply(503,{error:"Cloud backup not configured on this origin."});
  const user=await identify(request,env);if(!user||!idPattern.test(user))return reply(403,{error:"Sign in with your personal Access account."});
+ let verifiedProductionStatus=null;
  if(environment==="production"){
-  if(!await productionReady(env.GARAGE_PRODUCTION_BACKUPS,user,env))return reply(503,{error:"Production migration verification required."});
+  if(path==="sync/revisions"&&request.method==="GET"){
+   verifiedProductionStatus=await productionRevisionReceipt(env.GARAGE_PRODUCTION_BACKUPS,user,env,{statusOnly:true});
+   if(!verifiedProductionStatus)return reply(503,{error:"Production migration verification required."});
+  }else if(!await productionReady(env.GARAGE_PRODUCTION_BACKUPS,user,env))return reply(503,{error:"Production migration verification required."});
   env={...env,GARAGE_BACKUPS:env.GARAGE_PRODUCTION_BACKUPS};
  }
  if(path.startsWith("drive/"))return serveDriveOAuth(request,env,user,path);
  const bucket=env.GARAGE_BACKUPS,prefix="v1/"+user+"/";
  try{
  // Device registration is separate from immutable recovery snapshots.
- if(path.startsWith("sync/"))return await serveSyncRegistry(request,env,user,path);
+ if(path.startsWith("sync/"))return await serveSyncRegistry(request,env,user,path,{verifiedProductionStatus});
  const devicePrefix="devices/v1/"+user+"/";
  const activityPrefix="device-activity/v1/"+user+"/";
  if(path==="devices"&&request.method==="GET"){

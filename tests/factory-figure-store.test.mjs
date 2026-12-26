@@ -48,6 +48,7 @@ test("offline figure module is pinned and Guided Repair only uses local bytes of
  assert.ok(worker.includes('"/factory-figure-store.mjs": ["/factory-corpus-adapter.mjs"]'));
  assert.ok(garage.includes("async refreshOfflineFactoryFigures(project)"));
  assert.ok(garage.includes("Figures offline-ready (verified)"));
+ assert.ok(garage.includes("URL.revokeObjectURL(url)"));
  const offline=garage.indexOf("if(!navigator.onLine)",garage.indexOf("guidedSubstepIllustrations(project,doc,sub)"));
  assert.ok(offline>0&&garage.slice(offline,offline+700).includes("guidedOfflineFigureUrls"));
 });

@@ -5200,7 +5200,7 @@
      }else url=this.factoryInstructionUrl(resolved.href,vehicle);
     }
    }}catch{}
-   return {index:i,url:url?.href||null,label:exact?captions[i]:"Original illustration "+(i+1)};
+   return {index:i,url:typeof url==="string"?url:url?.href||null,label:exact?captions[i]:"Original illustration "+(i+1)};
   });
  },
  guidedSubstepIllustrationLines(project,doc,sub){

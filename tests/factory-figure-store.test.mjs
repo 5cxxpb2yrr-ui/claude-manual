@@ -51,6 +51,11 @@ test("offline figure module is pinned and Guided Repair only uses local bytes of
  assert.ok(garage.includes("URL.revokeObjectURL(url)"));
  assert.ok(garage.includes('url:typeof url==="string"?url:url?.href||null'));
  assert.ok(garage.includes('action==="remove"&&!confirm("Remove the saved factory figures'));
+ assert.ok(garage.includes("releaseGuidedOfflineFigureUrls(){"));
+ assert.ok(garage.includes('URL.revokeObjectURL(url)'));
+ assert.ok(garage.includes('closeProjectDetail(){this.releaseGuidedOfflineFigureUrls();this.modals.projectDetail=false;}'));
+ assert.ok(garage.includes('this.releaseGuidedOfflineFigureUrls();\\n                        this.projectDetailView'));
+ assert.ok(garage.includes('String(this.selectedProject?.id)!==projectId||!this.modals.projectDetail'));
  const offline=garage.indexOf("if(!navigator.onLine)",garage.indexOf("guidedSubstepIllustrations(project,doc,sub)"));
  assert.ok(offline>0&&garage.slice(offline,offline+700).includes("guidedOfflineFigureUrls"));
 });

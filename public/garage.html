@@ -2473,7 +2473,7 @@
 <details open class="rounded-xl border border-zinc-700 p-3 space-y-2"><summary class="font-bold text-blue-300">Work overview</summary><p class="text-xs text-amber-200">Review the factory sequence and applicability before starting. This outline is not an independently approved procedure.</p><template x-for="stage in packet.overview" :key="stage.id"><div class="border-b border-zinc-800 pb-2"><p class="font-bold" x-text="stage.title"></p><p class="text-xs text-zinc-300" x-text="stage.detail"></p><template x-for="(source,i) in stage.documents" :key="i"><details class="my-2"><summary class="text-sm text-blue-300" x-text="source.title"></summary><template x-for="(step,j) in source.steps" :key="j"><p class="text-sm p-1" x-text="step.number+'. '+step.title"></p></template><button type="button" data-guided-tone="reference" @click="openFactoryInstruction(manualLink(source.sourcePath),source.title,selectedProject.vehicleId)">Open original procedure</button></details></template></div></template></details>
 <details class="rounded-xl border border-zinc-700 p-3 space-y-2"><summary class="font-bold text-blue-300">Parts &amp; materials</summary><p class="text-xs text-zinc-400">Confirm fitment and quantities; reserve stock in the checklist below.</p><h5 class="text-sm font-bold">Parts</h5><p x-show="!packet.parts.length" class="text-amber-200 text-sm">No parts established.</p><template x-for="(part,i) in packet.parts" :key="i"><p class="text-sm" x-text="part.name+' · '+(part.quantityEvidence||part.quantity==null?'Confirm actual quantity':part.quantity)+(part.partNumber?' · '+part.partNumber:'')+(part.partNumberCandidates?.length?' · Candidate numbers: '+part.partNumberCandidates.join(', '):'')"></p></template><h5 class="text-sm font-bold">Materials</h5><p x-show="!packet.materials.length" class="text-amber-200 text-sm">No materials identified; review applicability.</p><template x-for="(part,i) in packet.materials" :key="i"><p class="text-sm" x-text="part.name+' · '+(part.quantity??'Confirm quantity')"></p></template></details>
 <details class="rounded-xl border border-zinc-700 p-3 space-y-2"><summary class="font-bold text-blue-300">Tools</summary><template x-for="(tool,i) in packet.tools" :key="i"><p class="text-sm" x-text="tool.name+(tool.source?' · '+tool.source:'')+(tool.evidence?' · '+tool.evidence:' · Confirm exact size / drive / range where not stated')"></p></template><p x-show="!packet.tools.length" class="text-sm text-amber-200">Tool requirements need review.</p></details>
-<details class="rounded-xl border border-zinc-700 p-3 space-y-2"><summary class="font-bold text-blue-300">Factory illustrations &amp; references</summary><p class="text-xs text-zinc-400">Open the source for full context and variant applicability.</p><template x-for="source in packet.references" :key="source.id"><div class="space-y-2 border-b border-zinc-800 pb-2"><button type="button" data-guided-tone="reference" class="text-left" @click="openFactoryInstruction(manualLink(source.sourcePath),source.title,selectedProject.vehicleId)" x-text="source.title+' ↗'"></button><template x-for="(figure,i) in source.figures" :key="i"><template x-for="image in guidedSubstepIllustrations(selectedProject,source,{images:[figure.src]})" :key="image.index"><div><p class="text-xs text-zinc-300" x-text="figure.step"></p><template x-if="image.url"><button type="button" class="w-full" @click="openFactoryInstruction(image.url,figure.step,selectedProject.vehicleId)"><img :src="image.url" :alt="figure.step" loading="lazy" referrerpolicy="no-referrer" class="w-full max-h-52 object-contain bg-white rounded-lg" @error="$el.hidden=true"></button></template><p x-show="!image.url" class="text-xs text-amber-200">Open original page to view illustration.</p></div></template></template></div></template></details>
+<details class="rounded-xl border border-zinc-700 p-3 space-y-2"><summary class="font-bold text-blue-300">Factory illustrations &amp; references</summary><p class="text-xs text-zinc-400">Open the source for full context and variant applicability.</p><template x-for="source in packet.references" :key="source.id"><div class="space-y-2 border-b border-zinc-800 pb-2"><button type="button" data-guided-tone="reference" class="text-left" @click="openFactoryInstruction(manualLink(source.sourcePath),source.title,selectedProject.vehicleId)" x-text="source.title+' ↗'"></button><template x-for="(figure,i) in source.figures" :key="i"><template x-for="image in guidedSubstepIllustrations(selectedProject,source,{images:[figure.src]})" :key="image.index"><div><p class="text-xs text-zinc-300" x-text="figure.step"></p><template x-if="image.url"><button type="button" class="w-full" @click="openFactoryInstruction(image.url,figure.step,selectedProject.vehicleId)"><img :src="image.url" :alt="figure.step" loading="lazy" referrerpolicy="no-referrer" class="w-full max-h-52 object-contain bg-white rounded-lg" @error="$el.hidden=true"></button></template><p x-show="!image.url" class="text-xs text-amber-200" x-text="!navigator.onLine?(guidedOfflineFigureLoading[source.id]?'Checking saved figures…':guidedOfflineFigureErrors[source.id]||'Figure not saved offline. Save figures while connected.'): 'Open original page to view illustration.'"></p></div></template></template></div></template></details>
 <details class="rounded-xl border border-zinc-700 p-3 space-y-2"><summary class="font-bold text-blue-300">Torque specifications</summary><p class="text-xs text-amber-200">Extracted candidates only. Verify fastener, conditions and applicability in the original source.</p><template x-for="(torque,i) in packet.torques" :key="i"><div class="border-b border-zinc-800 pb-2"><p class="font-bold text-sm" x-text="torque.text"></p><p class="text-xs text-zinc-400" x-text="torque.source"></p><template x-if="packet.references.find(r=>r.sourceLabel===torque.source&&r.sourcePath.endsWith("/"+torque.page))"><button type="button" data-guided-tone="reference" @click="openFactoryInstruction(manualLink(packet.references.find(r=>r.sourceLabel===torque.source&&r.sourcePath.endsWith("/"+torque.page)).sourcePath),torque.source,selectedProject.vehicleId)">Review original source</button></template></div></template></details>
 <details class="rounded-xl border border-amber-500/40 p-3 space-y-2"><summary class="font-bold text-amber-300">Precautions &amp; unresolved evidence</summary><template x-for="(warning,i) in packet.warnings" :key="i"><p class="text-sm" x-text="warning.text+' · '+warning.source"></p></template><template x-for="(gap,i) in packet.gaps" :key="i"><p class="text-sm text-amber-200" x-text="gap"></p></template></details><details class="rounded-xl border border-zinc-700 p-3 space-y-2"><summary class="font-bold text-blue-300">Supplemental repair guides</summary><p class="text-xs text-amber-200">Review-only findings. Verify actual vehicle and factory specifications before use.</p><p x-show="!packet.externalReview.findings.length" class="text-sm text-zinc-400">No curated guides reviewed for this repair.</p><template x-for="(finding,i) in packet.externalReview.findings" :key="i"><div class="space-y-1 border-b border-zinc-800 pb-2"><p :class="finding.kind==='conflict'?'text-amber-300':'text-zinc-400'" class="text-xs" x-text="finding.kind==='conflict'?'Conflicting information · review required':finding.kind.replaceAll('-',' ')"></p><a class="block text-blue-300 font-bold text-sm underline" :href="finding.url" target="_blank" rel="noopener noreferrer" x-text="finding.title+' ↗'"></a><p class="text-sm" x-text="finding.summary"></p></div></template></details><div class="rounded-xl border border-zinc-700 p-3 space-y-2"><h5 class="font-bold">Printable repair review</h5><p class="text-xs text-amber-200">Review draft, not an approved repair guide. Print or save PDF from the browser; offline HTML includes available original raster illustrations.</p><button data-guided-tone="reference" type="button" :disabled="guidedPrintBusy" @click="openPrintableRepairReview(selectedProject,false)" x-text="guidedPrintBusy?'Preparing…':'Open print review'"></button><button data-guided-tone="reference" type="button" :disabled="guidedPrintBusy" @click="openPrintableRepairReview(selectedProject,true)">Download offline review (HTML)</button><p role="status" class="text-xs text-amber-200" x-show="guidedPrintMessage" x-text="guidedPrintMessage"></p></div>
 <details data-hybrid-guide class="rounded-xl border border-blue-400/40 p-3 space-y-3">
@@ -2583,7 +2583,7 @@
 
 
  <div data-guided-factory-evidence class="rounded-xl border border-zinc-800 bg-zinc-900 p-3 space-y-2" x-show="guidedShowExtras(selectedProject)&&factoryPhaseSources(selectedProject,phase).length">
-  <details class="space-y-2" @toggle="if($el.open)refreshOfflineFactorySaved(selectedProject)">
+  <details class="space-y-2" @toggle="if($el.open){refreshOfflineFactorySaved(selectedProject);refreshOfflineFactoryFigures(selectedProject)}">
    <summary class="font-bold text-amber-300"><span>Advanced factory evidence review</span> <span class="text-xs text-emerald-300" x-show="factoryOfflineSavedVehicle===selectedProject?.vehicleId&&factoryOfflineSavedIds!==null" x-text="factoryPhaseSources(selectedProject,phase).filter(s=>factoryOfflineIsSaved(selectedProject,s.id)).length+' / '+factoryPhaseSources(selectedProject,phase).length+' saved'"></span></summary><p class="text-xs text-amber-300" x-show="factoryOfflineListError" x-text="factoryOfflineListError"></p>
    <p class="text-xs text-zinc-400" x-text="phase.id==='readiness'?'Review source-mentioned tools, parts and consumables before confirming preparation. These are candidates, not automatic requirements.':'Source evidence for this phase only. Confirm applicability, sequence, precautions and all fastener conditions in the complete factory source.'"></p>
    <template x-for="source in factoryPhaseSources(selectedProject,phase)" :key="source.id"><div class="space-y-1" :class="factoryOfflineIsSaved(selectedProject,source.id)?'border-l-2 border-l-emerald-500 pl-2':''" :data-guided-offline-source="source.id"><span class="text-xs font-bold" :class="factoryOfflineIsSaved(selectedProject,source.id)?'text-emerald-300':'text-zinc-400'" x-text="factoryOfflineSavedVehicle!==selectedProject?.vehicleId||factoryOfflineSavedIds===null?'Unchecked':factoryOfflineIsSaved(selectedProject,source.id)?'✓ Saved offline':'Not saved'"></span><button data-guided-tone="reference" type="button" class="w-full text-left border border-zinc-700 rounded-lg p-3 text-xs" :disabled="factoryReferenceBusy" :aria-pressed="factoryReference?.id===source.id&&!factoryReference?.offline" @click="loadGuidedFactoryReference(selectedProject,source.id)" x-text="source.title+' · #'+source.page"></button><button data-guided-tone="reference" type="button" class="border border-zinc-700 rounded-lg px-3 py-2 text-xs text-amber-300" :disabled="factoryReferenceBusy" :aria-pressed="factoryReference?.id===source.id&&!!factoryReference?.offline" @click="loadGuidedFactoryReference(selectedProject,source.id,true)" :aria-label="'Open saved '+source.title+' · #'+source.page">Open saved</button></div></template>
@@ -2806,7 +2806,7 @@
 			>
 				<div
 					class="garage-detail-panel mn-project-panel w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain bg-zinc-900 border border-purple-500/30 rounded-2xl p-6 shadow-2xl space-y-3 text-xs"
-					@click.away="if(!modals.projectPartsPicker&&!$event.target.closest('[data-project-stock-picker]'))modals.projectDetail = false"
+					@click.away="if(!modals.projectPartsPicker&&!$event.target.closest('[data-project-stock-picker]'))closeProjectDetail()"
 				>
 					<div class="garage-detail-heading mn-project-head"><div class="flex justify-between items-center gap-2">
 						<h3
@@ -2814,7 +2814,7 @@
 							x-text="selectedProject.title"
 						></h3>
 						<button
-							@click="modals.projectDetail = false"
+							@click="closeProjectDetail()"
 							type="button" class="shrink-0 rounded-xl border border-zinc-500 px-4 py-3 font-bold text-white" style="min-height:48px;min-width:76px" aria-label="Close project"
 						>
 							Exit
@@ -2891,7 +2891,7 @@
   <p class="text-xs text-zinc-400">Read structured evidence from the linked manual pages. Confirm exact vehicle configuration, fastener, conditions and full factory instructions before service.</p>
   <p x-show="!factoryProjectSources(selectedProject).length" class="text-xs text-zinc-400">Attach a factory document or prepare a repair plan to view its structured evidence here.</p>
   <template x-for="source in factoryProjectSources(selectedProject)" :key="source.id"><button type="button" class="w-full text-left border border-zinc-700 rounded-lg p-3 text-xs" :disabled="factoryReferenceBusy" @click="loadProjectFactoryReference(selectedProject,source.id)" :aria-pressed="factoryReference?.id===source.id" x-text="source.title+' · #'+source.page"></button></template>
-  <details class="border border-zinc-800 rounded-lg p-2 space-y-2" @toggle="if($el.open)refreshOfflineFactorySaved(selectedProject)"><summary class="font-bold text-sm"><span>Offline factory references</span> <span class="text-xs text-emerald-300" x-show="factoryOfflineSavedVehicle===selectedProject?.vehicleId && factoryOfflineSavedIds!==null" x-text="factoryProjectSources(selectedProject).filter(s=>factoryOfflineSavedIds?.includes(s.id)).length+' / '+factoryProjectSources(selectedProject).length+' saved'"></span></summary><p class="text-xs text-amber-300" x-show="factoryOfflineListError" x-text="factoryOfflineListError"></p><p class="text-xs text-zinc-400">Saved structured evidence only. Original images, manual pages and cross-references may require connection. Review required.</p><p class="text-xs text-amber-300">Saved copies remain in this browser profile after online sign-out. Only download on a trusted device. Manage or remove all copies in Database Health → Offline factory storage.</p><div data-factory-obsolete-revisions x-show="factoryOfflineSavedVehicle===selectedProject?.vehicleId&&factoryOfflineObsolete.length" class="rounded-lg border border-amber-500/30 p-2 space-y-2"><p class="text-xs font-bold text-amber-300">Outdated saved references</p><p class="text-xs text-zinc-400">These copies are from older corpus revisions and cannot be opened as current evidence. Removing them frees local storage without changing project records or current saved references.</p><template x-for="group in factoryOfflineObsolete" :key="group.revision"><div class="border-t border-zinc-800 pt-2 space-y-1"><p class="text-xs font-mono break-all" x-text="'Revision '+group.revision"></p><p class="text-xs text-zinc-400" x-text="group.count+' outdated copies · '+Math.ceil(group.bytes/1024)+' KiB (recorded size)'"></p><button type="button" class="border border-zinc-700 rounded p-2 text-xs text-amber-300" :disabled="factoryReferenceBusy" @click="removeObsoleteFactoryReferences(selectedProject,group.revision)">Remove this outdated revision</button></div></template></div><p role="status" x-show="factoryOfflineObsoleteStatus" class="text-xs text-amber-300" x-text="factoryOfflineObsoleteStatus"></p><template x-for="source in factoryProjectSources(selectedProject)" :key="'offline-'+source.id"><div class="border-t border-zinc-800 py-2 space-y-1" :class="factoryOfflineIsSaved(selectedProject,source.id)?'border-l-2 border-l-emerald-500 pl-2':''" :data-offline-source="source.id"><div class="flex items-start justify-between gap-2"><p class="text-xs" x-text="source.title"></p><span class="text-xs font-bold shrink-0" :class="factoryOfflineIsSaved(selectedProject,source.id)?'text-emerald-300':'text-zinc-400'" x-text="factoryOfflineSavedVehicle!==selectedProject?.vehicleId||factoryOfflineSavedIds===null?'Unchecked':factoryOfflineIsSaved(selectedProject,source.id)?'✓ Saved offline':'Not saved'"></span></div><p role="status" class="text-xs text-zinc-400" x-show="factoryOfflineSourceId===source.id" x-text="factoryReferenceBusy?'Working…':factoryOfflineStatus"></p><div class="flex flex-wrap gap-2"><button type="button" class="border border-zinc-700 rounded p-2 text-xs" :disabled="factoryReferenceBusy" @click="manageOfflineFactoryReference(selectedProject,source.id,'save')">Save offline</button><button type="button" class="border border-zinc-700 rounded p-2 text-xs" :class="factoryOfflineIsSaved(selectedProject,source.id)?'border-emerald-500 text-emerald-300':''" :disabled="factoryReferenceBusy" @click="manageOfflineFactoryReference(selectedProject,source.id,'open')">Open saved</button><button type="button" class="border border-zinc-700 rounded p-2 text-xs" :disabled="factoryReferenceBusy" @click="manageOfflineFactoryReference(selectedProject,source.id,'remove')">Remove saved</button></div></div></template></details>
+  <details class="border border-zinc-800 rounded-lg p-2 space-y-2" @toggle="if($el.open)refreshOfflineFactorySaved(selectedProject)"><summary class="font-bold text-sm"><span>Offline factory references</span> <span class="text-xs text-emerald-300" x-show="factoryOfflineSavedVehicle===selectedProject?.vehicleId && factoryOfflineSavedIds!==null" x-text="factoryProjectSources(selectedProject).filter(s=>factoryOfflineSavedIds?.includes(s.id)).length+' / '+factoryProjectSources(selectedProject).length+' saved'"></span></summary><p class="text-xs text-amber-300" x-show="factoryOfflineListError" x-text="factoryOfflineListError"></p><p class="text-xs text-zinc-400">Structured evidence and original figures are saved separately. A green Figures offline-ready status means the local image package was read and integrity-checked on this device. Manual pages and cross-references may still require connection.</p><p class="text-xs text-amber-300">Saved copies remain in this browser profile after online sign-out. Only download on a trusted device. Manage or remove all copies in Database Health → Offline factory storage.</p><div data-factory-obsolete-revisions x-show="factoryOfflineSavedVehicle===selectedProject?.vehicleId&&factoryOfflineObsolete.length" class="rounded-lg border border-amber-500/30 p-2 space-y-2"><p class="text-xs font-bold text-amber-300">Outdated saved references</p><p class="text-xs text-zinc-400">These copies are from older corpus revisions and cannot be opened as current evidence. Removing them frees local storage without changing project records or current saved references.</p><template x-for="group in factoryOfflineObsolete" :key="group.revision"><div class="border-t border-zinc-800 pt-2 space-y-1"><p class="text-xs font-mono break-all" x-text="'Revision '+group.revision"></p><p class="text-xs text-zinc-400" x-text="group.count+' outdated copies · '+Math.ceil(group.bytes/1024)+' KiB (recorded size)'"></p><button type="button" class="border border-zinc-700 rounded p-2 text-xs text-amber-300" :disabled="factoryReferenceBusy" @click="removeObsoleteFactoryReferences(selectedProject,group.revision)">Remove this outdated revision</button></div></template></div><p role="status" x-show="factoryOfflineObsoleteStatus" class="text-xs text-amber-300" x-text="factoryOfflineObsoleteStatus"></p><template x-for="source in factoryProjectSources(selectedProject)" :key="'offline-'+source.id"><div class="border-t border-zinc-800 py-2 space-y-1" :class="factoryOfflineIsSaved(selectedProject,source.id)?'border-l-2 border-l-emerald-500 pl-2':''" :data-offline-source="source.id"><div class="flex items-start justify-between gap-2"><p class="text-xs" x-text="source.title"></p><span class="text-xs font-bold shrink-0" :class="factoryOfflineIsSaved(selectedProject,source.id)?'text-emerald-300':'text-zinc-400'" x-text="factoryOfflineSavedVehicle!==selectedProject?.vehicleId||factoryOfflineSavedIds===null?'Unchecked':factoryOfflineIsSaved(selectedProject,source.id)?'✓ Saved offline':'Not saved'"></span></div><p role="status" class="text-xs text-zinc-400" x-show="factoryOfflineSourceId===source.id" x-text="factoryReferenceBusy?'Working…':factoryOfflineStatus"></p><p role="status" class="text-xs text-amber-300" x-show="factoryFigureSourceId===source.id" x-text="factoryFigureStatus"></p><p class="text-xs font-bold" :class="factoryFigureSavedVehicle!==selectedProject?.vehicleId||factoryFigureSavedIds===null?'text-zinc-400':factoryFigureSavedIds.includes(source.id)?'text-emerald-300':'text-zinc-400'" x-text="factoryFigureSavedVehicle!==selectedProject?.vehicleId||factoryFigureSavedIds===null?'Figure status unchecked':factoryFigureSavedIds.includes(source.id)?'✓ Figures offline-ready (verified)':'Figures not saved offline'"></p><div class="flex flex-wrap gap-2"><button type="button" class="border border-zinc-700 rounded p-2 text-xs text-amber-300" :disabled="factoryFigureBusy||factoryReferenceBusy" @click="manageOfflineFactoryFigures(selectedProject,source.id,'save')">Save figures offline</button><button type="button" class="border border-zinc-700 rounded p-2 text-xs" :disabled="factoryFigureBusy||factoryReferenceBusy" @click="manageOfflineFactoryFigures(selectedProject,source.id,'remove')">Remove figures</button></div><div class="flex flex-wrap gap-2"><button type="button" class="border border-zinc-700 rounded p-2 text-xs" :disabled="factoryReferenceBusy" @click="manageOfflineFactoryReference(selectedProject,source.id,'save')">Save offline</button><button type="button" class="border border-zinc-700 rounded p-2 text-xs" :class="factoryOfflineIsSaved(selectedProject,source.id)?'border-emerald-500 text-emerald-300':''" :disabled="factoryReferenceBusy" @click="manageOfflineFactoryReference(selectedProject,source.id,'open')">Open saved</button><button type="button" class="border border-zinc-700 rounded p-2 text-xs" :disabled="factoryReferenceBusy" @click="manageOfflineFactoryReference(selectedProject,source.id,'remove')">Remove saved</button></div></div></template></details>
   <p role="status" x-show="factoryReferenceBusy" class="text-xs text-zinc-300">Retrieving factory evidence…</p>
   <p role="alert" x-show="factoryReferenceError" class="text-xs text-amber-300" x-text="factoryReferenceError"></p>
   <template x-if="factoryReference && factoryReference.vehicleId===selectedProject.vehicleId">
@@ -3638,7 +3638,7 @@
 					selectedRepair: {},
 					selectedProject: {},
                     projectDetailView: 'overview',
-                    factoryStorageInventory:null,factoryStorageBusy:false,factoryStorageError:"",factoryOfflineSavedIds:null,factoryOfflineSavedVehicle:"",factoryOfflineListRun:0,factoryOfflineListError:"",factoryOfflineObsolete:[],factoryOfflineObsoleteStatus:"",factoryOfflineSourceId:"",factoryOfflineStatus:"",factoryReference:null,factoryReferenceBusy:false,factoryReferenceError:"",factoryReferenceRun:0,factoryReview:null,factoryReviewBusy:false,factoryReviewError:"",factoryRelationships:[],factoryRelationshipsLoaded:false,factoryRelationshipNext:null,factoryDiagnosticSelection:{decisionId:'',branchIndex:-1},
+                    factoryStorageInventory:null,factoryStorageBusy:false,factoryStorageError:"",factoryOfflineSavedIds:null,factoryOfflineSavedVehicle:"",factoryOfflineListRun:0,factoryOfflineListError:"",factoryOfflineObsolete:[],factoryOfflineObsoleteStatus:"",factoryOfflineSourceId:"",factoryOfflineStatus:"",factoryFigureBusy:false,factoryFigureStatus:"",factoryFigureSourceId:"",factoryFigureSavedVehicle:"",factoryFigureSavedIds:null,factoryFigureListError:"",factoryFigureListBusy:false,factoryReference:null,factoryReferenceBusy:false,factoryReferenceError:"",factoryReferenceRun:0,factoryReview:null,factoryReviewBusy:false,factoryReviewError:"",factoryRelationships:[],factoryRelationshipsLoaded:false,factoryRelationshipNext:null,factoryDiagnosticSelection:{decisionId:'',branchIndex:-1},
 					projectTaskDraft: '',
 					projectDependencyDrafts: {},
 					projectMilestoneDraft: '',
@@ -4537,6 +4537,52 @@
                       }catch(e){if(current()){const message=String(e?.message||"");const known=["Protected corpus unavailable","Unexpected corpus response","Corpus hash mismatch","Corpus byte count mismatch","Invalid or foreign evidence source","Invalid source directory","Unsafe candidate record","Selected source exceeds offline page limit","Offline factory storage full; remove saved references","IndexedDB required","Offline revision conflict","Offline evidence integrity mismatch"];this.factoryOfflineStatus="Failed: "+(known.includes(message)?message:e?.name==="QuotaExceededError"?"Device storage quota exceeded":"Local storage or module loading failed");this.factoryReferenceError="Offline reference operation failed. Check local storage or connection and retry.";}}
                       finally{if(this.factoryReferenceRun===run)this.factoryReferenceBusy=false;}
                     },
+                    async refreshOfflineFactoryFigures(project){
+                      if(this.factoryFigureListBusy||!project?.vehicleId)return;
+                      const vehicle=project.vehicleId,projectId=String(project.id||"");
+                      this.factoryFigureListBusy=true;this.factoryFigureListError="";
+                      try{
+                        const {createFactoryFigureStore}=await import("/factory-figure-store.mjs");
+                        const rows=await createFactoryFigureStore().list(vehicle);
+                        if(String(this.selectedProject?.id||"")!==projectId||this.selectedProject?.vehicleId!==vehicle)return;
+                        this.factoryFigureSavedVehicle=vehicle;this.factoryFigureSavedIds=rows.map(row=>row.sourceId);
+                      }catch(e){
+                        if(String(this.selectedProject?.id||"")===projectId&&this.selectedProject?.vehicleId===vehicle){
+                          this.factoryFigureSavedVehicle=vehicle;this.factoryFigureSavedIds=null;
+                          this.factoryFigureListError="Figure packages could not be verified. Reopen this panel or check device storage.";
+                        }
+                      }finally{this.factoryFigureListBusy=false;}
+                    },
+                    async manageOfflineFactoryFigures(project,id,action){
+                      if(this.factoryFigureBusy||this.factoryReferenceBusy||!this.modals.projectDetail||!this.factoryProjectSources(project).some(s=>s.id===id)||!["save","remove"].includes(action))return;
+                      if(action==="remove"&&!confirm("Remove the saved factory figures for this source from this device?"))return;
+                      const projectId=String(project.id),vehicle=project.vehicleId;
+                      const current=()=>this.modals.projectDetail&&String(this.selectedProject?.id)===projectId&&this.selectedProject?.vehicleId===vehicle;
+                      this.factoryFigureBusy=true;this.factoryFigureSourceId=id;this.factoryFigureStatus="";
+                      try{
+                        const {createFactoryFigureStore}=await import("/factory-figure-store.mjs");
+                        const store=createFactoryFigureStore();
+                        if(action==="save"){
+                          const {createFactoryCorpusAdapter}=await import("/factory-corpus-adapter.mjs");
+                          const result=await store.save(createFactoryCorpusAdapter(),vehicle,id);
+                          if(current())this.factoryFigureStatus=result?"Saved "+result.figureCount+" factory figure(s) on this device.":"Source unavailable.";
+                        }else{
+                          await store.remove(vehicle,id);
+                          if(this.guidedOfflineFigureUrls[id]){
+                            for(const url of Object.values(this.guidedOfflineFigureUrls[id]))URL.revokeObjectURL(url);
+                            delete this.guidedOfflineFigureUrls[id];
+                          }
+                          if(current())this.factoryFigureStatus="Saved figure package removed.";
+                        }
+                        if(current())await this.refreshOfflineFactoryFigures(project);
+                      }catch(e){
+                        if(current()){
+                          const message=String(e?.message||"");
+                          const known=["Protected corpus unavailable","Factory illustration unavailable","Factory illustration asset unavailable","Factory illustration MIME mismatch","Factory illustration size limit exceeded","Offline illustration package size limit exceeded","Offline illustration storage full; remove saved packages","IndexedDB required","No factory illustrations in selected source","Secure application origin required","Foreign or unsafe factory illustration URL","Factory illustration escaped its manual image directory"];
+                          this.factoryFigureStatus="Could not save figures: "+(known.includes(message)?message:e?.name==="QuotaExceededError"?"Device storage quota exceeded":"local storage or connection failed");
+                        }
+                      }finally{this.factoryFigureBusy=false;}
+                    },
                     async loadProjectFactoryRelationships(project){
                       const ref=this.factoryReference;if(this.factoryReferenceBusy||!ref||ref.offline||ref.vehicleId!==project.vehicleId||!this.factoryProjectSources(project).some(s=>s.id===ref.id)||this.factoryRelationshipsLoaded&&this.factoryRelationshipNext===null)return;
                       const run=this.factoryReferenceRun,projectId=String(project.id),vehicle=project.vehicleId,offset=this.factoryRelationshipNext??0;
@@ -4669,7 +4715,7 @@
  },
  guidedReviewTools(){
  if(this.guidedSaving||this.readinessSaving||this.inventorySaving||this.toolInventoryBusy||this.vendorBusy)return;
- this.resetFactoryReference?.();this.modals.projectGuided=false;this.modals.projectDetail=false;this.currentTab="inventory";this.inventoryView="tools";
+ this.resetFactoryReference?.();this.modals.projectGuided=false;this.closeProjectDetail();this.currentTab="inventory";this.inventoryView="tools";
  },
 					planPartMatches(project,part,index) {
 						const req=(project?.partRequirements||[]).find(r=>r.id===project.id+"-plan-part-"+index),key=this.inventoryMatchKey(part.name),pn=this.inventoryMatchKey(req?.partNumber);
@@ -5071,6 +5117,7 @@
   const source=this.hybridReusableGuides(project).find(p=>p.id===row.id);if(!source||!confirm("Reuse this reviewed supplemental map? Exact factory references still require applicability review for this job."))return false;
   return this.saveHybridGuide(project,source.guide);
  },
+ guidedOfflineFigureUrls:{},guidedOfflineFigureLoading:{},guidedOfflineFigureErrors:{},
  guidedPrintBusy:false,guidedPrintMessage:"",
  async openPrintableRepairReview(project,download=false,history=null){
   if(this.guidedPrintBusy||!project?.repairPlan)return false;
@@ -5113,6 +5160,32 @@
   const history={status:project?.status||"Recorded service",date:record.date||project?.completedAt,mileage:record.mileage,notes:record.notes,parts:project?.partRequirements||[]};
   return this.openPrintableRepairReview({vehicleId:vehicle.id,repairPlan:plan},false,history);
  },
+ releaseGuidedOfflineFigureUrls(){
+  this.guidedOfflineFigureRun=(this.guidedOfflineFigureRun||0)+1;
+  for(const packageUrls of Object.values(this.guidedOfflineFigureUrls||{}))for(const url of Object.values(packageUrls||{}))if(typeof url==="string"&&url.startsWith("blob:"))URL.revokeObjectURL(url);
+  this.guidedOfflineFigureUrls={};this.guidedOfflineFigureLoading={};this.guidedOfflineFigureErrors={};
+ },
+ async ensureGuidedOfflineFigures(project,sourceId){
+  if(!project||!sourceId||navigator.onLine||this.guidedOfflineFigureUrls[sourceId]||this.guidedOfflineFigureLoading[sourceId])return;
+  const run=this.guidedOfflineFigureRun||0,projectId=String(project.id);
+  this.guidedOfflineFigureLoading[sourceId]=true;this.guidedOfflineFigureErrors[sourceId]="";
+  try{
+   const {createFactoryFigureStore}=await import("/factory-figure-store.mjs");
+   const pack=await createFactoryFigureStore().read(project.vehicleId,sourceId);
+   if(run!==(this.guidedOfflineFigureRun||0)||String(this.selectedProject?.id)!==projectId||!this.modals.projectDetail)return;
+   if(!pack){this.guidedOfflineFigureErrors[sourceId]="No saved figure package. Connect and save the figures from the project Manual tab.";return;}
+   const urls={};
+   try{
+    for(const figure of pack.figures)urls[figure.path]=URL.createObjectURL(new Blob([figure.bytes],{type:figure.mime}));
+    this.guidedOfflineFigureUrls[sourceId]=urls;
+   }catch(error){
+    for(const url of Object.values(urls))URL.revokeObjectURL(url);
+    throw error;
+   }
+  }catch(e){
+   if(run===(this.guidedOfflineFigureRun||0))this.guidedOfflineFigureErrors[sourceId]="Saved figures failed integrity validation or are unavailable. Reconnect and save them again.";
+  }finally{if(run===(this.guidedOfflineFigureRun||0))this.guidedOfflineFigureLoading[sourceId]=false;}
+ },
  guidedSubstepIllustrations(project,doc,sub){
   const vehicle=project?.vehicleId;
   const source=this.factoryInstructionUrl(this.manualLink(doc?.sourcePath),vehicle);
@@ -5128,9 +5201,18 @@
     const rootAsset=/^(?:\.\/)?(?:images|icons|assets)\//i.test(src);
     const assetSrc=/^\/(?:images|icons|assets|pages)\//i.test(src)?root+src.slice(1):rootAsset?root+src.replace(/^\.\//,""):src;
     const resolved=new URL(assetSrc,source);
-    if(!resolved.search&&!resolved.hash&&/\.(?:png|jpe?g|gif|webp|svg)$/i.test(resolved.pathname))url=this.factoryInstructionUrl(resolved.href,vehicle);
+    if(!resolved.search&&!resolved.hash&&/\.(?:png|jpe?g|gif|webp|svg)$/i.test(resolved.pathname)){
+     if(!navigator.onLine){
+      const page=source.pathname.match(/\/pages\/([1-9]\d*)\.html$/i),sourceId=page?vehicle+":page:"+page[1]:"";
+      if(sourceId){
+       this.ensureGuidedOfflineFigures(project,sourceId);
+       const relative=decodeURIComponent(resolved.pathname.slice(root.length));
+       url=this.guidedOfflineFigureUrls[sourceId]?.[relative]||null;
+      }
+     }else url=this.factoryInstructionUrl(resolved.href,vehicle);
+    }
    }}catch{}
-   return {index:i,url:url?.href||null,label:exact?captions[i]:"Original illustration "+(i+1)};
+   return {index:i,url:typeof url==="string"?url:url?.href||null,label:exact?captions[i]:"Original illustration "+(i+1)};
   });
  },
  guidedSubstepIllustrationLines(project,doc,sub){
@@ -5586,7 +5668,7 @@
 						const next=phases.findIndex(p=>!this.projectGuidedPhaseDone(project,p.id));
 						this.guidedPhaseIndex=next<0?phases.length-1:next;
 						this.guidedResumeDocument(project,phases[this.guidedPhaseIndex]);
-						this.modals.projectDetail=false;this.modals.projectGuided=true;
+						this.closeProjectDetail();this.modals.projectGuided=true;
 						this.factoryOfflineSavedIds=null;this.factoryOfflineSavedVehicle="";this.factoryOfflineObsolete=[];this.factoryOfflineObsoleteStatus="";this.refreshOfflineFactorySaved(project);
 					},
 					async completeGuidedPhase() {
@@ -5733,7 +5815,7 @@
  get reminderLinkIssue(){try{return this.reminderReconciliation.issues.some(l=>l.reminderId===this.reminderDraft?.id);}catch{return true;}},
  get reminderLinkedProject(){try{const link=this.reminderLinkState;return link?this.projects.find(p=>String(p.id)===String(link.projectId))||null:null;}catch{return null;}},
  reminderOriginAvailable(project){try{return !!project?.reminderOrigin&&this.reminderReconciliation.links.some(l=>String(l.projectId)===String(project.id)&&l.reminderId===project.reminderOrigin.reminderId);}catch{return false;}},
- openOriginReminder(project){if(!this.reminderOriginAvailable(project))return;this.modals.projectDetail=false;this.openReminder(project.reminderOrigin.reminderId);},
+ openOriginReminder(project){if(!this.reminderOriginAvailable(project))return;this.closeProjectDetail();this.openReminder(project.reminderOrigin.reminderId);},
  showReminderProject(project){
   this.modals.reminder=false;this.modals.reminderList=false;this.reminderDraft=null;
   const vehicle=this.vehicles.find(v=>String(v.id)===String(project.vehicleId));
@@ -7266,7 +7348,10 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 						return this.projects.filter(p => p.status === status && (this.projectVehicleScope === 'all' || (this.activeVehicle?.id != null && String(p.vehicleId) === String(this.activeVehicle.id))));
 					},
 
+					closeProjectDetail(){this.releaseGuidedOfflineFigureUrls();this.modals.projectDetail=false;},
+
 					openProjectDetail(proj) {
+                        this.releaseGuidedOfflineFigureUrls();
                         this.projectDetailView = 'overview';
                         this.resetFactoryReference();
                         this.factoryOfflineListRun++;this.factoryOfflineSavedIds=null;this.factoryOfflineSavedVehicle='';this.factoryOfflineListError='';this.factoryOfflineObsolete=[];this.factoryOfflineObsoleteStatus='';
@@ -7793,10 +7878,10 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  if(mileage>Number(vehicle.odometer||0))vehicle.odometer=mileage;
  if(plan&&plan.status!=="Cancelled"){Object.assign(plan,{status:"Completed",completedAt:now,completion:100,actualCost:cost,tasks:(plan.tasks||[]).map(task=>({...task,done:true}))});}
  if(!await this.saveToStorage("Project service recorded",{projectId:project.id,serviceLogId:record.id}))throw Error(this.lastSaveError||"Service record could not be saved.");
- this.modals.projectCompletion=false;this.modals.projectDetail=false;this.selectedProject=project;this.selectedMaintenancePlan=plan||null;return true;
+ this.modals.projectCompletion=false;this.closeProjectDetail();this.selectedProject=project;this.selectedMaintenancePlan=plan||null;return true;
  }catch(e){this.logs=priorLogs;restore(project,priorProject);vehicle.odometer=priorOdometer;if(plan)restore(plan,priorPlan);alert(e.message+" No completion was saved.");return false;}finally{this.guidedServiceBusy=false;}
  },
- async saveProjectWorkspace(project) { if(!project)return; const canonical=this.projects.find(item=>String(item.id)===String(project.id)); const target=canonical||project; if(target!==project){ Object.assign(target,project); } if(!Array.isArray(target.partRequirements))target.partRequirements=[]; if(!Array.isArray(target.purchaseOrders))target.purchaseOrders=[]; if(!Array.isArray(target.costEntries))target.costEntries=[]; target.completion=this.projectCompletion(target); target.updatedAt=new Date().toISOString(); target.budget=Math.max(0,Number(target.budget)||0); target.actualCost=this.projectActualCost(target); this.syncProjectMaintenancePlan(target); const saved=await this.saveToStorage(); if(saved){this.selectedProject=target;this.modals.projectDetail=false;} else {alert('Project could not be saved. Your project remains open; try saving again.');} },
+ async saveProjectWorkspace(project) { if(!project)return; const canonical=this.projects.find(item=>String(item.id)===String(project.id)); const target=canonical||project; if(target!==project){ Object.assign(target,project); } if(!Array.isArray(target.partRequirements))target.partRequirements=[]; if(!Array.isArray(target.purchaseOrders))target.purchaseOrders=[]; if(!Array.isArray(target.costEntries))target.costEntries=[]; target.completion=this.projectCompletion(target); target.updatedAt=new Date().toISOString(); target.budget=Math.max(0,Number(target.budget)||0); target.actualCost=this.projectActualCost(target); this.syncProjectMaintenancePlan(target); const saved=await this.saveToStorage(); if(saved){this.selectedProject=target;this.closeProjectDetail();} else {alert('Project could not be saved. Your project remains open; try saving again.');} },
 
 						async generateRepairPlan() {
 							const run=++this.repairPlanRun,vehicleId=this.activeVehicleId,scope=this.repairIntent;
@@ -7879,7 +7964,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
                             this.maintenancePlans=priorPlans.map(p=>linkedIds.has(String(p.id))&&p.status!=="Completed"?{...p,status:"Cancelled",cancelledAt:now,parts:(p.parts||[]).map(r=>({...r,reserved:false}))}:p);
                             this.projects=priorProjects.map(p=>String(p.id)===String(id)?next:p);
                             if(!await this.saveToStorage("Project cancelled",{projectId:id}))throw Error(this.lastSaveError||"Cancellation save failed.");
-                            this.kanbanStatusFilter="Cancelled";this.modals.projectDetail=false;this.selectedProject={};return true;
+                            this.kanbanStatusFilter="Cancelled";this.closeProjectDetail();this.selectedProject={};return true;
                         }catch(e){if(changed){this.projects=priorProjects;this.maintenancePlans=priorPlans;this.inventory=priorStock;}alert(e.message);return false;}
                         finally{this.projectDeleteBusy=false;this.inventorySaving=false;}
                     },
@@ -7910,7 +7995,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
                             this.maintenancePlans=(this.maintenancePlans||[]).map(p=>linkedIds.has(String(p.id))?{...p,projectId:null,status:"Cancelled",cancelledAt:new Date().toISOString()}:p);
                             this.projects=this.projects.filter(p=>String(p.id)!==String(id));
                             if(!await this.saveToStorage('Project deleted',{projectId:id}))throw Error(this.lastSaveError||'Project deletion could not be saved.');
-                            this.modals.projectDetail=false;this.selectedProject={};return true;
+                            this.closeProjectDetail();this.selectedProject={};return true;
                         }catch(e){this.projects=prior;this.maintenancePlans=priorPlans;alert(e.message||'Project deletion failed.');return false;}
                         finally{this.projectDeleteBusy=false;}
                     },
@@ -8432,7 +8517,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  },
  openProjectResourceLink(link){
  if(!link||this.projectStockBusy||this.inventorySaving||this.vendorBusy||this.toolInventoryBusy)return;
- this.modals.projectDetail=false;
+ this.closeProjectDetail();
  this.handleSmartSearchResult(link);
  },
  openInventoryRecordLink(link){

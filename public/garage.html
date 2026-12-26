@@ -4715,7 +4715,7 @@
  },
  guidedReviewTools(){
  if(this.guidedSaving||this.readinessSaving||this.inventorySaving||this.toolInventoryBusy||this.vendorBusy)return;
- this.resetFactoryReference?.();this.modals.projectGuided=false;this.modals.projectDetail=false;this.currentTab="inventory";this.inventoryView="tools";
+ this.resetFactoryReference?.();this.modals.projectGuided=false;this.closeProjectDetail();this.currentTab="inventory";this.inventoryView="tools";
  },
 					planPartMatches(project,part,index) {
 						const req=(project?.partRequirements||[]).find(r=>r.id===project.id+"-plan-part-"+index),key=this.inventoryMatchKey(part.name),pn=this.inventoryMatchKey(req?.partNumber);
@@ -5663,7 +5663,7 @@
 						const next=phases.findIndex(p=>!this.projectGuidedPhaseDone(project,p.id));
 						this.guidedPhaseIndex=next<0?phases.length-1:next;
 						this.guidedResumeDocument(project,phases[this.guidedPhaseIndex]);
-						this.modals.projectDetail=false;this.modals.projectGuided=true;
+						this.closeProjectDetail();this.modals.projectGuided=true;
 						this.factoryOfflineSavedIds=null;this.factoryOfflineSavedVehicle="";this.factoryOfflineObsolete=[];this.factoryOfflineObsoleteStatus="";this.refreshOfflineFactorySaved(project);
 					},
 					async completeGuidedPhase() {
@@ -5810,7 +5810,7 @@
  get reminderLinkIssue(){try{return this.reminderReconciliation.issues.some(l=>l.reminderId===this.reminderDraft?.id);}catch{return true;}},
  get reminderLinkedProject(){try{const link=this.reminderLinkState;return link?this.projects.find(p=>String(p.id)===String(link.projectId))||null:null;}catch{return null;}},
  reminderOriginAvailable(project){try{return !!project?.reminderOrigin&&this.reminderReconciliation.links.some(l=>String(l.projectId)===String(project.id)&&l.reminderId===project.reminderOrigin.reminderId);}catch{return false;}},
- openOriginReminder(project){if(!this.reminderOriginAvailable(project))return;this.modals.projectDetail=false;this.openReminder(project.reminderOrigin.reminderId);},
+ openOriginReminder(project){if(!this.reminderOriginAvailable(project))return;this.closeProjectDetail();this.openReminder(project.reminderOrigin.reminderId);},
  showReminderProject(project){
   this.modals.reminder=false;this.modals.reminderList=false;this.reminderDraft=null;
   const vehicle=this.vehicles.find(v=>String(v.id)===String(project.vehicleId));
@@ -7873,10 +7873,10 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  if(mileage>Number(vehicle.odometer||0))vehicle.odometer=mileage;
  if(plan&&plan.status!=="Cancelled"){Object.assign(plan,{status:"Completed",completedAt:now,completion:100,actualCost:cost,tasks:(plan.tasks||[]).map(task=>({...task,done:true}))});}
  if(!await this.saveToStorage("Project service recorded",{projectId:project.id,serviceLogId:record.id}))throw Error(this.lastSaveError||"Service record could not be saved.");
- this.modals.projectCompletion=false;this.modals.projectDetail=false;this.selectedProject=project;this.selectedMaintenancePlan=plan||null;return true;
+ this.modals.projectCompletion=false;this.closeProjectDetail();this.selectedProject=project;this.selectedMaintenancePlan=plan||null;return true;
  }catch(e){this.logs=priorLogs;restore(project,priorProject);vehicle.odometer=priorOdometer;if(plan)restore(plan,priorPlan);alert(e.message+" No completion was saved.");return false;}finally{this.guidedServiceBusy=false;}
  },
- async saveProjectWorkspace(project) { if(!project)return; const canonical=this.projects.find(item=>String(item.id)===String(project.id)); const target=canonical||project; if(target!==project){ Object.assign(target,project); } if(!Array.isArray(target.partRequirements))target.partRequirements=[]; if(!Array.isArray(target.purchaseOrders))target.purchaseOrders=[]; if(!Array.isArray(target.costEntries))target.costEntries=[]; target.completion=this.projectCompletion(target); target.updatedAt=new Date().toISOString(); target.budget=Math.max(0,Number(target.budget)||0); target.actualCost=this.projectActualCost(target); this.syncProjectMaintenancePlan(target); const saved=await this.saveToStorage(); if(saved){this.selectedProject=target;this.modals.projectDetail=false;} else {alert('Project could not be saved. Your project remains open; try saving again.');} },
+ async saveProjectWorkspace(project) { if(!project)return; const canonical=this.projects.find(item=>String(item.id)===String(project.id)); const target=canonical||project; if(target!==project){ Object.assign(target,project); } if(!Array.isArray(target.partRequirements))target.partRequirements=[]; if(!Array.isArray(target.purchaseOrders))target.purchaseOrders=[]; if(!Array.isArray(target.costEntries))target.costEntries=[]; target.completion=this.projectCompletion(target); target.updatedAt=new Date().toISOString(); target.budget=Math.max(0,Number(target.budget)||0); target.actualCost=this.projectActualCost(target); this.syncProjectMaintenancePlan(target); const saved=await this.saveToStorage(); if(saved){this.selectedProject=target;this.closeProjectDetail();} else {alert('Project could not be saved. Your project remains open; try saving again.');} },
 
 						async generateRepairPlan() {
 							const run=++this.repairPlanRun,vehicleId=this.activeVehicleId,scope=this.repairIntent;
@@ -7959,7 +7959,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
                             this.maintenancePlans=priorPlans.map(p=>linkedIds.has(String(p.id))&&p.status!=="Completed"?{...p,status:"Cancelled",cancelledAt:now,parts:(p.parts||[]).map(r=>({...r,reserved:false}))}:p);
                             this.projects=priorProjects.map(p=>String(p.id)===String(id)?next:p);
                             if(!await this.saveToStorage("Project cancelled",{projectId:id}))throw Error(this.lastSaveError||"Cancellation save failed.");
-                            this.kanbanStatusFilter="Cancelled";this.modals.projectDetail=false;this.selectedProject={};return true;
+                            this.kanbanStatusFilter="Cancelled";this.closeProjectDetail();this.selectedProject={};return true;
                         }catch(e){if(changed){this.projects=priorProjects;this.maintenancePlans=priorPlans;this.inventory=priorStock;}alert(e.message);return false;}
                         finally{this.projectDeleteBusy=false;this.inventorySaving=false;}
                     },
@@ -7990,7 +7990,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
                             this.maintenancePlans=(this.maintenancePlans||[]).map(p=>linkedIds.has(String(p.id))?{...p,projectId:null,status:"Cancelled",cancelledAt:new Date().toISOString()}:p);
                             this.projects=this.projects.filter(p=>String(p.id)!==String(id));
                             if(!await this.saveToStorage('Project deleted',{projectId:id}))throw Error(this.lastSaveError||'Project deletion could not be saved.');
-                            this.modals.projectDetail=false;this.selectedProject={};return true;
+                            this.closeProjectDetail();this.selectedProject={};return true;
                         }catch(e){this.projects=prior;this.maintenancePlans=priorPlans;alert(e.message||'Project deletion failed.');return false;}
                         finally{this.projectDeleteBusy=false;}
                     },
@@ -8512,7 +8512,7 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  },
  openProjectResourceLink(link){
  if(!link||this.projectStockBusy||this.inventorySaving||this.vendorBusy||this.toolInventoryBusy)return;
- this.modals.projectDetail=false;
+ this.closeProjectDetail();
  this.handleSmartSearchResult(link);
  },
  openInventoryRecordLink(link){

@@ -1660,6 +1660,11 @@ async function run(name,launcher){
  await durableCurrent.getByText("1. Synthetic cross-reference operation",{exact:true}).waitFor();
  assert.equal(await guided.locator("[data-guided-step]:visible").count(),2);assert.match(await durableNext.innerText(),/Next stage/i);
  assert.equal(await guided.locator("main").evaluate(el=>el.scrollTop),0);
+ const pageGallery=durableCurrent.locator("[data-guided-page-gallery]");
+ await pageGallery.waitFor({state:"visible"});
+ assert.equal(await pageGallery.evaluate(el=>el.open),true,"Factory page illustrations should be expanded by default");
+ assert.equal((await pageGallery.locator("summary").innerText()).trim(),"Factory procedure illustrations");
+ await page.waitForFunction(()=>{const img=document.querySelector('[data-guided-page-gallery] img');return !!img&&img.complete&&img.naturalWidth>0;});
  // Exact substep illustration uses the protected source modal without advancing work.
  const beforeFigure=await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution));
  const figureButton=durableCurrent.locator("[data-guided-substep-illustration]");

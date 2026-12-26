@@ -4555,6 +4555,7 @@
                     },
                     async manageOfflineFactoryFigures(project,id,action){
                       if(this.factoryFigureBusy||this.factoryReferenceBusy||!this.modals.projectDetail||!this.factoryProjectSources(project).some(s=>s.id===id)||!["save","remove"].includes(action))return;
+                      if(action==="remove"&&!confirm("Remove the saved factory figures for this source from this device?"))return;
                       const projectId=String(project.id),vehicle=project.vehicleId;
                       const current=()=>this.modals.projectDetail&&String(this.selectedProject?.id)===projectId&&this.selectedProject?.vehicleId===vehicle;
                       this.factoryFigureBusy=true;this.factoryFigureSourceId=id;this.factoryFigureStatus="";

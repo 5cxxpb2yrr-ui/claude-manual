@@ -67,7 +67,7 @@ async function readImage(fetcher,descriptor,origin){
  return {id:descriptor.id,label:descriptor.label,path:descriptor.path,extension:descriptor.extension,mime:MIME[descriptor.extension],size,sha256:await digest(bytes),bytes};
 }
 async function verify(record){
- assert(record?.corpusRevision===CORPUS_REVISION&&ROOTS[record.vehicleId]&&typeof record.sourceId==="string"&&record.sourceId.startsWith(record.vehicleId+":page:")&&/^[1-9]\\d*$/.test(record.sourceId.slice((record.vehicleId+":page:").length))&&Array.isArray(record.figures)&&record.figures.length===record.figureCount&&record.figureCount>0&&record.figureCount<=64,"Offline illustration integrity mismatch");
+ assert(record?.corpusRevision===CORPUS_REVISION&&ROOTS[record.vehicleId]&&typeof record.sourceId==="string"&&record.sourceId.startsWith(record.vehicleId+":page:")&&/^[1-9]\d*$/.test(record.sourceId.slice((record.vehicleId+":page:").length))&&Array.isArray(record.figures)&&record.figures.length===record.figureCount&&record.figureCount>0&&record.figureCount<=64,"Offline illustration integrity mismatch");
  let total=0;const paths=new Set();
  for(const f of record.figures){
   assert(f&&typeof f.id==="string"&&typeof f.label==="string"&&safeFigurePath(f.path)&&Object.hasOwn(MIME,f.extension)&&f.path.toLowerCase().endsWith("."+f.extension)&&f.mime===MIME[f.extension]&&!paths.has(f.path),"Offline illustration integrity mismatch");

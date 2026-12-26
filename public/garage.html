@@ -4569,6 +4569,7 @@
                           await store.remove(vehicle,id);
                           if(current())this.factoryFigureStatus="Saved figure package removed.";
                         }
+                        if(current())await this.refreshOfflineFactoryFigures(project);
                       }catch(e){
                         if(current()){
                           const message=String(e?.message||"");

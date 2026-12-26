@@ -2806,7 +2806,7 @@
 			>
 				<div
 					class="garage-detail-panel mn-project-panel w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain bg-zinc-900 border border-purple-500/30 rounded-2xl p-6 shadow-2xl space-y-3 text-xs"
-					@click.away="if(!modals.projectPartsPicker&&!$event.target.closest('[data-project-stock-picker]'))modals.projectDetail = false"
+					@click.away="if(!modals.projectPartsPicker&&!$event.target.closest('[data-project-stock-picker]'))closeProjectDetail()"
 				>
 					<div class="garage-detail-heading mn-project-head"><div class="flex justify-between items-center gap-2">
 						<h3
@@ -2814,7 +2814,7 @@
 							x-text="selectedProject.title"
 						></h3>
 						<button
-							@click="modals.projectDetail = false"
+							@click="closeProjectDetail()"
 							type="button" class="shrink-0 rounded-xl border border-zinc-500 px-4 py-3 font-bold text-white" style="min-height:48px;min-width:76px" aria-label="Close project"
 						>
 							Exit
@@ -5160,19 +5160,26 @@
   const history={status:project?.status||"Recorded service",date:record.date||project?.completedAt,mileage:record.mileage,notes:record.notes,parts:project?.partRequirements||[]};
   return this.openPrintableRepairReview({vehicleId:vehicle.id,repairPlan:plan},false,history);
  },
+ releaseGuidedOfflineFigureUrls(){
+  this.guidedOfflineFigureRun=(this.guidedOfflineFigureRun||0)+1;
+  for(const packageUrls of Object.values(this.guidedOfflineFigureUrls||{}))for(const url of Object.values(packageUrls||{}))if(typeof url==="string"&&url.startsWith("blob:"))URL.revokeObjectURL(url);
+  this.guidedOfflineFigureUrls={};this.guidedOfflineFigureLoading={};this.guidedOfflineFigureErrors={};
+ },
  async ensureGuidedOfflineFigures(project,sourceId){
   if(!project||!sourceId||navigator.onLine||this.guidedOfflineFigureUrls[sourceId]||this.guidedOfflineFigureLoading[sourceId])return;
+  const run=this.guidedOfflineFigureRun||0,projectId=String(project.id);
   this.guidedOfflineFigureLoading[sourceId]=true;this.guidedOfflineFigureErrors[sourceId]="";
   try{
    const {createFactoryFigureStore}=await import("/factory-figure-store.mjs");
    const pack=await createFactoryFigureStore().read(project.vehicleId,sourceId);
+   if(run!==(this.guidedOfflineFigureRun||0)||String(this.selectedProject?.id)!==projectId||!this.modals.projectDetail)return;
    if(!pack){this.guidedOfflineFigureErrors[sourceId]="No saved figure package. Connect and save the figures from the project Manual tab.";return;}
    const urls={};
    for(const figure of pack.figures)urls[figure.path]=URL.createObjectURL(new Blob([figure.bytes],{type:figure.mime}));
    this.guidedOfflineFigureUrls[sourceId]=urls;
   }catch(e){
-   this.guidedOfflineFigureErrors[sourceId]="Saved figures failed integrity validation or are unavailable. Reconnect and save them again.";
-  }finally{this.guidedOfflineFigureLoading[sourceId]=false;}
+   if(run===(this.guidedOfflineFigureRun||0))this.guidedOfflineFigureErrors[sourceId]="Saved figures failed integrity validation or are unavailable. Reconnect and save them again.";
+  }finally{if(run===(this.guidedOfflineFigureRun||0))this.guidedOfflineFigureLoading[sourceId]=false;}
  },
  guidedSubstepIllustrations(project,doc,sub){
   const vehicle=project?.vehicleId;
@@ -7336,7 +7343,10 @@ get inventoryStorage(){return window.MotorNoteInventoryEngine.storageSummary(thi
 						return this.projects.filter(p => p.status === status && (this.projectVehicleScope === 'all' || (this.activeVehicle?.id != null && String(p.vehicleId) === String(this.activeVehicle.id))));
 					},
 
+					closeProjectDetail(){this.releaseGuidedOfflineFigureUrls();this.modals.projectDetail=false;},
+
 					openProjectDetail(proj) {
+                        this.releaseGuidedOfflineFigureUrls();
                         this.projectDetailView = 'overview';
                         this.resetFactoryReference();
                         this.factoryOfflineListRun++;this.factoryOfflineSavedIds=null;this.factoryOfflineSavedVehicle='';this.factoryOfflineListError='';this.factoryOfflineObsolete=[];this.factoryOfflineObsoleteStatus='';

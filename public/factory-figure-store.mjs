@@ -3,6 +3,10 @@ import {CORPUS_REVISION} from "./factory-corpus-adapter.mjs";
 const DB="motornote_factory_figures_v1",STORE="packages";
 const MAX_FIGURE=2*1024*1024,MAX_PACKAGE=8*1024*1024,MAX_PACKAGES=128,MAX_TOTAL=32*1024*1024;
 const MIME=Object.freeze({gif:"image/gif",png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp"});
+const ROOTS=Object.freeze({
+ "scion-xb":"/m/scion-service-manual/2006%20Scion%20xB%20Standard/",
+ "subaru-crosstrek":"/m/subaru-service-manual/2019%20Subaru%20Crosstrek%20Limited/"
+});
 const assert=(v,m)=>{if(!v)throw Error(m);};
 const keyOf=(vehicle,sourceId)=>[CORPUS_REVISION,vehicle,sourceId];
 async function digest(bytes){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");}
@@ -31,7 +35,8 @@ function validateManifest(pack,vehicle,sourceId){
  for(const f of pack.figures){
   assert(f&&typeof f.id==="string"&&typeof f.label==="string"&&typeof f.path==="string"&&f.path.startsWith("images/")&&!/[\\?#:\u0000-\u001f]/.test(f.path)&&f.path.split("/").every(x=>x&&x!=="."&&x!==".."),"Invalid factory illustration path");
   assert(Object.hasOwn(MIME,f.extension)&&f.path.toLowerCase().endsWith("."+f.extension),"Unsupported factory illustration format");
-  assert(typeof f.url==="string"&&f.url.startsWith("/m/")&&!/[?#]/.test(f.url),"Invalid factory illustration URL");
+  const expected=ROOTS[vehicle]+f.path.split("/").map(encodeURIComponent).join("/");
+  assert(typeof f.url==="string"&&f.url===expected,"Foreign or unsafe factory illustration URL");
   assert(!paths.has(f.path),"Duplicate factory illustration path");paths.add(f.path);
  }
 }
@@ -50,6 +55,14 @@ async function readImage(fetcher,descriptor,origin){
  catch(e){await reader.cancel().catch(()=>{});throw e;}finally{reader.releaseLock();}
  assert(size>0,"Empty factory illustration");
  const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.byteLength;}
+ const signature={
+  gif:()=>size>=6&&String.fromCharCode(...bytes.subarray(0,6)).match(/^GIF8[79]a$/),
+  png:()=>size>=8&&[137,80,78,71,13,10,26,10].every((v,i)=>bytes[i]===v),
+  jpg:()=>size>=3&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255,
+  jpeg:()=>size>=3&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255,
+  webp:()=>size>=12&&String.fromCharCode(...bytes.subarray(0,4))==="RIFF"&&String.fromCharCode(...bytes.subarray(8,12))==="WEBP"
+ }[descriptor.extension]();
+ assert(signature,"Factory illustration content signature mismatch");
  return {id:descriptor.id,label:descriptor.label,path:descriptor.path,extension:descriptor.extension,mime:MIME[descriptor.extension],size,sha256:await digest(bytes),bytes};
 }
 async function verify(record){

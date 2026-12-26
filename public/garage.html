@@ -4567,6 +4567,10 @@
                           if(current())this.factoryFigureStatus=result?"Saved "+result.figureCount+" factory figure(s) on this device.":"Source unavailable.";
                         }else{
                           await store.remove(vehicle,id);
+                          if(this.guidedOfflineFigureUrls[id]){
+                            for(const url of Object.values(this.guidedOfflineFigureUrls[id]))URL.revokeObjectURL(url);
+                            delete this.guidedOfflineFigureUrls[id];
+                          }
                           if(current())this.factoryFigureStatus="Saved figure package removed.";
                         }
                         if(current())await this.refreshOfflineFactoryFigures(project);

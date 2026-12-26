@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createFactoryFigureStore} from "../public/factory-figure-store.mjs";
 import {CORPUS_REVISION} from "../public/factory-corpus-adapter.mjs";
+import {readFileSync} from "node:fs";
 const vehicle="scion-xb",sourceId=vehicle+":page:7910",origin="https://motornote.example";
 const pack=(overrides={})=>({schemaVersion:1,corpusRevision:CORPUS_REVISION,vehicleId:vehicle,sourceId,figures:[{id:"G04227375",label:"Generator terminal",path:"images/G04227375.gif",url:"/m/scion-service-manual/2006%20Scion%20xB%20Standard/images/G04227375.gif",extension:"gif",...overrides}]});
 const adapter=(value=pack())=>({prepareOfflineFigures:async()=>value});
@@ -38,4 +39,14 @@ test("figure store rejects image bytes that do not match the declared raster for
 test("figure store requires IndexedDB and never reports success without a committed package",async()=>{
  const store=createFactoryFigureStore({indexedDB:null,origin,fetcher:async()=>new Response(new Uint8Array([71,73,70,56,57,97]),{status:200,headers:{"content-type":"image/gif"}})});
  await assert.rejects(store.save(adapter(),vehicle,sourceId),/IndexedDB required/);
+});
+
+test("offline figure module is pinned and Guided Repair only uses local bytes offline",()=>{
+ const worker=readFileSync(new URL("../scripts/garage-sw.template.js",import.meta.url),"utf8");
+ const garage=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
+ assert.match(worker,/["']\\/factory-figure-store\\.mjs["']/);
+ assert.match(worker,/["']\\/factory-figure-store\\.mjs["']:\\s*\\[["']\\/factory-corpus-adapter\\.mjs["']\\]/);
+ assert.match(garage,/async refreshOfflineFactoryFigures\\(project\\)/);
+ assert.match(garage,/Figures offline-ready \\(verified\\)/);
+ assert.match(garage,/if\\(!navigator\\.onLine\\)[\\s\\S]{0,700}guidedOfflineFigureUrls/);
 });

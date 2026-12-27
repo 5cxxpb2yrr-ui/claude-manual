@@ -28,6 +28,9 @@ test("Preview config rejects missing or duplicate build markers", () => {
 });
 
 test("Preview config refuses personal backup or sync bindings", () => {
-  const unsafe = config.replace('"binding": "MANUALS"', '"binding": "GARAGE_BACKUPS"');
+  const start = config.indexOf('"previews": {');
+  assert.notEqual(start, -1);
+  const unsafe = config.slice(0, start) +
+    config.slice(start).replace('"binding": "MANUALS"', '"binding": "GARAGE_BACKUPS"');
   assert.throws(() => preparePreviewConfig(unsafe, build));
 });

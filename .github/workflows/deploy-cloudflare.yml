@@ -469,8 +469,13 @@ jobs:
               PREVIEW_LOG="$RUNNER_TEMP/motornote-worker-preview.log"
               node scripts/prepare-wrangler-preview.mjs "$BUILD_ID" "$PREVIEW_CONFIG"
               npx --yes wrangler@4.135.0 preview --config "$PREVIEW_CONFIG" --name "$ALIAS" --message "Guided Repair factory figures $BUILD_ID" --ignore-base-config | tee "$PREVIEW_LOG"
-              VERSION_BASE="https://$ALIAS-claude-manual.phillipstg.workers.dev"
-              grep -Fq "$VERSION_BASE" "$PREVIEW_LOG" || { echo "::error::Wrangler did not report the expected protected Preview URL"; exit 1; }
+              # Wrangler reports both a stable alias and a unique deployment URL.
+              # Verify build identity against the unique URL; the alias may briefly serve
+              # the previous deployment while Cloudflare finishes routing the new version.
+              PREVIEW_ALIAS_URL="https://$ALIAS-claude-manual.phillipstg.workers.dev"
+              grep -Fq "Preview URL: $PREVIEW_ALIAS_URL" "$PREVIEW_LOG" || { echo "::error::Wrangler did not report the expected protected Preview alias"; exit 1; }
+              VERSION_BASE="$(sed -nE 's/^Unique Deployment URL: (https:\/\/[a-f0-9]{8}-claude-manual\.phillipstg\.workers\.dev)$/\1/p' "$PREVIEW_LOG" | tail -n 1)"
+              [[ "$VERSION_BASE" =~ ^https://[a-f0-9]{8}-claude-manual\.phillipstg\.workers\.dev$ ]] || { echo "::error::Wrangler did not report a valid unique deployment URL"; exit 1; }
               rm -f "$PREVIEW_CONFIG" "$PREVIEW_LOG"
             else
               UPLOAD_LOG="$(mktemp)"

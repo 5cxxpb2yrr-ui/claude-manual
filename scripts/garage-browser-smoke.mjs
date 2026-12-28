@@ -372,6 +372,7 @@ async function verifyOwnerNeutralStartup(browser,name){
   await editor.waitFor({state:"visible"});
   await editor.getByText("More actions",{exact:true}).click();
   p.once("dialog",d=>d.accept());
+  await editor.getByRole("button",{name:"Create maintenance plan",exact:true}).waitFor({state:"visible"});
   await editor.getByRole("button",{name:"Create repair project",exact:true}).click();
   const projectDialog=p.getByRole("dialog",{name:"Project detail",exact:true});
   await projectDialog.waitFor({state:"visible"});await saved(p);

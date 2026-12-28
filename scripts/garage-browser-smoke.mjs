@@ -341,7 +341,12 @@ async function verifyOwnerNeutralStartup(browser,name){
   await detail.waitFor({state:"visible"});
   await detail.getByRole("button",{name:"Edit record",exact:true}).click();
   await editor.waitFor({state:"visible"});
-  await editor.getByRole("button",{name:"Reopen reminder",exact:true}).click();await saved(p);
+  const reopenState=await app(p,a=>({draftStatus:a.reminderDraft?.status,successor:a.reminderSuccessor?{id:a.reminderSuccessor.id,previousOccurrenceId:a.reminderSuccessor.previousOccurrenceId}:null,record:a.reminderRecords.find(r=>r.title==="Synthetic edited observation")}));
+  assert.equal(reopenState.draftStatus,"resolved","Resolved reminder editor must load the resolved status: "+JSON.stringify(reopenState));
+  assert.equal(reopenState.successor,null,"Non-recurring synthetic reminder must not have a successor: "+JSON.stringify(reopenState));
+  const reopenButton=editor.getByRole("button",{name:"Reopen reminder",exact:true});
+  assert.ok(await reopenButton.isVisible(),"Resolved non-recurring reminder must expose Reopen reminder: "+JSON.stringify(reopenState));
+  await reopenButton.click();await saved(p);
   await chooseModal(inbox.locator('select[x-model="reminderListFilter"]'),"open");
   await inbox.getByRole("button",{name:/Synthetic edited observation/}).waitFor({state:"visible"});
   await inbox.getByRole("button",{name:"Close reminders"}).click();

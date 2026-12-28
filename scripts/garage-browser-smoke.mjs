@@ -337,7 +337,10 @@ async function verifyOwnerNeutralStartup(browser,name){
   const resolvedSearch=await app(p,a=>a.searchGarageRecords('type:reminder status:resolved "Check before diagnosing"').map(r=>({id:r.data.id,group:r.group,target:r.target})));
   assert.equal(resolvedSearch.length,1);assert.equal(resolvedSearch[0].group,"Reminders");
   assert.equal(resolvedSearch[0].target.reminderId,resolvedSearch[0].id);
-  await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
+  await inbox.locator('[data-reminder-id]').filter({hasText:"Synthetic edited observation"}).click();
+  await detail.waitFor({state:"visible"});
+  await detail.getByRole("button",{name:"Edit record",exact:true}).click();
+  await editor.waitFor({state:"visible"});
   await editor.getByRole("button",{name:"Reopen reminder",exact:true}).click();await saved(p);
   await chooseModal(inbox.locator('select[x-model="reminderListFilter"]'),"open");
   await inbox.getByRole("button",{name:/Synthetic edited observation/}).waitFor({state:"visible"});

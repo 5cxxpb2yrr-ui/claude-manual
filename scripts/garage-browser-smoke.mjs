@@ -793,6 +793,25 @@ async function run(name,launcher){
  phase="local synchronization baseline";await verifyBaselineAdoption(page);console.log(name,"matching baseline adoption, historical journal retention and future operation isolation passed");
  phase="verified local original vault";await verifyDocumentVault(page);await verifyCoveredDocumentHistory(page);await verifyLiveDocumentMigration(page);console.log(name,"document vault deduplication, reopen, corruption rejection and checkpoint preservation passed");
  phase="integrated synchronization session";await verifySyncSession(page);console.log(name,"two-device synchronization, lost receipt recovery, stale tab protection and conflict resolution passed");
+
+ phase="Scion spark plug replacement through repair-plan UI";
+ await app(page,async a=>{
+  const old=window.fetch;window.__sparkFixtureFetch=old;
+  const page=(title,inner)=>'<div class="main"><h1>'+title+'</h1>'+inner+'</div>',criteria=page("Spark Plugs","<p>Condition reference only — replace if damaged.</p>");
+  const tree={c:[{n:"Engine Performance",c:[{n:"Ignition System",c:[{n:"Ignition (1NZ-FE)",c:[{n:"Ignition System",c:[{n:"On-Vehicle Inspection",p:3364}]},{n:"Ignition Coil",c:[{n:"Ignition Coil: Removal",p:3366},{n:"Ignition Coil: Installation",p:3367}]}]}]}]},{n:"General Information",c:[{n:"Map - Engine Performance & Maintenance",c:[{n:"Spark Plugs",p:3737},{n:"Spark Plugs",p:4851},{n:"Spark Plugs",p:9054},{n:"Spark Plugs",p:9394}]}]}]};
+  const op=(label,text)=>'<ol class="ARABICNUM"><li><span class="clsEmphBOLD">'+label+'</span><p>'+text+'</p></li></ol>';
+  const pages={3364:page("On-Vehicle Inspection",'<ol class="ARABICNUM"><li><span class="clsEmphBOLD">CHECK IGNITION COIL</span><p>Diagnostic fixture not replacement.</p></li><li><span class="clsEmphBOLD">INSPECT SPARK PLUG</span><ol class="LOWERALPHA"><li>Using a 16 mm plug wrench, remove the 4 spark plugs.<img src="../images/fixture-remove.gif"></li><li>Clean old plugs.</li><li>DENSO K16R-U or NGK BKR5EYA.</li><li>Gap 0.7 to 0.8 mm.<img src="../images/fixture-gap.gif"></li><li>Using a 16 mm plug wrench, install the 4 spark plugs. Torque 18 N*m.</li></ol></li></ol>'),3366:page("Ignition Coil: Removal",op("REMOVE IGNITION COIL","Remove 4 ignition coils.")),3367:page("Ignition Coil: Installation",op("INSTALL IGNITION COIL","Install 4 ignition coils. Torque 9.0 N*m and 7.0 N*m.")),3737:criteria,4851:criteria,9054:criteria,9394:criteria};
+  window.fetch=async (input,opts)=>{const u=typeof input==="string"?input:input.url;if(u==="/api/navigation/scion-repair.json")return new Response(JSON.stringify(tree));const match=/\/scion-service-manual\/.*\/(\d+)\.html$/.exec(u||"");if(match&&pages[match[1]])return new Response(pages[match[1]]);return old(input,opts);};
+  window.__sparkPrior={activeVehicleId:a.activeVehicleId,repairIntent:a.repairIntent,repairPlan:a.repairPlan,repairPlanError:a.repairPlanError,projectCreationMode:a.projectCreationMode,pendingRepairProjectDraft:a.pendingRepairProjectDraft,modal:a.modals.newProject};
+  a.activeVehicleId="scion-xb";a.projectCreationMode="guided";a.pendingRepairProjectDraft=null;a.repairIntent="";a.repairPlan=null;a.modals.newProject=true;
+ });
+ try{
+  await page.getByPlaceholder("I need to replace the oxygen sensors in my Subaru…").fill("Spark plug replacement");
+  await page.getByRole("button",{name:"Generate repair plan →",exact:true}).click();
+  await page.getByText("Spark plugs (DENSO K16R-U or NGK BKR5EYA) × 4",{exact:true}).waitFor({state:"visible"});
+  const result=await app(page,a=>{const p=a.repairPlan,phase=window.MotorNoteRepairPlanner.buildGuidedPhases(p).find(x=>x.id==="manual-work");return {docs:window.MotorNoteRepairPlanner.guidedPrimaryDocumentSequence(p,phase).map(x=>x.doc.route),aliases:p.documents.find(x=>x.title==="Spark Plugs").alternateSources.length,parts:p.parts[0].quantity,diagnostics:JSON.stringify(p.documents.find(x=>x.sparkOperation==="plug-excerpt").structuredSteps).includes("Diagnostic fixture")};});
+  assert.deepEqual(result,{docs:["#/v/1/0/3366","#/v/1/0/3364","#/v/1/0/3367"],aliases:3,parts:4,diagnostics:false});
+ }finally{await app(page,a=>{window.fetch=window.__sparkFixtureFetch;const prior=window.__sparkPrior;a.activeVehicleId=prior.activeVehicleId;a.repairIntent=prior.repairIntent;a.repairPlan=prior.repairPlan;a.repairPlanError=prior.repairPlanError;a.projectCreationMode=prior.projectCreationMode;a.pendingRepairProjectDraft=prior.pendingRepairProjectDraft;a.modals.newProject=prior.modal;delete window.__sparkFixtureFetch;delete window.__sparkPrior;});}
  phase="reviewed inventory deletion recovery";
  const deletionContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
  try{

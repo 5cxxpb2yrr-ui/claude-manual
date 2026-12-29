@@ -8,7 +8,7 @@ const linkedPlans=html.slice(html.indexOf("projectLinkedPlans(project){"),html.i
 function fixture(confirmResult=true){
  const alerts=[];
  const mock=new Function("confirm","alert","return ({"+scope+linkedPlans+deletion+"})")(()=>confirmResult,m=>alerts.push(m));
- Object.assign(mock,{projects:[{id:1,title:"Dummy",vehicleId:"s",status:"Planned"},{id:2,title:"Other",vehicleId:"x",status:"Planned"}],maintenancePlans:[],activeVehicle:{id:"s"},projectVehicleScope:"selected",modals:{projectDetail:true},getPersistableState:()=>({}),createSafetySnapshot:async()=>true,saveToStorage:async()=>true});
+ Object.assign(mock,{projects:[{id:1,title:"Dummy",vehicleId:"s",status:"Planned"},{id:2,title:"Other",vehicleId:"x",status:"Planned"}],maintenancePlans:[],activeVehicle:{id:"s"},projectVehicleScope:"selected",modals:{projectDetail:true},closeProjectDetail(){this.modals.projectDetail=false;},getPersistableState:()=>({}),createSafetySnapshot:async()=>true,saveToStorage:async()=>true});
  return {mock,alerts};
 }
 test("project board and counts respect selected vehicle with explicit all vehicles override",()=>{

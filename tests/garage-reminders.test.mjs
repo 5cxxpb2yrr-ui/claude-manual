@@ -206,3 +206,25 @@ test("recurring occurrence edits preserve historical scope while allowing schedu
  assert.throws(()=>R.validate([restored[1],restored[2]],vs),/history link/);
  assert.throws(()=>R.validate([...restored,{...restored[2],id:"r4"}],vs),/duplicate recurring successor/);
 });
+
+test("observation suggestions are derived from the individual record and remain optional prompts",()=>{
+ const r={title:"Alternator squealing",note:"Noise on cold start with battery light"};
+ const result=R.suggestions(r);
+ assert.ok(result.some(x=>x.id==="sound-conditions"));
+ assert.ok(result.some(x=>x.id==="electrical-evidence"));
+ assert.ok(result.every(x=>x.optional===true&&x.source==="Recorded title and notes"));
+ assert.equal(JSON.stringify(r),JSON.stringify({title:"Alternator squealing",note:"Noise on cold start with battery light"}));
+});
+test("suggestions stay general when an observation has no recognized symptom and never invent a diagnosis",()=>{
+ const result=R.suggestions({title:"Something feels different",note:"Not sure when it happens"});
+ assert.equal(result.length,1);
+ assert.equal(result[0].id,"observation-detail");
+ assert.match(result[0].prompt,/what happened, when and under what conditions/i);
+ assert.ok(!/replace|failed component|diagnosed/i.test(result.map(x=>x.title+" "+x.reason+" "+x.prompt).join(" ")));
+});
+test("safety-sensitive observation suggestions include safe handling boundaries",()=>{
+ const hot=R.suggestions({title:"Overheating",note:"Steam near coolant cap"});
+ assert.match(hot.find(x=>x.id==="temperature-event").prompt,/never open a hot cooling system/i);
+ const code=R.suggestions({title:"Check engine light P0420",note:"Code stored"});
+ assert.match(code.find(x=>x.id==="warning-code").prompt,/Avoid clearing codes/i);
+});

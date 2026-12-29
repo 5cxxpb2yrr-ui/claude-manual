@@ -306,7 +306,7 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
     if(role==="component"&&String(p.title).includes(":")&&norm(p.title)!==norm(facts.title))throw Error("Factory page title does not match navigation: "+p.title+" / "+facts.title);
    let steps=engine.extractFactoryListSteps?.(html)||[],sparkOperation=null,illustrations=pageIllustrations(html),originalTitle=facts.title,aliases=[];
    if(spark){
-    const key=JSON.stringify([norm(textOf(html)),illustrations.map(x=>x.replace(/^\.\.\//,"")).sort()]);
+    const key=JSON.stringify([textOf(html),illustrations.map(x=>x.replace(/^\.\.\//,"")).sort()]);
     if(contentKeys.has(key)){contentKeys.get(key).alternateSources.push({page:p.page,route});return;}
     if(p.sparkRole==="plug-excerpt"){
      const excerpt=norm(originalTitle)==="on vehicle inspection"?sparkExcerpt(html):null;if(!excerpt)throw Error("Exact spark plug replacement subsection not verified.");
@@ -617,6 +617,20 @@ function assertFactoryHistoryCompatible(oldDocs,newDocs,recorded={},recordedSubs
 async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.LifeOSRepairEngine,recorded={},recordedSubsteps={},recordedLinks={}}={}){
  const cfg=configs[plan?.vehicleId];if(!cfg||!engine||!plan.documents?.length)throw Error("Saved factory plan unavailable.");
  const documents=[],changes=[];
+ if(scionSparkReplacement(plan.vehicleId,plan.scope)){
+  if(!sparkCoverage(plan)?.complete)throw Error("Older inspection-only spark plug plan needs a newly reviewed replacement plan; recorded history is retained.");
+  const fresh=await generate({vehicleId:plan.vehicleId,scope:plan.scope,fetcher,engine});
+  if(!sparkCoverage(fresh)?.complete)throw Error("Fresh spark plug replacement evidence is incomplete.");
+  const identity=d=>JSON.stringify([d.id,d.route,d.title,d.originalTitle,d.sparkOperation]);
+  if(JSON.stringify(plan.documents.map(identity))!==JSON.stringify(fresh.documents.map(identity)))throw Error("Spark plug source identity changed; review replacement plan manually.");
+  for(let i=0;i<plan.documents.length;i++){
+   const old=plan.documents[i],next=fresh.documents[i];
+   documents.push({...old,steps:next.steps,structuredSteps:next.structuredSteps,pageIllustrations:next.pageIllustrations,alternateSources:next.alternateSources});
+   if(JSON.stringify(old.structuredSteps||[])!==JSON.stringify(next.structuredSteps||[]))changes.push({id:old.id,title:old.title,before:old.steps?.length||0,after:next.steps.length,substeps:next.structuredSteps.reduce((n,s)=>n+(s.substeps?.length||0),0)});
+  }
+  assertFactoryHistoryCompatible(plan.documents,documents,recorded,recordedSubsteps,recordedLinks);
+  return {plan:{...plan,documents},changes};
+ }
  for(const doc of plan.documents){
   const match=new RegExp("^#/v/"+cfg.vi+"/0/(\\d+)$").exec(doc.route||"");
   if(!match||doc.sourcePath!==doc.route.slice(1))throw Error("Saved source identity requires manual review: "+doc.title);

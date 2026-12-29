@@ -15,7 +15,10 @@ function resolveSections(tree,scope,scionRearBrakes=false){
  // Require an exact component ancestor and explicit operation; never treat
  // generic inspection-reference tables as executable replacement instructions.
  const sideGroups=new Map(), keyOfPart=s=>norm(s).split(" ").filter(w=>w&&!stop.has(w)).map(w=>w.replace(/s$/,"")).join(" ");
- const wantedPart=words.join(" ");
+ const operationWord=/^(?:replace\w*|replac\w*|change\w*|remove\w*|install\w*|inspect\w*|check\w*|test\w*|service|repair|fix|disassembl\w*|reassembl\w*|assembl\w*|component\w*|specification\w*)$/i;
+ const wantedPart=words.filter(w=>!operationWord.test(w)).join(" ");
+ const wantsReplacement=/\b(?:replac\w*|chang\w*)\b/i.test(query)||/\bremov\w*\b/i.test(query)&&/\binstall\w*\b/i.test(query);
+ const operationIntent=wantsReplacement?["Removal","Installation"]:/\bremov\w*\b/i.test(query)?["Removal"]:/\binstall\w*\b/i.test(query)?["Installation"]:[];
  function sideScan(n,path=[]){for(const c of n.c||[]){
   const trail=[...path,String(c.n||"")];if(c.c)sideScan(c,trail);
   if(!Number.isSafeInteger(c.p)||c.p<=0||/other variant|different variant|labor times|specifications|map -|diagnostic trouble/i.test(trail.join(" ")))continue;
@@ -26,8 +29,10 @@ function resolveSections(tree,scope,scionRearBrakes=false){
   if(!group.pages.some(p=>p.operation===operation&&norm(p.title)===norm(label)))group.pages.push({page:c.p,title:label,operation,nestedSide:true});
   sideGroups.set(key,group);
  }}
- sideScan(tree);
- const completeSide=[...sideGroups.values()].filter(g=>["Removal","Installation"].every(op=>g.pages.filter(p=>p.operation.toLowerCase()===op.toLowerCase()).length>=2)).sort((a,b)=>b.pages.length-a.pages.length);
+ if(operationIntent.length&&wantedPart)sideScan(tree);
+ const completeSide=[...sideGroups.values()].map(g=>({...g,pages:g.pages.filter(p=>operationIntent.includes(p.operation))}))
+  .filter(g=>operationIntent.length&&operationIntent.every(op=>g.pages.filter(p=>p.operation.toLowerCase()===op.toLowerCase()).length>=2))
+  .sort((a,b)=>b.pages.length-a.pages.length||a.path.length-b.path.length);
  if(completeSide.length)return [completeSide[0]];
  const sections=new Map();
  function walk(n,path){for(const c of n.c||[]){if(c.p===undefined){walk(c,[...path,c.n]);continue;}
@@ -192,7 +197,7 @@ function structuredFactorySteps(steps,doc,engine){
   const title=String(step.title||""),detail=String(step.detail||""),instruction=String(step.instruction||title+(detail?"\n"+detail:""));
   const id=doc.id+":"+step.id;
   const torque=(engine?.extractTorque?.(detail)||[]).map(t=>({value:t.value,unit:t.unit,evidence:t.context,review:"candidate",executionEnabled:false}));
-  return {id,number:step.number,title,instruction,detail,references:(step.references||[]).filter(ref=>Number.isSafeInteger(ref.page)&&ref.page>0).map(ref=>({page:ref.page,label:ref.label,route:doc.route.replace(/\d+$/,String(ref.page)),review:"candidate",executionEnabled:false})),substeps:(step.substeps||[]).map(sub=>({...sub,source:{documentId:doc.id,page:doc.page,route:doc.route,sourceLabel:doc.sourceLabel},review:"candidate",executionEnabled:false,torqueAssociations:stepTorqueAssociations(sub.detail,doc,engine),resources:stepResources("",sub.detail,doc,engine)})),safetyCritical:!!step.safetyCritical,requiresPrevious:!!step.requiresPrevious,
+  return {id,number:step.number,title,instruction,detail,...(Array.isArray(step.images)?{images:step.images}:{}),references:(step.references||[]).filter(ref=>Number.isSafeInteger(ref.page)&&ref.page>0).map(ref=>({page:ref.page,label:ref.label,route:doc.route.replace(/\d+$/,String(ref.page)),review:"candidate",executionEnabled:false})),substeps:(step.substeps||[]).map(sub=>({...sub,source:{documentId:doc.id,page:doc.page,route:doc.route,sourceLabel:doc.sourceLabel},review:"candidate",executionEnabled:false,torqueAssociations:stepTorqueAssociations(sub.detail,doc,engine),resources:stepResources("",sub.detail,doc,engine)})),safetyCritical:!!step.safetyCritical,requiresPrevious:!!step.requiresPrevious,
    source:{documentId:doc.id,page:doc.page,route:doc.route,sourceLabel:doc.sourceLabel,quote:title,detail,matchMode:counts.get(norm(title))===1?"unique-heading":"full-page"},
    torqueCandidates:torque,torqueAssociations:stepTorqueAssociations(detail,doc,engine),resources:stepResources(title,detail,doc,engine),review:"candidate",executionEnabled:false};
  });
@@ -240,31 +245,82 @@ function preciseToolEvidence(text,source){
  }
  return [...out.values()].slice(0,40);
 }
+
+const scionSparkReplacement=(vehicle,scope)=>vehicle==="scion-xb"&&/\bspark plugs?\b/.test(norm(scope))&&/\b(?:replac\w*|chang\w*)\b/.test(norm(scope))&&!/\b(?:coil|injector|alternator|brake|oil|diagnos\w*|inspect\w*|test\w*)\b/.test(norm(scope));
+function scionSparkSources(tree){
+ const selected=new Map(),criteria=[];
+ const wanted=new Map([["ignition coil removal","coil-remove"],["on vehicle inspection","plug-excerpt"],["ignition coil installation","coil-install"],["service data","gap-reference"],["torque specifications","torque-reference"]]);
+ function scan(n,path=[]){for(const c of n.c||[]){
+  const t=[...path,String(c.n||"")],labels=t.map(norm);
+  if(c.c)scan(c,t);
+  if(!Number.isSafeInteger(c.p)||c.p<1)continue;
+  if(labels.at(-1)==="spark plugs"&&labels.some(x=>/routine inspection|map engine performance/.test(x)))criteria.push({page:c.p,title:c.n,sparkRole:"criteria"});
+  if(labels[0]!=="engine performance"||labels[1]!=="ignition system")continue;
+  const kind=wanted.get(labels.at(-1));
+  if(!kind||!labels.some(x=>x==="ignition 1nz fe"||x==="ignition system 1nz fe"))continue;
+  if(kind==="plug-excerpt"&&labels.at(-2)!=="ignition system"||kind.startsWith("coil-")&&labels.at(-2)!=="ignition coil")continue;
+  if(!selected.has(kind)||c.p<selected.get(kind).page)selected.set(kind,{page:c.p,title:c.n,sparkRole:kind});
+ }}
+ scan(tree);
+ return [...["coil-remove","plug-excerpt","coil-install","gap-reference","torque-reference"].map(k=>selected.get(k)).filter(Boolean),...criteria.sort((a,b)=>a.page-b.page)];
+}
+const textOf=html=>String(html||"").replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ").replace(/\s+/g," ").trim();
+function sparkExcerpt(html){
+ const body=mainHtml(html),match=/<li>\s*<span[^>]*>\s*INSPECT SPARK PLUG\s*<\/span>\s*<ol[^>]*>([\s\S]*?)<\/ol>/i.exec(body);
+ if(!match)return null;
+ const items=[...match[1].matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map(m=>({html:m[1],text:textOf(m[1])}));
+ const remove=items.find(x=>/\b16\s*mm\s+plug wrench\b.*\bremove\s+the\s+4\s+spark plugs\b/i.test(x.text)),install=items.find(x=>/\b16\s*mm\s+plug wrench\b.*\binstall\s+the\s+4\s+spark plugs\b/i.test(x.text)&&/\b18\s*N\s*[·*m]?\s*m\b/i.test(x.text)),gap=items.find(x=>/\b0\.7\s+to\s+0\.8\s*mm\b/i.test(x.text)),part=items.find(x=>/DENSO\s+K16R-U/i.test(x.text)&&/NGK\s+BKR5EYA/i.test(x.text));
+ if(!remove||!install||!gap||!part)return null;
+ const steps=[remove,gap,install].map((item,i)=>({id:"spark-excerpt-"+i,number:i+1,title:["Remove four spark plugs","Verify new plug gap","Install four spark plugs"][i],detail:item.text,images:pageIllustrations(item.html)}));
+ return {steps,images:[...new Set(steps.flatMap(s=>s.images))],parts:[{name:"Spark plugs (DENSO K16R-U or NGK BKR5EYA)",relationship:"required",quantity:4,partNumberCandidates:["K16R-U","BKR5EYA"]}],sourceText:[remove.text,gap.text,install.text].join("\n")};
+}
+function sparkCoverage(plan){
+ if(!scionSparkReplacement(plan?.vehicleId,plan?.scope))return null;
+ const docs=plan.documents||[],roles=["coil-remove","plug-excerpt","coil-install"],work=roles.map(k=>docs.find(d=>d.sparkOperation===k));
+ return {complete:work.every(d=>d&&d.structuredSteps?.length)&&work[1]?.structuredSteps?.length===3,work:work.filter(Boolean)};
+}
 async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRepairEngine}){
  const cfg=configs[vehicleId];if(!cfg)throw Error("No supported factory manual for this vehicle.");
  if(!engine)throw Error("Repair extraction engine is unavailable.");
  const text=String(scope||"").trim();if(!text)throw Error("Describe the repair first.");
  const get=async path=>{const r=await fetcher(path,{credentials:"same-origin"});if(!r.ok)throw Error("Source unavailable: "+path);return r;};
  const scionRearBrakes=vehicleId==="scion-xb"&&rearBrakeScope(text);
- const tree=await(await get("/api/navigation/"+cfg.tree)).json(),sections=resolveSections(tree,text,scionRearBrakes);
+ const tree=await(await get("/api/navigation/"+cfg.tree)).json(),spark=scionSparkReplacement(vehicleId,text),sparkSources=spark?scionSparkSources(tree):[],sections=spark?[{component:"Spark plugs",pages:sparkSources}]:resolveSections(tree,text,scionRearBrakes);
  if(!sections.length)throw Error("No matching component sections. Try a specific component name, such as oxygen sensor or alternator.");
- const pages=new Map(),unavailable=[];
+ const pages=new Map(),unavailable=[],contentKeys=new Map();
  const read=async(p,role,component)=>{
+  if(spark&&["criteria","gap-reference","torque-reference"].includes(p.sparkRole))role="support";
   if(pages.has(p.page))return;
   const url="/m/"+[cfg.manual,cfg.folder,"pages",p.page+".html"].map(encodeURIComponent).join("/");
   const route="#/v/"+cfg.vi+"/0/"+p.page;
-  try{const html=mainHtml(await(await get(url)).text()),facts=engine.extractProcedure(html);
+  try{const html=mainHtml(await(await get(url)).text());let facts=engine.extractProcedure(html);
    if(!facts.title||facts.title==="Manual procedure")throw Error("Missing factory title");
-   if(role==="component"&&p.nestedSide&&!((` ${norm(facts.title)} `).includes(` ${norm(component)} `)||norm(facts.title)===norm(p.title)))throw Error("Nested operation identity could not be verified: "+facts.title);
+   const nestedTitle=norm(facts.title),sideTitle=norm(p.title),operationTitle=norm(p.operation||"");
+   const sideAliases=/^(?:rh|right)(?: side)?$/i.test(p.title)?["rh side","right side"]:/^(?:lh|left)(?: side)?$/i.test(p.title)?["lh side","left side"]:[sideTitle];
+   const nestedSideMatch=nestedTitle===sideTitle||sideAliases.some(label=>nestedTitle.includes(label)&&nestedTitle.includes(operationTitle));
+   if(role==="component"&&p.nestedSide&&!((` ${nestedTitle} `).includes(` ${norm(component)} `)||nestedSideMatch))throw Error("Nested operation identity could not be verified: "+facts.title);
 
    // Compare explicit component-operation titles when the navigation contains one.
    // Generic index labels and supporting-link captions are not document identities.
    if(role==="component"&&p.direct&&!(` ${norm(facts.title)} `).includes(` ${norm(component)} `))throw Error("Direct component page identity could not be verified: "+facts.title);
     if(role==="component"&&String(p.title).includes(":")&&norm(p.title)!==norm(facts.title))throw Error("Factory page title does not match navigation: "+p.title+" / "+facts.title);
-   const steps=engine.extractFactoryListSteps?.(html)||[];
+   let steps=engine.extractFactoryListSteps?.(html)||[],sparkOperation=null,illustrations=pageIllustrations(html),originalTitle=facts.title,aliases=[];
+   if(spark){
+    const key=JSON.stringify([textOf(html),illustrations.map(x=>x.replace(/^\.\.\//,"")).sort()]);
+    if(contentKeys.has(key)){contentKeys.get(key).alternateSources.push({page:p.page,route});return;}
+    if(p.sparkRole==="plug-excerpt"){
+     const excerpt=norm(originalTitle)==="on vehicle inspection"?sparkExcerpt(html):null;if(!excerpt)throw Error("Exact spark plug replacement subsection not verified.");
+     facts={...facts,title:"Spark plug removal and installation — excerpt from On-Vehicle Inspection",pageText:excerpt.sourceText,parts:[],toolReferences:[],toolDetails:[],warnings:[],torqueSpecs:[]};steps=excerpt.steps;illustrations=excerpt.images;sparkOperation=p.sparkRole;
+    }else if(["coil-remove","coil-install"].includes(p.sparkRole)){
+     const expected=p.sparkRole==="coil-remove"?"Ignition Coil: Removal":"Ignition Coil: Installation";
+     if(norm(facts.title)!==norm(expected)||!steps.length||!/\b4\s+(?:ignition coils|bolts)\b/i.test(textOf(html)))throw Error("Ignition-coil access procedure not verified.");sparkOperation=p.sparkRole;
+    }else steps=[];
+    if(sparkOperation===null)role="support";
+    contentKeys.set(key,{alternateSources:aliases});
+   }
    const requiresSteps=role==="component"&&(p.nestedSide||scionRearBrakes&&/disassembly|inspection|reassembly/i.test(p.title)||vehicleId==="scion-xb"&&/\b(?:generator|alternator)\s*:\s*(?:removal|installation)\s*$/i.test(facts.title));
    if((requiresSteps||p.direct&&/\b(replac\w*|chang\w*|new)\b/i.test(text))&&!steps.length)unavailable.push({page:p.page,title:p.title,reason:"Complete numbered factory outline could not be extracted; consult full source."});
-   pages.set(p.page,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,title:facts.title,component,role,route,sourcePath:route.slice(1),sourceLabel:"Factory manual #"+p.page,url,facts,steps:steps.map(s=>({number:s.number,title:s.title})),structuredSteps:structuredFactorySteps(steps,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,route,title:facts.title,sourceLabel:"Factory manual #"+p.page},engine),links:supportingLinks(html,scionRearBrakes),pageIllustrations:pageIllustrations(html)});
+   pages.set(p.page,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,title:facts.title,component,role,route,sourcePath:route.slice(1),sourceLabel:"Factory manual #"+p.page,url,facts,steps:steps.map(s=>({number:s.number,title:s.title})),structuredSteps:structuredFactorySteps(steps,{id:"factory-"+cfg.vi+"-"+p.page,page:p.page,route,title:facts.title,sourceLabel:"Factory manual #"+p.page},engine).map(s=>sparkOperation==="plug-excerpt"?{...s,source:{...s.source,matchMode:"full-page"}}:s),links:spark?[]:supportingLinks(html,scionRearBrakes),pageIllustrations:illustrations,...(spark?{originalTitle,sparkOperation,alternateSources:aliases}: {})});
   }catch(e){unavailable.push({page:p.page,title:p.title,reason:e.message});}
  };
  for(const section of sections){
@@ -276,12 +332,16 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
  const refs=[...new Map([...pages.values()].flatMap(p=>p.links).map(p=>[p.page,p])).values()].filter(p=>!pages.has(p.page));
  for(const p of refs.slice(0,12))await read(p,"support","Supporting procedure");
  for(const p of refs.slice(12))unavailable.push({page:p.page,title:p.title,reason:"Additional supporting reference requires review; automatic document limit reached."});
- if(!pages.size)throw Error("No factory procedure could be loaded. No plan was generated.");
+ if(!pages.size&&!spark)throw Error("No factory procedure could be loaded. No plan was generated.");
+ if(spark&&!sparkCoverage({vehicleId,scope:text,documents:[...pages.values()]}).complete)unavailable.push({title:"Spark plug replacement",reason:"Complete factory removal and installation evidence unavailable. Do not execute inspection criteria as a repair."});
  const docs=[...pages.values()],parts=[],tools=new Map(),warnings=[],specs=[];
  const replacement=/\b(replac\w*|chang\w*|new)\b/i.test(text);
  if(replacement&&scionRearBrakes)parts.push({name:"Rear brake shoe set",relationship:"candidate",source:"User scope; confirm shoe fitment and replacement scope. Drum and wheel-cylinder replacement are inspection-dependent.",quantity:1});
- else if(replacement)for(const section of sections)parts.push({name:section.component,relationship:"candidate",source:"User scope; confirm diagnosis and VIN fitment",quantity:1,quantityEvidence:"Draft placeholder; verify actual quantity"});
+ else if(replacement&&!spark)for(const section of sections)parts.push({name:section.component,relationship:"candidate",source:"User scope; confirm diagnosis and VIN fitment",quantity:1,quantityEvidence:"Draft placeholder; verify actual quantity"});
+ if(spark){const plug=docs.find(p=>p.sparkOperation==="plug-excerpt");if(plug){parts.push({name:"Spark plugs (DENSO K16R-U or NGK BKR5EYA)",relationship:"required",source:plug.sourceLabel+" · Toyota OE 90919-01176 catalog; confirm VIN fitment",quantity:4,partNumberCandidates:["90919-01176","K16R-U","BKR5EYA"]});tools.set("16mm-plug",{name:"16 mm spark plug wrench/socket",source:plug.sourceLabel});tools.set("drive-size",{name:"1/4 and 3/8 inch drive ratchets; extensions (length not specified)",source:"1A Auto 2004–06 xB guide · candidate; confirm physical fit"});tools.set("coil-size",{name:"10 mm socket for access fasteners (confirm actual fit)",source:"1A Auto 2004–06 xB guide · candidate, not factory dimensions"});tools.set("torque-wrench",{name:"Torque wrench suitable for 18 N·m plug torque and lower access fasteners",source:"Factory ignition torque references; verify range"});specs.push({text:"Spark plug gap: 0.7–0.8 mm",source:plug.sourceLabel,page:plug.page},{text:"Spark plug installation: 18 N·m (13 ft-lbf)",source:plug.sourceLabel,page:plug.page});}else unavailable.push({title:"Plug part numbers, quantity, socket and torque",reason:"Verified spark plug subsection unavailable."});}
  for(const p of docs){
+  if(spark&&!p.sparkOperation)continue;
+  if(spark&&p.sparkOperation==="coil-install"){const s=p.facts.pageText||"";if(/\b9\.0\s*N\s*[*·]?\s*m\b/i.test(s)&&/\b7\.0\s*N\s*[*·]?\s*m\b/i.test(s))specs.push({text:"Ignition coil bolt: 9.0 N·m",source:p.sourceLabel,page:p.page},{text:"Head cover cap nut: 7.0 N·m",source:p.sourceLabel,page:p.page});}
   for(const item of p.facts.parts||[]){if(!["required","consumable"].includes(item.relationship)||p.role==="support"||(scionRearBrakes&&item.relationship==="required"))continue;if(!parts.some(x=>norm(x.name)===norm(item.name)))parts.push({name:item.name,relationship:item.relationship,source:p.sourceLabel,quantity:1,quantityEvidence:"Draft placeholder; verify actual quantity",partNumberCandidates:[...new Set((item.oem||[]).map(o=>o.partNumber).filter(Boolean))].slice(0,8)});}
   const source=p.facts.pageText||"";
   for(const tool of preciseToolEvidence(source,p.sourceLabel))if(!tools.has(norm(tool.name)))tools.set(norm(tool.name),tool);
@@ -302,13 +362,13 @@ async function generate({vehicleId,scope,fetcher=root.fetch,engine=root.LifeOSRe
   if(scionRearBrakes&&/\blithium soap base glycol grease\b/i.test(source))addPart("Lithium soap base glycol grease (if servicing wheel cylinder)");
   if(scionRearBrakes&&/\bhigh temperature grease\b/i.test(source))addPart("High temperature grease");
   for(const w of p.facts.warnings||[])warnings.push({text:w.text,source:p.sourceLabel});
-  for(const t of p.facts.torqueSpecs||[])specs.push({text:t.values.map(v=>v.value+" "+v.unit).join(" / ")+(scionRearBrakes?" · Verify fastener, applicability and SST condition in source":t.association?" · "+t.association.component+" · "+t.association.fastener:" · Verify fastener in source"),source:p.sourceLabel,page:p.page,context:t.context});
+  for(const t of (spark?[]:p.facts.torqueSpecs||[]))specs.push({text:t.values.map(v=>v.value+" "+v.unit).join(" / ")+(scionRearBrakes?" · Verify fastener, applicability and SST condition in source":t.association?" · "+t.association.component+" · "+t.association.fastener:" · Verify fastener in source"),source:p.sourceLabel,page:p.page,context:t.context});
  }
  if(sections.some(s=>/oxygen.*sensor/i.test(s.component)))tools.set("OBD-II",{name:"OBD-II diagnostic scanner",source:"Suggested diagnostic verification"});
- const tasks=[{name:"Confirm diagnosis, repair scope and part fitment",source:"Preparation"},{name:"Review factory precautions and prepare tools",source:"Preparation"},...docs.filter(p=>/inspection|removal|installation|replacement|service and repair|disassembly|reassembly|bleeding|adjustment/i.test(p.title)).map(p=>({name:(scionRearBrakes?"Review applicable factory steps: ":"Review / perform: ")+p.title,source:p.sourceLabel,route:p.route})),{name:"Verify completed work and record results",source:"Verification"}];
+ const tasks=[{name:"Confirm diagnosis, repair scope and part fitment",source:"Preparation"},{name:"Review factory precautions and prepare tools",source:"Preparation"},...docs.filter(p=>(!spark||p.sparkOperation)&&/inspection|removal|installation|replacement|service and repair|disassembly|reassembly|bleeding|adjustment/i.test(p.title)).map(p=>({name:(scionRearBrakes?"Review applicable factory steps: ":"Review / perform: ")+p.title,source:p.sourceLabel,route:p.route})),{name:"Verify completed work and record results",source:"Verification"}];
  const specificationReview=reviewCrossDocumentTorque(docs);
  const applicabilityReview=discoverApplicabilityReferences(tree,vehicleId,text);
- return {vehicleId,scope:text,specificationReview,applicabilityReview,title:sections.map(s=>s.component).join(" + ")+(replacement?" Replacement":" Repair"),sections:sections.map(s=>s.component),documents:docs.map(p=>({id:p.id,title:p.title,sourceLabel:p.sourceLabel,sourcePath:p.sourcePath,route:p.route,role:p.role,steps:p.steps,structuredSteps:p.structuredSteps,pageIllustrations:p.pageIllustrations,specs:specs.filter(s=>s.page===p.page).map(s=>s.text)})),parts,tools:[...tools.values()],warnings,specs,tasks,unavailable,limitations:[...(scionRearBrakes?["The factory rear-brake section covers the full drum, shoes and wheel-cylinder overhaul. Confirm which operations apply; do not assume cylinder disassembly, hydraulic work or replacement is necessary for a shoe-only job. Review the complete factory documents and diagrams; numbered outlines are references, not an approved job-specific procedure."]:[]),"Candidate parts are not confirmed failures or verified part numbers.","Review factory diagrams, fastener assignments and procedure dependencies before work.","No prices or tool ownership verified."]};
+ return {vehicleId,scope:text,specificationReview,applicabilityReview,title:sections.map(s=>s.component).join(" + ")+(replacement?" Replacement":" Repair"),sections:sections.map(s=>s.component),documents:docs.map(p=>({id:p.id,title:p.title,sourceLabel:p.sourceLabel,sourcePath:p.sourcePath,route:p.route,role:p.role,...(spark?{originalTitle:p.originalTitle,sparkOperation:p.sparkOperation,alternateSources:p.alternateSources}:{}),steps:p.steps,structuredSteps:p.structuredSteps,pageIllustrations:p.pageIllustrations,specs:specs.filter(s=>s.page===p.page).map(s=>s.text)})),parts,tools:[...tools.values()],warnings,specs,tasks,unavailable,limitations:[...(scionRearBrakes?["The factory rear-brake section covers the full drum, shoes and wheel-cylinder overhaul. Confirm which operations apply; do not assume cylinder disassembly, hydraulic work or replacement is necessary for a shoe-only job. Review the complete factory documents and diagrams; numbered outlines are references, not an approved job-specific procedure."]:[]),"Candidate parts are not confirmed failures or verified part numbers.","Review factory diagrams, fastener assignments and procedure dependencies before work.","No prices or tool ownership verified."]};
 }
 
 function chargingReferences(tree){
@@ -382,6 +442,7 @@ function chargingWorkCoverage(plan){
 }
 // Keep safety and all existing sources accessible. This is a UI focus filter, not an applicability or execution decision.
 function guidedPrimaryDocumentSequence(plan,phase){
+ const spark=sparkCoverage(plan);if(spark&&phase?.id==="manual-work")return spark.complete?spark.work.map(doc=>({doc,stage:doc.sparkOperation==="coil-remove"?"Access":doc.sparkOperation==="coil-install"?"Restore access":"Spark plug removal and installation",category:"combined"})):[];
  const all=guidedDocumentSequence(plan,phase);
  if(phase?.id==="readiness"){
   return all.filter(({doc})=>/\b(precaution|precautions|safety|battery|tools and equipment)\b/i.test(doc.title||""));
@@ -403,7 +464,7 @@ function guidedPrimaryDocumentSequence(plan,phase){
 }
 // Phase templates organize evidence; they do not replace factory instructions.
 function buildGuidedPhases(plan){
- if(!plan||!Array.isArray(plan.documents)||!plan.documents.length)return [];
+ if(!plan||!Array.isArray(plan.documents)||(!plan.documents.length&&!scionSparkReplacement(plan.vehicleId,plan.scope)))return [];
  const charging=plan.vehicleId==="scion-xb"&&/\b(alternator|generator)\b/i.test([plan.scope,...(plan.sections||[])].join(" "));
  const docs=charging?orderChargingDocuments(plan.documents):plan.documents,component=docs.filter(d=>d.role==="component"),support=docs.filter(d=>d.role==="support");
  const match=(arr,re)=>arr.filter(d=>re.test(d.title));
@@ -429,7 +490,8 @@ function buildGuidedPhases(plan){
   phase("reassemble","Restore access and power","Follow undercover installation and applicable battery reconnection and initialization instructions. Confirm the vehicle is safely lowered.",[...close,...battery],true));
  }else{
   // Unverified job sequences must not be presented as a prescribed factory order.
-  phases.push(phase("manual-work","Perform verified factory procedure","Use these linked component and support documents to establish the correct procedure sequence for this repair. Confirm dependencies, variants and fastener assignments in the manual; this plan does not infer a safe disassembly or installation order.",docs,true));
+  const spark=sparkCoverage(plan);
+  if(spark)phases.push(phase("manual-work",spark.complete?"Review factory-supported spark plug replacement":"Factory replacement sequence unavailable",spark.complete?"Review the exact coil access, spark plug subsection and reassembly sources. Diagnostics are not part of replacement. Confirm actual tool fitment before work.":"Inspection criteria are reference only. Regenerate or review the exact replacement evidence; do not execute these pages as a replacement.",spark.complete?spark.work:[],true));else phases.push(phase("manual-work","Perform verified factory procedure","Use these linked component and support documents to establish the correct procedure sequence for this repair. Confirm dependencies, variants and fastener assignments in the manual; this plan does not infer a safe disassembly or installation order.",docs,true));
  }
  phases.push(phase("verify","Verify repair and record outcome","Perform appropriate post-repair checks. Record results, installed parts, mileage and actual costs in the Garage project; marking this phase complete does not create a service record.",[...battery,...inspect],true));
  return phases;
@@ -555,6 +617,20 @@ function assertFactoryHistoryCompatible(oldDocs,newDocs,recorded={},recordedSubs
 async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.LifeOSRepairEngine,recorded={},recordedSubsteps={},recordedLinks={}}={}){
  const cfg=configs[plan?.vehicleId];if(!cfg||!engine||!plan.documents?.length)throw Error("Saved factory plan unavailable.");
  const documents=[],changes=[];
+ if(scionSparkReplacement(plan.vehicleId,plan.scope)){
+  if(!sparkCoverage(plan)?.complete)throw Error("Older inspection-only spark plug plan needs a newly reviewed replacement plan; recorded history is retained.");
+  const fresh=await generate({vehicleId:plan.vehicleId,scope:plan.scope,fetcher,engine});
+  if(!sparkCoverage(fresh)?.complete)throw Error("Fresh spark plug replacement evidence is incomplete.");
+  const identity=d=>JSON.stringify([d.id,d.route,d.title,d.originalTitle,d.sparkOperation]);
+  if(JSON.stringify(plan.documents.map(identity))!==JSON.stringify(fresh.documents.map(identity)))throw Error("Spark plug source identity changed; review replacement plan manually.");
+  for(let i=0;i<plan.documents.length;i++){
+   const old=plan.documents[i],next=fresh.documents[i];
+   documents.push({...old,steps:next.steps,structuredSteps:next.structuredSteps,pageIllustrations:next.pageIllustrations,alternateSources:next.alternateSources});
+   if(JSON.stringify(old.structuredSteps||[])!==JSON.stringify(next.structuredSteps||[]))changes.push({id:old.id,title:old.title,before:old.steps?.length||0,after:next.steps.length,substeps:next.structuredSteps.reduce((n,s)=>n+(s.substeps?.length||0),0)});
+  }
+  assertFactoryHistoryCompatible(plan.documents,documents,recorded,recordedSubsteps,recordedLinks);
+  return {plan:{...plan,documents},changes};
+ }
  for(const doc of plan.documents){
   const match=new RegExp("^#/v/"+cfg.vi+"/0/(\\d+)$").exec(doc.route||"");
   if(!match||doc.sourcePath!==doc.route.slice(1))throw Error("Saved source identity requires manual review: "+doc.title);
@@ -577,8 +653,9 @@ async function refreshSavedFactorySteps(plan,{fetcher=root.fetch,engine=root.Lif
 
 /* User-reviewed supplemental guide: a source map, never executable instructions. */
 function guideFactoryRows(plan){
+ const spark=sparkCoverage(plan);if(spark&&!spark.complete)return [];
  const rows=[];
- for(const doc of plan?.documents||[]){
+ for(const doc of (spark?spark.work:plan?.documents||[])){
   if(typeof doc?.id!=="string"||!new RegExp("^#/v/"+configs[plan.vehicleId]?.vi+"/0/[1-9]\\d*$").test(doc.route||"")||doc.sourcePath!==doc.route.slice(1))continue;
   for(const step of doc.structuredSteps||[]){
    if(step.source?.documentId!==doc.id||step.source?.route!==doc.route||!Number.isSafeInteger(Number(step.number))||!step.title)continue;
@@ -651,7 +728,7 @@ function buildPreparationPacket(plan,history=null,readiness=null){
  }));
  const parts=arr(plan.parts).filter(x=>x&&x.name),materials=parts.filter(x=>x.relationship==="consumable");
  const gaps=[];
- if(!docs.length||docs.length!==arr(plan.documents).length||arr(plan.unavailable).length)gaps.push("Factory source coverage requires review.");
+ if(!docs.length||docs.length!==arr(plan.documents).length||arr(plan.unavailable).length)gaps.push("Factory source coverage requires review.");if(scionSparkReplacement(plan.vehicleId,plan.scope)){if(!sparkCoverage(plan).complete)gaps.push("Spark plug removal and installation evidence is incomplete; inspection-only references are not executable.");gaps.push("10 mm and drive sizes come from the vehicle-specific professional guide, not factory dimensions. Extension length remains unspecified; verify actual fit.");}
  if(!parts.length)gaps.push("Parts and materials have not been established.");
  if(!arr(plan.tools).length)gaps.push("Tool requirements have not been established.");
  if(!arr(plan.specs).length)gaps.push("No torque evidence extracted; check applicability in the original source.");
@@ -679,6 +756,11 @@ function supplementalGuideReview(plan){
  const findings=[];
  const scope=norm([plan.scope,plan.title,...(plan.sections||[])].join(" "));
  const add=(kind,title,url,summary)=>findings.push({kind,title,url,summary,review:"candidate",executionEnabled:false,reviewedAt:"2026-12-18"});
+ if(scionSparkReplacement(plan?.vehicleId,plan?.scope)){
+  add("manufacturer-catalog","Toyota genuine spark plug catalog · 2004–06 xB 1NZ-FE","https://www.toyotapartsandservice.com/wp-content/uploads/2023/09/09_SparkPlugs2023_hi.pdf#page=3","OE DENSO K16R-U / Toyota 90919-01176; confirm production/VIN fitment.");
+  add("professional-guide","1A Auto · 2004–06 Scion xB spark plug replacement","https://www.1aauto.com/how-to-replace-spark-plugs-2004-2006-scion-xb/video/57659","Vehicle-specific visual guide lists 10 mm, 5/8 inch plug socket, 1/4 and 3/8 drive ratchets and extensions. Use factory plug gap and torque; verify actual fit, extension length not stated.");
+  return {status:"supplemental-review-required",findings};
+ }
  if(scionOilMissionProfile(plan)){
   add("factory-manual-mirror","2006 Scion xB — oil and filter replacement","https://charm.li/Scion/2006/xB%20L4-1.5L%20%281NZ-FE%29/Repair%20and%20Diagnosis/Maintenance/Filters/Oil%20Filter/Service%20and%20Repair/","Spin-on filter; filter 17.2 N·m (13 ft-lb), drain plug 37.5 N·m (28 ft-lb), and a new drain gasket. Confirm original manual conditions and actual fasteners.");
   add("factory-capacity","2006 Scion xB — engine oil capacities","https://charm.li/Scion/2006/xB%20L4-1.5L%20%281NZ-FE%29/Repair%20and%20Diagnosis/Maintenance/Fluids/Engine%20Oil/Specifications/Capacity%20Specifications/","Reference refill with filter 3.9 US qt (3.7 L); final level verified by dipstick.");

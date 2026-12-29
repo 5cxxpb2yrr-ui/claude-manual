@@ -304,23 +304,49 @@ async function verifyOwnerNeutralStartup(browser,name){
   assert.equal(await editor.getByLabel("Reminder",{exact:true}).inputValue(),"Synthetic UI observation");
   await editor.getByRole("button",{name:"Close reminder",exact:true}).click();
   await p.getByRole("button",{name:/Reminders & observations/}).click();
-  const inbox=p.getByRole("dialog",{name:"Reminders",exact:true});
-  await inbox.getByRole("button",{name:/Synthetic UI observation/}).click();
+  const inbox=p.getByRole("dialog",{name:"Reminders and observations",exact:true});
+  const observationCard=inbox.locator('[data-reminder-id]').filter({hasText:"Synthetic UI observation"});
+  await observationCard.waitFor({state:"visible"});
+  assert.match(await observationCard.innerText(),/Check before diagnosing/);
+  assert.match(await observationCard.innerText(),/Observation/);
+  await observationCard.click();
+  const detail=p.getByRole("dialog",{name:"Observation details and suggestions",exact:true});
+  await detail.waitFor({state:"visible"});
+  await detail.getByRole("heading",{name:"Synthetic UI observation",exact:true}).waitFor({state:"visible"});
+  await detail.getByText("Check before diagnosing",{exact:true}).waitFor({state:"visible"});
+  await detail.getByRole("heading",{name:"Suggestions from this record",exact:true}).waitFor({state:"visible"});
+  await detail.getByRole("button",{name:"Edit record",exact:true}).click();
   await editor.waitFor({state:"visible"});
   assert.equal(await editor.getByLabel("Observation / notes").inputValue(),"Check before diagnosing");
   await editor.getByLabel("Reminder",{exact:true}).fill("Synthetic edited observation");
   await editor.getByRole("button",{name:"Save reminder",exact:true}).click();await saved(p);
-  await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
+  const editedCard=inbox.locator('[data-reminder-id]').filter({hasText:"Synthetic edited observation"});
+  await editedCard.waitFor({state:"visible"});
+  await editedCard.click();
+  await detail.waitFor({state:"visible"});
+  await detail.getByRole("button",{name:"Edit record",exact:true}).click();
+  await editor.waitFor({state:"visible"});
   await editor.getByRole("button",{name:"Snooze 1 hour",exact:true}).click();await saved(p);
-  await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
+  await editedCard.click();
+  await detail.waitFor({state:"visible"});
+  await detail.getByRole("button",{name:"Edit record",exact:true}).click();
+  await editor.waitFor({state:"visible"});
   // Done is a single action, not a maintenance-complete action.
   await editor.getByRole("button",{name:"Done",exact:true}).click();await saved(p);
   await chooseModal(inbox.locator('select[x-model="reminderListFilter"]'),"resolved");
   const resolvedSearch=await app(p,a=>a.searchGarageRecords('type:reminder status:resolved "Check before diagnosing"').map(r=>({id:r.data.id,group:r.group,target:r.target})));
   assert.equal(resolvedSearch.length,1);assert.equal(resolvedSearch[0].group,"Reminders");
   assert.equal(resolvedSearch[0].target.reminderId,resolvedSearch[0].id);
-  await inbox.getByRole("button",{name:/Synthetic edited observation/}).click();
-  await editor.getByRole("button",{name:"Reopen reminder",exact:true}).click();await saved(p);
+  await inbox.locator('[data-reminder-id]').filter({hasText:"Synthetic edited observation"}).click();
+  await detail.waitFor({state:"visible"});
+  await detail.getByRole("button",{name:"Edit record",exact:true}).click();
+  await editor.waitFor({state:"visible"});
+  const reopenState=await app(p,a=>({draftStatus:a.reminderDraft?.status,successor:a.reminderSuccessor?{id:a.reminderSuccessor.id,previousOccurrenceId:a.reminderSuccessor.previousOccurrenceId}:null,record:a.reminderRecords.find(r=>r.title==="Synthetic edited observation")}));
+  assert.equal(reopenState.draftStatus,"resolved","Resolved reminder editor must load the resolved status: "+JSON.stringify(reopenState));
+  assert.equal(reopenState.successor,null,"Non-recurring synthetic reminder must not have a successor: "+JSON.stringify(reopenState));
+  const reopenButton=editor.getByRole("button",{name:"Reopen reminder",exact:true});
+  assert.ok(await reopenButton.isVisible(),"Resolved non-recurring reminder must expose Reopen reminder: "+JSON.stringify(reopenState));
+  await reopenButton.click();await saved(p);
   await chooseModal(inbox.locator('select[x-model="reminderListFilter"]'),"open");
   await inbox.getByRole("button",{name:/Synthetic edited observation/}).waitFor({state:"visible"});
   await inbox.getByRole("button",{name:"Close reminders"}).click();
@@ -346,6 +372,7 @@ async function verifyOwnerNeutralStartup(browser,name){
   await editor.waitFor({state:"visible"});
   await editor.getByText("More actions",{exact:true}).click();
   p.once("dialog",d=>d.accept());
+  await editor.getByRole("button",{name:"Create maintenance plan",exact:true}).waitFor({state:"visible"});
   await editor.getByRole("button",{name:"Create repair project",exact:true}).click();
   const projectDialog=p.getByRole("dialog",{name:"Project detail",exact:true});
   await projectDialog.waitFor({state:"visible"});await saved(p);
@@ -766,6 +793,40 @@ async function run(name,launcher){
  phase="local synchronization baseline";await verifyBaselineAdoption(page);console.log(name,"matching baseline adoption, historical journal retention and future operation isolation passed");
  phase="verified local original vault";await verifyDocumentVault(page);await verifyCoveredDocumentHistory(page);await verifyLiveDocumentMigration(page);console.log(name,"document vault deduplication, reopen, corruption rejection and checkpoint preservation passed");
  phase="integrated synchronization session";await verifySyncSession(page);console.log(name,"two-device synchronization, lost receipt recovery, stale tab protection and conflict resolution passed");
+
+ phase="Scion spark plug replacement through repair-plan UI";
+ await app(page,async a=>{
+  const old=window.fetch;window.__sparkFixtureFetch=old;
+  const page=(title,inner)=>'<div class="main"><h1>'+title+'</h1>'+inner+'</div>',criteria=page("Spark Plugs","<p>Condition reference only — replace if damaged.</p>");
+  const tree={c:[{n:"Engine Performance",c:[{n:"Ignition System",c:[{n:"Ignition (1NZ-FE)",c:[{n:"Ignition System",c:[{n:"On-Vehicle Inspection",p:3364}]},{n:"Ignition Coil",c:[{n:"Ignition Coil: Removal",p:3366},{n:"Ignition Coil: Installation",p:3367}]}]}]}]},{n:"General Information",c:[{n:"Map - Engine Performance & Maintenance",c:[{n:"Spark Plugs",p:3737},{n:"Spark Plugs",p:4851},{n:"Spark Plugs",p:9054},{n:"Spark Plugs",p:9394}]}]}]};
+  const op=(label,text)=>'<ol class="ARABICNUM"><li><span class="clsEmphBOLD">'+label+'</span><p>'+text+'</p></li></ol>';
+  const pages={3364:page("On-Vehicle Inspection",'<ol class="ARABICNUM"><li><span class="clsEmphBOLD">CHECK IGNITION COIL</span><p>Diagnostic fixture not replacement.</p></li><li><span class="clsEmphBOLD">INSPECT SPARK PLUG</span><ol class="LOWERALPHA"><li>Using a 16 mm plug wrench, remove the 4 spark plugs.<img src="../images/fixture-remove.gif"></li><li>Clean old plugs.</li><li>DENSO K16R-U or NGK BKR5EYA.</li><li>Gap 0.7 to 0.8 mm.<img src="../images/fixture-gap.gif"></li><li>Using a 16 mm plug wrench, install the 4 spark plugs. Torque 18 N*m.</li></ol></li></ol>'),3366:page("Ignition Coil: Removal",op("REMOVE IGNITION COIL","Remove 4 ignition coils.")),3367:page("Ignition Coil: Installation",op("INSTALL IGNITION COIL","Install 4 ignition coils. Torque 9.0 N*m and 7.0 N*m.")),3737:criteria,4851:criteria,9054:criteria,9394:criteria};
+  window.fetch=async (input,opts)=>{const u=typeof input==="string"?input:input.url;if(u==="/api/navigation/scion-repair.json")return new Response(JSON.stringify(tree));const match=/\/scion-service-manual\/.*\/(\d+)\.html$/.exec(u||"");if(match&&pages[match[1]])return new Response(pages[match[1]]);if(/fixture-(?:remove|gap)\.gif$/.test(u||""))return new Response(Uint8Array.from(atob("R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs="),x=>x.charCodeAt(0)),{headers:{"content-type":"image/gif"}});return old(input,opts);};
+  window.__sparkPrior={activeVehicleId:a.activeVehicleId,repairIntent:a.repairIntent,repairPlan:a.repairPlan,repairPlanError:a.repairPlanError,projectCreationMode:a.projectCreationMode,pendingRepairProjectDraft:a.pendingRepairProjectDraft,modal:a.modals.newProject};
+  a.activeVehicleId="scion-xb";a.projectCreationMode="guided";a.pendingRepairProjectDraft=null;a.repairIntent="";a.repairPlan=null;a.modals.newProject=true;
+ });
+ try{
+  await page.getByPlaceholder("I need to replace the oxygen sensors in my Subaru…").fill("Spark plug replacement");
+  await page.getByRole("button",{name:"Generate repair plan →",exact:true}).click();
+  await page.getByText("Spark plugs (DENSO K16R-U or NGK BKR5EYA) × 4",{exact:true}).waitFor({state:"visible"});
+  const result=await app(page,a=>{const p=a.repairPlan,phase=window.MotorNoteRepairPlanner.buildGuidedPhases(p).find(x=>x.id==="manual-work");return {docs:window.MotorNoteRepairPlanner.guidedPrimaryDocumentSequence(p,phase).map(x=>x.doc.route),aliases:p.documents.find(x=>x.title==="Spark Plugs").alternateSources.length,parts:p.parts[0].quantity,diagnostics:JSON.stringify(p.documents.find(x=>x.sparkOperation==="plug-excerpt").structuredSteps).includes("Diagnostic fixture")};});
+  assert.deepEqual(result,{docs:["#/v/1/0/3366","#/v/1/0/3364","#/v/1/0/3367"],aliases:3,parts:4,diagnostics:false});
+  await app(page,a=>{
+   const oldSources=[3737,4851,9054,9394].map(n=>({id:"factory-1-"+n,title:"Spark Plugs",sourcePath:"/v/1/0/"+n,route:"#/v/1/0/"+n,sourceLabel:"Factory manual #"+n,role:"component",steps:[],structuredSteps:[],pageIllustrations:[]}));
+   const oldPlan={vehicleId:"scion-xb",scope:"Spark plug replacement",title:"Spark Plugs Replacement",sections:["Spark Plugs"],documents:oldSources,parts:[{name:"Spark Plugs",quantity:1,source:"User scope; confirm diagnosis and VIN fitment",relationship:"candidate"}],tools:[],specs:[],warnings:[],tasks:[],unavailable:[]};
+   const project={id:"saved-spark-fixture",vehicleId:"scion-xb",title:"Saved spark fixture",category:"Repair",status:"Planned",repairPlan:oldPlan,procedures:oldSources,tasks:[],attachments:[],partRequirements:[{id:"saved-spark-fixture-plan-part-0",description:"Spark Plugs",quantity:1,source:oldPlan.parts[0].source,status:"Needs review"}],purchaseOrders:[],costEntries:[],guidedExecution:{notes:[],completed:{}},readinessChecks:{}};
+   window.__sparkProjectPrior={selectedProject:a.selectedProject,detail:a.modals.projectDetail,view:a.projectDetailView,old:JSON.stringify(project)};a.modals.newProject=false;a.selectedProject=project;a.projectDetailView="work";a.modals.projectDetail=true;
+  });
+  const stale=page.locator("[data-spark-plan-regeneration]");await stale.waitFor({state:"visible"});
+  await stale.getByRole("button",{name:"Review updated spark plug plan",exact:true}).click();
+  await stale.getByText("Current replacement evidence · review draft",{exact:true}).waitFor({state:"visible"});
+  const received=await Promise.all([page.waitForEvent("download"),stale.getByRole("button",{name:"Download updated repair review",exact:true}).click()]);
+  const exported=await readFile(await received[0].path(),"utf8");
+  assert.match(exported,/Spark plugs .* · 4/);assert.match(exported,/90919-01176/);assert.match(exported,/16 mm/);assert.match(exported,/18 N·m/);assert.match(exported,/data:image\/gif;base64/);
+  assert.doesNotMatch(exported,/OUTDATED SAVED PLAN|Diagnostic fixture|Factory manual #4851/);
+  assert.equal(await app(page,a=>JSON.stringify(a.selectedProject)===window.__sparkProjectPrior.old),true,"Downloading refreshed draft must not change existing project");
+
+ }finally{await app(page,a=>{window.fetch=window.__sparkFixtureFetch;const savedProject=window.__sparkProjectPrior;if(savedProject){a.selectedProject=savedProject.selectedProject;a.modals.projectDetail=savedProject.detail;a.projectDetailView=savedProject.view;a.sparkRegenerationDraft=null;a.sparkRegenerationMessage="";delete window.__sparkProjectPrior;}const prior=window.__sparkPrior;a.activeVehicleId=prior.activeVehicleId;a.repairIntent=prior.repairIntent;a.repairPlan=prior.repairPlan;a.repairPlanError=prior.repairPlanError;a.projectCreationMode=prior.projectCreationMode;a.pendingRepairProjectDraft=prior.pendingRepairProjectDraft;a.modals.newProject=prior.modal;delete window.__sparkFixtureFetch;delete window.__sparkPrior;});}
  phase="reviewed inventory deletion recovery";
  const deletionContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
  try{
@@ -1512,7 +1573,7 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>JSON.stringify({logs:a.logs,inventory:a.inventory,ledger:a.inventoryLedger,projects:a.projects,plans:a.maintenancePlans})),historicalBefore);
  console.log(name,"historical repair print preserves service, project, mileage and inventory records");
  phase="guided execution";
- await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");p.repairPlan.documents[0].route="#/v/1/0/1270";p.repairPlan.documents[0].sourcePath="/v/1/0/1270";p.repairPlan.documents[0].steps=[{number:1,title:"Synthetic durable step one"},{number:2,title:"Synthetic durable step two"},{number:3,title:"Synthetic durable step three"}];p.repairPlan.documents.push({...p.repairPlan.documents[0],id:"durable-next-doc",title:"Synthetic next work reference: Installation",sourceLabel:"Factory manual #1271",route:"#/v/1/0/1271",sourcePath:"/v/1/0/1271",steps:[{number:1,title:"Synthetic cross-reference operation"}],structuredSteps:[{number:1,title:"Synthetic cross-reference operation",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},references:[{page:999003,label:"Adjustment fixture",route:"#/v/1/0/999003"}],substeps:[{label:"1a",detail:"Install fixture.\nFig 1: Synthetic substep diagram\nSynthetic credit",images:["/images/synthetic-substep.gif"],resources:{tools:[{id:"fixture-tool",name:"Synthetic torque wrench",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},evidence:"Synthetic torque wrench in this instruction."}]},torqueAssociations:[{association:{component:"Synthetic fixture",fastener:"Synthetic fastener"},values:[{value:17,unit:"N·m"}],review:"candidate"}]},{label:"1b",detail:"If equipped, attach optional fixture."}]}]});if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,0);
+ await app(page,async(a,ids)=>{const p=a.projects.find(x=>x.id===ids.p),stock=a.inventory.find(x=>x.partNumber==="FIX-1");p.repairPlan.documents[0].route="#/v/1/0/1270";p.repairPlan.documents[0].sourcePath="/v/1/0/1270";p.repairPlan.documents[0].steps=[{number:1,title:"Synthetic durable step one"},{number:2,title:"Synthetic durable step two"},{number:3,title:"Synthetic durable step three"}];p.repairPlan.documents.push({...p.repairPlan.documents[0],id:"durable-next-doc",title:"Synthetic next work reference: Installation",sourceLabel:"Factory manual #1271",route:"#/v/1/0/1271",sourcePath:"/v/1/0/1271",pageIllustrations:["images/synthetic-substep.gif"],steps:[{number:1,title:"Synthetic cross-reference operation"}],structuredSteps:[{number:1,title:"Synthetic cross-reference operation",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},references:[{page:999003,label:"Adjustment fixture",route:"#/v/1/0/999003"}],substeps:[{label:"1a",detail:"Install fixture.\nFig 1: Synthetic substep diagram\nSynthetic credit",images:["images/synthetic-substep.gif"],resources:{tools:[{id:"fixture-tool",name:"Synthetic torque wrench",source:{documentId:"durable-next-doc",route:"#/v/1/0/1271"},evidence:"Synthetic torque wrench in this instruction."}]},torqueAssociations:[{association:{component:"Synthetic fixture",fastener:"Synthetic fastener"},values:[{value:17,unit:"N·m"}],review:"candidate"}]},{label:"1b",detail:"If equipped, attach optional fixture."}]}]});if(!await a.linkProjectReceipt(p,ids.r,stock.id))throw Error("link failed");a.openProjectDetail(p);a.openProjectGuided(p);},ids);await balance(page,2,0);
  const guided=page.locator('[x-show="modals.projectGuided"]');
  const complete=label=>guided.getByRole("button",{name:label,exact:true}).click();
  const assertPrep=async()=>{assert.equal(await guided.getByText("Record applied torque (if applicable)",{exact:true}).count(),0);assert.equal(await guided.locator('[x-model="guidedDraft.installId"]').count(),0);assert.equal(await guided.getByText("Work timer & recorded costs",{exact:true}).count(),0);};
@@ -1660,6 +1721,11 @@ async function run(name,launcher){
  await durableCurrent.getByText("1. Synthetic cross-reference operation",{exact:true}).waitFor();
  assert.equal(await guided.locator("[data-guided-step]:visible").count(),2);assert.match(await durableNext.innerText(),/Next stage/i);
  assert.equal(await guided.locator("main").evaluate(el=>el.scrollTop),0);
+ const pageGallery=durableCurrent.locator("[data-guided-page-gallery]");
+ await pageGallery.waitFor({state:"visible"});
+ assert.equal(await pageGallery.evaluate(el=>el.open),true,"Factory page illustrations should be expanded by default");
+ assert.equal((await pageGallery.locator("summary").innerText()).trim(),"Factory procedure illustrations");
+ await page.waitForFunction(()=>{const img=document.querySelector('[data-guided-page-gallery] img');return !!img&&img.complete&&img.naturalWidth>0;});
  // Exact substep illustration uses the protected source modal without advancing work.
  const beforeFigure=await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution));
  const figureButton=durableCurrent.locator("[data-guided-substep-illustration]");

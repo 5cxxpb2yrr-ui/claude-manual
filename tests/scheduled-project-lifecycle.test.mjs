@@ -9,7 +9,7 @@ const start=html.indexOf("                    projectLinkedPlans(project)"),end=
 const make=new Function("confirm","alert","return ({"+html.slice(start,end)+"})");
 function fixture(save=true){
  const errors=[],project={id:"p",status:"Planned",title:"Spark Plug Replacement",maintenancePlanId:"m",partRequirements:[],tasks:[]};
- return Object.assign(make(()=>true,message=>errors.push(message)),{errors,projects:[project],maintenancePlans:[{id:"m",status:"Planned",projectId:"p",parts:[],tasks:[]}],inventory:[],logs:[],archivedMaintenance:[],modals:{},getPersistableState:()=>({}),createSafetySnapshot:async()=>true,saveToStorage:async()=>save,projectRemainingPart:r=>r.quantity-(r.consumedQuantity||0)});
+ return Object.assign(make(()=>true,message=>errors.push(message)),{errors,projects:[project],maintenancePlans:[{id:"m",status:"Planned",projectId:"p",parts:[],tasks:[]}],inventory:[],logs:[],archivedMaintenance:[],modals:{},closeProjectDetail(){this.modals.projectDetail=false;},getPersistableState:()=>({}),createSafetySnapshot:async()=>true,saveToStorage:async()=>save,projectRemainingPart:r=>r.quantity-(r.consumedQuantity||0)});
 }
 test("direct spark plug leaves resolve ordinary replacement descriptions and exclude malformed specification folders",()=>{
  const tree={c:[{n:"Maintenance",c:[{n:"Spark Plug",p:1}]},{n:"Ignition System",c:[{n:"Spark Plug",p:2}]},{n:"Additional Pages",c:[{n:"Spark Plug: Specifications",c:[{n:"Knock Sensor: Service and Repair",p:3}]}]}]};

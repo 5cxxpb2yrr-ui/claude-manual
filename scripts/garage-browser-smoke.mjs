@@ -809,6 +809,21 @@ async function run(name,launcher){
   await page.getByPlaceholder("I need to replace the oxygen sensors in my Subaru…").fill("Spark plug replacement");
   await page.getByRole("button",{name:"Generate repair plan →",exact:true}).click();
   await page.getByText("Spark plugs (DENSO K16R-U or NGK BKR5EYA) × 4",{exact:true}).waitFor({state:"visible"});
+  const proposed=page.locator("[data-proposed-work-preview]");await proposed.waitFor({state:"visible"});
+  const sourceCard=proposed.locator("[data-proposed-step-source]").first(),imageCard=proposed.locator("[data-proposed-step-image]").first();
+  await imageCard.waitFor({state:"visible"});
+  for(const card of [sourceCard,imageCard]){const box=await card.boundingBox();assert.ok(box.height>=44&&box.width>=200,"Phone-sized source and image targets");}
+  const planBefore=await app(page,a=>JSON.stringify(a.repairPlan));
+  await sourceCard.click();assert.match(await app(page,a=>new URL(a.factoryInstruction.src).pathname),/\/pages\/3366\.html$/);
+  await page.getByRole("dialog",{name:"Factory instructions"}).getByRole("button",{name:"Close ✕",exact:true}).click();
+  assert.equal(await app(page,a=>JSON.stringify(a.repairPlan)),planBefore,"Closing exact source retains proposed plan");
+  await imageCard.click();assert.match(await app(page,a=>new URL(a.factoryInstruction.src).pathname),/\/images\/fixture-(?:remove|gap)\.gif$/);
+  await page.getByRole("dialog",{name:"Factory instructions"}).getByRole("button",{name:"Close ✕",exact:true}).click();
+  assert.equal(await app(page,a=>JSON.stringify(a.repairPlan)),planBefore);
+  const refs=page.locator("[data-plan-references]");assert.equal(await refs.evaluate(el=>el.open),false);
+  await refs.locator("summary").first().click();const refCard=refs.locator("[data-plan-source-card]").first();assert.ok((await refCard.boundingBox()).height>=44);
+  const oldTheme=await page.evaluate(()=>window.MotorNoteTheme.get());await page.evaluate(()=>window.MotorNoteTheme.set("light"));
+  const light=await refCard.evaluate(el=>({color:getComputedStyle(el).color,background:getComputedStyle(el).backgroundColor}));assert.equal(light.color,"rgb(22, 59, 109)");assert.equal(light.background,"rgb(237, 244, 255)");await page.evaluate(v=>window.MotorNoteTheme.set(v),oldTheme);
   const result=await app(page,a=>{const p=a.repairPlan,phase=window.MotorNoteRepairPlanner.buildGuidedPhases(p).find(x=>x.id==="manual-work");return {docs:window.MotorNoteRepairPlanner.guidedPrimaryDocumentSequence(p,phase).map(x=>x.doc.route),aliases:p.documents.find(x=>x.title==="Spark Plugs").alternateSources.length,parts:p.parts[0].quantity,diagnostics:JSON.stringify(p.documents.find(x=>x.sparkOperation==="plug-excerpt").structuredSteps).includes("Diagnostic fixture")};});
   assert.deepEqual(result,{docs:["#/v/1/0/3366","#/v/1/0/3364","#/v/1/0/3367"],aliases:3,parts:4,diagnostics:false});
   await app(page,a=>{
@@ -1136,6 +1151,7 @@ async function run(name,launcher){
   assert.equal(await guidedEvidence.isVisible(),false);
   assert.equal(await guidedFactory.locator("[data-guided-timer]").isVisible(),true);
   assert.match(await current.innerText(),/Synthetic pending operation/);
+  const exactSource=current.locator("[data-guided-exact-step-source]");assert.ok((await exactSource.boundingBox()).height>=44);const sourcePath=await app(page,a=>{const p=a.selectedProject,d=p.repairPlan.documents[0];return new URL(a.manualLink(d.sourcePath),location.href).pathname;});await exactSource.click();assert.equal(await app(page,a=>new URL(a.factoryInstruction.src).pathname),sourcePath);await page.getByRole("dialog",{name:"Factory instructions"}).getByRole("button",{name:"Close ✕",exact:true}).click();assert.match(await current.innerText(),/Synthetic pending operation/);
   assert.match(await next.innerText(),/Synthetic next operation/);
   assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic completed operation"}).isVisible(),false);
   assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic later operation"}).isVisible(),false);

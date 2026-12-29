@@ -81,6 +81,9 @@ const server=createServer(async(req,res)=>{
  }
  res.shouldKeepAlive=false;
  res.setHeader("Connection","close");
+ const proposedFixturePath=new URL(req.url,"http://localhost").pathname;
+ if(/^\/m\/scion-service-manual\/2006%20Scion%20xB%20Standard\/images\/fixture-(?:remove|gap)\.gif$/.test(proposedFixturePath)){const body=Buffer.from("R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=","base64");res.writeHead(200,{"Content-Type":"image/gif","Content-Length":body.length,"Cache-Control":"no-store"}).end(body);return;}
+ if(proposedFixturePath==="/m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/3366.html"){res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}).end("<html><body><h1>Ignition Coil: Removal</h1><p>Synthetic fixture source</p></body></html>");return;}
  const restoreMatch=/^\/api\/garage-backup\/snapshots\/([a-f0-9]{64})$/.exec(req.url);
  if(restoreMatch){
   const bytes=cloudRestoreFixtures.get(restoreMatch[1]);
@@ -805,8 +808,6 @@ async function run(name,launcher){
   window.__sparkPrior={activeVehicleId:a.activeVehicleId,repairIntent:a.repairIntent,repairPlan:a.repairPlan,repairPlanError:a.repairPlanError,projectCreationMode:a.projectCreationMode,pendingRepairProjectDraft:a.pendingRepairProjectDraft,modal:a.modals.newProject};
   a.activeVehicleId="scion-xb";a.projectCreationMode="guided";a.pendingRepairProjectDraft=null;a.repairIntent="";a.repairPlan=null;a.modals.newProject=true;
  });
- const proposedImageRoute=/\/images\/fixture-(?:remove|gap)\.gif$/;await page.route(proposedImageRoute,route=>route.fulfill({contentType:"image/gif",body:Buffer.from("R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=","base64")}));
- const proposedPageRoute=/\/pages\/3366\.html$/;await page.route(proposedPageRoute,route=>route.fulfill({contentType:"text/html",body:"<html><body><h1>Ignition Coil: Removal</h1><p>Synthetic fixture source</p></body></html>"}));
  try{
   await page.getByPlaceholder("I need to replace the oxygen sensors in my Subaru…").fill("Spark plug replacement");
   await page.getByRole("button",{name:"Generate repair plan →",exact:true}).click();
@@ -843,7 +844,7 @@ async function run(name,launcher){
   assert.doesNotMatch(exported,/OUTDATED SAVED PLAN|Diagnostic fixture|Factory manual #4851/);
   assert.equal(await app(page,a=>JSON.stringify(a.selectedProject)===window.__sparkProjectPrior.old),true,"Downloading refreshed draft must not change existing project");
 
- }finally{await page.unroute(proposedImageRoute);await page.unroute(proposedPageRoute);await app(page,a=>{window.fetch=window.__sparkFixtureFetch;const savedProject=window.__sparkProjectPrior;if(savedProject){a.selectedProject=savedProject.selectedProject;a.modals.projectDetail=savedProject.detail;a.projectDetailView=savedProject.view;a.sparkRegenerationDraft=null;a.sparkRegenerationMessage="";delete window.__sparkProjectPrior;}const prior=window.__sparkPrior;a.activeVehicleId=prior.activeVehicleId;a.repairIntent=prior.repairIntent;a.repairPlan=prior.repairPlan;a.repairPlanError=prior.repairPlanError;a.projectCreationMode=prior.projectCreationMode;a.pendingRepairProjectDraft=prior.pendingRepairProjectDraft;a.modals.newProject=prior.modal;delete window.__sparkFixtureFetch;delete window.__sparkPrior;});}
+ }finally{await app(page,a=>{window.fetch=window.__sparkFixtureFetch;const savedProject=window.__sparkProjectPrior;if(savedProject){a.selectedProject=savedProject.selectedProject;a.modals.projectDetail=savedProject.detail;a.projectDetailView=savedProject.view;a.sparkRegenerationDraft=null;a.sparkRegenerationMessage="";delete window.__sparkProjectPrior;}const prior=window.__sparkPrior;a.activeVehicleId=prior.activeVehicleId;a.repairIntent=prior.repairIntent;a.repairPlan=prior.repairPlan;a.repairPlanError=prior.repairPlanError;a.projectCreationMode=prior.projectCreationMode;a.pendingRepairProjectDraft=prior.pendingRepairProjectDraft;a.modals.newProject=prior.modal;delete window.__sparkFixtureFetch;delete window.__sparkPrior;});}
  phase="reviewed inventory deletion recovery";
  const deletionContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
  try{

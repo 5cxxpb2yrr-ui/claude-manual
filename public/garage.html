@@ -375,6 +375,17 @@ html:not(.dark) [data-guided-repair]{background:#f3f5f8!important;color:#202733!
 html:not(.dark) [data-guided-repair] header,html:not(.dark) [data-guided-repair] footer{background:#fff!important;border-color:#d5dce5!important}
 html:not(.dark) [data-guided-repair] main{color:#202733!important}
 html:not(.dark) .garage-labeled-close{color:#394555!important;border-color:#aeb9c7!important}
+/* Light mode: amber/yellow is an accent, not a readable foreground on white. */
+html:not(.dark){--mn-accent:#92400e}
+html:not(.dark) [class*="text-amber-"],html:not(.dark) [class*="text-yellow-"]{color:#854d0e!important}
+html:not(.dark) .mn-observation-card{color:#202733!important;background:#fff!important;border-color:#d5dce5!important}
+html:not(.dark) .mn-observation-badge{color:#394555;border-color:#aeb9c7}
+html:not(.dark) .mn-observation-badge[data-kind=priority]{color:#854d0e;border-color:#b45309}
+html:not(.dark) .mn-observation-badge[data-kind=observation]{color:#1d4ed8;border-color:#2563eb}
+html:not(.dark) .mn-observation-badge[data-kind=status]{color:#047857;border-color:#047857}
+html:not(.dark) .mn-picker-arrow,html:not(.dark) .mn-picker-check,html:not(.dark) .garage-section>summary::after{color:#854d0e}
+html:not(.dark) .mn-command-link svg,html:not(.dark) .mn-detail-link svg{color:#92400e}
+
 </style>
 	</head>
 	<body

@@ -805,13 +805,15 @@ async function run(name,launcher){
   window.__sparkPrior={activeVehicleId:a.activeVehicleId,repairIntent:a.repairIntent,repairPlan:a.repairPlan,repairPlanError:a.repairPlanError,projectCreationMode:a.projectCreationMode,pendingRepairProjectDraft:a.pendingRepairProjectDraft,modal:a.modals.newProject};
   a.activeVehicleId="scion-xb";a.projectCreationMode="guided";a.pendingRepairProjectDraft=null;a.repairIntent="";a.repairPlan=null;a.modals.newProject=true;
  });
+ const proposedImageRoute=/\/images\/fixture-(?:remove|gap)\.gif$/;await page.route(proposedImageRoute,route=>route.fulfill({contentType:"image/gif",body:Buffer.from("R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=","base64")}));
+ const proposedPageRoute=/\/pages\/3366\.html$/;await page.route(proposedPageRoute,route=>route.fulfill({contentType:"text/html",body:"<html><body><h1>Ignition Coil: Removal</h1><p>Synthetic fixture source</p></body></html>"}));
  try{
   await page.getByPlaceholder("I need to replace the oxygen sensors in my Subaru…").fill("Spark plug replacement");
   await page.getByRole("button",{name:"Generate repair plan →",exact:true}).click();
   await page.getByText("Spark plugs (DENSO K16R-U or NGK BKR5EYA) × 4",{exact:true}).waitFor({state:"visible"});
   const proposed=page.locator("[data-proposed-work-preview]");await proposed.waitFor({state:"visible"});
   const sourceCard=proposed.locator("[data-proposed-step-source]").first(),imageCard=proposed.locator("[data-proposed-step-image]").first();
-  await imageCard.waitFor({state:"visible"});
+  await imageCard.waitFor({state:"visible"});await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img").evaluate(el=>el.decode());assert.ok(await imageCard.locator("img").evaluate(el=>el.naturalWidth>0),"Proposed original image actually renders before approval");
   for(const card of [sourceCard,imageCard]){const box=await card.boundingBox();assert.ok(box.height>=44&&box.width>=200,"Phone-sized source and image targets");}
   const planBefore=await app(page,a=>JSON.stringify(a.repairPlan));
   await sourceCard.click();assert.match(await app(page,a=>new URL(a.factoryInstruction.src).pathname),/\/pages\/3366\.html$/);
@@ -841,7 +843,7 @@ async function run(name,launcher){
   assert.doesNotMatch(exported,/OUTDATED SAVED PLAN|Diagnostic fixture|Factory manual #4851/);
   assert.equal(await app(page,a=>JSON.stringify(a.selectedProject)===window.__sparkProjectPrior.old),true,"Downloading refreshed draft must not change existing project");
 
- }finally{await app(page,a=>{window.fetch=window.__sparkFixtureFetch;const savedProject=window.__sparkProjectPrior;if(savedProject){a.selectedProject=savedProject.selectedProject;a.modals.projectDetail=savedProject.detail;a.projectDetailView=savedProject.view;a.sparkRegenerationDraft=null;a.sparkRegenerationMessage="";delete window.__sparkProjectPrior;}const prior=window.__sparkPrior;a.activeVehicleId=prior.activeVehicleId;a.repairIntent=prior.repairIntent;a.repairPlan=prior.repairPlan;a.repairPlanError=prior.repairPlanError;a.projectCreationMode=prior.projectCreationMode;a.pendingRepairProjectDraft=prior.pendingRepairProjectDraft;a.modals.newProject=prior.modal;delete window.__sparkFixtureFetch;delete window.__sparkPrior;});}
+ }finally{await page.unroute(proposedImageRoute);await page.unroute(proposedPageRoute);await app(page,a=>{window.fetch=window.__sparkFixtureFetch;const savedProject=window.__sparkProjectPrior;if(savedProject){a.selectedProject=savedProject.selectedProject;a.modals.projectDetail=savedProject.detail;a.projectDetailView=savedProject.view;a.sparkRegenerationDraft=null;a.sparkRegenerationMessage="";delete window.__sparkProjectPrior;}const prior=window.__sparkPrior;a.activeVehicleId=prior.activeVehicleId;a.repairIntent=prior.repairIntent;a.repairPlan=prior.repairPlan;a.repairPlanError=prior.repairPlanError;a.projectCreationMode=prior.projectCreationMode;a.pendingRepairProjectDraft=prior.pendingRepairProjectDraft;a.modals.newProject=prior.modal;delete window.__sparkFixtureFetch;delete window.__sparkPrior;});}
  phase="reviewed inventory deletion recovery";
  const deletionContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
  try{
@@ -1151,7 +1153,7 @@ async function run(name,launcher){
   assert.equal(await guidedEvidence.isVisible(),false);
   assert.equal(await guidedFactory.locator("[data-guided-timer]").isVisible(),true);
   assert.match(await current.innerText(),/Synthetic pending operation/);
-  const exactSource=current.locator("[data-guided-exact-step-source]");assert.ok((await exactSource.boundingBox()).height>=44);const sourcePath=await app(page,a=>{const p=a.selectedProject,d=p.repairPlan.documents[0];return new URL(a.manualLink(d.sourcePath),location.href).pathname;});await exactSource.click();assert.equal(await app(page,a=>new URL(a.factoryInstruction.src).pathname),sourcePath);await page.getByRole("dialog",{name:"Factory instructions"}).getByRole("button",{name:"Close ✕",exact:true}).click();assert.match(await current.innerText(),/Synthetic pending operation/);
+  const exactSource=current.locator("[data-guided-exact-step-source]");assert.ok((await exactSource.boundingBox()).height>=44);const sourcePath="/m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/1270.html";await exactSource.click();assert.equal(await app(page,a=>new URL(a.factoryInstruction.src).pathname),sourcePath);await page.getByRole("dialog",{name:"Factory instructions"}).getByRole("button",{name:"Close ✕",exact:true}).click();assert.match(await current.innerText(),/Synthetic pending operation/);
   assert.match(await next.innerText(),/Synthetic next operation/);
   assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic completed operation"}).isVisible(),false);
   assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic later operation"}).isVisible(),false);

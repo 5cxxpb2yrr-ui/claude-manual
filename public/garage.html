@@ -439,10 +439,8 @@ html:not(.dark) .garage-labeled-close{color:#394555!important;border-color:#aeb9
 			</span>
 		</div>
 	</div>
-
-	<!--  <label class="sr-only" for="mn-theme-select">Appearance</label>
- <select id="mn-theme-select" aria-label="Appearance" title="Appearance" onchange="window.MotorNoteTheme.set(this.value)" class="garage-tap max-w-[88px] rounded-lg border border-zinc-700 bg-zinc-900 text-zinc-100 text-xs font-bold px-1.5"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select>
-Quick Search & Capture -->
+	<label class="sr-only" for="mn-theme-select">Appearance</label>
+	<select id="mn-theme-select" aria-label="Appearance" title="Appearance" onchange="window.MotorNoteTheme.set(this.value)" class="garage-tap w-[78px] min-w-[72px] rounded-lg border border-zinc-700 bg-zinc-900 text-zinc-100 text-xs font-bold px-1.5"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select>
  <div class="flex items-center gap-2 shrink-0">
  <button type="button" @click="modals.smartSearch=true" class="garage-tap flex items-center justify-center rounded-xl border border-zinc-700 text-amber-300 px-2" aria-label="Search Garage"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-width="2" d="m21 21-6-6m2-5a7 7 0 1 1-14 0 7 7 0 0 1 14 0z"/></svg></button>
  <button type="button" @click="modals.navMenu=true" class="garage-tap mn-header-menu rounded-xl border border-zinc-700 px-2" aria-label="More" :aria-expanded="modals.navMenu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>

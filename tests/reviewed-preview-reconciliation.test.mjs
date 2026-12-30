@@ -13,7 +13,7 @@ const prev=[assets,manuals,...secrets,...Object.entries({FACTORY_ACCESS_AUD:aud(
 const runtime={compatibility_date:"2026-11-01",usage_model:"standard",assets:{not_found_handling:"single-page-application",raw_run_worker_first:config.assets.run_worker_first}};
 const version=(id,bindings)=>({id,resources:{bindings,script_runtime:runtime}});
 const settings=bindings=>({bindings,compatibility_date:"2026-11-01",usage_model:"standard"}),deployment=(d,v)=>({deployments:[{id:d,versions:[{version_id:v,percentage:100}]}]});
-const fixture=()=>structuredClone({config,reviewed:{activeVersion:id("1"),activeDeployment:id("2"),previewVersion:id("3"),previewBuild:sha("c"),previewIssuer:issuer,previewAudience:aud("b"),mainSha:sha("d")},read:{active:version(id("1"),prod),preview:version(id("3"),prev),latest:{items:[{id:id("3")}]},deployment:deployment(id("2"),id("1")),settings:settings(prev),subdomain:{enabled:true,previews_enabled:true}}});
+const fixture=()=>structuredClone({config,reviewed:{workerId:"f".repeat(32),activeVersion:id("1"),activeDeployment:id("2"),previewVersion:id("3"),previewBuild:sha("c"),previewIssuer:issuer,previewAudience:aud("b"),mainSha:sha("d")},read:{worker:{id:"f".repeat(32),name:"claude-manual"},active:version(id("1"),prod),preview:version(id("3"),prev),latest:{items:[{id:id("3")}]},deployment:deployment(id("2"),id("1")),settings:settings(prev),subdomain:{enabled:true,previews_enabled:true}}});
 test("ordinary code-only guard remains closed; exact reviewed separate proof explicitly inherits from active",()=>{
  const f=fixture();assert.throws(()=>verifyActiveState({...f.read,version:f.read.active}));
  const {proof,digest}=draftReconciliation(f);assert.equal(requireReviewedFresh(f,digest).reviewed.activeVersion,id("1"));

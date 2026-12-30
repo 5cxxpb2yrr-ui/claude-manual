@@ -3328,7 +3328,7 @@ html:not(.dark) .mn-color-caption{color:#394555}html:not(.dark) .mn-photo-card{b
                 <iframe class="spec-preview-frame" :style="{visibility:factoryInstruction.ready?'visible':'hidden'}" :src="factoryInstruction.frameSrc" title="Factory instructions preview" sandbox="allow-same-origin" referrerpolicy="no-referrer" @load="verifyFactoryInstruction($event.target)"></iframe>
               </div></template>
             </dialog>
-			<dialog x-ref="reviewedPhotoDialog" data-reviewed-photo-dialog aria-label="Reviewed step photo" class="mn-review-photo-dialog" @cancel.prevent="closeReviewedPhoto()"><div class="mn-review-photo-view"><header><strong>Owner-reviewed supplemental photo</strong><button type="button" class="garage-tap" @click="closeReviewedPhoto()">Close</button></header><p>Source-bound to the saved step. Not factory evidence. Pinch/scroll to inspect the available photo.</p><div class="mn-review-photo-scroll"><img :src="reviewedPhotoViewer||null" alt="Owner-reviewed supplemental step photo"></div></div></dialog>
+			<dialog x-ref="reviewedPhotoDialog" data-reviewed-photo-dialog @click.stop aria-label="Reviewed step photo" class="mn-review-photo-dialog" @cancel.prevent="closeReviewedPhoto()"><div class="mn-review-photo-view"><header><strong>Owner-reviewed supplemental photo</strong><button type="button" class="garage-tap" @click="closeReviewedPhoto()">Close</button></header><p>Source-bound to the saved step. Not factory evidence. Pinch/scroll to inspect the available photo.</p><div class="mn-review-photo-scroll"><img :src="reviewedPhotoViewer||null" alt="Owner-reviewed supplemental step photo"></div></div></dialog>
 <!-- 10. LIGHTBOX PREVIEW MODAL -->
 			<div
 				x-show="showLightbox"

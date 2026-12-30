@@ -94,7 +94,7 @@ const server=createServer(async(req,res)=>{
  if(req.url==="/api/product-lookup/url"){
   if(req.method!=="POST"){res.writeHead(405).end();return;}
   const chunks=[];for await(const chunk of req)chunks.push(chunk);const payload=JSON.parse(Buffer.concat(chunks).toString()),fixtureUrl="https://www.powerstop.com/product/spec-fixture";
-  if(payload.url==="https://www.rockauto.com/en/moreinfo.php?pk=fixture"){res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({schemaVersion:1,provider:"Public product page",sourceUrl:payload.url,title:"Synthetic spark plug",partNumber:"K16R-U",listingOffer:{listingPrice:3,currency:"USD",availability:"in-stock",quantityVerified:false,shipping:null,tax:null,eta:null}}));return;}
+  if(payload.url==="https://www.rockauto.com/en/moreinfo.php?pk=fixture"){res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({schemaVersion:1,provider:"Public product page",sourceUrl:payload.url,title:"Synthetic spark plug",description:"Synthetic spark plug",partNumber:"K16R-U",listingOffer:{listingPrice:3,currency:"USD",availability:"in-stock",quantityVerified:false,shipping:null,tax:null,eta:null}}));return;}
   if(payload.url!==fixtureUrl){res.writeHead(404).end();return;}
   res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({schemaVersion:1,provider:"Public product page",sourceUrl:fixtureUrl,requestedUrl:fixtureUrl,redirectChain:[fixtureUrl],title:"Fixture public product",description:"Fixture public product",brand:"Fixture",partNumber:"SPEC-FIXTURE",barcode:"",attributes:[{name:"Diameter",value:"42 mm"}],listingRetrievedAt:"2026-12-19T00:00:00.000Z"}));return;
  }
@@ -837,7 +837,7 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img").evaluate
   await context.addCookies([]); // no merchant credentials or external transaction.
   await page.locator("[data-proposed-part-sourcing]").first().click();
   const sourcing=page.getByRole("dialog",{name:"Compare part offers",exact:true});await sourcing.waitFor({state:"visible"});
-  assert.match(await sourcing.innerText(),/90919-01176/);assert.match(await sourcing.innerText(),/Still needed/);
+  assert.match(await sourcing.innerText(),/90919-01176/);for(const name of ["RockAuto","AutoZone","Advance Auto Parts","O’Reilly Auto Parts","NAPA","Toyota / Scion OEM dealer parts","Amazon"])assert.equal(await sourcing.getByRole("link",{name:new RegExp(name)}).count(),1);assert.match(await sourcing.innerText(),/Still needed/);
   const quoteBefore=await app(page,a=>JSON.stringify({projects:a.projects,inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders,plan:a.repairPlan}));
   assert.equal(await app(page,a=>a.sourcingContext.needed),4);
   await sourcing.getByLabel("Public product URL").fill("https://www.rockauto.com/en/moreinfo.php?pk=fixture");await sourcing.getByRole("button",{name:"Import supported product listing",exact:true}).click();
@@ -1559,6 +1559,7 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img").evaluate
  await itemEditor.locator('select[x-model="line.vehicleCompatibility"] + .mn-picker-trigger').waitFor({state:"visible"});
  await chooseModal(page.locator('select[x-model="line.vehicleCompatibility"]'),"2006 Scion xB");
  await chooseModal(page.locator('select[x-model="line.demandKey"]'),"project:"+ids.p+":"+ids.r);
+ const actualReceiptReview=await app(page,a=>({errors:a.vendorReview.errors,sourceQuote:!!a.vendorDraft?.sourcingQuote,confirmed:a.vendorDraft?.actualOrderConfirmed??null}));assert.deepEqual(actualReceiptReview,{errors:[],sourceQuote:false,confirmed:null},"Existing real receipt entry remains independently valid");
  await page.getByRole("button",{name:"Record order (no stock added)"}).click();
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).vendorOrders.length===1,selector);await saved(page);await balance(page,0,0);
  const verifyDocument=()=>app(page,a=>{const order=a.vendorOrders.find(o=>o.orderNumber==="TEST-001"),hits=a.searchGarageRecords("capture-unique-ZQ781");return {total:order?.receiptTotals?.total,text:order?.receiptSearchText,source:order?.receiptSource?.name,hit:hits.find(h=>h.type==="Vendor Receipt")?.target.orderId,orderId:order?.id};});

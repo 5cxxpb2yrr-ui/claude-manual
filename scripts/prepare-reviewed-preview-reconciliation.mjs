@@ -25,9 +25,9 @@ function previewBindings(rows,{build,issuer,aud}){
 }
 export function draftReconciliation({config,read,reviewed}){
  // Review is immutable metadata only; no API token, private records, or secret values.
- if(!exact(reviewed,["activeVersion","activeDeployment","previewVersion","previewBuild","previewIssuer","previewAudience","mainSha"])||![reviewed.activeVersion,reviewed.activeDeployment,reviewed.previewVersion].every(s=>UUID.test(s))||reviewed.activeVersion===reviewed.previewVersion||!SHA.test(reviewed.previewBuild)||!SHA.test(reviewed.mainSha)||!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(reviewed.previewIssuer)||!/^[a-f0-9]{64}$/.test(reviewed.previewAudience))fail("review-pins-invalid");
+ if(!exact(reviewed,["workerId","activeVersion","activeDeployment","previewVersion","previewBuild","previewIssuer","previewAudience","mainSha"])||!/^[a-f0-9]{32}$/.test(reviewed.workerId)||![reviewed.activeVersion,reviewed.activeDeployment,reviewed.previewVersion].every(s=>UUID.test(s))||reviewed.activeVersion===reviewed.previewVersion||!SHA.test(reviewed.previewBuild)||!SHA.test(reviewed.mainSha)||!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(reviewed.previewIssuer)||!/^[a-f0-9]{64}$/.test(reviewed.previewAudience))fail("review-pins-invalid");
  const {deployment,version}=deploymentId(read.deployment);
- if(deployment!==reviewed.activeDeployment||version!==reviewed.activeVersion||read.active?.id!==version||read.preview?.id!==reviewed.previewVersion||read.latest?.items?.[0]?.id!==reviewed.previewVersion||read.subdomain?.enabled!==true||read.subdomain.previews_enabled!==true)fail("reviewed-versions-changed");
+ if(read.worker?.id!==reviewed.workerId||read.worker?.name!=="claude-manual"||deployment!==reviewed.activeDeployment||version!==reviewed.activeVersion||read.active?.id!==version||read.preview?.id!==reviewed.previewVersion||read.latest?.items?.[0]?.id!==reviewed.previewVersion||read.subdomain?.enabled!==true||read.subdomain.previews_enabled!==true)fail("reviewed-versions-changed");
  const bindings=normalizeBindings(read.active.resources?.bindings),runtime=read.active.resources?.script_runtime;
  const old=activeConfig(config,bindings);
  if(!runtime||runtime.compatibility_date!==old.compatibility_date||runtime.usage_model!=="standard"||runtime.compatibility_flags?.length||!runtime.assets||!same(runtime,read.preview.resources?.script_runtime)||read.settings?.compatibility_date!==runtime.compatibility_date||read.settings?.usage_model!==runtime.usage_model||read.settings?.compatibility_flags?.length)fail("runtime-unverified");
@@ -43,11 +43,11 @@ export function requireReviewedFresh(input,digest){
  return current.proof;
 }
 export function candidateMetadata(proof,config,assetCompletionJwt){
- // No secret values or latest inheritance; caller must use only POST /versions (never PUT script).
+ // No secret values or latest inheritance; caller must use only POST /workers/{worker_id}/versions?deploy=false (never PUT script).
  if(typeof assetCompletionJwt!=="string"||!assetCompletionJwt||assetCompletionJwt.length>16384)fail("asset-completion-token-required");
  const c=activeConfig(config,proof.bindings);
  const bindings=proof.bindings.map(b=>b.type==="secret_text"?{name:b.name,type:"inherit",version_id:proof.reviewed.activeVersion}:b);
- return {main_module:"worker.js",compatibility_date:c.compatibility_date,bindings,assets:{jwt:assetCompletionJwt,config:{not_found_handling:c.assets.not_found_handling,run_worker_first:c.assets.run_worker_first}},annotations:{"workers/message":"Reviewed reconciliation "+proof.reviewed.mainSha}};
+ return {main_module:"worker.js",compatibility_date:c.compatibility_date,usage_model:"standard",bindings,assets:{jwt:assetCompletionJwt,config:{base_path:"/",not_found_handling:c.assets.not_found_handling,run_worker_first:c.assets.run_worker_first}},annotations:{"workers/message":"Reviewed reconciliation "+proof.reviewed.mainSha}};
 }
 export function verifyUndeployedCandidate(proof,{candidate,latest,deployment,settings,subdomain}){
  if(!UUID.test(candidate?.id||"")||[proof.reviewed.activeVersion,proof.reviewed.previewVersion].includes(candidate.id)||latest?.items?.[0]?.id!==candidate.id||latest?.items?.[1]?.id!==proof.reviewed.previewVersion||!same(deploymentId(deployment),{deployment:proof.reviewed.activeDeployment,version:proof.reviewed.activeVersion})||!same(subdomain,proof.subdomain)||!same(normalizeBindings(candidate.resources?.bindings),proof.bindings)||!same(normalizeBindings(settings?.bindings),proof.bindings)||!same(candidate.resources?.script_runtime,proof.runtime))fail("candidate-mismatch-or-active-changed");
@@ -80,7 +80,7 @@ export async function stageReviewedCandidate({reviewed,config,approvedDigest,tra
  const assetJwt=await transport.stageAssets(); // version-scoped assets only, no active deployment
  requireReviewedFresh({config,reviewed,read:await transport.readOnlyState()},approvedDigest);
  const metadata=candidateMetadata(proof,config,assetJwt);
- const result=await transport.postVersion(metadata); // POST /versions, never PUT or deploy
+ const result=await transport.postVersion(metadata); // POST worker-ID versions with deploy=false, never PUT or deploy
  const check=await transport.readOnlyCandidate(result.id);
  const candidate=verifyUndeployedCandidate(proof,check);
  if(candidate!==result.id)fail("candidate-receipt-mismatch");

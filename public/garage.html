@@ -3063,7 +3063,7 @@ html:not(.dark) .mn-sourcing-hero{background:#edf4ff;color:#243245}html:not(.dar
 						<div class="flex justify-between text-zinc-400"><span>Material consumed (not additional cash expense)</span><strong x-text="String.fromCharCode(36)+projectMaterialCost(selectedProject).toFixed(2)"></strong></div><div class="flex justify-between text-white"><span>Actual total</span><strong x-text="String.fromCharCode(36)+projectActualCost(selectedProject).toFixed(2)"></strong></div>
 					</details>
 					</section>
- <div class="mn-project-footer"><button type="button" x-show="!['Completed','Cancelled'].includes(selectedProject.status)" :disabled="projectDeleteBusy" @click="cancelProjectRecord(selectedProject.id)" class="garage-tap px-3 py-2 rounded-lg border border-amber-500/50 text-amber-300 text-xs font-bold">Cancel project</button><button type="button" :disabled="projectDeleteBusy" @click="deleteProjectRecord(selectedProject.id)" class="px-3 py-2 rounded-lg border border-rose-500/40 text-rose-400 text-xs font-bold" aria-label="Delete project">Delete</button><button :disabled="projectDeleteBusy" @click="saveProjectWorkspace(selectedProject)" class="mn-project-save">Save Project Workspace</button>
+ <div class="mn-project-footer"><button type="button" x-show="!['Completed','Cancelled'].includes(selectedProject.status)" :disabled="projectDeleteBusy" @click="cancelProjectRecord(selectedProject.id)" class="garage-tap px-3 py-2 rounded-lg border border-amber-500/50 text-amber-300 text-xs font-bold">Cancel project</button><p data-project-delete-reason class="text-xs text-amber-200" x-show="projectDeleteBlocker(selectedProject)" x-text="projectDeleteBlocker(selectedProject)"></p><button type="button" :disabled="projectDeleteBusy||!!projectDeleteBlocker(selectedProject)" @click="deleteProjectRecord(selectedProject.id)" class="px-3 py-2 rounded-lg border border-rose-500/40 text-rose-400 text-xs font-bold" aria-label="Delete project">Delete</button><button :disabled="projectDeleteBusy" @click="saveProjectWorkspace(selectedProject)" class="mn-project-save">Save Project Workspace</button>
 					</div>
 				</div>
 			</div>
@@ -8202,16 +8202,42 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
                         }catch(e){if(changed){this.projects=priorProjects;this.maintenancePlans=priorPlans;this.inventory=priorStock;}alert(e.message);return false;}
                         finally{this.projectDeleteBusy=false;this.inventorySaving=false;}
                     },
+                    projectDeletionGuidedReview(project){
+                        const execution=project?.guidedExecution;
+                        if(execution==null)return {practice:false,blocker:""};
+                        if(typeof execution!=="object"||Array.isArray(execution))return {practice:false,blocker:"Saved guided execution is unrecognized; retain the record for review."};
+                        const empty=value=>value==null||value===false||value===""||value===0||Array.isArray(value)&&value.length===0||typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===0;
+                        const completed=execution.completed??{};
+                        if(typeof completed!=="object"||Array.isArray(completed)||Object.keys(completed).some(key=>!["scope","readiness"].includes(key)))return {practice:false,blocker:"Recorded physical or final-inspection phase evidence must be retained."};
+                        if(Object.values(completed).some(value=>value!==true&&(typeof value!=="string"||!Number.isFinite(Date.parse(value)))))return {practice:false,blocker:"Unrecognized preparation confirmation; retain the saved record for review."};
+                        if(execution.status&&!["planned","not-started","in-progress"].includes(String(execution.status).toLowerCase()))return {practice:false,blocker:"Recorded guided work status must be retained."};
+                        if(execution.timerStartedAt||!empty(execution.elapsedMs))return {practice:false,blocker:"Work timer evidence must be retained."};
+                        if(execution.inventoryPreparationVerified!=null&&typeof execution.inventoryPreparationVerified!=="boolean"||execution.inventoryPreparationVerified===true&&!completed.readiness)return {practice:false,blocker:"Preparation state is inconsistent; retain the saved record for review."};
+                        const metadata=new Set(["completed","status","updatedAt","createdAt","inventoryPreparationVerified","timerStartedAt","elapsedMs"]);
+                        // All nonempty execution fields beyond recognized nonphysical metadata are retained:
+                        // steps, substeps, deferred/linked work, torque, notes, findings, mileage/preflight,
+                        // operation records, material use and future evidence cannot be discarded.
+                        if(Object.entries(execution).some(([key,value])=>!metadata.has(key)&&!empty(value)))return {practice:false,blocker:"Recorded guided work, notes, findings or other repair evidence must be retained."};
+                        return {practice:Object.keys(completed).length>0,blocker:""};
+                    },
                     projectDeleteBlocker(project) {
-                        if(!project)return 'Project no longer exists.';
-                        const id=String(project.id),linked=v=>v!=null&&String(v)===id;
-                        if(/^(completed)$/i.test(project.status||'')||(project.partRequirements||[]).some(r=>r.reserved||Number(r.reservedQuantity)>0||r.used||/^used$/i.test(r.status||'')||Number(r.consumedQuantity)>0))return 'Release reserved parts first. Projects with recorded material use or completed work must be retained.';
-                        if((this.logs||[]).some(l=>linked(l.projectId))||(this.archivedMaintenance||[]).some(p=>linked(p.projectId)))return 'This project has service or archived maintenance history and cannot be deleted.';
-                        const plans=this.projectLinkedPlans(project);
-                        if(plans.some(p=>!['Planned','Cancelled'].includes(p.status)||(p.parts||[]).some(r=>r.reserved||r.used||Number(r.consumedQuantity||0)>0)||p.completedAt||Number(p.actualCost||0)>0||(p.tasks||[]).some(t=>t.done)))return 'This project has maintenance activity. Cancel it to preserve its history.';
-                        if(project.guidedExecution?.timerStartedAt||Number(project.guidedExecution?.elapsedMs||0)>0||Object.keys(project.guidedExecution?.completed||{}).length||project.guidedExecution?.notes?.length||project.guidedExecution?.findings?.length||project.guidedExecution?.torqueChecks?.length||(project.tasks||[]).some(t=>t.done)||(project.partRequirements||[]).some(r=>r.consumptionHistory?.length)||(project.milestones||[]).some(m=>m.done)||Number(project.actualCost||0)>0||Number(project.legacyActualCost||0)>0)return 'This project contains recorded work. Cancel it to preserve its history.';
-                        if((project.purchaseOrders||[]).length||(this.vendorOrders||[]).some(o=>linked(o.projectId)||(o.lines||[]).some(l=>linked(l.projectId)||String(l.demandKey||'').startsWith('project:'+id+':'))))return 'This project has linked purchase orders. Preserve its purchasing history.';
-                        if((project.attachments||[]).length||(project.costEntries||[]).length)return 'This project contains receipts or recorded costs. Preserve its evidence.';
+                        if(!project?.id)return 'Project no longer exists.';
+                        const id=String(project.id),linked=value=>value!=null&&String(value)===id,requirements=project.partRequirements||[],requirementIds=new Set(requirements.filter(r=>r?.id!=null).map(r=>String(r.id))),linkedRef=value=>value&&typeof value==="object"&&(linked(value.projectId)||linked(value.project?.id)||value.requirementId!=null&&requirementIds.has(String(value.requirementId))||String(value.demandKey||"").startsWith("project:"+id+":")),nonzero=value=>value!=null&&String(value).trim()!==""&&(!Number.isFinite(Number(value))||Number(value)!==0);
+                        if(/^completed$/i.test(project.status||"")||project.completedAt||project.actualCompletedAt||project.startedAt||project.actualMileage!=null&&String(project.actualMileage)!==""||project.completedMileage!=null&&String(project.completedMileage)!=="")return 'Completed or actual service/work records must be retained.';
+                        if(requirements.some(r=>r.reserved||nonzero(r.reservedQuantity)||r.used||/^(used|installed|received|on order|ordered)$/i.test(r.status||"")||nonzero(r.consumedQuantity)||nonzero(r.usedQuantity)||r.consumptionHistory?.length||r.inventoryAddedAt||r.purchaseOrderId||r.unusedDisposition))return 'This project has material use, reservation or purchasing evidence. Retain its records.';
+                        if(requirements.some(r=>r.inventoryId!=null&&String(r.inventoryId)!==""))return 'This project still links inventory. Review and unlink unused planned stock first; recorded work must be retained.';
+                        if(project.maintenanceLogId!=null||(this.logs||[]).some(l=>linked(l.projectId)||String(l.id)==="project-service-"+id)||(this.archivedMaintenance||[]).some(p=>linked(p.projectId)))return 'This project has service or archived maintenance history and cannot be deleted.';
+                        if(project.maintenancePlanId!=null||this.projectLinkedPlans(project).length||project.maintenanceScheduleId!=null||project.reminderOrigin)return 'This project is linked to maintenance or a reminder. Retain the linked project and its history.';
+                        if((this.inventoryLedger||[]).some(entry=>linkedRef(entry)||linkedRef(entry.reference)))return 'This project has linked inventory ledger entries. Retain its history.';
+                        if((this.toolInventory||[]).some(tool=>linkedRef(tool.custody)||(tool.activity||[]).some(row=>linkedRef(row)||linkedRef(row.details)||linkedRef(row.reference))))return 'This project has linked tool activity. Retain its history.';
+                        if((this.sourceDocuments||[]).some(doc=>(doc.links||[]).some(link=>link.kind==="project"&&linked(link.id)||linkedRef(link)))||(this.repairCartLinks||[]).some(row=>linked(row.projectId)))return 'This project has linked source documents or a saved repair cart. Retain its evidence.';
+                        const guided=this.projectDeletionGuidedReview(project);if(guided.blocker)return guided.blocker;
+                        if((project.tasks||[]).some(t=>t.done||t.completedAt||nonzero(t.actualHours))||(project.milestones||[]).some(m=>m.done||m.completedAt)||nonzero(project.actualCost)||nonzero(project.legacyActualCost)||nonzero(project.actualLaborHours)||project.workNotes?.length||project.actualWorkNotes)return 'This project contains recorded work or actual costs. Retain its history.';
+                        if((project.purchaseOrders||[]).length||(this.vendorOrders||[]).some(o=>linked(o.projectId)||(o.lines||[]).some(l=>linked(l.projectId)||String(l.demandKey||"").startsWith("project:"+id+":"))))return 'This project has linked purchase orders. Retain its purchasing history.';
+                        if((project.attachments||[]).length||(project.costEntries||[]).length)return 'This project contains attachments, receipts or recorded costs. Retain its evidence.';
+                        if(guided.practice&&!this.projectGuidedPhases(project).length)return "Preparation acknowledgment has no matching saved guide; retain it for review.";const storedCompletion=Number(project.completion||0),derivedPreparation=guided.practice?this.projectCompletion(project):0;
+                        if(!Number.isFinite(storedCompletion)||storedCompletion<0||storedCompletion>derivedPreparation)return 'Project completion exceeds recorded preparation. Retain the record for review.';
+                        if(!/^(planned|cancelled|canceled)$/i.test(project.status||""))return 'Only planned or cancelled unstarted projects can be deleted. Review the project status first.';
                         return '';
                     },
                     async deleteProjectRecord(id) {
@@ -8219,14 +8245,14 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
                         const project=this.projects.find(p=>String(p.id)===String(id));
                         const blocker=this.projectDeleteBlocker(project);
                         if(blocker){alert(blocker);return false;}
-                        if(!confirm('Delete project "'+project.title+'"? This removes an untouched project, cancels its linked planned maintenance if any, and leaves inventory and service records unchanged.'))return false;
+                        const practice=this.projectDeletionGuidedReview(project).practice,review=practice?'This project contains only scope/preparation acknowledgments, not recorded repair work. Confirm no physical work was performed and you want to delete the practice project.':'This is an unstarted project with no recorded work or linked history. Confirm you want to delete it.';
+                        if(!confirm('Delete project "'+project.title+'"? '+review+' A local safety snapshot will be retained. Inventory, service, maintenance and purchasing records stay unchanged.'))return false;
+                        const reviewed=JSON.stringify(project);
                         this.projectDeleteBusy=true;const prior=this.projects,priorPlans=this.maintenancePlans;
                         try{
                             if(!await this.createSafetySnapshot(this.getPersistableState(),'pre-project-deletion'))throw Error('Safety snapshot failed; no project deleted.');
                             const current=this.projects.find(p=>String(p.id)===String(id));
-                            const changed=this.projectDeleteBlocker(current);if(changed)throw Error(changed);
-                            const linkedIds=new Set(this.projectLinkedPlans(current).map(p=>String(p.id)));
-                            this.maintenancePlans=(this.maintenancePlans||[]).map(p=>linkedIds.has(String(p.id))?{...p,projectId:null,status:"Cancelled",cancelledAt:new Date().toISOString()}:p);
+                            const changed=this.projectDeleteBlocker(current);if(changed)throw Error(changed);if(this.projects!==prior||this.maintenancePlans!==priorPlans||JSON.stringify(current)!==reviewed)throw Error("Project changed after review. Nothing deleted; reopen and review again.");
                             this.projects=this.projects.filter(p=>String(p.id)!==String(id));
                             if(!await this.saveToStorage('Project deleted',{projectId:id}))throw Error(this.lastSaveError||'Project deletion could not be saved.');
                             this.closeProjectDetail();this.selectedProject={};return true;

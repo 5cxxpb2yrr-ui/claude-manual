@@ -941,6 +941,53 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img").evaluate
   await verifyInventoryDeletionRecovery(deletionPage,origin);
   console.log(name,"inventory deletion review, verified backup, journal retention, reload and two-device sync passed");
  }finally{await deletionContext.close();}
+ phase="cancelled practice project deletion";
+ const projectDeletionContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:"block"});
+ try{
+  const p=await projectDeletionContext.newPage();p.setDefaultTimeout(15000);const confirmations=[];p.on("dialog",async d=>{confirmations.push(d.message());await d.accept();});
+  await projectDeletionContext.route("**/*",route=>route.request().url().startsWith(origin+"/")?route.continue():route.abort());
+  await p.goto(origin+"/garage");await saved(p);
+  const ids=await app(p,async(a,plan)=>{
+   const at="2026-12-30T12:00:00.000Z",vehicle=a.activeVehicleId||a.vehicles[0].id,make=(id,title,status,execution=null)=>({id,vehicleId:vehicle,title,status,category:"Repair",completion:0,budget:0,actualCost:0,tasks:[],milestones:[],partRequirements:[],purchaseOrders:[],costEntries:[],attachments:[],procedures:[],repairPlan:plan?{...JSON.parse(JSON.stringify(plan)),vehicleId:vehicle}:null,guidedExecution:execution,createdAt:at,updatedAt:at});
+   const practice=make("practice-delete-fixture","Practice only fixture","Planned",{completed:{scope:at},status:"in-progress",updatedAt:at}),plain=make("plain-delete-fixture","Untouched planned fixture","Planned"),real=make("real-work-retain-fixture","Recorded work fixture","Cancelled",{completed:{scope:at},status:"in-progress",factoryStepChecks:{"actual-step":{recordedAt:at,title:"Recorded physical work"}}});
+   practice.completion=a.projectCompletion(practice);a.projects=[...a.projects,practice,plain,real];if(!await a.saveToStorage("Disposable deletion fixtures"))throw Error(a.lastSaveError);
+   // Block even a zero-cost cancelled project if any actual or linked record exists.
+   const base=JSON.parse(JSON.stringify(practice));base.status="Cancelled";
+   const checks=[
+    a.projectDeleteBlocker({...base,guidedExecution:{...base.guidedExecution,completed:{scope:at,readiness:at,"manual-work":at}}}),
+    ...["factoryStepChecks","factorySubstepChecks","factoryLinkedChecks","factoryDeferredChecks","factoryReconciliationHistory","notes","findings","torqueChecks","operationRecords","oilCheckpoints","preflight","futureEvidence"].map(key=>a.projectDeleteBlocker({...base,guidedExecution:{...base.guidedExecution,[key]:{recordedAt:at}}})),
+    a.projectDeleteBlocker({...base,guidedExecution:{...base.guidedExecution,timerStartedAt:at}}),
+    a.projectDeleteBlocker({...base,guidedExecution:{...base.guidedExecution,elapsedMs:1000}}),
+    a.projectDeleteBlocker({...base,status:"Completed"}),a.projectDeleteBlocker({...base,completedAt:at}),
+    a.projectDeleteBlocker({...base,tasks:[{done:true}]}),a.projectDeleteBlocker({...base,actualCost:1}),
+    a.projectDeleteBlocker({...base,partRequirements:[{id:"used",consumedQuantity:1}]}),a.projectDeleteBlocker({...base,partRequirements:[{id:"reserved",reserved:true}]}),
+    a.projectDeleteBlocker({...base,partRequirements:[{id:"linked",inventoryId:"retained-stock"}]}),a.projectDeleteBlocker({...base,purchaseOrders:[{id:"order"}]}),
+    a.projectDeleteBlocker({...base,attachments:[{id:"evidence"}]}),a.projectDeleteBlocker({...base,maintenancePlanId:"linked-plan"}),
+    a.projectDeleteBlocker({...base,maintenanceLogId:"linked-log"}),a.projectDeleteBlocker({...base,reminderOrigin:{id:"reminder"}})
+   ];
+   const originalLedger=a.inventoryLedger,originalOrders=a.vendorOrders,originalLogs=a.logs,originalPlans=a.maintenancePlans,originalDocs=a.sourceDocuments,originalTools=a.toolInventory;
+   try{a.inventoryLedger=[...originalLedger,{reference:{projectId:base.id}}];checks.push(a.projectDeleteBlocker(base));a.inventoryLedger=originalLedger;
+    a.vendorOrders=[...originalOrders,{lines:[{demandKey:"project:"+base.id+":part"}]}];checks.push(a.projectDeleteBlocker(base));a.vendorOrders=originalOrders;
+    a.logs=[...originalLogs,{projectId:base.id}];checks.push(a.projectDeleteBlocker(base));a.logs=originalLogs;
+    a.maintenancePlans=[...originalPlans,{projectId:base.id,status:"Planned"}];checks.push(a.projectDeleteBlocker(base));a.maintenancePlans=originalPlans;
+    a.sourceDocuments=[...originalDocs,{links:[{kind:"project",id:base.id}]}];checks.push(a.projectDeleteBlocker(base));a.sourceDocuments=originalDocs;
+    a.toolInventory=[...originalTools,{activity:[{projectId:base.id}]}];checks.push(a.projectDeleteBlocker(base));a.toolInventory=originalTools;
+   }finally{a.inventoryLedger=originalLedger;a.vendorOrders=originalOrders;a.logs=originalLogs;a.maintenancePlans=originalPlans;a.sourceDocuments=originalDocs;a.toolInventory=originalTools;}
+   const prep={...base,guidedExecution:{completed:{scope:at,readiness:at},status:"in-progress",inventoryPreparationVerified:true,updatedAt:at},completion:0};
+   return {practice:practice.id,plain:plain.id,real:real.id,allBlocked:checks.every(Boolean),prepAllowed:!a.projectDeleteBlocker(prep),practiceAllowed:!a.projectDeleteBlocker(base)};
+  },plan);
+  assert.equal(ids.allBlocked,true,"Every real-work, linked-record and unknown-evidence category is protected");assert.equal(ids.prepAllowed,true);assert.equal(ids.practiceAllowed,true);
+  const open=async id=>{await app(p,(a,id)=>a.openProjectDetail(a.projects.find(row=>row.id===id)),id);await p.getByRole("dialog",{name:"Project detail"}).waitFor({state:"visible"});};
+  const snapshot=()=>app(p,async a=>{const {savedAt,projects,...other}=await a.loadGarageState();return JSON.stringify(other);});
+  await open(ids.practice);await p.getByRole("button",{name:"Cancel project",exact:true}).click();await p.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).projects.some(item=>item.id==="practice-delete-fixture"&&item.status==="Cancelled"),selector);await saved(p);
+  const otherBefore=await snapshot();await open(ids.practice);const del=p.getByRole("button",{name:"Delete project",exact:true});assert.equal(await del.isEnabled(),true);await del.click();await p.waitForFunction(sel=>!window.Alpine.$data(document.querySelector(sel)).projects.some(item=>item.id==="practice-delete-fixture"),selector);await saved(p);
+  assert.equal(await snapshot(),otherBefore,"Practice deletion changes no other saved collection");assert.ok(confirmations.some(message=>/only scope\/preparation acknowledgments/.test(message)&&/Confirm no physical work was performed/.test(message)));
+  const journal=await app(p,async a=>{const summary=await window.MotorNoteBackup.readJournalSummary(a.garageDB);return window.MotorNoteBackup.readJournalBatch(a.garageDB,summary.latestSequence);});assert.equal(journal.reason,"Project deleted");assert.equal(journal.operations.filter(op=>op.kind==="delete"&&op.collection==="projects"&&op.recordId===ids.practice).length,1);assert.ok(journal.operations.every(op=>op.collection==="projects"&&(op.kind==="delete"||op.kind==="order")));
+  const safety=await app(p,a=>new Promise((resolve,reject)=>{const tx=a.garageDB.transaction("backups","readonly"),req=tx.objectStore("backups").getAll();req.onsuccess=()=>resolve(req.result.some(r=>r.reason==="pre-project-deletion"&&r.state.projects.some(p=>p.id==="practice-delete-fixture")));req.onerror=()=>reject(req.error);}));assert.equal(safety,true,"Exact deleted project retained in local safety snapshot");
+  await open(ids.real);assert.equal(await p.getByRole("button",{name:"Delete project",exact:true}).isEnabled(),false);assert.match(await p.locator("[data-project-delete-reason]:visible").innerText(),/Retain|retained/);const denied=await app(p,async(a,id)=>a.deleteProjectRecord(id),ids.real);assert.equal(denied,false);assert.equal(await snapshot(),otherBefore);
+  await p.getByRole("button",{name:"Close project",exact:true}).click();await open(ids.plain);assert.equal(await del.isEnabled(),true);await del.click();await p.waitForFunction(sel=>!window.Alpine.$data(document.querySelector(sel)).projects.some(item=>item.id==="plain-delete-fixture"),selector);await saved(p);await p.reload();await saved(p);assert.equal(await app(p,a=>a.projects.some(row=>row.id==="practice-delete-fixture"||row.id==="plain-delete-fixture")),false);assert.equal(await app(p,a=>a.projects.some(row=>row.id==="real-work-retain-fixture")),true);
+  console.log(name,"cancelled practice and untouched project deletion, retained work and linked records, safety snapshot, exact journal tombstone and reload passed");
+ }finally{await projectDeletionContext.close();}
  phase="manual cart handoff";
  assert.deepEqual(await page.locator('nav[aria-label="MotorNote navigation"] span').allTextContents(),["Home","Projects","Capture","Inventory","Manuals"]);
  await page.locator('[x-model="newProjectForm.title"]').fill("Fixture cart import");

@@ -93,6 +93,7 @@ async function cli(){
  const mainSha=mainIdentity(),proof=JSON.parse(readFileSync(proofPath,"utf8")),{plan,bundleSha,summary}=currentBuild(bundlePath);
  if(proof.reviewed?.mainSha!==mainSha||proof.manifestSha!==summary.manifestSha||proof.bundleSha!==bundleSha)fail("approved-build-proof-mismatch");
  const config=JSON.parse(readFileSync("wrangler.jsonc","utf8").replace(/^\s*\/\/.*$/gm,"")),transport=createDirectTransport({accountId:process.env.CLOUDFLARE_ACCOUNT_ID,apiToken:process.env.CLOUDFLARE_API_TOKEN,plan,bundlePath,bundleSha});
+ const post=transport.postVersion.bind(transport);transport.postVersion=async metadata=>{if(mainIdentity()!==mainSha)fail("owner-exact-stage-ref-required");return post(metadata);};
  const result=await stageReviewedCandidate({reviewed:proof.reviewed,config,approvedDigest:proof.reconciliationDigest,transport});writeFileSync(receiptPath,JSON.stringify(result),{flag:"wx",mode:0o600});console.log("Verified undeployed candidate receipt; prior active version retained.");
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{await cli();}catch(e){const code=/^[a-z][a-z0-9-]{2,70}$/.test(e.message)?e.message:"unexpected-stage-error";console.error("Stage blocked: "+code);process.exitCode=1;}

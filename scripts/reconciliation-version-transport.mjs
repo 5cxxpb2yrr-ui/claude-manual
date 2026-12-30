@@ -39,9 +39,9 @@ function exactBytes(plan,hash){const x=plan.entries[hash];if(!x)fail("unknown-as
 function verifyPlan(plan){for(const [path,{hash,size}] of Object.entries(plan.manifest)){const name=path.slice(1),bytes=readFileSync(filePath(plan.root,name));if(bytes.length!==size||sha(bytes)!==plan.entries[hash]?.digest)fail("asset-bytes-changed");}}
 function bundleBytes(path,expected){if(!HEX.test(expected||"")||realpathSync(path)!==resolve(path)||!lstatSync(path).isFile()||lstatSync(path).size>MAX_FILE)fail("worker-bundle-unverified");const b=readFileSync(path);if(!b.length||sha(b)!==expected)fail("worker-bundle-changed");return b;}
 function token(s){return typeof s==="string"&&s.length>0&&s.length<=16384&&!/\s/.test(s);}
-export function createDirectTransport({accountId,apiToken,plan,bundlePath,bundleSha,fetchImpl=fetch}){
- if(!/^[a-f0-9]{32}$/.test(accountId||"")||!token(apiToken))fail("cloudflare-credentials-required");
- const base="https://api.cloudflare.com/client/v4/accounts/"+accountId+"/workers",script=base+"/scripts/claude-manual";
+export function createDirectTransport({accountId,workerId,apiToken,plan,bundlePath,bundleSha,fetchImpl=fetch}){
+ if(!/^[a-f0-9]{32}$/.test(accountId||"")||!/^[a-f0-9]{32}$/.test(workerId||"")||!token(apiToken))fail("cloudflare-credentials-required");
+ const base="https://api.cloudflare.com/client/v4/accounts/"+accountId+"/workers",script=base+"/scripts/claude-manual",worker=base+"/workers/"+workerId;
  // Paths are constants or verified UUIDs only. No redirect following, error bodies, logs or retry.
  const call=async(url,{method="GET",body,auth=apiToken,statuses=[200]}={})=>{
   let r,raw;try{r=await fetchImpl(url,{method,headers:{Authorization:"Bearer "+auth,...(typeof body==="string"?{"Content-Type":"application/json"}:{})},body,redirect:"error",signal:AbortSignal.timeout(120000)});raw=await r.json();}catch{fail("cloudflare-transport-error");}
@@ -49,7 +49,7 @@ export function createDirectTransport({accountId,apiToken,plan,bundlePath,bundle
   return {status:r.status,result:raw.result};
  };
  const get=async path=>(await call(script+path)).result;
- const readOnlyState=async()=>{const deployment=await get("/deployments"),latest=await get("/versions?per_page=2"),settings=await get("/settings"),subdomain=await get("/subdomain");const activeId=deployment?.deployments?.[0]?.versions?.[0]?.version_id,previewId=latest?.items?.[0]?.id;if(!UUID.test(activeId||"")||!UUID.test(previewId||""))fail("version-identity-invalid");return {deployment,latest,settings,subdomain,active:await get("/versions/"+activeId),preview:await get("/versions/"+previewId)};};
+ const readOnlyState=async()=>{const identity=(await call(worker)).result;if(identity.id!==workerId||identity.name!=="claude-manual")fail("worker-identity-changed");const deployment=await get("/deployments"),latest=await get("/versions?per_page=2"),settings=await get("/settings"),subdomain=await get("/subdomain");const activeId=deployment?.deployments?.[0]?.versions?.[0]?.version_id,previewId=latest?.items?.[0]?.id;if(!UUID.test(activeId||"")||!UUID.test(previewId||""))fail("version-identity-invalid");return {worker:{id:identity.id,name:identity.name},deployment,latest,settings,subdomain,active:await get("/versions/"+activeId),preview:await get("/versions/"+previewId)};};
  let completion=null,staged=false,attempted=false;
  return {readOnlyState,async stageAssets(){
   if(staged)fail("asset-session-already-used");staged=true;verifyPlan(plan);bundleBytes(bundlePath,bundleSha);
@@ -67,10 +67,11 @@ export function createDirectTransport({accountId,apiToken,plan,bundlePath,bundle
   verifyPlan(plan);return completion;
  },async postVersion(metadata){
   if(attempted||!completion||metadata?.assets?.jwt!==completion)fail("version-stage-not-authorized");attempted=true;verifyPlan(plan);
-  const bundle=bundleBytes(bundlePath,bundleSha),form=new FormData();
-  form.append("metadata",new Blob([JSON.stringify(metadata)],{type:"application/json"}),"metadata.json");
-  form.append("worker.js",new Blob([bundle],{type:"application/javascript+module"}),"worker.js");
-  const {result}=await call(script+"/versions",{method:"POST",body:form,statuses:[200,201]});
+  const bundle=bundleBytes(bundlePath,bundleSha);
+  // Official Worker-ID JSON API is the only version endpoint that accepts a pinned
+  // inherit.version_id. The older script-name multipart API rejects it (10057).
+  const payload={...metadata,modules:[{name:"worker.js",content_type:"application/javascript+module",content_base64:bundle.toString("base64")}]};
+  const {result}=await call(worker+"/versions?deploy=false",{method:"POST",body:JSON.stringify(payload),statuses:[200,201]});
   if(!UUID.test(result.id||""))fail("version-upload-receipt-invalid");return {id:result.id};
  },async readOnlyCandidate(id){
   if(!UUID.test(id||""))fail("candidate-id-invalid");
@@ -92,7 +93,7 @@ async function cli(){
  // ref and private proof file must be used, never a manual unreviewed invocation.
  const mainSha=mainIdentity(),proof=JSON.parse(readFileSync(proofPath,"utf8")),{plan,bundleSha,summary}=currentBuild(bundlePath);
  if(proof.reviewed?.mainSha!==mainSha||proof.manifestSha!==summary.manifestSha||proof.bundleSha!==bundleSha)fail("approved-build-proof-mismatch");
- const config=JSON.parse(readFileSync("wrangler.jsonc","utf8").replace(/^\s*\/\/.*$/gm,"")),transport=createDirectTransport({accountId:process.env.CLOUDFLARE_ACCOUNT_ID,apiToken:process.env.CLOUDFLARE_API_TOKEN,plan,bundlePath,bundleSha});
+ const config=JSON.parse(readFileSync("wrangler.jsonc","utf8").replace(/^\s*\/\/.*$/gm,"")),transport=createDirectTransport({accountId:process.env.CLOUDFLARE_ACCOUNT_ID,workerId:proof.reviewed.workerId,apiToken:process.env.CLOUDFLARE_API_TOKEN,plan,bundlePath,bundleSha});
  const post=transport.postVersion.bind(transport);transport.postVersion=async metadata=>{if(mainIdentity()!==mainSha)fail("owner-exact-stage-ref-required");return post(metadata);};
  const result=await stageReviewedCandidate({reviewed:proof.reviewed,config,approvedDigest:proof.reconciliationDigest,transport});writeFileSync(receiptPath,JSON.stringify(result),{flag:"wx",mode:0o600});console.log("Verified undeployed candidate receipt; prior active version retained.");
 }

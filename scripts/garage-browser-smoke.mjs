@@ -1158,18 +1158,19 @@ async function run(name,launcher){
   assert.match(await next.innerText(),/Synthetic next operation/);
   assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic completed operation"}).isVisible(),false);
   assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic later operation"}).isVisible(),false);
-  const actions=guidedFactory.locator("[data-guided-focus-actions]:visible"),done=actions.getByRole("button",{name:"Done",exact:true}),manual=actions.getByRole("button",{name:"Manual",exact:true});
-  const db=await done.boundingBox(),mb=await manual.boundingBox();
-  assert.ok(db.height>=64&&mb.height>=64&&Math.abs(db.width-mb.width)<=1&&db.x>mb.x,"Equal glove-sized Manual/Done controls; Done on right");
-  assert.equal(await next.getByRole("button",{name:"Done",exact:true}).count(),0);
+  const actions=guidedFactory.locator("[data-guided-focus-actions]:visible"),done=actions.getByRole("button",{name:"Done & next →",exact:true}),manual=actions.getByRole("button",{name:"Manual",exact:true});
+  const db=await done.boundingBox(),mb=await manual.boundingBox(),previous=actions.locator("[data-workshop-previous]"),pb=await previous.boundingBox();
+  assert.ok(db.height>=64&&pb.height>=64&&mb.height>=44&&db.width>=pb.width&&db.x>pb.x,"Glove-sized Previous/Done & next controls fixed at bottom");
+  assert.match(await guidedFactory.locator("[data-workshop-progress]").innerText(),/Step \d+ of \d+/);assert.ok(await guidedFactory.locator("[data-workshop-header] [role=progressbar]").getAttribute("aria-valuenow")!==null);assert.ok(await guidedFactory.locator("[data-workshop-header]").getByText("Workshop Mode",{exact:true}).isVisible());
+  assert.equal(await next.getByRole("button",{name:"Done & next →",exact:true}).count(),0);
   // Simulate the durable completion record without persisting the ephemeral fixture.
   await app(page,a=>{const p=a.selectedProject,d=p.repairPlan.documents[0],step=a.guidedFocusStep(p,d);p.guidedExecution.factoryStepChecks[step.key]={title:step.title};});
   await current.getByText("3. Synthetic next operation",{exact:true}).waitFor({state:"visible"});
   await next.getByText("4. Synthetic later operation",{exact:true}).waitFor({state:"visible"});
   assert.equal(await guidedFactory.locator("[data-guided-step]:visible").count(),2);
   assert.equal(await guidedFactory.locator("[data-guided-step]").filter({hasText:"Synthetic pending operation"}).count(),0);
-  assert.equal(await actions.getByRole("button",{name:"Done",exact:true}).count(),1);
-  assert.equal(await next.getByRole("button",{name:"Done",exact:true}).count(),0);
+  assert.equal(await actions.getByRole("button",{name:"Done & next →",exact:true}).count(),1);
+  assert.equal(await next.getByRole("button",{name:"Done & next →",exact:true}).count(),0);
   await checkGuidedTargets();
 
   assert.equal(await app(page,a=>a.factoryReference),null);
@@ -1702,16 +1703,16 @@ async function run(name,launcher){
  await durableCurrent.getByText("1. Synthetic durable step one",{exact:true}).waitFor({state:"visible"});
  const beforeStep=await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),stepDialogCount=dialogs.length;
  await app(page,a=>{const save=a.saveToStorage;window.mnTestReleaseStep=null;a.saveToStorage=async function(){return await new Promise(resolve=>{window.mnTestReleaseStep=()=>{a.saveToStorage=save;resolve(false);};});};});
- await durableActions.getByRole("button",{name:"Done",exact:true}).click();
+ await durableActions.getByRole("button",{name:"Done & next →",exact:true}).click();
  await durableActions.getByRole("button",{name:"Saving…",exact:true}).waitFor({state:"visible"});
  assert.equal(await durableActions.getByRole("button",{name:"Saving…",exact:true}).isDisabled(),true);
  assert.match(await durableCurrent.innerText(),/Synthetic durable step one/);
  assert.match(await durableNext.innerText(),/Synthetic durable step two/);
  await page.evaluate(()=>window.mnTestReleaseStep());
- await durableActions.getByRole("button",{name:"Done",exact:true}).waitFor({state:"visible"});
+ await durableActions.getByRole("button",{name:"Done & next →",exact:true}).waitFor({state:"visible"});
  assert.equal(await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),beforeStep);
  assert.equal(await app(page,a=>a.guidedStepPending),null);
- await durableActions.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
+ await durableActions.getByRole("button",{name:"Done & next →",exact:true}).click();await saved(page);
  await durableCurrent.getByText("2. Synthetic durable step two",{exact:true}).waitFor({state:"visible"});
  await durableNext.getByText("3. Synthetic durable step three",{exact:true}).waitFor({state:"visible"});
  const storedStep=await app(page,async(a,id)=>Object.values((await a.loadGarageState()).projects.find(p=>p.id===id).guidedExecution.factoryStepChecks||{}),ids.p);
@@ -1731,12 +1732,12 @@ async function run(name,launcher){
  assert.equal(await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),recordedBeforeReview);
  console.log(name,"previous step review and full sequence overview preserve live progress");
  console.log(name,"guided Done waits for save, rolls back failure and persists before promotion");
- await durableActions.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
+ await durableActions.getByRole("button",{name:"Done & next →",exact:true}).click();await saved(page);
  await durableCurrent.getByText("3. Synthetic durable step three",{exact:true}).waitFor();
  assert.deepEqual(await app(page,a=>{const p=a.selectedProject;return a.guidedDocumentSequence(p,a.guidedActivePhase(p)).map(r=>r.doc.id);}),["doc-1","durable-next-doc"],"Both fixtures must be primary work references, not supporting evidence");
  await durableNext.getByText("Synthetic cross-reference operation",{exact:true}).waitFor();
  assert.equal(await durableNext.getAttribute("data-cross-reference-preview"),"");
- await durableActions.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
+ await durableActions.getByRole("button",{name:"Done & next →",exact:true}).click();await saved(page);
  await durableCurrent.getByText("1. Synthetic cross-reference operation",{exact:true}).waitFor();
  assert.equal(await guided.locator("[data-guided-step]:visible").count(),2);assert.match(await durableNext.innerText(),/Next stage/i);
  assert.equal(await guided.locator("main").evaluate(el=>el.scrollTop),0);
@@ -1759,25 +1760,26 @@ async function run(name,launcher){
  await substepCard.locator("[data-guided-operation-tools]").getByText("Synthetic torque wrench",{exact:true}).waitFor({state:"visible"});
  const fixedBefore=await durableActions.boundingBox();await guided.locator("main").evaluate(el=>el.scrollTop=el.scrollHeight);const fixedAfter=await durableActions.boundingBox();assert.ok(fixedBefore&&fixedAfter&&Math.abs(fixedBefore.y-fixedAfter.y)<=1,"Fixed actions remain reachable while scrolling");await guided.locator("main").evaluate(el=>el.scrollTop=0);
  await substepTorque.getByText("Synthetic fixture · Synthetic fastener",{exact:true}).waitFor({state:"visible"});
- assert.equal(await substepCard.evaluate(el=>{const img=el.querySelector("[data-guided-inline-image]"),instruction=[...el.querySelectorAll("span")].find(n=>n.textContent==="Install fixture."),torque=el.querySelector("[data-guided-substep-torque]"),done=document.querySelector("[data-guided-focus-done]");return !!(img&&instruction&&torque&&done&&(img.compareDocumentPosition(instruction)&Node.DOCUMENT_POSITION_FOLLOWING)&&(instruction.compareDocumentPosition(torque)&Node.DOCUMENT_POSITION_FOLLOWING)&&(torque.compareDocumentPosition(done)&Node.DOCUMENT_POSITION_FOLLOWING));}),true,"Illustration precedes instructions, associated torque and confirmation");
+ assert.equal(await substepCard.evaluate(el=>{const img=el.querySelector("[data-guided-inline-image]"),instruction=[...el.querySelectorAll("span")].find(n=>n.textContent==="Install fixture."),torque=el.querySelector("[data-guided-substep-torque]"),done=document.querySelector("[data-guided-focus-done]");return !!(img&&instruction&&torque&&done&&(img.compareDocumentPosition(torque)&Node.DOCUMENT_POSITION_FOLLOWING)&&(torque.compareDocumentPosition(instruction)&Node.DOCUMENT_POSITION_FOLLOWING)&&(instruction.compareDocumentPosition(done)&Node.DOCUMENT_POSITION_FOLLOWING));}),true,"Illustration precedes scoped torque card, instructions and confirmation");
  const originalViewport=page.viewportSize();
  try{
   for(const width of [320,375,390,402,430]){
    await page.setViewportSize({width,height:844});
    const bounds=await durableCurrent.evaluate(card=>{
     const measure=el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,client:el.clientWidth,scroll:el.scrollWidth};};
-    return {viewport:document.documentElement.clientWidth,card:measure(card),headers:[...card.querySelectorAll(".guided-operation-header")].map(h=>({box:measure(h),title:measure(h.querySelector(".guided-operation-title")),note:measure(h.querySelector("button"))})),substeps:[...card.querySelectorAll("[data-guided-substep-position]")].map(measure)};
+    return {viewport:document.documentElement.clientWidth,card:measure(card),headers:[...card.querySelectorAll(".guided-operation-header")].map(h=>({box:measure(h),title:measure(h.querySelector(".guided-operation-title")),})),notes:[...card.querySelectorAll("[data-guided-step-note],[data-guided-substep-note]")].filter(el=>el.getClientRects().length).map(measure),substeps:[...card.querySelectorAll("[data-guided-substep-position]")].map(measure)};
    });
    assert.ok(bounds.card.left>=-1&&bounds.card.right<=bounds.viewport+1,"Current card fits at "+width);
    for(const box of [bounds.card,...bounds.substeps,...bounds.headers.map(h=>h.box)])assert.ok(box.scroll<=box.client+1,"No operation overflow at "+width+" "+JSON.stringify(box));
    for(const h of bounds.headers){
     assert.ok(h.title.width>=h.box.width-2,"Heading uses full row at "+width);
-    assert.ok(h.note.width<h.box.width&&h.note.right<=h.box.right+1,"Note stays compact at "+width);
+    assert.ok(h.title.right<=h.box.right+1,"Heading stays inside card at "+width);
    }
+   for(const note of bounds.notes)assert.ok(note.width>=44&&note.right<=bounds.card.right+1,"Note target stays within card at "+width);
   }
  }finally{await page.setViewportSize(originalViewport);}
  console.log(name,"guided operation mobile geometry and embedded image passed");
- await figureButton.click();
+ assert.equal(await figureButton.locator("img[data-guided-inline-image]").count(),1,"Tap the actual source-bound illustration");await figureButton.click();
  const figureDialog=page.getByRole("dialog",{name:"Factory instructions",exact:true});
  await figureDialog.getByRole("heading",{name:"Fig 1: Synthetic substep diagram",exact:true}).waitFor({state:"visible"});
  await page.waitForFunction(sel=>window.Alpine.$data(document.querySelector(sel)).factoryInstruction?.ready===true,selector);
@@ -1808,10 +1810,10 @@ async function run(name,launcher){
  assert.equal(operationEvidence.material.quantity,1);assert.equal(operationEvidence.material.operationContext.substepLabel,"1a");assert.equal(operationEvidence.torque.specification,"17 N·m");assert.deepEqual(operationEvidence.torque.operationContext,operationEvidence.material.operationContext);
  console.log(name,"operation-specific stock and torque evidence saved with exact substep");
  // Real browser controls: one active instruction, a compact next preview, notes, nested references and conditional disposition.
- assert.equal(await durableCurrent.getByRole("button",{name:"Done",exact:true}).count(),0,"Only the fixed action bar can confirm the current operation");
+ assert.equal(await durableCurrent.getByRole("button",{name:"Done & next →",exact:true}).count(),0,"Only the fixed action bar can confirm the current operation");
  const currentSub=durableCurrent.locator('[data-guided-substep-position="current"]'),nextSub=durableCurrent.locator('[data-guided-substep-position="next"]');
  assert.match(await currentSub.innerText(),/Current substep 1a/);assert.match(await nextSub.innerText(),/Next instruction 1b/);
- assert.equal(await durableActions.getByRole("button",{name:"Done",exact:true}).isEnabled(),true);
+ assert.equal(await durableActions.getByRole("button",{name:"Done & next →",exact:true}).isEnabled(),true);
  assert.equal(await durableActions.getByRole("button",{name:"Manual",exact:true}).isVisible(),true);
  assert.equal(await nextSub.getByRole("button").count(),0,"Next instruction preview must not expose actionable controls");
  assert.equal(await nextSub.locator("[data-guided-inline-image],[data-guided-substep-torque]").count(),0,"Next instruction preview must not expand technical detail");
@@ -1834,14 +1836,14 @@ async function run(name,launcher){
  assert.equal(await durableCurrent.locator('[data-guided-substep-position="next"]').count(),0);
  await currentSub.locator("[data-guided-substep-not-applicable]").click();await saved(page);
  assert.equal(await durableCurrent.locator('[data-guided-substep-position="current"]').count(),0);
- assert.equal(await durableActions.getByRole("button",{name:"Done",exact:true}).isDisabled(),true);
+ assert.equal(await durableActions.getByRole("button",{name:"Done & next →",exact:true}).isDisabled(),true);
  assert.equal(await durableCurrent.locator("[data-guided-linked-confirm]").isDisabled(),true);
  await durableCurrent.locator("[data-guided-dependency-review]").click();
  await durableCurrent.getByRole("button",{name:/Nested inspection fixture.*999004/}).waitFor({state:"visible"});
  assert.equal(await durableCurrent.locator("[data-guided-linked-confirm]").isEnabled(),true);
  await durableCurrent.locator("[data-guided-linked-confirm]").click();await saved(page);
- assert.equal(await durableActions.getByRole("button",{name:"Done",exact:true}).isEnabled(),true);
- await durableActions.getByRole("button",{name:"Done",exact:true}).click();await saved(page);
+ assert.equal(await durableActions.getByRole("button",{name:"Done & next →",exact:true}).isEnabled(),true);
+ await durableActions.getByRole("button",{name:"Done & next →",exact:true}).click();await saved(page);
  const dependencyRecord=await app(page,async(a,id)=>{const p=(await a.loadGarageState()).projects.find(p=>p.id===id),e=p.guidedExecution;return {substeps:Object.values(e.factorySubstepChecks||{}).map(s=>s.disposition),links:Object.values(e.factoryLinkedChecks||{}).map(s=>s.dependencyEvidence.length),pending:Object.values(e.factoryDeferredChecks||{}).map(s=>s.status)};},ids.p);
  assert.deepEqual(dependencyRecord,{substeps:["addressed","not-applicable"],links:[2],pending:["pending"]});
  console.log(name,"nested factory review and conditional substeps persisted");

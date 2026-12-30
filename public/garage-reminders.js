@@ -216,5 +216,34 @@ function reconcileWork(rows,projects,plans,vehicles){
  const links=[...projectResult.links.map(l=>({...l,workKind:"project"})),...planResult.links.map(l=>({...l,workKind:"maintenance"}))].filter(l=>!conflicts.has(l.reminderId));
  return {links,issues};
 }
-const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles,linkedProject,createProject,completeOccurrence,reconcile,reconcileWork,createMaintenancePlan};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
+function suggestions(record){
+ requireThat(record&&typeof record==="object"&&typeof record.title==="string"&&typeof (record.note??"")==="string","Invalid observation record.");
+ const source=(record.title+" "+(record.note||"")).trim(),text=source.toLowerCase(),out=[];
+ const add=(id,title,reason,prompt)=>{if(out.some(x=>x.id===id))return;out.push({id,title,reason,prompt,optional:true,source:"Recorded title and notes"});};
+ if(/\b(noise|noisy|squeal|squealing|squeak|squeaking|rattle|rattling|grind|grinding|whin|chirp|click|clunk|knock|buzz|humm?ing)\b/.test(text)){
+  add("sound-conditions","Record when the sound occurs","The note describes a sound, but its operating conditions may help narrow what needs attention.","Add whether it happens cold or warm, at idle or while moving, during acceleration/braking, and whether it changes with speed or load.");
+  add("sound-location","Add a location or short recording","A photo, short audio clip, or location note can preserve what was actually observed without assuming the cause.","Record where the sound seems loudest and attach a short recording if safe to do so.");
+ }
+ if(/\b(alternator|charging|battery|slow crank|no start|charge light|battery light|voltage)\b/.test(text)){
+  add("electrical-evidence","Capture the electrical symptoms","The record mentions the starting or charging system. Symptoms and actual measurements are more useful than an assumed diagnosis.","Record warning-light behavior, whether cranking is slow, and any voltage reading with the meter location and engine state.");
+  add("terminal-condition","Document visible cable and terminal condition","Connection condition can be relevant to electrical complaints, but this observation alone does not identify a failed component.","If safely accessible with the vehicle off, photograph corrosion, looseness, damaged insulation, and ground connections. Do not disconnect anything just to complete this suggestion.");
+ }
+ if(/\b(leak|leaking|drip|dripping|fluid|wet spot|puddle|smell of oil|coolant|oil seep)\b/.test(text)){
+  add("fluid-evidence","Document the fluid and where it appears","The note describes possible fluid loss; appearance and location are useful evidence before identifying a source.","Photograph the spot and its location, note color/odor if already apparent, and record whether the level is changing. Check hot fluids only by the applicable safe factory procedure.");
+ }
+ if(/\b(overheat|overheating|hot|temperature|coolant|steam)\b/.test(text)){
+  add("temperature-event","Record the temperature event","Temperature symptoms can become safety-critical; the note does not establish the cause.","Record the gauge or warning message and circumstances. If the engine is overheating, stop safely and let it cool; never open a hot cooling system.");
+ }
+ if(/\b(brake|braking|pedal|steering|pulling|vibrat|shak|shimmy|wheel)\b/.test(text)){
+  add("driving-conditions","Describe the conditions when it happens","Speed, road conditions, and whether braking or steering input changes the symptom can help preserve useful context.","Record speed, road surface, braking/turning input, and whether the symptom is getting worse. Do not continue driving if control or braking feels unsafe.");
+ }
+ if(/\b(check engine|warning light|code|dtc|p0[0-9a-f]{3}|abs light|airbag light)\b/.test(text)){
+  add("warning-code","Save the exact warning or diagnostic code","The exact message or code is evidence; a warning by itself does not prove which part has failed.","Record the exact code, module, scan date, and freeze-frame data if available. Avoid clearing codes before the information is saved.");
+ }
+ if(!out.length){
+  add("observation-detail","Add the missing observation details","The current title and notes do not match a specific suggestion pattern, so a general evidence prompt is safer than guessing.","Add what happened, when and under what conditions, where it was noticed, how often it occurs, and any photo, measurement, or exact warning message.");
+ }
+ return out.slice(0,5);
+}
+const api={fields,validate,create,edit,snooze,resolve,reopen,project,readVehicles,writeVehicles,linkedProject,createProject,completeOccurrence,reconcile,reconcileWork,createMaintenancePlan,suggestions};root.MotorNoteReminders=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

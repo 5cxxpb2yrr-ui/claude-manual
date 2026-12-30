@@ -194,6 +194,14 @@ jobs:
           node --input-type=module -e 'import {readFileSync,writeFileSync} from "node:fs";import {dedicatedPreviewConfig} from "./scripts/prepare-reviewed-preview-reconciliation.mjs";const c=JSON.parse(readFileSync("wrangler.jsonc","utf8").replace(/^\s*\/\/.*$/gm,""));writeFileSync(".motornote-dedicated-preview.fixture.json",JSON.stringify(dedicatedPreviewConfig(c,{build:"a".repeat(40),audience:"b".repeat(64),issuer:"https://fixture.cloudflareaccess.com"})),{flag:"wx",mode:0o600});'
           npx --yes wrangler@4.135.0 deploy --dry-run --config .motornote-dedicated-preview.fixture.json --outdir .wrangler/dedicated-preview-check
 
+      - name: Prepare exact direct-upload manifest and bundle proof without credentials
+        run: |
+          set -euo pipefail
+          trap 'rm -f .motornote-reconciliation.fixture.json' EXIT
+          test -f .wrangler/active-release-check/worker.js
+          node scripts/reconciliation-version-transport.mjs --prepare .wrangler/active-release-check/worker.js .motornote-reconciliation.fixture.json
+          node -e 'const x=require("./.motornote-reconciliation.fixture.json");if(!/^[a-f0-9]{64}$/.test(x.manifestSha)||!/^[a-f0-9]{64}$/.test(x.bundleSha)||x.files<1||x.total<1)process.exit(1);console.log("Verified bounded asset manifest and exact worker bundle")'
+
   deploy:
     name: Deploy production Worker
     needs: validate

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {draftReconciliation,requireReviewedFresh,candidateMetadata,verifyUndeployedCandidate,verifyReconciledPublication,dedicatedPreviewConfig,verifyDedicatedAccess,dedicatedHost,dedicatedName} from "../scripts/prepare-reviewed-preview-reconciliation.mjs";
+import {stageReviewedCandidate,draftReconciliation,requireReviewedFresh,candidateMetadata,verifyUndeployedCandidate,verifyReconciledPublication,dedicatedPreviewConfig,verifyDedicatedAccess,dedicatedHost,dedicatedName} from "../scripts/prepare-reviewed-preview-reconciliation.mjs";
 import {verifyActiveState} from "../scripts/prepare-active-production-release.mjs";
 const config=JSON.parse(readFileSync(new URL("../wrangler.jsonc",import.meta.url),"utf8").replace(/^\s*\/\/.*$/gm,""));
 const id=n=>n.repeat(8)+"-"+n.repeat(4)+"-"+n.repeat(4)+"-"+n.repeat(4)+"-"+n.repeat(12);
@@ -40,4 +40,18 @@ test("dedicated preview is a new exact origin with manual only; no inherited pro
  assert.equal(verifyDedicatedAccess(app,policies,{ownerEmail,serviceTokenId,audience}),true);
  for(const mutate of [p=>p.push({decision:"bypass"}),p=>p[0].include.push({everyone:{}}),p=>p[1].include[0].service_token.token_id=id("7")]){const x=structuredClone(policies);mutate(x);assert.throws(()=>verifyDedicatedAccess(app,x,{ownerEmail,serviceTokenId,audience}));}
  assert.throws(()=>verifyDedicatedAccess({...app,domain:"*.workers.dev"},policies,{ownerEmail,serviceTokenId,audience}));
+});
+
+test("mock transport stages a version only, rechecks exact proof after assets, and does not publish",async()=>{
+ const f=fixture(),{digest}=draftReconciliation(f),calls=[],v=id("4"),transport={
+  async readOnlyState(){calls.push("read");return structuredClone(f.read);},
+  async stageAssets(){calls.push("assets");return "fixture-jwt";},
+  async postVersion(meta){calls.push("postVersion");assert.equal(meta.bindings.filter(b=>b.type==="inherit").length,3);return {id:v};},
+  async readOnlyCandidate(){calls.push("candidate");return {candidate:version(v,prod),latest:{items:[{id:v},{id:id("3")}]},deployment:deployment(id("2"),id("1")),settings:settings(prod),subdomain:{enabled:true,previews_enabled:true}};}
+ };
+ assert.deepEqual(await stageReviewedCandidate({config,reviewed:f.reviewed,approvedDigest:digest,transport}),{candidate:v,retainedActive:id("1"),digest});
+ assert.deepEqual(calls,["read","assets","read","postVersion","candidate"]);
+ calls.length=0;transport.stageAssets=async()=>{calls.push("assets");f.read.latest.items[0].id=id("9");return "fixture-jwt";};
+ await assert.rejects(stageReviewedCandidate({config,reviewed:f.reviewed,approvedDigest:digest,transport}),/reviewed-versions-changed/);
+ assert.deepEqual(calls,["read","assets","read"]);
 });

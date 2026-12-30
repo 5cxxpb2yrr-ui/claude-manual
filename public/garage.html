@@ -5254,7 +5254,7 @@ html:not(.dark) .mn-review-actions{background:#f4f8ff;border-color:#9aaabd;color
    }
    const html=planner.renderRepairPacketHtml(packet,images);
    if(tab){if(tab.closed)throw Error("Print review tab was closed.");tab.document.open();tab.document.write(html);tab.document.close();}
-   else{const url=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"})),a=document.createElement("a");a.href=url;a.download="MotorNote-repair-review.html";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+   else{const url=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"})),a=document.createElement("a");a.href=url;a.download="MotorNote-repair-review.html";a.addEventListener("click",event=>event.stopPropagation(),{once:true});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
    this.guidedPrintMessage=(download?"Offline review download requested.":"Print review opened. Use the browser Print command.")+" "+count+" images embedded"+(missing?"; "+missing+" unavailable or over limit.":"." );return true;
   }catch(e){if(tab&&!tab.closed)tab.close();this.guidedPrintMessage="Could not prepare print review: "+e.message;return false;}
   finally{this.guidedPrintBusy=false;}

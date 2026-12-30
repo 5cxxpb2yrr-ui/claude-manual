@@ -1195,6 +1195,18 @@ async function run(name,launcher){
  }finally{await context.setOffline(false);}
  assert.deepEqual(await factoryOwnerState(),ownerBefore,"Guided offline review must not mutate owner state");
  console.log(name,"guided offline readiness and work evidence, phase reset and exit passed");
+ // Same shared Workshop renderer with another vehicle and no source-established tools, torque or figures.
+ await app(page,a=>{window.__workshopSecondPrior={selected:a.selectedProject,vehicles:a.vehicles};if(!a.vehicles.some(v=>v.id==="subaru-crosstrek"))a.vehicles=[...a.vehicles,{id:"subaru-crosstrek",name:"2019 Subaru Crosstrek",engine:"FB20D"}];const p={id:"workshop-subaru-fixture",vehicleId:"subaru-crosstrek",title:"Synthetic Subaru work",status:"Planned",tasks:[],partRequirements:[],procedures:[],attachments:[],repairPlan:{vehicleId:"subaru-crosstrek",scope:"Synthetic under cover removal",sections:["Front Under Cover"],documents:[{id:"factory-0-14687",title:"Front Under Cover: Removal",role:"component",sourcePath:"/v/0/0/14687",route:"#/v/0/0/14687",steps:[{number:1,title:"Synthetic Subaru operation"}]}],parts:[],tools:[],warnings:[],unavailable:[]},guidedExecution:{completed:{scope:"fixture",readiness:"fixture"}}};a.openProjectGuided(p);a.goGuidedPhase(2);});
+ try{
+  const second=guidedFactory.locator('[data-guided-step][data-step-position="current"]:visible');await second.getByText("Synthetic Subaru operation",{exact:true}).waitFor({state:"visible"});
+  assert.match(await guidedFactory.locator("[data-workshop-header]").innerText(),/Subaru/);assert.match(await guidedFactory.locator("[data-workshop-progress]").innerText(),/Step 1 of 1/);
+  for(const attr of ["image","tool","torque"])assert.equal(await second.locator("[data-workshop-"+attr+"-missing]:visible").count(),1);
+  const secondState=await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution));await second.locator("[data-guided-exact-step-source]").click();assert.match(await app(page,a=>new URL(a.factoryInstruction.src).pathname),/subaru-service-manual\/.*\/14687\.html$/);
+  await page.getByRole("dialog",{name:"Factory instructions"}).getByRole("button",{name:"Close ✕",exact:true}).click();assert.equal(await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),secondState);
+  await guidedFactory.getByRole("button",{name:"Exit",exact:true}).click();
+ }finally{await app(page,a=>{const prior=window.__workshopSecondPrior;a.selectedProject=prior.selected;a.vehicles=prior.vehicles;delete window.__workshopSecondPrior;a.modals.projectGuided=false;});}
+ assert.deepEqual(await factoryOwnerState(),ownerBefore,"Second vehicle Workshop inspection never changes owner state");
+
  await app(page,a=>{const p=JSON.parse(JSON.stringify(a.selectedProject));p.guidedExecution={completed:{scope:"fixture",readiness:"fixture"}};a.openProjectGuided(p);a.goGuidedPhase(2);});
 
  await guidedFactory.getByRole("heading",{name:"Perform verified factory procedure",exact:true}).waitFor({state:"visible"});

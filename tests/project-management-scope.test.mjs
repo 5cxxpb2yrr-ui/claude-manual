@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8");
 const scope=html.slice(html.indexOf("getProjectsByStatus(status) {"),html.indexOf("openProjectDetail(proj) {"));
-const deletion=html.slice(html.indexOf("projectDeleteBlocker(project) {"),html.indexOf("inventoryCompatibilityOptions() {"));
+const deletion=html.slice(html.indexOf("projectDeletionGuidedReview(project){"),html.indexOf("inventoryCompatibilityOptions() {"));
 const linkedPlans=html.slice(html.indexOf("projectLinkedPlans(project){"),html.indexOf("async cancelProjectRecord(id){"));
 function fixture(confirmResult=true){
  const alerts=[];

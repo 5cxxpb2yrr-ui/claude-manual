@@ -415,6 +415,7 @@ html:not(.dark) [data-guided-repair] button[data-guided-tone=neutral]{background
 html:not(.dark) [data-guided-repair] .mn-workshop-spec-card .text-blue-300{color:#1e40af!important}
 .mn-review-actions{display:grid;gap:8px;padding:12px;border-radius:14px;border:1px solid #6786ab;background:#182536;color:#f1f5f9;margin:8px 0}.mn-review-actions .mn-plan-card{min-height:60px}.mn-review-actions .mn-plan-card:disabled{opacity:.55;cursor:wait}
 html:not(.dark) .mn-review-actions{background:#f4f8ff;border-color:#9aaabd;color:#243245}
+@media(max-width:375px){[data-repair-project-create]{padding:8px!important}[data-repair-project-create]>div{padding:12px!important}[data-repair-project-create] .mn-review-actions{padding:8px;margin:6px 0}[data-repair-project-create] .mn-review-actions .mn-plan-card{padding:8px;gap:6px;min-width:0}}
 </style>
 	</head>
 	<body
@@ -2442,7 +2443,7 @@ html:not(.dark) .mn-review-actions{background:#f4f8ff;border-color:#9aaabd;color
 <template x-if="historicalReceiptPicker"><div data-historical-receipt-picker role="dialog" aria-modal="true" aria-label="Link historical purchase" class="fixed inset-0 z-[75] bg-black/85 flex items-center justify-center p-3"><div class="w-full max-w-lg h-[85dvh] bg-zinc-900 border border-amber-500/40 rounded-2xl flex flex-col overflow-hidden"><div class="p-3 border-b border-zinc-800 flex justify-between gap-2"><div><h3 class="font-bold">Link historical purchase</h3><p class="text-xs text-zinc-400" x-text="newRepairForm.vehicle"></p></div><button type="button" @click="historicalReceiptPicker=false" class="garage-tap px-3">Exit</button></div><div class="p-3"><input type="search" x-model="historicalReceiptSearch" placeholder="Search product, order or vendor" aria-label="Search historical purchases" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg p-3"></div><div class="flex-1 overflow-y-auto p-3 space-y-2"><p x-show="!historicalReceiptChoices.length" class="text-zinc-400">No unused matching historical purchase items.</p><template x-for="row in historicalReceiptChoices" :key="row.orderId+':'+row.lineId"><button type="button" @click="selectHistoricalReceipt(row)" class="garage-tap w-full text-left rounded-xl border border-zinc-700 bg-zinc-950 p-3"><strong class="block break-words" x-text="row.description"></strong><small class="block text-zinc-400" x-text="row.vendor+' · '+row.orderedDate+' · '+inventoryMoney(row.unitCost)"></small><small class="block text-amber-300" x-text="row.remaining+' '+row.unit+' not yet linked to service'"></small></button></template></div></div></div></template>
 <!-- 4. NEW/EDIT PROJECT MODAL -->
 			<div
-				x-show="modals.newProject"
+				x-show="modals.newProject" data-repair-project-create
 				class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
 			>
 				<div

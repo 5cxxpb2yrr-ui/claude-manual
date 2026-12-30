@@ -70,3 +70,19 @@ export function verifyDedicatedAccess(app,policies,{ownerEmail,serviceTokenId,au
  if(typeof ownerEmail!=="string"||!ownerEmail.includes("@")||!UUID.test(serviceTokenId||"")||!exactPolicy("allow","email","email",ownerEmail)||!exactPolicy("non_identity","service_token","token_id",serviceTokenId))fail("dedicated-access-policy-unverified");
  return true;
 }
+
+// Testable orchestration boundary. The injected transport is deliberately not wired to
+// production in this development PR. A later reviewed runner must use only exact account/
+// script endpoints, require owner-ref/current-main approval, and never log the opaque JWT.
+export async function stageReviewedCandidate({reviewed,config,approvedDigest,transport}){
+ const first=await transport.readOnlyState();
+ const proof=requireReviewedFresh({config,reviewed,read:first},approvedDigest);
+ const assetJwt=await transport.stageAssets(); // version-scoped assets only, no active deployment
+ requireReviewedFresh({config,reviewed,read:await transport.readOnlyState()},approvedDigest);
+ const metadata=candidateMetadata(proof,config,assetJwt);
+ const result=await transport.postVersion(metadata); // POST /versions, never PUT or deploy
+ const check=await transport.readOnlyCandidate(result.id);
+ const candidate=verifyUndeployedCandidate(proof,check);
+ if(candidate!==result.id)fail("candidate-receipt-mismatch");
+ return {candidate,retainedActive:proof.reviewed.activeVersion,digest:approvedDigest};
+}

@@ -986,6 +986,28 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img").evaluate
   const safety=await app(p,a=>new Promise((resolve,reject)=>{const tx=a.garageDB.transaction("backups","readonly"),req=tx.objectStore("backups").getAll();req.onsuccess=()=>resolve(req.result.some(r=>r.reason==="pre-project-deletion"&&r.state.projects.some(p=>p.id==="practice-delete-fixture")));req.onerror=()=>reject(req.error);}));assert.equal(safety,true,"Exact deleted project retained in local safety snapshot");
   await open(ids.real);assert.equal(await p.getByRole("button",{name:"Delete project",exact:true}).isEnabled(),false);assert.match(await p.locator("[data-project-delete-reason]:visible").innerText(),/Retain|retained/);const denied=await app(p,async(a,id)=>a.deleteProjectRecord(id),ids.real);assert.equal(denied,false);assert.equal(await snapshot(),otherBefore);
   await p.getByRole("button",{name:"Close project",exact:true}).click();await open(ids.plain);assert.equal(await del.isEnabled(),true);await del.click();await p.waitForFunction(sel=>!window.Alpine.$data(document.querySelector(sel)).projects.some(item=>item.id==="plain-delete-fixture"),selector);await saved(p);await p.reload();await saved(p);assert.equal(await app(p,a=>a.projects.some(row=>row.id==="practice-delete-fixture"||row.id==="plain-delete-fixture")),false);assert.equal(await app(p,a=>a.projects.some(row=>row.id==="real-work-retain-fixture")),true);
+  const linked=await app(p,async(a,plan)=>{
+   const at="2026-12-30T12:00:00.000Z",vehicle=a.vehicles.find(v=>v.id===a.activeVehicleId)||a.vehicles[0],make=(id,extra)=>({id,title:"Linked practice fixture",status:"Cancelled",category:"Scheduled Maintenance",vehicleId:vehicle.id,completion:0,partRequirements:[{id:"unstarted-part",description:"Fixture plug",quantity:4,status:"Needs review"}],tasks:[],milestones:[],guidedExecution:{completed:{scope:at},status:"in-progress",updatedAt:at},repairPlan:{...JSON.parse(JSON.stringify(plan)),vehicleId:vehicle.id},...extra});
+   const scheduled=make("linked-practice-fixture",{maintenancePlanId:"linked-plan-fixture",maintenanceScheduleId:"fixture-schedule"});scheduled.completion=a.projectCompletion(scheduled);
+   const m={id:"linked-plan-fixture",projectId:scheduled.id,vehicleId:vehicle.id,scheduleId:"fixture-schedule",status:"Cancelled",cancelledAt:at,notes:"Retain original maintenance notes",tasks:[],parts:[]};
+   const engine=window.MotorNoteReminders,rows=engine.create(a.reminderRecords,{scope:"vehicle",vehicleId:vehicle.id,title:"Retained reminder fixture",note:"Original observation",priority:"normal",dueDate:"",dueTime:"",dueMileage:null},"reminder-delete-fixture",at);
+   a.vehicles=engine.writeVehicles(a.vehicles,rows);
+   const reminder=engine.createProject(rows,a.projects,a.vehicles,"reminder-delete-fixture","reminder-project-delete-fixture",at);reminder.status="Cancelled";
+   a.projects=[...a.projects,scheduled,reminder];a.maintenancePlans=[...a.maintenancePlans,m];
+   if(!await a.saveToStorage("Linked practice fixtures"))throw Error(a.lastSaveError);
+   return {scheduled:scheduled.id,reminder:reminder.id,plan:m,reminderRows:JSON.stringify(a.reminderRecords)};
+  },plan);
+  await open(linked.scheduled);await p.getByRole("button",{name:"Parts",exact:true}).click();assert.equal(await p.locator("[data-closed-project-parts]").isVisible(),true);assert.equal(await p.getByRole("button",{name:/Browse & add inventory parts/}).isVisible(),false);await p.getByRole("button",{name:"Review project overview"}).click();
+  const checked=await app(p,async(a,id)=>{const project=a.projects.find(x=>x.id===id),m=a.maintenancePlans.find(x=>x.projectId===id);m.tasks=[{done:true}];const blocked=!!a.projectDeleteBlocker(project);m.tasks=[];const snapshot=a.createSafetySnapshot;a.createSafetySnapshot=async()=>{m.tasks=[{done:true}];return true;};try{return {blocked,changed:!await a.deleteProjectRecord(id),retained:a.projects.some(x=>x.id===id)};}finally{m.tasks=[];a.createSafetySnapshot=snapshot;}},linked.scheduled);
+  assert.deepEqual(checked,{blocked:true,changed:true,retained:true});
+  const nonLinksBefore=await app(p,async a=>{const {savedAt,projects,maintenancePlans,...other}=await a.loadGarageState();return JSON.stringify(other);});
+  assert.equal(await del.isEnabled(),true);await del.click();await p.waitForFunction(sel=>!window.Alpine.$data(document.querySelector(sel)).projects.some(x=>x.id==="linked-practice-fixture"),selector);await saved(p);
+  assert.deepEqual(await app(p,a=>JSON.parse(JSON.stringify(a.maintenancePlans.find(x=>x.id==="linked-plan-fixture")))),{...linked.plan,projectId:null});
+  await open(linked.reminder);assert.equal(await del.isEnabled(),true);await del.click();await p.waitForFunction(sel=>!window.Alpine.$data(document.querySelector(sel)).projects.some(x=>x.id==="reminder-project-delete-fixture"),selector);await saved(p);
+  assert.equal(await app(p,a=>JSON.stringify(a.reminderRecords)),linked.reminderRows);
+  assert.equal(await app(p,async a=>{const {savedAt,projects,maintenancePlans,...other}=await a.loadGarageState();return JSON.stringify(other);}),nonLinksBefore);
+  assert.ok(confirmations.some(x=>x.includes("original reminder stays unchanged")));
+  await p.reload();await saved(p);assert.equal(await app(p,a=>a.maintenancePlans.find(x=>x.id==="linked-plan-fixture").projectId),null);
   console.log(name,"cancelled practice and untouched project deletion, retained work and linked records, safety snapshot, exact journal tombstone and reload passed");
  }finally{await projectDeletionContext.close();}
  phase="manual cart handoff";

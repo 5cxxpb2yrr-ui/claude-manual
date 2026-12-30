@@ -191,7 +191,7 @@ jobs:
           set -euo pipefail
           test -z "${CLOUDFLARE_API_TOKEN:-}" || { echo "Fixture requires no Cloudflare credential"; exit 1; }
           trap 'rm -f .motornote-dedicated-preview.fixture.json' EXIT
-          node --input-type=module -e 'import {readFileSync,writeFileSync} from "node:fs";import {dedicatedPreviewConfig} from "./scripts/prepare-reviewed-preview-reconciliation.mjs";const c=JSON.parse(readFileSync("wrangler.jsonc","utf8").replace(/^\\s*\\/\\/.*$/gm,""));writeFileSync(".motornote-dedicated-preview.fixture.json",JSON.stringify(dedicatedPreviewConfig(c,{build:"a".repeat(40),audience:"b".repeat(64),issuer:"https://fixture.cloudflareaccess.com"})),{flag:"wx",mode:0o600});'
+          node --input-type=module -e 'import {readFileSync,writeFileSync} from "node:fs";import {dedicatedPreviewConfig} from "./scripts/prepare-reviewed-preview-reconciliation.mjs";const c=JSON.parse(readFileSync("wrangler.jsonc","utf8").replace(/^\s*\/\/.*$/gm,""));writeFileSync(".motornote-dedicated-preview.fixture.json",JSON.stringify(dedicatedPreviewConfig(c,{build:"a".repeat(40),audience:"b".repeat(64),issuer:"https://fixture.cloudflareaccess.com"})),{flag:"wx",mode:0o600});'
           npx --yes wrangler@4.135.0 deploy --dry-run --config .motornote-dedicated-preview.fixture.json --outdir .wrangler/dedicated-preview-check
 
   deploy:

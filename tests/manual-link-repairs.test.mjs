@@ -105,6 +105,14 @@ test("root-relative manual assets resolve within the vehicle folder", () => {
     resolveManualRootPath(root, "/assets/phoenix.js"),
     "/m/scion-service-manual/2006 Scion xB L4-1.5L (1NZ-FE)/assets/phoenix.js",
   );
+  for (const value of ["images/figure.png", "./images/figure.png", "icons/tool.svg", "assets/manual.css"]) {
+    const expectedPath = value.replace(/^\.\//, "");
+    assert.equal(
+      resolveManualRootPath(root, value),
+      `/m/scion-service-manual/2006 Scion xB L4-1.5L (1NZ-FE)/${expectedPath}`,
+    );
+  }
+  assert.equal(resolveManualRootPath(root, "../images/figure.png"), "../images/figure.png");
   assert.equal(
     resolveManualRootPath(root, "https://example.com/file.css"),
     "https://example.com/file.css",

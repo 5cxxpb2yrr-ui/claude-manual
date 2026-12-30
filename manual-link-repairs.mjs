@@ -54,10 +54,19 @@ export function resolveScionPageKey(key) {
 }
 
 export function resolveManualRootPath(manualRoot, value) {
-  if (!value.startsWith("/") || value.startsWith("//")) return value;
+  if (typeof value !== "string" || !value || value.startsWith("//")) return value;
+  const prefix = `/m/${manualRoot.slice("manuals/".length)}`;
+
+  // Some manual pages use vehicle-root-relative image paths without a leading
+  // slash. When the current page is under /pages/, the browser would otherwise
+  // look under /pages/images/ and silently lose the original factory figures.
+  const bareAsset = value.match(/^(?:\.\/)?(images|icons|assets)\/(.+)$/i);
+  if (bareAsset) return `${prefix}/${bareAsset[1]}/${bareAsset[2]}`;
+
+  if (!value.startsWith("/")) return value;
   const suffix = value === "/" ? "index.html" : value.slice(1);
   const firstSegment = suffix.split("/")[0];
   const manualRootFiles = new Set(["index.html", "about.html", "404.html", "style.css", "script.js", "images", "icons", "assets", "pages"]);
   if (!manualRootFiles.has(firstSegment)) return value;
-  return `/m/${manualRoot.slice("manuals/".length)}/${suffix}`;
+  return `${prefix}/${suffix}`;
 }

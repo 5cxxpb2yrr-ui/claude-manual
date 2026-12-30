@@ -130,7 +130,12 @@ export function parsePublicProductHtml(html,sourceUrl){
  const photo=Array.isArray(p.image)?p.image[0]:p.image;
  let imageUrl="";try{const u=new URL(typeof photo==="object"?photo?.url||photo?.contentUrl:photo,sourceUrl);if(u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&!u.hash&&u.href.length<=2000)imageUrl=u.href;}catch{}
  const attributes=(Array.isArray(p.additionalProperty)?p.additionalProperty:[]).slice(0,40).map(x=>({name:scalar(x?.name,100),value:scalar(x?.value,500)})).filter(x=>x.name&&x.value);
- return {provider:"Public product page",schemaVersion:1,sourceUrl,title,description:title,productDescription:scalar(p.description,4000),partNumber,brand,manufacturer,barcode:codes[0]||"",sku:scalar(p.sku,120),imageUrl,attributes,listingRetrievedAt:new Date().toISOString(),linkOnly:false,listingReference:false};
+ const offered=Array.isArray(p.offers)?p.offers:[p.offers],offer=offered.length===1?offered[0]:null,offerType=offer?.["@type"],priceText=String(offer?.price??"").trim(),currency=String(offer?.priceCurrency||"").toUpperCase();
+ // One explicit USD Offer only; no range, variant aggregate, shipping, tax or delivery inference.
+ const av=String(offer?.availability||"").replace(/^https?:\/\/schema\.org\//,"");
+ const state={InStock:"in-stock",LimitedAvailability:"limited",BackOrder:"backorder",OutOfStock:"out-of-stock",PreOrder:"unknown"}[av]||"unknown";
+ const listingOffer=offer&&(offerType==="Offer"||offerType==="https://schema.org/Offer")&&currency==="USD"&&/^\d{1,7}(?:\.\d{1,2})?$/.test(priceText)?{listingPrice:Number(priceText),currency:"USD",availability:state,observedAt:new Date().toISOString(),quantityVerified:false,shipping:null,tax:null,eta:null}:null;
+ return {provider:"Public product page",schemaVersion:1,sourceUrl,title,description:title,...(listingOffer?{listingOffer}:{}),productDescription:scalar(p.description,4000),partNumber,brand,manufacturer,barcode:codes[0]||"",sku:scalar(p.sku,120),imageUrl,attributes,listingRetrievedAt:new Date().toISOString(),linkOnly:false,listingReference:false};
 }
 // Best-effort cooldown within this Worker isolate; no automatic retries or rate-limit bypass.
 const retailerCooldowns=new Map();

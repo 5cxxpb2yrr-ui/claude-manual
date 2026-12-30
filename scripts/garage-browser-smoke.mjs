@@ -1761,7 +1761,7 @@ async function run(name,launcher){
  // Exact substep illustration uses the protected source modal without advancing work.
  const beforeFigure=await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution));
  const figureButton=durableCurrent.locator("[data-guided-substep-illustration]");
- await figureButton.waitFor({state:"visible"});assert.equal((await figureButton.innerText()).trim(),"Fig 1: Synthetic substep diagram ↗");
+ await figureButton.waitFor({state:"visible"});assert.equal((await figureButton.innerText()).trim(),"Fig 1: Synthetic substep diagram · Tap to enlarge ↗");
  const inlineFigure=durableCurrent.locator('[data-guided-substep-position="current"] [data-guided-inline-image]');
  await inlineFigure.waitFor({state:"visible"});
  await page.waitForFunction(()=>{const img=document.querySelector('[data-guided-current-document]:not([style*="display: none"]) [data-guided-substep-position="current"] [data-guided-inline-image]');return !!img&&img.complete&&img.naturalWidth>0;});

@@ -99,17 +99,17 @@ test("V23 uses only immutable preview while V22 still requires alias verificatio
 
 test("dedicated preview uses preview-scoped credentials only after exact tree and Access preflight",()=>{
  const start=workflow.indexOf("  deploy-dedicated-guided-acceptance:"),end=workflow.indexOf("\n  deploy:\n",start),job=workflow.slice(start,end);
- assert.match(job,/needs: validate/);assert.match(job,/head.repo.full_name == github.repository/);assert.match(job,/head.ref == 'preview\/dedicated-guided-acceptance-20261230'/);assert.match(job,/environment: preview/);
+ assert.match(job,/needs: validate/);assert.match(job,/head.repo.full_name == github.repository/);assert.match(job,/head.ref == 'fix\/dedicated-in-app-part-comparison-20261231'/);assert.match(job,/environment: preview/);
  assert.doesNotMatch(job,/MOTORNOTE_PRODUCTION_|GARAGE_PRODUCTION_BACKUPS|GOOGLE_DRIVE_|production-release\//);
- assert.match(job,/APPROVED=cc638554d7ac65dc040e9602cc4e59d712ed2a60/);
+ assert.match(job,/APPROVED=51ef51cf83c290efbffe6456d2a85806df8fb693/);
  assert.ok(job.indexOf("Verify exact authorized application tree")<job.indexOf("Verify protective Access"));
  assert.ok(job.indexOf("Verify protective Access")<job.indexOf("Deploy exact dedicated Worker"));
- assert.match(job,/Protected preview awaiting verified build/);
+ assert.match(job,/x-motornote-corpus-build: cc638554d7ac65dc040e9602cc4e59d712ed2a60/);
  assert.match(job,/motornote-guided-preview-claude-manual\.phillipstg\.workers\.dev/);
  assert.doesNotMatch(job,/curl[^\n]*(?:--location(?:\s|$)| -L(?:\s|$))/);
  const pre=job.slice(job.indexOf("Verify protective Access"),job.indexOf("Deploy exact dedicated Worker"));
  const post=job.slice(job.indexOf("Verify exact authorized assets"));
- assert.match(pre,/Anonymous denied and exact protected empty placeholder verified/);
+ assert.match(pre,/Anonymous denied and exact protected predecessor build verified/);
  assert.match(post,/cmp "\$CHECK\/asset" "\$expected"/);
  assert.match(post,/test "\$status" = 503/);
 });

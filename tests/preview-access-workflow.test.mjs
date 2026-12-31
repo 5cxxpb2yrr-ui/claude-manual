@@ -42,7 +42,10 @@ test("preview credentials stay scoped and all asset checks retain exact verifica
  assert.match(ui,/test "\$verified" = true \|\| \{ echo "::error::Preview UI asset verification failed: \$asset"; exit 1; \}/);
  assert.match(ui,/verify=\$GITHUB_SHA-\$attempt/);
  assert.match(step,/anonymous-check=\$GITHUB_SHA/);
- assert.doesNotMatch(workflow.slice(0,workflow.indexOf("  deploy-preview:")),/MOTORNOTE_ACCESS_CLIENT_/);
+ const dedicatedStart=workflow.indexOf("  deploy-dedicated-guided-acceptance:"),dedicatedEnd=workflow.indexOf("\n  deploy:\n",dedicatedStart);
+ assert.ok(dedicatedStart>0&&dedicatedEnd>dedicatedStart);
+ const outsideDedicated=workflow.slice(0,dedicatedStart)+workflow.slice(dedicatedEnd,workflow.indexOf("  deploy-preview:"));
+ assert.doesNotMatch(outsideDedicated,/MOTORNOTE_ACCESS_CLIENT_/);
 });
 
 test("complete preview shell parses before deployment",()=>{
@@ -92,4 +95,21 @@ test("V23 uses only immutable preview while V22 still requires alias verificatio
  assert.match(step,/if \[\[ "\$BRANCH" == "feat\/v22-factory-intelligence" \]\]; then\s+test "\$ALIAS_OK" = true/);
  assert.ok(step.includes('MOTORNOTE_AUDIT_BASE="$VERSION_BASE" node scripts/audit-scion-repair-packet.mjs'));
  assert.ok(step.includes('Verified V23 immutable preview: $VERSION_BASE/garage'));
+});
+
+test("dedicated preview uses preview-scoped credentials only after exact tree and Access preflight",()=>{
+ const start=workflow.indexOf("  deploy-dedicated-guided-acceptance:"),end=workflow.indexOf("\n  deploy:\n",start),job=workflow.slice(start,end);
+ assert.match(job,/needs: validate/);assert.match(job,/head.repo.full_name == github.repository/);assert.match(job,/head.ref == 'fix\/dedicated-in-app-part-comparison-20261231'/);assert.match(job,/environment: preview/);
+ assert.doesNotMatch(job,/MOTORNOTE_PRODUCTION_|GARAGE_PRODUCTION_BACKUPS|GOOGLE_DRIVE_|production-release\//);
+ assert.match(job,/APPROVED=51ef51cf83c290efbffe6456d2a85806df8fb693/);
+ assert.ok(job.indexOf("Verify exact authorized application tree")<job.indexOf("Verify protective Access"));
+ assert.ok(job.indexOf("Verify protective Access")<job.indexOf("Deploy exact dedicated Worker"));
+ assert.match(job,/x-motornote-corpus-build: cc638554d7ac65dc040e9602cc4e59d712ed2a60/);
+ assert.match(job,/motornote-guided-preview-claude-manual\.phillipstg\.workers\.dev/);
+ assert.doesNotMatch(job,/curl[^\n]*(?:--location(?:\s|$)| -L(?:\s|$))/);
+ const pre=job.slice(job.indexOf("Verify protective Access"),job.indexOf("Deploy exact dedicated Worker"));
+ const post=job.slice(job.indexOf("Verify exact authorized assets"));
+ assert.match(pre,/Anonymous denied and exact protected predecessor build verified/);
+ assert.match(post,/cmp "\$CHECK\/asset" "\$expected"/);
+ assert.match(post,/test "\$status" = 503/);
 });

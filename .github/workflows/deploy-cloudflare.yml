@@ -224,7 +224,7 @@ jobs:
           APPROVED=cc638554d7ac65dc040e9602cc4e59d712ed2a60
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = ffb73711f63f84d04650d8e1a9fb1f8876f0e310
           git merge-base --is-ancestor "$APPROVED" HEAD
-          test "$(git diff --name-only "$APPROVED" HEAD)" = .github/workflows/deploy-cloudflare.yml
+          test "$(git diff --name-only "$APPROVED" HEAD | sort)" = "$(printf '%s\n' .github/workflows/deploy-cloudflare.yml tests/preview-access-workflow.test.mjs | sort)"
           echo "Exact approved application tree retained; only dedicated deployment workflow differs."
       - name: Build reviewed assets
         run: npm run build

@@ -205,7 +205,7 @@ jobs:
   deploy-dedicated-guided-acceptance:
     name: Publish exact dedicated guided preview (manuals only)
     needs: validate
-    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.repository == '5cxxpb2yrr-ui/claude-manual' && github.event.pull_request.head.ref == 'fix/amazon-browser-only-quote-20270101'
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.repository == '5cxxpb2yrr-ui/claude-manual' && github.event.pull_request.head.ref == 'fix/amazon-local-product-clues-20270101'
     runs-on: ubuntu-latest
     environment: preview
     concurrency:
@@ -221,12 +221,11 @@ jobs:
       - name: Verify exact authorized application tree
         run: |
           set -euo pipefail
-          APPROVED=b6bea299c354679051ae926195a686412cbfea0e
+          APPROVED=64ee4024acbb27ad12035dc102622b3ea0e713a0
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = ffb73711f63f84d04650d8e1a9fb1f8876f0e310
           git merge-base --is-ancestor "$APPROVED" HEAD
-          test "$(git diff --name-only "$APPROVED" HEAD | sort)" = "$(printf '%s\n' .github/workflows/deploy-cloudflare.yml tests/preview-access-workflow.test.mjs scripts/garage-browser-smoke.mjs | sort)"
-          test "$(git rev-parse HEAD:scripts/garage-browser-smoke.mjs)" = 34da3d01c24e221f9885c818c60a17de301874f8
-          echo "Exact approved application tree retained; only dedicated deployment workflow and exact regression tests differ."
+          test "$(git diff --name-only "$APPROVED" HEAD | sort)" = "$(printf '%s\n' .github/workflows/deploy-cloudflare.yml tests/preview-access-workflow.test.mjs | sort)"
+          echo "Exact approved application tree retained; only dedicated deployment workflow and its release test differ."
       - name: Build reviewed assets
         run: npm run build
       - name: Verify protective Access before uploading private manual binding
@@ -242,7 +241,7 @@ jobs:
             anonymous=$(curl --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' "$BASE/garage")
             authenticated=$(curl --silent --show-error --max-time 30 -D "$CHECK/headers" -o /dev/null -w '%{http_code}' -H "CF-Access-Client-Id: $MOTORNOTE_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $MOTORNOTE_ACCESS_CLIENT_SECRET" "$BASE/api/factory-corpus/build")
             case "$anonymous" in
-              302|303|307|308|401|403) if [[ "$authenticated" == 204 ]] && tr -d '\r' < "$CHECK/headers" | grep -Fxi 'x-motornote-corpus-build: 0e2105e32a9e4fa2c831937de065ecf1d869d585'; then echo "Anonymous denied and exact protected predecessor build verified"; exit 0; fi ;;
+              302|303|307|308|401|403) if [[ "$authenticated" == 204 ]] && tr -d '\r' < "$CHECK/headers" | grep -Fxi 'x-motornote-corpus-build: b6bea299c354679051ae926195a686412cbfea0e'; then echo "Anonymous denied and exact protected predecessor build verified"; exit 0; fi ;;
             esac
             sleep 5
           done
@@ -257,7 +256,7 @@ jobs:
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID"
           trap 'rm -f .motornote-dedicated-preview.generated.json' EXIT
-          node --input-type=module -e 'import {readFileSync,writeFileSync} from "node:fs";import {dedicatedPreviewConfig} from "./scripts/prepare-reviewed-preview-reconciliation.mjs";const c=JSON.parse(readFileSync("wrangler.jsonc","utf8").replace(/^\s*\/\/.*$/gm,""));const x=dedicatedPreviewConfig(c,{build:"b6bea299c354679051ae926195a686412cbfea0e",audience:"f5c2e4e426d7a3d60576e74f83eab7b8c0fe5e9652417924574f483a40f27e2f",issuer:"https://phoenix-65w-pages.cloudflareaccess.com"});if(x.name!=="motornote-guided-preview-claude-manual"||x.preview_urls!==false||x.r2_buckets.length!==1||x.r2_buckets[0].bucket_name!=="motornote-manual-site"||x.keep_vars!==false)process.exit(1);writeFileSync(".motornote-dedicated-preview.generated.json",JSON.stringify(x),{flag:"wx",mode:0o600});'
+          node --input-type=module -e 'import {readFileSync,writeFileSync} from "node:fs";import {dedicatedPreviewConfig} from "./scripts/prepare-reviewed-preview-reconciliation.mjs";const c=JSON.parse(readFileSync("wrangler.jsonc","utf8").replace(/^\s*\/\/.*$/gm,""));const x=dedicatedPreviewConfig(c,{build:"64ee4024acbb27ad12035dc102622b3ea0e713a0",audience:"f5c2e4e426d7a3d60576e74f83eab7b8c0fe5e9652417924574f483a40f27e2f",issuer:"https://phoenix-65w-pages.cloudflareaccess.com"});if(x.name!=="motornote-guided-preview-claude-manual"||x.preview_urls!==false||x.r2_buckets.length!==1||x.r2_buckets[0].bucket_name!=="motornote-manual-site"||x.keep_vars!==false)process.exit(1);writeFileSync(".motornote-dedicated-preview.generated.json",JSON.stringify(x),{flag:"wx",mode:0o600});'
           npx --yes wrangler@4.135.0 deploy --config .motornote-dedicated-preview.generated.json --dry-run --outdir .wrangler/dedicated-approved
           npx --yes wrangler@4.135.0 deploy --config .motornote-dedicated-preview.generated.json
       - name: Verify exact authorized assets and protected factory sources
@@ -271,17 +270,21 @@ jobs:
           ACCESS=(-H "CF-Access-Client-Id: $MOTORNOTE_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $MOTORNOTE_ACCESS_CLIENT_SECRET")
           for attempt in 1 2 3 4 5 6; do
             status=$(curl "${ACCESS[@]}" --silent --show-error --max-time 30 -D "$CHECK/headers" -o /dev/null -w '%{http_code}' "$BASE/api/factory-corpus/build")
-            if [[ "$status" == 204 ]] && tr -d '\r' < "$CHECK/headers" | grep -Fxi 'x-motornote-corpus-build: b6bea299c354679051ae926195a686412cbfea0e'; then break; fi
+            if [[ "$status" == 204 ]] && tr -d '\r' < "$CHECK/headers" | grep -Fxi 'x-motornote-corpus-build: 64ee4024acbb27ad12035dc102622b3ea0e713a0'; then break; fi
             sleep 5
           done
           test "$status" = 204
-          tr -d '\r' < "$CHECK/headers" | grep -Fxi 'x-motornote-corpus-build: b6bea299c354679051ae926195a686412cbfea0e'
-          for asset in garage garage-sw.js garage-ui-v1/garage.css garage-ui-v1/alpine.min.js; do
+          tr -d '\r' < "$CHECK/headers" | grep -Fxi 'x-motornote-corpus-build: 64ee4024acbb27ad12035dc102622b3ea0e713a0'
+          for asset in garage garage-sw.js garage-ui-v1/garage.css garage-ui-v1/alpine.min.js garage-icon-180.png garage-icon-192.png garage-icon-512.png garage.webmanifest; do
             expected="public/$asset"; if [[ "$asset" == garage ]]; then expected=public/garage.html; fi
-            status=$(curl "${ACCESS[@]}" --silent --show-error --max-time 60 -o "$CHECK/asset" -w '%{http_code}' "$BASE/$asset")
+            status=$(curl "${ACCESS[@]}" --silent --show-error --max-time 60 -D "$CHECK/asset-headers" -o "$CHECK/asset" -w '%{http_code}' "$BASE/$asset")
             test "$status" = 200; cmp "$CHECK/asset" "$expected"
+            case "$asset" in
+              garage-icon-*.png) tr -d '\r' < "$CHECK/asset-headers" | grep -Fi 'content-type: image/png'; node -e 'const fs=require("fs"),b=fs.readFileSync(process.argv[1]),n=Number(process.argv[2].match(/-(\d+)\.png$/)[1]);if(b.subarray(0,8).toString("hex")!=="89504e470d0a1a0a"||b.readUInt32BE(16)!==n||b.readUInt32BE(20)!==n||b[25]!==2)process.exit(1)' "$CHECK/asset" "$asset" ;;
+              garage.webmanifest) tr -d '\r' < "$CHECK/asset-headers" | grep -Fi 'content-type: application/manifest+json'; node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(m.start_url!=="/garage"||m.id!=="/garage"||m.scope!=="/"||m.display!=="standalone"||m.icons.map(i=>i.src).join(",")!=="/garage-icon-192.png,/garage-icon-512.png")process.exit(1)' "$CHECK/asset" ;;
+            esac
           done
-          for path in /garage /api/factory-corpus/build /api/garage-backup/status /m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/3364.html; do
+          for path in /garage /api/factory-corpus/build /api/garage-backup/status /garage-icon-180.png /garage-icon-192.png /garage-icon-512.png /garage.webmanifest /m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/3364.html; do
             status=$(curl --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' "$BASE$path")
             case "$status" in
               302|303|307|308|401|403) echo "Anonymous protected path denied" ;;

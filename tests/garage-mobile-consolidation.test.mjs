@@ -5,9 +5,9 @@ const html=readFileSync(new URL("../public/garage.html",import.meta.url),"utf8")
 test("primary and secondary navigation covers all existing destinations",()=>{
  const ids=[...html.matchAll(/\{ id: '([^']+)', label: '[^']+', icon:/g)].map(m=>m[1]);
  const primary=html.match(/primaryTabIds: \[([^\]]+)\]/)[1].match(/'[^']+'/g).map(x=>x.slice(1,-1));
- const groups=html.slice(html.indexOf("get groupedMoreTabs(){"),html.indexOf("openCaptureDestination(kind){"));
- const secondary=[...groups.matchAll(/ids:\[([^\]]+)\]/g)].flatMap(m=>JSON.parse("["+m[1]+"]"));
- assert.deepEqual(primary,["dashboard","projects","inventory"]);assert.deepEqual([...primary,...secondary].sort(),ids.sort());
+ assert.deepEqual(primary,["dashboard","profile","service","inventory"]);
+ for(const id of ids)assert.ok(html.includes("data-garage-tab=\""+id+"\"")||html.includes("currentTab='"+id+"'"),"Retained destination "+id);
+ for(const id of ["maintenance","predictive","projects","timeline","repairs","attachments","advisor","analytics","reports","database"])assert.ok(html.includes("currentTab='"+id+"'"),"Direct route "+id);
 });
 test("capture delegates to existing forms and detail sections retain controls",()=>{
  for(const action of ["this.openNewRepairModal()","this.modals.newProject=true","this.openNewPartModal()","this.modals.updateMileage=true"])assert.ok(html.slice(html.indexOf("openCaptureDestination(kind){"),html.indexOf("get moreTabActive() {")).includes(action));
@@ -29,9 +29,9 @@ test("Specs use collapsed details and Service Manuals has one header shortcut an
 
 test("V20.1 shared navigation preserves secondary destinations and capture routes",()=>{
  const nav=html.slice(html.indexOf('<nav class="mn-nav'),html.indexOf('</nav>',html.indexOf('<nav class="mn-nav')));
- for(const label of ["Home","Projects","Capture","Inventory","Manuals"])assert.ok(nav.includes('<span>'+label+'</span>'));
+ for(const label of ["Home","Garage","Service","Inventory"])assert.ok(nav.includes('<span>'+label+'</span>'));
  assert.match(html,/else if\(h==="capture"\)\{this.modals.captureMenu=true/);
- assert.match(html,/aria-label="More" :aria-expanded="modals.navMenu"/);
+ assert.match(html,/aria-label="Open quick actions" :aria-expanded="modals.navMenu"/);assert.match(html,/aria-label="Quick actions"/);assert.doesNotMatch(nav,/Capture|Manuals/);
  assert.match(html,/missionGroup=group.name;\$refs.missionDialog.showModal\(\)/);
  assert.match(html,/\$refs.missionDialog.close\(\);openGarageMission\(item\)/);
  const manual=readFileSync(new URL("../public/manuals.html",import.meta.url),"utf8");
@@ -43,7 +43,7 @@ test("V20.1 shared navigation preserves secondary destinations and capture route
 test("V20.1 project workspace isolates presentation tabs without removing existing controls",()=>{
  const start=html.indexOf("<!-- 8. PROJECT DETAIL MODAL -->"),end=html.indexOf("<!-- FULL-SCREEN PROJECT OBJECTIVE",start),modal=html.slice(start,end);
  for(const view of ["overview","work","parts","manual","records"])assert.ok(modal.includes('data-project-view="'+view+'" x-show="projectDetailView===\''+view+'\'"'));
- assert.match(html,/openProjectDetail\(proj\)\s*\{\s*this.projectDetailView = 'overview';/);
+ assert.match(html,/openProjectDetail\(proj\)\s*\{\s*this.releaseGuidedOfflineFigureUrls\(\);\s*this.projectDetailView = 'overview';/);
  for(const action of ["openProjectGuided(selectedProject)","openProjectPartsPicker(selectedProject)","createProjectPurchaseOrder(selectedProject)","addProjectAttachments(selectedProject,$event)","addProjectCostEntry(selectedProject)","openProjectCompletion(selectedProject)","saveProjectWorkspace(selectedProject)","deleteProjectRecord(selectedProject.id)"])assert.equal(modal.split(action).length,2,action);
 });
 
@@ -157,9 +157,9 @@ test("V20.4 shared header retains vehicle selection and navigation without dupli
  assert.ok(header.includes('aria-label="Selected vehicle"'));
  assert.ok(header.includes('aria-label="Quick specs for selected vehicle"'));
  assert.ok(header.includes('aria-label="Search Garage"'));
- assert.ok(header.includes('aria-label="More"'));
+ assert.ok(!header.includes('aria-label="More"'));assert.ok(html.includes('aria-label="Open quick actions"'));
  assert.doesNotMatch(header,/Health:.*dynamicHealth\.overallHealth/);
- assert.ok(html.includes('aria-label="Close more menu"'));
+ assert.match(html,/x-ref="mainActionMenu"[^>]*aria-label="Quick actions"/);assert.match(html,/@click="closeMainMenu\(\)"/);
 });
 
 test("V22 legacy reset fails closed without touching storage",()=>{

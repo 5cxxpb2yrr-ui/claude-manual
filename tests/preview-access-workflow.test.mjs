@@ -44,7 +44,7 @@ test("preview credentials stay scoped and all asset checks retain exact verifica
  assert.match(step,/anonymous-check=\$GITHUB_SHA/);
  const dedicatedStart=workflow.indexOf("  deploy-dedicated-guided-acceptance:"),dedicatedEnd=workflow.indexOf("\n  deploy:\n",dedicatedStart);
  assert.ok(dedicatedStart>0&&dedicatedEnd>dedicatedStart);
- const outsideDedicated=workflow.slice(0,dedicatedStart)+workflow.slice(dedicatedEnd,workflow.indexOf("  deploy-preview:"));
+ const verificationStart=workflow.indexOf("  verify-dedicated-amazon-prefill:");assert.ok(verificationStart>0&&verificationStart<dedicatedStart);const verification=workflow.slice(verificationStart,dedicatedStart);assert.match(verification,/head.ref == 'verify\/amazon-prefill-preview-20270101'/);assert.match(verification,/environment: preview/);assert.match(verification,/APPROVED=e6e5a5eb2915f4d92b3a0f708537d76536f8afcc/);assert.doesNotMatch(verification,/CLOUDFLARE_API_TOKEN|wrangler[^\n]*deploy|GOOGLE_DRIVE_|GARAGE_PRODUCTION_BACKUPS/);assert.match(verification,/cmp -s "\$CHECK\/asset" "\$expected"/);assert.match(verification,/cmp -s "\$CHECK\/fresh" "\$expected"/);assert.match(verification,/Anonymous protected path denied/);const outsideDedicated=workflow.slice(0,verificationStart)+workflow.slice(dedicatedEnd,workflow.indexOf("  deploy-preview:"));
  assert.doesNotMatch(outsideDedicated,/MOTORNOTE_ACCESS_CLIENT_/);
 });
 

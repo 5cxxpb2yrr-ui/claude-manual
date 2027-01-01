@@ -107,7 +107,11 @@ function validateDraft(draft,orders=[],legacy=[]){
  const selected=(draft.lines||[]).filter(l=>!draft.receiptSelection||l.receiptIncluded===true);
  if(historical&&selected.some(l=>l.demandKey||l.consumableReportId||l.replenishmentStockId))throw Error("Historical purchases cannot cover current demand or resolve consumable reports.");
  if(!selected.length)throw Error(draft.receiptSelection?"Select at least one item belonging in MotorNote.":"Add at least one item.");
- if(draft.sourcingQuote?.sellUnit==="pack"){const q=draft.sourcingQuote,l=selected[0],pack=l?.sourcingPack;if(selected.length!==1||!pack||Number(pack.packCount)!==q.quantity||Number(pack.unitsPerPack)!==q.unitsPerPack||Number(l.quantity)!==q.coverage||!draft.sourcingDemandKey||l.demandKey!==draft.sourcingDemandKey||String(l.partNumber).trim().toUpperCase()!==String(q.partNumber).trim().toUpperCase())throw Error("Pack-linked draft changed. Review the exact quoted package and linked requirement, or record a separate order.");}
+ if(draft.sourcingQuote?.sellUnit==="pack"){
+ const q=draft.sourcingQuote,pack=selected[0]?.sourcingPack,job=Number(draft.sourcingJobQuantity??q.coverage);
+ const alloc=pack?sourcingPackAllocations(q.quantity,q.unitsPerPack,pack.pricePerPack,job):[];
+ if(!draft.sourcingDemandKey||!pack||selected.length!==alloc.length||selected.some((l,i)=>{const a=alloc[i],m=l.sourcingPack;return !m||Number(m.packCount)!==q.quantity||Number(m.unitsPerPack)!==q.unitsPerPack||Number(m.pricePerPack)!==Number(pack.pricePerPack)||Number(l.quantity)!==a.quantity||String(l.partNumber).trim().toUpperCase()!==String(q.partNumber).trim().toUpperCase()||(a.role==="job"?l.demandKey!==draft.sourcingDemandKey:!!(l.demandKey||l.inventoryId||l.consumableReportId))||((alloc.length>1||m.role!=null)&&(m.role!==a.role||Number(m.jobQuantity)!==job||Number(m.allocatedCents)!==a.allocatedCents));}))throw Error("Pack-linked draft changed. Review the exact quoted package and linked requirement, or record a separate order.");
+ }
  const lines=selected.map((l,i)=>{
   const description=String(l.description||"").trim(),quantity=Number(l.quantity),unitCost=Number(l.unitCost);
   if(!description||l.quantity===""||!Number.isFinite(quantity)||quantity<=0||l.unitCost===""||l.unitCost==null||!Number.isFinite(unitCost)||unitCost<0)throw Error("Line "+(i+1)+": confirm description, positive quantity and unit cost (0 if free).");
@@ -115,8 +119,9 @@ function validateDraft(draft,orders=[],legacy=[]){
   if(!String(l.vehicleCompatibility||"").trim())throw Error("Line "+(i+1)+": choose fitment or Not verified.");
   let sourcingPack=null;if(l.sourcingPack!=null){
    const p=l.sourcingPack,packCount=Number(p.packCount),unitsPerPack=Number(p.unitsPerPack),price=Number(p.pricePerPack);
-   if(!Number.isSafeInteger(packCount)||packCount<1||!Number.isSafeInteger(unitsPerPack)||unitsPerPack<2||unitsPerPack>10000||!Number.isSafeInteger(packCount*unitsPerPack)||packCount*unitsPerPack!==quantity||!["each","ea","piece","pieces"].includes(String(l.unit).trim().toLowerCase())||p.pricePerPack===""||p.pricePerPack==null||!Number.isFinite(price)||price<0||Math.abs(price*100-Math.round(price*100))>1e-6||Math.abs(unitCost-price/unitsPerPack)>1e-8)throw Error("Line "+(i+1)+": reviewed package count, price and individual-unit allocation differ. Review the package controls or create a new quote.");
-   sourcingPack={packCount,unitsPerPack,pricePerPack:price};
+   const allocations=sourcingPackAllocations(packCount,unitsPerPack,p.pricePerPack,p.role!=null?p.jobQuantity:packCount*unitsPerPack),a=allocations.find(x=>x.role===(p.role||"job"));
+   if(!a||p.role==="surplus"&&!!(l.demandKey||l.inventoryId||l.consumableReportId)||a.quantity!==quantity||!["each","ea","piece","pieces"].includes(String(l.unit).trim().toLowerCase())||Math.abs(unitCost-a.unitCost)>1e-8||p.role!=null&&Number(p.allocatedCents)!==a.allocatedCents)throw Error("Line "+(i+1)+": reviewed package count, price and individual-unit allocation differ. Review the package controls or create a new quote.");
+   sourcingPack={packCount,unitsPerPack,pricePerPack:price,...(p.role!=null?{role:p.role,jobQuantity:Number(p.jobQuantity),allocatedCents:a.allocatedCents}:{})};
   }
   return {id:"line-"+(i+1),description,...(l.displayDescription?{displayDescription:String(l.displayDescription).slice(0,100),subdescription:String(l.subdescription||"").slice(0,240)}:{}),partNumber:String(l.partNumber||"").trim(),retailerItemCode:String(l.retailerItemCode||"").trim(),quantity,unitCost,unit:String(l.unit).trim(),vehicleCompatibility:l.vehicleCompatibility,inventoryId:l.inventoryId||null,demandKey:l.demandKey||null,...(sourcingPack?{sourcingPack}:{}),...(l.consumableReportId?{consumableReportId:String(l.consumableReportId)}:{}),barcode:String(l.barcode||"").trim(),receivedQuantity:0};
  });
@@ -247,12 +252,20 @@ function sourcingQuote(draft,context,at=new Date().toISOString()){
  const subtotal=unitPrice===null?null:Math.round(quantity*unitPrice*100)/100,total=subtotal===null||shipping===null||tax===null?null:Math.round((subtotal+shipping+tax)*100)/100;
  return {id:String(draft.id||"").trim().slice(0,100)||null,key:sourcingPartKey(context),vendor,url,partNumber,quantity,unitPrice,shipping,tax,subtotal,total,availability,availableQuantity,method,eta:eta||null,observedAt:at,fitmentConfirmed:true,unitConfirmed:true,...(sellUnit==="pack"?{sellUnit,unitsPerPack,packConversionConfirmed:true,coverage,availableCoverage:availableQuantity===null?null:availableQuantity*unitsPerPack}:{}),source:draft.source==="public-product-listing"?"public-product-listing":"owner-observed-merchant-quote",...(amazonListing?{amazonListing,listingIdentityConfirmed:!!draft.listingIdentityConfirmed}: {})};
 }
+// Allocate a reviewed pack's exact merchandise cents between the linked need and unallocated surplus.
+function sourcingPackAllocations(packCount,unitsPerPack,pricePerPack,jobQuantity){
+ const n=Number(packCount),u=Number(unitsPerPack),price=Number(pricePerPack),job=Number(jobQuantity),coverage=n*u;
+ if(!Number.isSafeInteger(n)||n<1||!Number.isSafeInteger(u)||u<2||!Number.isSafeInteger(coverage)||coverage>100000||!Number.isSafeInteger(job)||job<1||job>coverage||pricePerPack===""||pricePerPack==null||!Number.isFinite(price)||price<0||Math.abs(price*100-Math.round(price*100))>1e-6)throw Error("Review package count, price and actual required quantity.");
+ const cents=Math.round(price*100)*n;if(!Number.isSafeInteger(cents))throw Error("Package amount exceeds supported limit.");
+ const jobCents=Number((2n*BigInt(cents)*BigInt(job)+BigInt(coverage))/(2n*BigInt(coverage))),extra=coverage-job;
+ return [{role:"job",quantity:job,allocatedCents:jobCents,unitCost:jobCents/(100*job)},...(extra?[{role:"surplus",quantity:extra,allocatedCents:cents-jobCents,unitCost:(cents-jobCents)/(100*extra)}]:[])];
+}
 function rankSourcingOffers(rows,context,now=Date.now()){
  const key=sourcingPartKey(context),needed=context?.needed,offers=[];
  for(const raw of Array.isArray(rows)?rows:[]){if(raw?.key!==key||!raw.fitmentConfirmed||!raw.unitConfirmed||!sourcingMerchantUrl(raw.url)||typeof raw.id!=="string"||!Number.isFinite(Date.parse(raw.observedAt)))continue;
-  try{const row=sourcingQuote(raw,{...context,needed:null},raw.observedAt);if(!row.id)continue;const coverage=row.sellUnit==="pack"?row.coverage:row.quantity,availableCoverage=row.sellUnit==="pack"?row.availableCoverage:row.availableQuantity,quantityMatch=!!needed&&coverage===needed;const age=now-Date.parse(row.observedAt),fresh=age>=0&&age<=24*60*60*1000,available=["in-stock","limited"].includes(row.availability)&&availableCoverage!==null&&availableCoverage>=needed;
+  try{const row=sourcingQuote(raw,{...context,needed:null},raw.observedAt);if(!row.id)continue;const coverage=row.sellUnit==="pack"?row.coverage:row.quantity,availableCoverage=row.sellUnit==="pack"?row.availableCoverage:row.availableQuantity,quantityMatch=!!needed&&coverage===needed,fullCoverage=Number.isSafeInteger(needed)&&needed>0&&(quantityMatch||row.sellUnit==="pack"&&coverage>=needed),surplus=fullCoverage?Math.max(0,coverage-needed):0;const age=now-Date.parse(row.observedAt),fresh=age>=0&&age<=24*60*60*1000,available=["in-stock","limited"].includes(row.availability)&&row.availableQuantity!==null&&row.availableQuantity>=row.quantity;
    const validEta=row.eta&&Date.parse(row.eta+"T23:59:59Z")>=now&&row.method!=="unknown";
-   offers.push({...row,coverage,availableCoverage,fresh,available,validEta:!!validEta,quantityMatch,comparable:fresh&&available&&quantityMatch});
+   offers.push({...row,coverage,availableCoverage,fresh,available,validEta:!!validEta,quantityMatch,fullCoverage,surplus,comparable:fresh&&available&&fullCoverage});
   }catch{}
  }
  const cost=offers.filter(o=>o.comparable&&o.total!==null).sort((a,b)=>a.total-b.total||a.vendor.localeCompare(b.vendor));
@@ -260,5 +273,5 @@ function rankSourcingOffers(rows,context,now=Date.now()){
  // Equal dates are tied (no invented time-of-day); both labels only among verified quotes.
  return {offers,bestCostIds:cost.length?cost.filter(o=>o.total===cost[0].total).map(o=>o.id):[],fastestIds:fastest.length?fastest.filter(o=>o.eta===fastest[0].eta).map(o=>o.id):[]};
 }
-const api={sourcingPartKey,sourcingMerchantUrl,sourcingQuote,rankSourcingOffers,reconcileInvoiceSelection,recoverMissingStock,labelFields,planDescriptionRefresh,applyDescriptionRefresh,parseRows,validateDraft,reviewDraft,receiptSearchText,findDuplicateOrder,removableOrder,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
+const api={sourcingPartKey,sourcingMerchantUrl,sourcingQuote,rankSourcingOffers,sourcingPackAllocations,reconcileInvoiceSelection,recoverMissingStock,labelFields,planDescriptionRefresh,applyDescriptionRefresh,parseRows,validateDraft,reviewDraft,receiptSearchText,findDuplicateOrder,removableOrder,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

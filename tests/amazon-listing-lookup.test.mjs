@@ -107,3 +107,9 @@ test("Costco researched catalog reference retains retailer identifiers and requi
  const result=api.applyToPart(existing,spec,{existing:true,retailerConfirmed:true});
  const {publicProductSpecs,...rest}=result;assert.deepEqual(rest,existing);assert.equal(publicProductSpecs[0].sku,"997930");
 });
+
+test("public listing returns only one explicit USD offer candidate, no checkout inference",()=>{const p={"@type":"Product",name:"Fixture part",mpn:"K16R-U"},offer={"@type":"Offer",price:"3.19",priceCurrency:"USD",availability:"https://schema.org/InStock",shippingDetails:{deliveryTime:{transitTime:{maxValue:1}}}},url="https://www.powerstop.com/product/fixture",parse=offers=>parsePublicProductHtml('<script type="application/ld+json">'+JSON.stringify({...p,offers})+'</script>',url);const row=parse(offer).listingOffer;assert.equal(row.listingPrice,3.19);assert.equal(row.availability,"in-stock");assert.equal(row.quantityVerified,false);assert.equal(row.shipping,null);assert.equal(row.tax,null);assert.equal(row.eta,null);assert.equal(parse([{...offer},{...offer}]).listingOffer,undefined);assert.equal(parse({...offer,priceCurrency:"CAD"}).listingOffer,undefined);assert.equal(parse({...offer,"@type":"AggregateOffer"}).listingOffer,undefined);});
+test("Advance retailer terms prohibit automated navigation; direct lookup stops before network",async()=>{
+ const request=new Request("https://app.example/api/product-lookup/url",{method:"POST",headers:{origin:"https://app.example","x-motornote-product-lookup":"1","content-type":"application/json"},body:JSON.stringify({url:"https://shop.advanceautoparts.com/p/ngk-fixture"})});
+ let calls=0;const result=await servePublicProduct(request,{},{authorize:async()=>true,fetcher:async()=>{calls++;throw Error("must not fetch");}});assert.equal(result.status,422);assert.equal(calls,0);
+});

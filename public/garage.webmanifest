@@ -9,13 +9,13 @@
   "theme_color": "#0f172a",
   "icons": [
     {
-      "src": "/garage-icon-192.png",
+      "src": "https://raw.githubusercontent.com/5cxxpb2yrr-ui/claude-manual/1a42562d489addb5606c0cea4eaf34bc8b00640f/public/garage-icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/garage-icon-512.png",
+      "src": "https://raw.githubusercontent.com/5cxxpb2yrr-ui/claude-manual/1a42562d489addb5606c0cea4eaf34bc8b00640f/public/garage-icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"

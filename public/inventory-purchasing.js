@@ -107,12 +107,18 @@ function validateDraft(draft,orders=[],legacy=[]){
  const selected=(draft.lines||[]).filter(l=>!draft.receiptSelection||l.receiptIncluded===true);
  if(historical&&selected.some(l=>l.demandKey||l.consumableReportId||l.replenishmentStockId))throw Error("Historical purchases cannot cover current demand or resolve consumable reports.");
  if(!selected.length)throw Error(draft.receiptSelection?"Select at least one item belonging in MotorNote.":"Add at least one item.");
+ if(draft.sourcingQuote?.sellUnit==="pack"){const q=draft.sourcingQuote,l=selected[0],pack=l?.sourcingPack;if(selected.length!==1||!pack||Number(pack.packCount)!==q.quantity||Number(pack.unitsPerPack)!==q.unitsPerPack||Number(l.quantity)!==q.coverage||!draft.sourcingDemandKey||l.demandKey!==draft.sourcingDemandKey||String(l.partNumber).trim().toUpperCase()!==String(q.partNumber).trim().toUpperCase())throw Error("Pack-linked draft changed. Review the exact quoted package and linked requirement, or record a separate order.");}
  const lines=selected.map((l,i)=>{
   const description=String(l.description||"").trim(),quantity=Number(l.quantity),unitCost=Number(l.unitCost);
   if(!description||l.quantity===""||!Number.isFinite(quantity)||quantity<=0||l.unitCost===""||l.unitCost==null||!Number.isFinite(unitCost)||unitCost<0)throw Error("Line "+(i+1)+": confirm description, positive quantity and unit cost (0 if free).");
   if(!String(l.unit||"").trim())throw Error("Line "+(i+1)+": enter the unit.");
   if(!String(l.vehicleCompatibility||"").trim())throw Error("Line "+(i+1)+": choose fitment or Not verified.");
-  return {id:"line-"+(i+1),description,...(l.displayDescription?{displayDescription:String(l.displayDescription).slice(0,100),subdescription:String(l.subdescription||"").slice(0,240)}:{}),partNumber:String(l.partNumber||"").trim(),retailerItemCode:String(l.retailerItemCode||"").trim(),quantity,unitCost,unit:String(l.unit).trim(),vehicleCompatibility:l.vehicleCompatibility,inventoryId:l.inventoryId||null,demandKey:l.demandKey||null,...(l.consumableReportId?{consumableReportId:String(l.consumableReportId)}:{}),barcode:String(l.barcode||"").trim(),receivedQuantity:0};
+  let sourcingPack=null;if(l.sourcingPack!=null){
+   const p=l.sourcingPack,packCount=Number(p.packCount),unitsPerPack=Number(p.unitsPerPack),price=Number(p.pricePerPack);
+   if(!Number.isSafeInteger(packCount)||packCount<1||!Number.isSafeInteger(unitsPerPack)||unitsPerPack<2||unitsPerPack>10000||!Number.isSafeInteger(packCount*unitsPerPack)||packCount*unitsPerPack!==quantity||!["each","ea","piece","pieces"].includes(String(l.unit).trim().toLowerCase())||p.pricePerPack===""||p.pricePerPack==null||!Number.isFinite(price)||price<0||Math.abs(price*100-Math.round(price*100))>1e-6||Math.abs(unitCost-price/unitsPerPack)>1e-8)throw Error("Line "+(i+1)+": reviewed package count, price and individual-unit allocation differ. Review the package controls or create a new quote.");
+   sourcingPack={packCount,unitsPerPack,pricePerPack:price};
+  }
+  return {id:"line-"+(i+1),description,...(l.displayDescription?{displayDescription:String(l.displayDescription).slice(0,100),subdescription:String(l.subdescription||"").slice(0,240)}:{}),partNumber:String(l.partNumber||"").trim(),retailerItemCode:String(l.retailerItemCode||"").trim(),quantity,unitCost,unit:String(l.unit).trim(),vehicleCompatibility:l.vehicleCompatibility,inventoryId:l.inventoryId||null,demandKey:l.demandKey||null,...(sourcingPack?{sourcingPack}:{}),...(l.consumableReportId?{consumableReportId:String(l.consumableReportId)}:{}),barcode:String(l.barcode||"").trim(),receivedQuantity:0};
  });
  const evidence={};
  if(draft.receiptSelection){evidence.receiptScope="selected-items";}
@@ -223,7 +229,14 @@ function sourcingQuote(draft,context,at=new Date().toISOString()){
  if(!draft.fitmentConfirmed||!draft.unitConfirmed)throw Error("Confirm exact vehicle fitment and price per required unit before saving this quote.");
  if(numbers.length&&!numbers.includes(partNumber.toUpperCase()))throw Error("Part number differs from the current candidate/requirement. Review fitment first; do not substitute silently.");
  if(!numbers.length)throw Error("Establish the exact required part number before comparing offers.");
- if(needed!=null&&quantity!==needed)throw Error("Quote must cover the current missing quantity; review the shortage first.");
+ 
+ if(draft?.sellUnit!=null&&!["each","pack"].includes(draft.sellUnit))throw Error("Review the retailer sell unit.");
+ const sellUnit=draft?.sellUnit==="pack"?"pack":"each";
+ const unitsPerPack=sellUnit==="pack"?Number(draft.unitsPerPack):1;
+ if(sellUnit==="pack"&&(!draft.packConversionConfirmed||!Number.isSafeInteger(unitsPerPack)||unitsPerPack<2||unitsPerPack>10000||!["each","ea","piece","pieces"].includes(String(context?.unit||"each").trim().toLowerCase())))throw Error("Confirm the retailer package count and required each-unit conversion independently.");
+ const coverage=quantity*unitsPerPack;
+ if(!Number.isSafeInteger(coverage)||coverage>100000)throw Error("Quoted quantity conversion exceeds the supported limit.");
+ if(sellUnit==="each"&&needed!=null&&quantity!==needed)throw Error("Quote must cover the current missing quantity; review the shortage first.");
  const amazonListing=amazonSourcingListing(draft,url,vendor),listingNumber=String(amazonListing?.partNumber||amazonListing?.manufacturerPartNumber||"").toUpperCase();if(listingNumber&&listingNumber!==partNumber.toUpperCase()&&!draft.listingIdentityConfirmed)throw Error("Listing identifier differs from the required part number. Confirm the exact cross-reference independently before saving.");
  const unitPrice=sourcingMoney(draft.unitPrice),shipping=sourcingMoney(draft.shipping),tax=sourcingMoney(draft.tax);
 
@@ -232,14 +245,14 @@ function sourcingQuote(draft,context,at=new Date().toISOString()){
  const availableQuantity=String(draft.availableQuantity??"").trim()===""?null:Number(draft.availableQuantity);
  if(availableQuantity!==null&&(!Number.isSafeInteger(availableQuantity)||availableQuantity<0||availableQuantity>100000))throw Error("Enter observed available quantity, or leave unknown.");
  const subtotal=unitPrice===null?null:Math.round(quantity*unitPrice*100)/100,total=subtotal===null||shipping===null||tax===null?null:Math.round((subtotal+shipping+tax)*100)/100;
- return {id:String(draft.id||"").trim().slice(0,100)||null,key:sourcingPartKey(context),vendor,url,partNumber,quantity,unitPrice,shipping,tax,subtotal,total,availability,availableQuantity,method,eta:eta||null,observedAt:at,fitmentConfirmed:true,unitConfirmed:true,source:draft.source==="public-product-listing"?"public-product-listing":"owner-observed-merchant-quote",...(amazonListing?{amazonListing,listingIdentityConfirmed:!!draft.listingIdentityConfirmed}: {})};
+ return {id:String(draft.id||"").trim().slice(0,100)||null,key:sourcingPartKey(context),vendor,url,partNumber,quantity,unitPrice,shipping,tax,subtotal,total,availability,availableQuantity,method,eta:eta||null,observedAt:at,fitmentConfirmed:true,unitConfirmed:true,...(sellUnit==="pack"?{sellUnit,unitsPerPack,packConversionConfirmed:true,coverage,availableCoverage:availableQuantity===null?null:availableQuantity*unitsPerPack}:{}),source:draft.source==="public-product-listing"?"public-product-listing":"owner-observed-merchant-quote",...(amazonListing?{amazonListing,listingIdentityConfirmed:!!draft.listingIdentityConfirmed}: {})};
 }
 function rankSourcingOffers(rows,context,now=Date.now()){
  const key=sourcingPartKey(context),needed=context?.needed,offers=[];
  for(const raw of Array.isArray(rows)?rows:[]){if(raw?.key!==key||!raw.fitmentConfirmed||!raw.unitConfirmed||!sourcingMerchantUrl(raw.url)||typeof raw.id!=="string"||!Number.isFinite(Date.parse(raw.observedAt)))continue;
-  try{const row=sourcingQuote(raw,{...context,needed:null},raw.observedAt);if(!row.id)continue;const quantityMatch=!!needed&&row.quantity===needed;const age=now-Date.parse(row.observedAt),fresh=age>=0&&age<=24*60*60*1000,available=["in-stock","limited"].includes(row.availability)&&row.availableQuantity!==null&&row.availableQuantity>=needed;
+  try{const row=sourcingQuote(raw,{...context,needed:null},raw.observedAt);if(!row.id)continue;const coverage=row.sellUnit==="pack"?row.coverage:row.quantity,availableCoverage=row.sellUnit==="pack"?row.availableCoverage:row.availableQuantity,quantityMatch=!!needed&&coverage===needed;const age=now-Date.parse(row.observedAt),fresh=age>=0&&age<=24*60*60*1000,available=["in-stock","limited"].includes(row.availability)&&availableCoverage!==null&&availableCoverage>=needed;
    const validEta=row.eta&&Date.parse(row.eta+"T23:59:59Z")>=now&&row.method!=="unknown";
-   offers.push({...row,fresh,available,validEta:!!validEta,quantityMatch,comparable:fresh&&available&&quantityMatch});
+   offers.push({...row,coverage,availableCoverage,fresh,available,validEta:!!validEta,quantityMatch,comparable:fresh&&available&&quantityMatch});
   }catch{}
  }
  const cost=offers.filter(o=>o.comparable&&o.total!==null).sort((a,b)=>a.total-b.total||a.vendor.localeCompare(b.vendor));

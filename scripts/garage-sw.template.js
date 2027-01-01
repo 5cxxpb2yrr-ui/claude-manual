@@ -23,6 +23,7 @@ const ASSETS = [
   "/amazon-product-specs.js",
   "/factory-corpus-adapter.mjs",
   "/factory-candidate-store.mjs",
+  "/factory-figure-store.mjs",
   "/factory-reconciliation.mjs",
   "/garage-live-document-adapter.mjs",
   "/garage-live-document-storage.mjs",
@@ -33,12 +34,14 @@ const ASSETS = [
 const MODULE_ENTRYPOINTS = [
   "/factory-corpus-adapter.mjs",
   "/factory-candidate-store.mjs",
+  "/factory-figure-store.mjs",
   "/factory-reconciliation.mjs",
   "/garage-live-document-adapter.mjs",
   "/garage-document-vault.mjs"
 ];
 const MODULE_IMPORTS = {
   "/factory-candidate-store.mjs": ["/factory-corpus-adapter.mjs"],
+  "/factory-figure-store.mjs": ["/factory-corpus-adapter.mjs"],
   "/factory-reconciliation.mjs": ["/factory-corpus-adapter.mjs"],
   "/garage-live-document-adapter.mjs": ["/garage-document-vault.mjs", "/garage-live-document-storage.mjs"],
   "/garage-live-document-storage.mjs": ["/garage-document-vault.mjs"],

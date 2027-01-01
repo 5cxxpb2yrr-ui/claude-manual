@@ -141,6 +141,20 @@ function legacyBarcodeCandidates(code,product,inventory=[]){
  }
  return out.sort((a,b)=>Number(b.eligible)-Number(a.eligible)||b.rank-a.rank||a.description.localeCompare(b.description)).slice(0,12);
 }
+// Parse only explicitly labeled owner-copied product fields; never infer identity from arbitrary numbers.
+function copiedBarcodeFields(text){
+ const fields={},aliases={"upc":"code","upc code":"code","barcode":"code","gtin":"code","ean":"code","product name":"title","product title":"title","title":"title","brand":"brand","brand name":"brand","manufacturer":"brand","model":"model","model number":"model","manufacturer part number":"model","mpn":"model","size":"size","package size":"size","quantity":"size","description":"description"};
+ for(const line of String(text||"").slice(0,20000).split(/\r?\n/)){const match=/^\s*([^:\t]{1,50})\s*[:\t]\s*(.+)$/.exec(line);if(!match)continue;const key=aliases[match[1].trim().toLowerCase()];if(key&&!fields[key])fields[key]=match[2].trim().slice(0,key==="description"?1000:250);}
+ return fields;
+}
+function reviewedCopiedBarcodeCandidate(code,draft){
+ const clean=(v,n=250)=>String(v||"").replace(/[\x00-\x1f\x7f]/g," ").trim().slice(0,n),actual=clean(draft?.code,20);
+ if(!validGTIN(code)||!validGTIN(actual)||String(code).padStart(14,"0")!==actual.padStart(14,"0"))throw Error("The copied or label barcode must match the detected UPC/GTIN exactly.");
+ if(!draft?.confirmed)throw Error("Confirm the source lists this exact barcode and matches the physical package.");
+ const title=clean(draft.title);if(!title)throw Error("Enter the product name from the source.");
+ let sourceUrl="";if(draft.url){try{const u=new URL(String(draft.url).trim());if(u.protocol!=="https:"||u.username||u.password||u.port||!u.hostname.includes(".")||/^\d|^\[|\.local$|\.internal$/i.test(u.hostname))throw Error();u.hash="";sourceUrl=u.href.slice(0,2000);}catch{throw Error("Enter a public HTTPS product source link, or leave blank for a physical label.");}}
+ return {title,brand:clean(draft.brand,100),model:validGTIN(String(draft.model||"").trim())?"":clean(draft.model,100),size:clean(draft.size,120),description:clean(draft.description,1000),category:"",color:"",imageUrl:"",sourceUrl};
+}
 function reviewedBarcodeSpec(code,product,source){
  const clipped=(s,n)=>String(s??"").trim().slice(0,n);
  const httpsUrl=(value,photo=false)=>{if(typeof value!=="string"||value.length>2000)return "";try{const u=new URL(value),host=u.hostname.toLowerCase();if(u.protocol!=="https:"||u.port||u.username||u.password||u.hash)return "";if(photo&&(!["m.media-amazon.com","images-na.ssl-images-amazon.com","images.costco-static.com","costco.scene7.com","i5.walmartimages.com","i.ebayimg.com","images.upcitemdb.com","images.barcodelookup.com","images.openfoodfacts.org","accesoriosmolina.com.mx"].includes(host)||(!/\.(?:jpe?g|png|webp|avif)$/i.test(u.pathname)&&host!=="costco.scene7.com")))return "";return u.href;}catch{return "";}};
@@ -744,5 +758,5 @@ function findDocumentDuplicate(docs,identity,receipt){
  return (docs||[]).find(d=>d.id===identity.id||d.textHash===identity.textHash||(receipt&&d.invoice&&norm(d.invoice.vendor)===norm(receipt.vendor)&&norm(d.invoice.orderNumber)===norm(receipt.orderNumber)));
 }
 
-const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,extractProductLabelText,barcode,validGTIN,matches,classifyProduct,parsePackageMeasure,validatePackageMeasure,nominalPackageVolume,volumeObservationBasis,measureRemainingVolume,measuredVolumeStatus,measuredFluidUse,legacyBarcodeCandidates,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
+const api={decodeBarcodeFrame,startLiveBarcode,parseDocumentCandidates,documentReminderCandidate,documentIdentity,findDocumentDuplicate,receiptLineSummary,planOrderLinks,classifyDocument,parseLabeledOrder,parseCopiedOrder,suggestMatches,parseAmazonText,detectReceiptVendor,parseRetailText,parseReceiptText,extractPdfText,extractImageText,extractProductLabelText,barcode,validGTIN,matches,classifyProduct,parsePackageMeasure,validatePackageMeasure,nominalPackageVolume,volumeObservationBasis,measureRemainingVolume,measuredVolumeStatus,measuredFluidUse,legacyBarcodeCandidates,copiedBarcodeFields,reviewedCopiedBarcodeCandidate,reviewedBarcodeSpec,linkLegacyBarcode,applyBarcode,receiptFile,duplicateReceipt,scanImage};root.MotorNoteCapture=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

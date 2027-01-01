@@ -99,17 +99,17 @@ test("V23 uses only immutable preview while V22 still requires alias verificatio
 
 test("dedicated preview uses preview-scoped credentials only after exact tree and Access preflight",()=>{
  const start=workflow.indexOf("  deploy-dedicated-guided-acceptance:"),end=workflow.indexOf("\n  deploy:\n",start),job=workflow.slice(start,end);
- assert.match(job,/needs: validate/);assert.match(job,/head.repo.full_name == github.repository/);assert.match(job,/head.ref == 'fix\/amazon-browser-only-quote-20270101'/);assert.match(job,/environment: preview/);
+ assert.match(job,/needs: validate/);assert.match(job,/head.repo.full_name == github.repository/);assert.match(job,/head.ref == 'fix\/amazon-local-product-clues-20270101'/);assert.match(job,/environment: preview/);
  assert.doesNotMatch(job,/MOTORNOTE_PRODUCTION_|GARAGE_PRODUCTION_BACKUPS|GOOGLE_DRIVE_|production-release\//);
- assert.match(job,/APPROVED=b6bea299c354679051ae926195a686412cbfea0e/);
+ assert.match(job,/APPROVED=64ee4024acbb27ad12035dc102622b3ea0e713a0/);
  assert.ok(job.indexOf("Verify exact authorized application tree")<job.indexOf("Verify protective Access"));
  assert.ok(job.indexOf("Verify protective Access")<job.indexOf("Deploy exact dedicated Worker"));
- assert.match(job,/x-motornote-corpus-build: 0e2105e32a9e4fa2c831937de065ecf1d869d585/);
+ assert.match(job,/x-motornote-corpus-build: b6bea299c354679051ae926195a686412cbfea0e/);
  assert.match(job,/motornote-guided-preview-claude-manual\.phillipstg\.workers\.dev/);
  assert.doesNotMatch(job,/curl[^\n]*(?:--location(?:\s|$)| -L(?:\s|$))/);
  const pre=job.slice(job.indexOf("Verify protective Access"),job.indexOf("Deploy exact dedicated Worker"));
  const post=job.slice(job.indexOf("Verify exact authorized assets"));
  assert.match(pre,/Anonymous denied and exact protected predecessor build verified/);
  assert.match(post,/cmp "\$CHECK\/asset" "\$expected"/);
- assert.match(post,/test "\$status" = 503/);
+ assert.match(post,/test "\$status" = 503/);for(const asset of ["garage-icon-180.png","garage-icon-192.png","garage-icon-512.png","garage.webmanifest"])assert.ok(post.includes(asset));assert.ok(post.includes("application/manifest+json"));
 });

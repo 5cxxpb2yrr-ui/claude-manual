@@ -107,11 +107,11 @@ const server=createServer(async(req,res)=>{
  }
  if(req.url==="/api/product-lookup/barcode/036000291452"){
   if(req.method!=="POST"){res.writeHead(405).end();return;}
-  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({barcode:"036000291452",source:"Fixture provider",items:[{title:"Fixture Brand Full Synthetic Motor Oil 5W-30",brand:"Fixture Brand",model:"LEGACY-OIL-530",size:"5 qt",category:"Motor oil"}]}));return;
+  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({barcode:"036000291452",source:"Fixture provider",attempts:[{source:"Fixture provider",status:"matched"}],items:[{title:"Fixture Brand Full Synthetic Motor Oil 5W-30",brand:"Fixture Brand",model:"LEGACY-OIL-530",size:"5 qt",category:"Motor oil"}]}));return;
  }
  if(req.url==="/api/product-lookup/barcode/5901234123457"){
   if(req.method!=="POST"){res.writeHead(405).end();return;}
-  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({barcode:"5901234123457",source:"Fixture provider",items:[{title:"Fixture barcode product",brand:"Fixture",model:"FIX-BAR-1",size:"5 qt"}]}));return;
+  res.writeHead(200,{"Content-Type":types[".json"],"Cache-Control":"no-store"}).end(JSON.stringify({barcode:"5901234123457",source:"Fixture provider",attempts:[{source:"Fixture provider",status:"matched"}],items:[{title:"Fixture barcode product",brand:"Fixture",model:"FIX-BAR-1",size:"5 qt"}]}));return;
  }
  if(req.url==="/api/product-lookup/amazon/B000LEG001"){
   if(req.method!=="POST"){res.writeHead(405).end();return;}
@@ -3328,6 +3328,17 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img[src]").wai
  assert.equal(await app(page,a=>a.barcodeProduct),null,"Local-only scan must not fetch product");
  await app(page,a=>{a.barcodeAutoLookup=true;});
  const barcodeInput=barcodePanel.getByRole("textbox",{name:"Inventory barcode number"});
+ // Rate-limit fallback keeps exact leading-zero GTIN and avoids repeat provider requests.
+ const barcodeBefore=await app(page,a=>JSON.stringify(a.inventory));
+ await app(page,a=>{window.__barcodeFallbackFetch=window.fetch;window.__barcodeFallbackCalls=[];window.fetch=async (url,opts)=>{const m=/\/api\/product-lookup\/barcode\/(000000000017|000000000024)$/.exec(String(url));if(!m)return window.__barcodeFallbackFetch(url,opts);window.__barcodeFallbackCalls.push({code:m[1],skip:opts.headers["x-motornote-upc-cooldown"]||""});return new Response(JSON.stringify({barcode:m[1],items:[],attempts:[{source:"UPCitemdb",status:m[1]==="000000000017"?"http-429":"rate-limit-backoff",retryAfterSeconds:60},{source:"Open Products Facts",status:"not-found"}],retryAfterSeconds:60}),{status:429,headers:{"content-type":"application/json","retry-after":"60"}});};});
+ try{
+  await barcodeInput.fill("000000000017");await barcodePanel.getByRole("button",{name:"Look up product details online",exact:true}).click();await barcodePanel.getByText(/Provider rate limit — automatic retries paused/).waitFor({state:"visible"});assert.equal(await barcodeInput.inputValue(),"000000000017");
+  await barcodePanel.getByRole("button",{name:"Look up product details online",exact:true}).click();assert.equal(await app(page,a=>window.__barcodeFallbackCalls.length),1);
+  await barcodeInput.fill("000000000024");await barcodePanel.getByRole("button",{name:"Look up product details online",exact:true}).click();await barcodePanel.getByText(/Provider rate limit — automatic retries paused/).waitFor({state:"visible"});assert.deepEqual(await app(page,a=>window.__barcodeFallbackCalls),[{code:"000000000017",skip:""},{code:"000000000024",skip:"1"}]);
+  const fallback=barcodePanel.locator("[data-barcode-fallback]");await fallback.locator("summary").click();await fallback.getByLabel("Copied product details",{exact:true}).fill("UPC: 000000000024\nProduct Name: Synthetic fixture spray\nBrand: Fixture\nManufacturer Part Number: FIX-SPRAY\nSize: 12 oz");await fallback.getByRole("button",{name:"Populate copied fields",exact:true}).click();assert.equal(await fallback.getByLabel("Source UPC / GTIN",{exact:true}).inputValue(),"000000000024");await fallback.getByLabel("Source UPC / GTIN",{exact:true}).fill("000000000017");await fallback.getByLabel(/I verified the source/).check();await fallback.getByRole("button",{name:"Review copied product candidate",exact:true}).click();await fallback.getByText(/must match the detected/).waitFor({state:"visible"});
+  await fallback.getByLabel("Source UPC / GTIN",{exact:true}).fill("000000000024");await fallback.getByLabel("Source product URL (optional)",{exact:true}).fill("https://retailer.example/product/fixture");await fallback.getByLabel(/I verified the source/).check();await fallback.getByRole("button",{name:"Review copied product candidate",exact:true}).click();await barcodePanel.getByText("Synthetic fixture spray",{exact:true}).waitFor({state:"visible"});assert.equal(await app(page,a=>window.__barcodeFallbackCalls.length),2);await barcodePanel.getByRole("button",{name:"Use these product details",exact:true}).click();assert.equal(await app(page,a=>a.newPartForm.description),"Fixture barcode product");assert.equal(await app(page,a=>JSON.stringify(a.inventory)),barcodeBefore);
+ }finally{await app(page,a=>{window.fetch=window.__barcodeFallbackFetch;delete window.__barcodeFallbackFetch;delete window.__barcodeFallbackCalls;localStorage.removeItem("motornote.barcode-provider-backoff.v1");a.barcodeLookupCache={};a.resetBarcodeProduct();});}
+
  await barcodeInput.fill(decoded);
  await barcodePanel.getByRole("button",{name:"Find existing inventory"}).click();
  await app(page,a=>{a.newPartForm.description="Barcode fixture filter";a.newPartForm.quantity=2;a.newPartForm.unitCost=8;});

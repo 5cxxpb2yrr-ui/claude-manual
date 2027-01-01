@@ -10,4 +10,4 @@ export function verifyGarageIcon(size,bytes=readFileSync(new URL("../public/gara
  if(offset!==bytes.length)throw Error("Incomplete icon");
  return bytes;
 }
-export function verifyGarageIcons(){for(const size of [180,192,512])verifyGarageIcon(size);}
+export function verifyGarageIcons(){for(const size of [180,192,512])verifyGarageIcon(size);const alias=readFileSync(new URL("../public/apple-touch-icon.png",import.meta.url));verifyGarageIcon(180,alias);}

@@ -14,6 +14,22 @@ function amazonAsin(url){
  if(!m)throw Error("Amazon link does not contain a product ASIN.");
  return m[1].toUpperCase();
 }
+// Decode only the optional descriptive product path. Query/search/tracking data is ignored.
+function amazonLinkDraft(value){
+ const asin=amazonAsin(value);if(!asin)throw Error("Use a direct HTTPS Amazon.com product link.");
+ const u=new URL(clean(value)),segments=u.pathname.split("/").filter(Boolean);
+ const hasSlug=/^(dp|gp)$/i.test(segments[1]||""),raw=hasSlug?segments[0]:"";let title="";
+ if(raw&&!/^(dp|gp|product|ap|s|signin|checkout|ref)$/i.test(raw)){
+  try{const decoded=decodeURIComponent(raw);
+   if(decoded.length<=250&&/^[\p{L}\p{N} ._-]+$/u.test(decoded)&&/[\p{L}]/u.test(decoded))title=decoded.replace(/[-_]+/g," ").replace(/\s+/g," ").trim();
+  }catch{}
+ }
+ return {asin,sourceUrl:"https://www.amazon.com/dp/"+asin,title,provenance:"URL wording only — unverified",fitmentStatus:"unverified"};
+}
+function amazonCopiedDraft(text,url){
+ const link=amazonLinkDraft(url),spec=parse(text,link.sourceUrl);
+ return {asin:link.asin,sourceUrl:link.sourceUrl,title:spec.description,brand:spec.brand,manufacturer:spec.manufacturer,partNumber:spec.partNumber,modelNumber:spec.modelNumber,oemPartNumber:spec.oemPartNumber,position:spec.position,weight:spec.weight,dimensions:spec.dimensions,provenance:"Owner-copied listing details — unverified",fitmentStatus:"unverified"};
+}
 function parse(text,url="",title=""){
  const raw=clean(text);if(!raw||raw.length>20000)throw Error("Paste product specifications (maximum 20,000 characters).");
  const data={},warnings=[],unmapped=[];let pending="",rank=[];
@@ -360,5 +376,5 @@ function applyToPart(part,spec,{existing=false,retailerConfirmed=false,manualCon
  if(existing)return {...part,...fields};
  return {...part,...fields,description:spec.description,partNumber:spec.partNumber,vendor:"Amazon",quantity:0,unitCost:0,vehicleCompatibility:""};
 }
-const api={researchedCatalogReference,amazonAsin,amazonBrowserLink:url=>{const asin=amazonAsin(url);if(!asin)throw Error("Use a direct HTTPS Amazon.com product link.");return "https://www.amazon.com/dp/"+asin;},parse,parseImport,labelRecognition,photoLabelReview,labelImport,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,isAutomotive,isSetListing,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
+const api={researchedCatalogReference,amazonAsin,amazonLinkDraft,amazonCopiedDraft,amazonBrowserLink:url=>{const asin=amazonAsin(url);if(!asin)throw Error("Use a direct HTTPS Amazon.com product link.");return "https://www.amazon.com/dp/"+asin;},parse,parseImport,labelRecognition,photoLabelReview,labelImport,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,isAutomotive,isSetListing,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof window!=="undefined"?window:globalThis);

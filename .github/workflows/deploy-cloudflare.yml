@@ -224,8 +224,9 @@ jobs:
           APPROVED=b6bea299c354679051ae926195a686412cbfea0e
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = ffb73711f63f84d04650d8e1a9fb1f8876f0e310
           git merge-base --is-ancestor "$APPROVED" HEAD
-          test "$(git diff --name-only "$APPROVED" HEAD | sort)" = "$(printf '%s\n' .github/workflows/deploy-cloudflare.yml tests/preview-access-workflow.test.mjs | sort)"
-          echo "Exact approved application tree retained; only dedicated deployment workflow differs."
+          test "$(git diff --name-only "$APPROVED" HEAD | sort)" = "$(printf '%s\n' .github/workflows/deploy-cloudflare.yml tests/preview-access-workflow.test.mjs scripts/garage-browser-smoke.mjs | sort)"
+          test "$(git rev-parse HEAD:scripts/garage-browser-smoke.mjs)" = 34da3d01c24e221f9885c818c60a17de301874f8
+          echo "Exact approved application tree retained; only dedicated deployment workflow and exact regression tests differ."
       - name: Build reviewed assets
         run: npm run build
       - name: Verify protective Access before uploading private manual binding

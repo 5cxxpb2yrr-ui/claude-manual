@@ -99,17 +99,17 @@ test("V23 uses only immutable preview while V22 still requires alias verificatio
 
 test("dedicated preview uses preview-scoped credentials only after exact tree and Access preflight",()=>{
  const start=workflow.indexOf("  deploy-dedicated-guided-acceptance:"),end=workflow.indexOf("\n  deploy:\n",start),job=workflow.slice(start,end);
- assert.match(job,/needs: validate/);assert.match(job,/head.repo.full_name == github.repository/);assert.match(job,/head.ref == 'fix\/ios-install-icon-public-paths-20270101'/);assert.match(job,/environment: preview/);
+ assert.match(job,/needs: validate/);assert.match(job,/head.repo.full_name == github.repository/);assert.match(job,/head.ref == 'fix\/ios-public-immutable-icon-20270101'/);assert.match(job,/environment: preview/);
  assert.doesNotMatch(job,/MOTORNOTE_PRODUCTION_|GARAGE_PRODUCTION_BACKUPS|GOOGLE_DRIVE_|production-release\//);
- assert.match(job,/APPROVED=c4307e3caee27fd92faecd974432cc9aa872f450/);
+ assert.match(job,/APPROVED=d68da769a29939efccdc7e5cc487e437e93747fb/);
  assert.ok(job.indexOf("Verify exact authorized application tree")<job.indexOf("Verify protective Access"));
  assert.ok(job.indexOf("Verify protective Access")<job.indexOf("Deploy exact dedicated Worker"));
- assert.match(job,/x-motornote-corpus-build: 1a42562d489addb5606c0cea4eaf34bc8b00640f/);
+ assert.match(job,/x-motornote-corpus-build: c4307e3caee27fd92faecd974432cc9aa872f450/);
  assert.match(job,/motornote-guided-preview-claude-manual\.phillipstg\.workers\.dev/);
  assert.doesNotMatch(job,/curl[^\n]*(?:--location(?:\s|$)| -L(?:\s|$))/);
  const pre=job.slice(job.indexOf("Verify protective Access"),job.indexOf("Deploy exact dedicated Worker"));
  const post=job.slice(job.indexOf("Verify exact authorized assets"));
  assert.match(pre,/Anonymous denied and exact protected predecessor build verified/);
  assert.match(post,/cmp "\$CHECK\/asset" "\$expected"/);
- assert.match(post,/test "\$status" = 503/);for(const asset of ["apple-touch-icon.png","garage-icon-180.png","garage-icon-192.png","garage-icon-512.png","garage.webmanifest"])assert.ok(post.includes(asset));assert.ok(post.includes("application/manifest+json"));
+ assert.match(post,/test "\$status" = 503/);for(const asset of ["apple-touch-icon.png","garage-icon-180.png","garage-icon-192.png","garage-icon-512.png","garage.webmanifest"])assert.ok(post.includes(asset));assert.ok(post.includes("application/manifest+json"));assert.match(job,/Verify immutable public icon source before uploading/);assert.ok(job.indexOf("Verify immutable public icon source before uploading")<job.indexOf("Deploy exact dedicated Worker"));assert.ok(job.includes("raw.githubusercontent.com/5cxxpb2yrr-ui/claude-manual/1a42562d489addb5606c0cea4eaf34bc8b00640f/public"));assert.ok(post.includes("crossorigin=\"use-credentials\""));
 });

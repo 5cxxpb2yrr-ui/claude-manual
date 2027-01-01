@@ -10,27 +10,43 @@ test("public product page resolves exact ASIN and labeled manufacturer number, r
  assert.throws(()=>parseAmazonListingHtml('<title>Robot Check</title>'+html,asin),/challenge/);
  assert.throws(()=>parseAmazonListingHtml(html.replace("Manufacturer Part Number","Seller item number"),asin),/labeled/);
 });
-test("lookup endpoint requires same-origin authenticated exact-ASIN POST and refuses upstream redirects",async()=>{
+test("legacy Amazon lookup requires same-origin authenticated exact-ASIN POST and denies before outbound",async()=>{
  const origin="https://motornote.example",request=(path="/api/product-lookup/amazon/"+asin,headers={origin,"x-motornote-product-lookup":"1"})=>new Request(origin+path,{method:"POST",headers});
- let calls=0;
- const fetcher=async(target,options)=>{calls++;assert.equal(target,url);assert.equal(options.redirect,"manual");assert.equal(options.headers.Cookie,undefined);return new Response(html,{headers:{"content-type":"text/html"}});};
- assert.equal((await serveAmazonListing(request(),{},{authorize:async()=>false,fetcher})).status,403);assert.equal(calls,0);
+ let calls=0;const fetcher=async()=>{calls++;throw Error("must not access Amazon");};
+ assert.equal((await serveAmazonListing(request(),{},{authorize:async()=>false,fetcher})).status,403);
  assert.equal((await serveAmazonListing(request("/api/product-lookup/amazon/"+asin+"?url=evil"),{},{authorize:async()=>true,fetcher})).status,400);
  assert.equal((await serveAmazonListing(request(undefined,{}),{},{authorize:async()=>true,fetcher})).status,403);
- const result=await serveAmazonListing(request(),{},{authorize:async()=>true,fetcher});assert.equal(result.status,200);assert.equal((await result.json()).asin,asin);assert.equal(calls,1);
- assert.equal((await serveAmazonListing(request(),{},{authorize:async()=>true,fetcher:async()=>new Response(null,{status:302,headers:{location:"https://example.com"}})})).status,422);
+ const result=await serveAmazonListing(request(),{},{authorize:async()=>true,fetcher});assert.equal(result.status,422);const data=await result.json();assert.equal(data.code,"AMAZON_BROWSER_ONLY");assert.equal(data.sourceUrl,url);assert.equal(calls,0);
 });
-test("resolved product page matches legacy manufacturer number without ASIN and preserves physical stock and original record",async()=>{
+test("copied product identity matches legacy manufacturer number without ASIN and preserves physical stock and original record",async()=>{
  const s=globalThis.MotorNoteAmazonSpecs;
- const spec=await s.retrieveListing(url,async(path,opts)=>{assert.equal(path,"/api/product-lookup/amazon/"+asin);assert.equal(opts.method,"POST");return new Response(JSON.stringify(parseAmazonListingHtml(html,asin)));});
+ const spec=s.parse("ASIN: B000IYKXDW\nBrand: Raybestos\nManufacturer Part Number: H17387",url,"Raybestos H17387 Drum Brake Hardware Kit");
  const legacy={id:7,description:"Existing brake hardware",partNumber:"H-17387",quantity:2,unitCost:13.9,vehicleCompatibility:"Scion xB",productSpec:{weight:"Prior value"}};
  assert.deepEqual(s.matches(spec,[legacy]).map(p=>p.id),[7]);assert.match(s.matchEvidence(spec,legacy),/manufacturer number/i);
  const updated=s.applyToPart(legacy,spec,{existing:true});assert.equal(updated.productSpec.asin,asin);assert.equal(updated.productSpec.weight,"Prior value");for(const key of ["id","description","partNumber","quantity","unitCost","vehicleCompatibility"])assert.equal(updated[key],legacy[key]);
  assert.throws(()=>s.applyToPart({...legacy,brand:"Unrelated brand"},spec,{existing:true}),/conflict/i);
  assert.equal(s.lookupSuggestions(spec,[{id:9,description:"Raybestos H17387 hardware",partNumber:""}]).length,1);
- await assert.rejects(()=>s.retrieveListing(url,async()=>new Response(JSON.stringify({error:"Amazon blocked lookup"}),{status:422})),/blocked/);
+ let calls=0;await assert.rejects(()=>s.retrieveListing(url,async()=>{calls++;throw Error("never");}),e=>e.code==="AMAZON_BROWSER_ONLY"&&e.sourceUrl===url);assert.equal(calls,0);
+});
+test("exact user Amazon URL canonicalizes locally without price, pack or part inference",async()=>{
+ const s=globalThis.MotorNoteAmazonSpecs,raw="https://www.amazon.com/NGK-Spark-Plug-BKR5EYA-Set/dp/B00M5ESME0/ref=mp_s_a_1_1?crid=synthetic-tracking&keywords=fixture&nsdOptOutParam=true&qid=123456&sr=8-1";
+ assert.equal(s.amazonBrowserLink(raw),"https://www.amazon.com/dp/B00M5ESME0");
+ for(const invalid of ["https://www.amazon.com/ap/signin/dp/B00M5ESME0","https://www.amazon.com/gp/slredirect/dp/B00M5ESME0","https://amzn.to/fixture","https://amazon.co.uk/dp/B00M5ESME0","http://amazon.com/dp/B00M5ESME0","https://www.amazon.com/dp/B00M5ESME0/checkout"])assert.throws(()=>s.amazonBrowserLink(invalid));
+ let calls=0;await assert.rejects(()=>s.retrieveListing(raw,async()=>{calls++;throw Error("never");}),e=>e.code==="AMAZON_BROWSER_ONLY"&&e.sourceUrl==="https://www.amazon.com/dp/B00M5ESME0");assert.equal(calls,0);
 });
 
+test("Amazon link wording and copied product details are separate unverified clues, never a quote",()=>{
+ const s=globalThis.MotorNoteAmazonSpecs,raw="https://www.amazon.com/NGK-Spark-Plug-BKR5EYA-Set/dp/B00M5ESME0/ref=mp_s_a_1_1?keywords=UNRELATED&price=1";
+ const link=s.amazonLinkDraft(raw);assert.deepEqual(link,{asin:"B00M5ESME0",sourceUrl:"https://www.amazon.com/dp/B00M5ESME0",title:"NGK Spark Plug BKR5EYA Set",provenance:"URL wording only — unverified",fitmentStatus:"unverified"});
+ assert.equal(s.amazonLinkDraft(link.sourceUrl+"?keywords=NOT-A-TITLE").title,"");
+ assert.equal(s.amazonLinkDraft("https://www.amazon.com/gp/aw/d/B00M5ESME0").title,"");
+ assert.equal(s.amazonLinkDraft("https://www.amazon.com/%3Cscript%3E/dp/B00M5ESME0").title,"");
+ assert.equal(s.amazonLinkDraft("https://www.amazon.com/%FF/dp/B00M5ESME0").title,"");
+ assert.throws(()=>s.amazonLinkDraft("https://example.com/NGK/dp/B00M5ESME0"));
+ const copied=s.amazonCopiedDraft("Brand: NGK\nManufacturer part number: BKR5EYA\nASIN: B00M5ESME0\nPrice: $7\nPack: 4\nStock: 99",raw);
+ assert.equal(copied.partNumber,"BKR5EYA");assert.equal(copied.brand,"NGK");assert.equal(copied.fitmentStatus,"unverified");for(const k of ["price","unitPrice","pack","quantity","availability","eta","rawText"])assert.equal(copied[k],undefined);
+ assert.throws(()=>s.amazonCopiedDraft("ASIN: B000IYKXDW",raw),/ASIN does not match/);
+});
 test("non-Amazon product URL parses explicit structured identity and preserves metadata",async()=>{
  const url="https://www.powerstop.com/product/fixture",p={"@type":"Product",name:"Fixture brake kit",brand:{name:"PowerStop"},mpn:"KOE109",sku:"RETAIL-SKU",image:"https://www.powerstop.com/fixture.jpg",description:"Fixture product details",additionalProperty:[{name:"Position",value:"Front"}]};
  const markup=p=>'<script type="application/ld+json">'+JSON.stringify(p)+'</script>';
@@ -106,4 +122,10 @@ test("Costco researched catalog reference retains retailer identifiers and requi
  assert.throws(()=>api.applyToPart(existing,spec,{existing:true}),/confirm/);
  const result=api.applyToPart(existing,spec,{existing:true,retailerConfirmed:true});
  const {publicProductSpecs,...rest}=result;assert.deepEqual(rest,existing);assert.equal(publicProductSpecs[0].sku,"997930");
+});
+
+test("public listing returns only one explicit USD offer candidate, no checkout inference",()=>{const p={"@type":"Product",name:"Fixture part",mpn:"K16R-U"},offer={"@type":"Offer",price:"3.19",priceCurrency:"USD",availability:"https://schema.org/InStock",shippingDetails:{deliveryTime:{transitTime:{maxValue:1}}}},url="https://www.powerstop.com/product/fixture",parse=offers=>parsePublicProductHtml('<script type="application/ld+json">'+JSON.stringify({...p,offers})+'</script>',url);const row=parse(offer).listingOffer;assert.equal(row.listingPrice,3.19);assert.equal(row.availability,"in-stock");assert.equal(row.quantityVerified,false);assert.equal(row.shipping,null);assert.equal(row.tax,null);assert.equal(row.eta,null);assert.equal(parse([{...offer},{...offer}]).listingOffer,undefined);assert.equal(parse({...offer,priceCurrency:"CAD"}).listingOffer,undefined);assert.equal(parse({...offer,"@type":"AggregateOffer"}).listingOffer,undefined);});
+test("Advance retailer terms prohibit automated navigation; direct lookup stops before network",async()=>{
+ const request=new Request("https://app.example/api/product-lookup/url",{method:"POST",headers:{origin:"https://app.example","x-motornote-product-lookup":"1","content-type":"application/json"},body:JSON.stringify({url:"https://shop.advanceautoparts.com/p/ngk-fixture"})});
+ let calls=0;const result=await servePublicProduct(request,{},{authorize:async()=>true,fetcher:async()=>{calls++;throw Error("must not fetch");}});assert.equal(result.status,422);assert.equal(calls,0);
 });

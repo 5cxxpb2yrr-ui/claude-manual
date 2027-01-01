@@ -203,5 +203,49 @@ function receive(order,inventory,amounts,now=new Date().toISOString()){
  next.receipts=[...(next.receipts||[]),{timestamp:now,lines:changed}];
  return {order:next,inventory:stock,changed};
 }
-const api={reconcileInvoiceSelection,recoverMissingStock,labelFields,planDescriptionRefresh,applyDescriptionRefresh,parseRows,validateDraft,reviewDraft,receiptSearchText,findDuplicateOrder,removableOrder,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
+/* Read-only sourcing quotes. Numbers are observed/entered, never inferred from stock or old orders. */
+function sourcingPartKey(context){return JSON.stringify([1,String(context?.vehicleId||""),String(context?.scope||""),String(context?.name||""),[...new Set((context?.numbers||[]).map(n=>String(n).trim()).filter(Boolean))].sort(),context?.required??null,String(context?.unit||"each")]);}
+function sourcingMerchantUrl(raw){try{const u=new URL(String(raw||"").trim());if(u.protocol!=="https:"||u.username||u.password||u.port||u.href.length>1500||!u.hostname.includes(".")||/^\d|^\[|\.local$|\.internal$/.test(u.hostname)||/\/(?:account|login|signin|orders?|cart|checkout|admin)(?:\/|$)/i.test(u.pathname))return "";u.hash="";for(const k of [...u.searchParams.keys()])if(!["productId","partNumber","pn","pk","cc","id","sku","pid"].includes(k))u.searchParams.delete(k);return u.href;}catch{return "";}}
+const sourcingMoney=value=>{if(value==null||String(value).trim()==="")return null;const v=String(value).trim();if(!/^\d{1,7}(?:\.\d{1,2})?$/.test(v))throw Error("Enter a nonnegative USD amount with up to two decimals.");return Math.round(Number(v)*100)/100;};
+function amazonSourcingListing(draft,url,vendor){
+ if(vendor.toLowerCase()!=="amazon"||!draft.amazonListing?.asin)return null;
+ const a=draft.amazonListing,asin=String(a.asin).toUpperCase();
+ if(!/^[A-Z0-9]{10}$/.test(asin)||url!=="https://www.amazon.com/dp/"+asin||a.sourceUrl!==url)throw Error("Amazon listing ASIN differs from the reviewed product link.");
+ const fields=["title","titleProvenance","description","brand","manufacturer","partNumber","manufacturerPartNumber","modelNumber","oemPartNumber","position","weight","dimensions","upc","unitCount","packQuantity","numberOfPacks","numberOfItems","includedComponents","manufacturerWarranty","listingRank","listingReviews"];
+ const row={asin,sourceUrl:url,provenance:a.provenance==="Owner-copied listing details — unverified"?"Owner-copied listing details — unverified":"URL wording only — unverified"};
+ for(const key of fields){const value=String(a[key]??"").trim();if(!value)continue;const max=["description","oemPartNumber","manufacturerWarranty","listingRank","listingReviews"].includes(key)?1500:250;if(value.length>max)throw Error("Review listing field length: "+key);if(["packQuantity","numberOfPacks","numberOfItems"].includes(key)&&!/^([1-9]\d{0,4})$/.test(value))throw Error("Enter the copied count as a positive whole number.");row[key]=value;}
+ return row;
+}
+function sourcingQuote(draft,context,at=new Date().toISOString()){
+ const vendor=String(draft?.vendor||"").trim().slice(0,100),url=sourcingMerchantUrl(draft?.url),partNumber=String(draft?.partNumber||"").trim().slice(0,120),numbers=(context?.numbers||[]).map(n=>String(n).trim().toUpperCase()),quantity=Number(draft?.quantity),needed=context?.needed;
+ if(!vendor||!url||!partNumber)throw Error("Enter the retailer, public product link and exact part number.");
+ if(!Number.isSafeInteger(quantity)||quantity<1||quantity>10000)throw Error("Enter the quoted quantity (whole units).");
+ if(!draft.fitmentConfirmed||!draft.unitConfirmed)throw Error("Confirm exact vehicle fitment and price per required unit before saving this quote.");
+ if(numbers.length&&!numbers.includes(partNumber.toUpperCase()))throw Error("Part number differs from the current candidate/requirement. Review fitment first; do not substitute silently.");
+ if(!numbers.length)throw Error("Establish the exact required part number before comparing offers.");
+ if(needed!=null&&quantity!==needed)throw Error("Quote must cover the current missing quantity; review the shortage first.");
+ const amazonListing=amazonSourcingListing(draft,url,vendor),listingNumber=String(amazonListing?.partNumber||amazonListing?.manufacturerPartNumber||"").toUpperCase();if(listingNumber&&listingNumber!==partNumber.toUpperCase()&&!draft.listingIdentityConfirmed)throw Error("Listing identifier differs from the required part number. Confirm the exact cross-reference independently before saving.");
+ const unitPrice=sourcingMoney(draft.unitPrice),shipping=sourcingMoney(draft.shipping),tax=sourcingMoney(draft.tax);
+
+ const availability=["in-stock","limited","backorder","out-of-stock","unknown"].includes(draft.availability)?draft.availability:"unknown",method=["delivery","pickup","unknown"].includes(draft.method)?draft.method:"unknown",eta=String(draft.eta||"");
+ if(eta&&(!/^\d{4}-\d{2}-\d{2}$/.test(eta)||!Number.isFinite(Date.parse(eta+"T00:00:00Z"))||new Date(eta+"T00:00:00Z").toISOString().slice(0,10)!==eta))throw Error("Enter a verified arrival or pickup date, or leave unknown.");
+ const availableQuantity=String(draft.availableQuantity??"").trim()===""?null:Number(draft.availableQuantity);
+ if(availableQuantity!==null&&(!Number.isSafeInteger(availableQuantity)||availableQuantity<0||availableQuantity>100000))throw Error("Enter observed available quantity, or leave unknown.");
+ const subtotal=unitPrice===null?null:Math.round(quantity*unitPrice*100)/100,total=subtotal===null||shipping===null||tax===null?null:Math.round((subtotal+shipping+tax)*100)/100;
+ return {id:String(draft.id||"").trim().slice(0,100)||null,key:sourcingPartKey(context),vendor,url,partNumber,quantity,unitPrice,shipping,tax,subtotal,total,availability,availableQuantity,method,eta:eta||null,observedAt:at,fitmentConfirmed:true,unitConfirmed:true,source:draft.source==="public-product-listing"?"public-product-listing":"owner-observed-merchant-quote",...(amazonListing?{amazonListing,listingIdentityConfirmed:!!draft.listingIdentityConfirmed}: {})};
+}
+function rankSourcingOffers(rows,context,now=Date.now()){
+ const key=sourcingPartKey(context),needed=context?.needed,offers=[];
+ for(const raw of Array.isArray(rows)?rows:[]){if(raw?.key!==key||!raw.fitmentConfirmed||!raw.unitConfirmed||!sourcingMerchantUrl(raw.url)||typeof raw.id!=="string"||!Number.isFinite(Date.parse(raw.observedAt)))continue;
+  try{const row=sourcingQuote(raw,{...context,needed:null},raw.observedAt);if(!row.id)continue;const quantityMatch=!!needed&&row.quantity===needed;const age=now-Date.parse(row.observedAt),fresh=age>=0&&age<=24*60*60*1000,available=["in-stock","limited"].includes(row.availability)&&row.availableQuantity!==null&&row.availableQuantity>=needed;
+   const validEta=row.eta&&Date.parse(row.eta+"T23:59:59Z")>=now&&row.method!=="unknown";
+   offers.push({...row,fresh,available,validEta:!!validEta,quantityMatch,comparable:fresh&&available&&quantityMatch});
+  }catch{}
+ }
+ const cost=offers.filter(o=>o.comparable&&o.total!==null).sort((a,b)=>a.total-b.total||a.vendor.localeCompare(b.vendor));
+ const fastest=offers.filter(o=>o.comparable&&o.validEta).sort((a,b)=>a.eta.localeCompare(b.eta)||a.vendor.localeCompare(b.vendor));
+ // Equal dates are tied (no invented time-of-day); both labels only among verified quotes.
+ return {offers,bestCostIds:cost.length?cost.filter(o=>o.total===cost[0].total).map(o=>o.id):[],fastestIds:fastest.length?fastest.filter(o=>o.eta===fastest[0].eta).map(o=>o.id):[]};
+}
+const api={sourcingPartKey,sourcingMerchantUrl,sourcingQuote,rankSourcingOffers,reconcileInvoiceSelection,recoverMissingStock,labelFields,planDescriptionRefresh,applyDescriptionRefresh,parseRows,validateDraft,reviewDraft,receiptSearchText,findDuplicateOrder,removableOrder,receive};root.MotorNotePurchasing=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

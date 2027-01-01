@@ -99,12 +99,12 @@ test("V23 uses only immutable preview while V22 still requires alias verificatio
 
 test("dedicated preview uses preview-scoped credentials only after exact tree and Access preflight",()=>{
  const start=workflow.indexOf("  deploy-dedicated-guided-acceptance:"),end=workflow.indexOf("\n  deploy:\n",start),job=workflow.slice(start,end);
- assert.match(job,/needs: validate/);assert.match(job,/head.repo.full_name == github.repository/);assert.match(job,/head.ref == 'fix\/streamlined-package-coverage-20270101'/);assert.match(job,/environment: preview/);
+ assert.match(job,/needs: validate/);assert.match(job,/head.repo.full_name == github.repository/);assert.match(job,/head.ref == 'fix\/barcode-provider-backoff-fallback-20270101'/);assert.match(job,/environment: preview/);
  assert.doesNotMatch(job,/MOTORNOTE_PRODUCTION_|GARAGE_PRODUCTION_BACKUPS|GOOGLE_DRIVE_|production-release\//);
- assert.match(job,/APPROVED=e7bd3c245881d2144a0d85ade34cd2880ec684fc/);
+ assert.match(job,/APPROVED=b737114431a5a3baa66539908bdc6384b1927c11/);
  assert.ok(job.indexOf("Verify exact authorized application tree")<job.indexOf("Verify protective Access"));
  assert.ok(job.indexOf("Verify protective Access")<job.indexOf("Deploy exact dedicated Worker"));
- assert.match(job,/x-motornote-corpus-build: 78eca4f0a88ec9f525a581a12ac22f73e80a94a9/);
+ assert.match(job,/x-motornote-corpus-build: e7bd3c245881d2144a0d85ade34cd2880ec684fc/);
  assert.match(job,/motornote-guided-preview-claude-manual\.phillipstg\.workers\.dev/);
  assert.doesNotMatch(job,/curl[^\n]*(?:--location(?:\s|$)| -L(?:\s|$))/);
  const pre=job.slice(job.indexOf("Verify protective Access"),job.indexOf("Deploy exact dedicated Worker"));

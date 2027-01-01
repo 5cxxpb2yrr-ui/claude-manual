@@ -1,0 +1,6 @@
+import test from "node:test";import assert from "node:assert/strict";import {readFileSync} from "node:fs";import {verifyGarageIcon,verifyGarageIcons,GARAGE_ICON_SHA256} from "../scripts/garage-icons.mjs";
+test("Garage install identity, exact route, and opaque PNG sizes",()=>{const html=readFileSync("public/garage.html","utf8"),manifest=JSON.parse(readFileSync("public/garage.webmanifest","utf8"));assert.match(html,/<link rel="apple-touch-icon" sizes="180x180" href="\/apple-touch-icon.png">/);assert.match(html,/<link rel="manifest" href="\/garage.webmanifest">/);assert.equal(manifest.id,"/garage");assert.equal(manifest.start_url,"/garage");assert.equal(manifest.scope,"/");assert.equal(manifest.display,"standalone");assert.deepEqual(manifest.icons.map(x=>x.src),["/garage-icon-192.png","/garage-icon-512.png"]);
+ verifyGarageIcons();assert.equal(GARAGE_ICON_SHA256[512],"f56d2fa948d999478c88ed1bf7674b615b29f7c0960fc5e21daa386d7848dee4");for(const size of [180,192,512]){const b=verifyGarageIcon(size);const copy=Buffer.from(b);copy[copy.length-1]^=1;assert.throws(()=>verifyGarageIcon(size,copy),/mismatch/);}
+ assert.match(html,/<meta name="motornote-install-icon" content="f56d2fa948d999478c88ed1bf7674b615b29f7c0960fc5e21daa386d7848dee4">/);
+ const build=readFileSync("scripts/prepare-pdf-reader.mjs","utf8");assert.match(build,/verifyGarageIcons\(\)/);
+});

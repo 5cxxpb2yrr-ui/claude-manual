@@ -14,6 +14,12 @@
     { "binding": "MANUALS", "bucket_name": "motornote-manual-site" }
   ],
   "previews": {
+    "vars": {
+      "FACTORY_ACCESS_ISSUER": "https://phoenix-65w-pages.cloudflareaccess.com",
+      "FACTORY_ACCESS_AUD": "825cfa27069769c01937a798cabde16f4ef0d8c5c7ec71f77b50d52938528f1a",
+      "FACTORY_ACCESS_DIAGNOSTICS": "true",
+      "FACTORY_BUILD_ID": "__PREVIEW_BUILD_ID__"
+    },
     "r2_buckets": [
       { "binding": "MANUALS", "bucket_name": "motornote-manual-site" }
     ]

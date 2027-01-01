@@ -61,7 +61,7 @@ export async function auditIllustrationCoverage(adapter,readImage){
 }
 if(process.argv[1]&&import.meta.url===new URL("file://"+process.argv[1]).href){
  const base=process.env.MOTORNOTE_AUDIT_BASE;
- assert.match(base||"",/^https:\/\/[a-f0-9]{8}-claude-manual\.phillipstg\.workers\.dev$/,"Immutable preview only");
+ assert.match(base||"",/^https:\/\/[a-z0-9][a-z0-9-]*-claude-manual\.phillipstg\.workers\.dev$/,"Protected Worker Preview only");
  const id=process.env.MOTORNOTE_ACCESS_CLIENT_ID,secret=process.env.MOTORNOTE_ACCESS_CLIENT_SECRET;
  assert.ok(id&&secret,"Preview credentials required");
  const auth={"CF-Access-Client-Id":id,"CF-Access-Client-Secret":secret};

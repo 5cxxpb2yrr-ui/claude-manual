@@ -75,31 +75,10 @@ export async function serveAmazonListing(request,env,{authorize,fetcher=fetch}={
  if(request.method!=="POST"||!asin||url.search)return response({error:"Use an exact Amazon product ASIN."},400);
  if(request.headers.get("origin")!==url.origin||request.headers.get("x-motornote-product-lookup")!=="1")return response({error:"Same-origin lookup required."},403);
  if(!authorize||!await authorize(request,env))return response({error:"Product lookup requires authenticated MotorNote access."},403);
- let upstream;
- const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000);
- try{
-  let target=canonical(asin);const seen=new Set([target]);
-  for(let hop=0;;hop++){
-   upstream=await fetcher(target,{method:"GET",redirect:"manual",headers:{Accept:"text/html","User-Agent":"MotorNote Product Lookup"},signal:controller.signal});
-   if(![301,302,303,307,308].includes(upstream.status))break;
-   const location=upstream.headers.get("location");
-   await upstream.body?.cancel();
-   if(hop>=3)throw Error("Amazon product redirect limit exceeded.");
-   let next;try{if(!location)throw Error();next=new URL(location,target);}catch{throw Error("Amazon returned an invalid product redirect.");}
-   const match=next.pathname.match(/^\/(?:[A-Za-z0-9_%.-]+\/)?(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})\/?$/i);
-   if(next.protocol!=="https:"||!["www.amazon.com","amazon.com","m.amazon.com"].includes(next.hostname)||next.port||next.username||next.password||!match||match[1].toUpperCase()!==asin)throw Error("Amazon redirected outside the verified product page. Lookup stopped.");
-   next.hash="";next.search="";
-   if(seen.has(next.href))throw Error("Amazon returned a repeating product redirect.");
-   target=next.href;seen.add(target);
-  }
-  if(!upstream.ok||upstream.status!==200||!/text\/html/i.test(upstream.headers.get("content-type")||"")){await upstream.body?.cancel();throw Error("Amazon listing unavailable (HTTP "+upstream.status+"). Open the listing and paste Product details instead.");}
-  if(Number(upstream.headers.get("content-length"))>6e6){await upstream.body?.cancel();throw Error("Listing exceeds lookup limit.");}
-  const reader=upstream.body.getReader(),decoder=new TextDecoder();let bytes=0,html="";
-  try{for(;;){const {done,value}=await reader.read();if(done)break;bytes+=value.length;if(bytes>6e6)throw Error("Listing exceeds lookup limit.");html+=decoder.decode(value,{stream:true});}html+=decoder.decode();}
-  finally{await reader.cancel().catch(()=>{});}
-  return response(parseAmazonListingHtml(html,asin));
- }catch(e){return response({error:e.name==="AbortError"?"Amazon lookup timed out. Paste Product details instead.":e.message||"Amazon listing could not be read."},422);}
- finally{clearTimeout(timeout);}
+ // Amazon Conditions of Use prohibit automated data gathering and extraction.
+ // The legacy route remains same-origin/auth guarded, but performs no outbound fetch
+ // (including redirects, sign-in, marketplace and referral paths).
+ return response({code:"AMAZON_BROWSER_ONLY",error:"Amazon is browser-only. Open the direct product page and copy Product details or enter your observed quote. No automated request was sent.",sourceUrl:canonical(asin)},422);
 }
 
 /* Public product JSON-LD import. Explicit host allowlist; never proxy arbitrary URLs. */

@@ -6272,7 +6272,7 @@ html:not(.dark) .mn-sourcing-hero{background:#edf4ff;color:#243245}html:not(.dar
   try{
    if(!await this.createSafetySnapshot(this.getPersistableState(),"pre-sourcing-identity-review"))throw Error("Safety snapshot failed.");
    const fresh=this.sourcingIdentityTarget();
-   if(this.sourcingContext!==c||fresh?.p!==p||fresh?.req!==req||p.partRequirements!==prior||d.number.trim()!==number||d.source.trim()!==source||Number(d.quantity)!==quantity||String(d.unit||"").trim()!==unit||!d.confirmed)throw Error("Requirement changed. Reopen and review it.");
+   if(this.sourcingContext!==c||fresh?.p!==p||fresh?.req!==req||fresh?.row.part?.verifiedQuantity===true&&quantity!==Number(fresh.row.part.quantity)||p.partRequirements!==prior||d.number.trim()!==number||d.source.trim()!==source||Number(d.quantity)!==quantity||String(d.unit||"").trim()!==unit||!d.confirmed)throw Error("Requirement changed. Reopen and review it.");
    const next={...req,partNumber:number,quantity,unit,status:"Required",reviewOriginal:req.reviewOriginal||JSON.parse(JSON.stringify(req)),reviewedAt:new Date().toISOString(),sourcingIdentityReview:{partNumber:number,quantity,unit,source,vehicleId:c.vehicleId,scope:c.scope,reviewedAt:new Date().toISOString()}};
    p.partRequirements=prior.map(r=>r===req?next:r);
    if(!await this.saveToStorage("Project required part identity reviewed",{projectId:p.id,requirementId:req.id,action:"sourcing-identity"}))throw Error(this.lastSaveError||"Could not save requirement.");

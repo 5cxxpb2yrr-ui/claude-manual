@@ -10,6 +10,11 @@
 		<title>
 			MotorNote · Garage
 		</title>
+<link rel="apple-touch-icon" sizes="180x180" href="/garage-icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/garage-icon-192.png">
+<link rel="manifest" href="/garage.webmanifest">
+<meta name="apple-mobile-web-app-title" content="MotorNote">
+<meta name="theme-color" content="#0f172a">
 <script>
 (function(){const key="motornote-garage-theme",valid=v=>["light","dark","system"].includes(v)?v:"dark",media=window.matchMedia?.("(prefers-color-scheme: dark)");function apply(v){const choice=valid(v),dark=choice==="dark"||(choice==="system"&&!!media?.matches);document.documentElement.classList.toggle("dark",dark);document.documentElement.dataset.theme=choice;const control=document.getElementById("mn-theme-select");if(control&&control.value!==choice)control.value=choice;}window.MotorNoteTheme={get(){try{return valid(localStorage.getItem(key)||"dark");}catch(_){return "dark";}},set(v){const choice=valid(v);try{localStorage.setItem(key,choice);}catch(_){}apply(choice);},apply(){apply(this.get());}};window.MotorNoteTheme.apply();media?.addEventListener?.("change",()=>{if(window.MotorNoteTheme.get()==="system")apply("system");});document.addEventListener("DOMContentLoaded",()=>apply(window.MotorNoteTheme.get()));})();
 </script>

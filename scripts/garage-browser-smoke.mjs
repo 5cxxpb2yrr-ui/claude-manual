@@ -853,6 +853,8 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img").evaluate
   await sourcing.getByLabel("Public product URL").fill(amazonRaw);await sourcing.getByRole("button",{name:"Import supported product listing",exact:true}).waitFor({state:"hidden"});assert.equal(await sourcing.getByRole("button",{name:"Import supported product listing",exact:true}).count(),0);
   await sourcing.getByRole("button",{name:"Use Amazon product link (no lookup)",exact:true}).click();await sourcing.getByText(/No automated request was sent/).waitFor({state:"visible"});
   assert.equal(await sourcing.getByLabel("Public product URL").inputValue(),"https://www.amazon.com/dp/B00M5ESME0");assert.equal(await sourcing.getByRole("link",{name:/Open exact Amazon product/}).getAttribute("href"),"https://www.amazon.com/dp/B00M5ESME0");
+  const amazonEvidence=sourcing.locator("[data-amazon-link-evidence]");await amazonEvidence.getByText("URL wording (unverified): NGK Spark Plug BKR5EYA Set").waitFor({state:"visible"});assert.match(await amazonEvidence.innerText(),/ASIN: B00M5ESME0/);assert.doesNotMatch(await amazonEvidence.innerText(),/synthetic-tracking|keywords=fixture/);
+  await sourcing.getByLabel("Optional copied Amazon Product details").fill("Brand: NGK\nManufacturer part number: BKR5EYA\nASIN: B00M5ESME0\nPrice: $19.99\nPack: 4");await sourcing.getByRole("button",{name:"Review copied product details",exact:true}).click();await sourcing.locator("[data-amazon-copied-evidence]").getByText("partNumber: BKR5EYA",{exact:true}).waitFor({state:"visible"});assert.doesNotMatch(await sourcing.locator("[data-amazon-copied-evidence]").innerText(),/19\.99|Pack: 4/);
   assert.equal(await sourcing.getByLabel("Observed USD price per unit").inputValue(),"");assert.equal(await sourcing.getByLabel("Available quantity confirmed").inputValue(),"");assert.equal(await sourcing.getByLabel("Retailer-confirmed pickup / delivery date").inputValue(),"");assert.equal(await sourcing.getByLabel(/Price and availability apply/).isChecked(),false);
   await sourcing.getByLabel("Observed USD price per unit").fill("6.25");await sourcing.getByRole("button",{name:"Use Amazon product link (no lookup)",exact:true}).click();assert.equal(await sourcing.getByLabel("Observed USD price per unit").inputValue(),"6.25");assert.equal(amazonRequests.length,0);page.off("request",recordAmazon);await quoteForm.locator("summary").click();
   const rock=sourcing.locator('[data-sourcing-vendor="RockAuto"]');await rock.getByRole("button",{name:/RockAuto/}).click();await rock.locator("[data-sourcing-vendor-detail]").waitFor({state:"visible"});assert.equal(await quoteForm.getAttribute("open"),null);assert.equal(context.pages().length,openPages,"Vendor main card must remain in-app");await rock.getByRole("button",{name:/Optional: import a product URL/}).click();assert.equal(await sourcing.getByLabel("Retailer",{exact:true}).inputValue(),"RockAuto");
@@ -2790,6 +2792,23 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img").evaluate
  assert.equal(await app(page,a=>a.inventory.find(p=>p.partNumber==="SPEC-FIXTURE").publicProductSpecs.length),2);
  await app(page,a=>{a.modals.newPart=false;});
  console.log(name,"generic pasted and retrieved specifications preserve existing quantity and cost");
+ await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();a.amazonSpecOpen=true;});
+ const beforeAmazonClue=await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,projects:a.projects}));
+ const rawAmazonClue="https://www.amazon.com/NGK-Spark-Plug-BKR5EYA-Set/dp/B00M5ESME0/ref=mp_s_a_1_1?keywords=unrelated";
+ await specPanel.getByRole("textbox",{name:"Product source link",exact:true}).fill(rawAmazonClue);
+ await specPanel.getByRole("textbox",{name:"Product specifications",exact:true}).fill("Brand: NGK");
+ await specPanel.getByRole("button",{name:"Retrieve product details",exact:true}).click();
+ await specPanel.getByText(/URL wording \(unverified\): NGK Spark Plug BKR5EYA Set/).waitFor({state:"visible"});
+ assert.equal(await specPanel.getByRole("textbox",{name:"Product source link",exact:true}).inputValue(),"https://www.amazon.com/dp/B00M5ESME0");
+ assert.equal(await specPanel.getByRole("textbox",{name:"Product title",exact:true}).inputValue(),"NGK Spark Plug BKR5EYA Set");
+ assert.equal(await specPanel.getByRole("textbox",{name:"Product specifications",exact:true}).inputValue(),"Brand: NGK");
+ await specPanel.getByRole("textbox",{name:"Product title",exact:true}).fill("My observed title");
+ await specPanel.getByRole("textbox",{name:"Product source link",exact:true}).fill(rawAmazonClue);
+ await specPanel.getByRole("button",{name:"Retrieve product details",exact:true}).click();
+ assert.equal(await specPanel.getByRole("textbox",{name:"Product title",exact:true}).inputValue(),"My observed title");
+ assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,projects:a.projects})),beforeAmazonClue);
+ await app(page,a=>{a.modals.newPart=false;});
+
  phase="unified part identification source chooser";
  await app(page,a=>{a.currentTab="inventory";a.openNewPartModal();});
  const partChooser=page.getByRole("group",{name:"Part identification methods",exact:true}),partDialog=page.getByRole("dialog",{name:"Inventory item",exact:true}),partStock=partDialog.locator('[data-inventory-section="stock"]');

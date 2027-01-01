@@ -8601,9 +8601,9 @@ projectRemainingPart(req) {return req?.status==='Used'||req?.used?0:Math.max(0,N
  },
  resetBarcodeProduct(){if(this.editingInventoryId===null)this.packageMeasureDraft=null;this.barcodeProductSelection=null;this.barcodeProductRun++;this.barcodeProductBusy=false;this.barcodeProduct=null;this.barcodeProductStatus="";},
  barcodeCooldowns(){
-  try{const raw=JSON.parse(localStorage.getItem("motornote.barcode-provider-backoff.v1")||"{}");return Object.fromEntries(["UPCitemdb","Open Products Facts"].filter(k=>Number.isFinite(raw[k])&&raw[k]>Date.now()&&raw[k]<=Date.now()+3600000).map(k=>[k,raw[k]]));}catch{return {};}
+  try{const raw=JSON.parse(localStorage.getItem("motornote.barcode-provider-backoff.v1")||"{}");return Object.fromEntries(["UPCitemdb","Open Products Facts"].filter(k=>Number.isFinite(raw[k])&&raw[k]>Date.now()&&raw[k]<=Date.now()+31536000000).map(k=>[k,raw[k]]));}catch{return {};}
  },
- rememberBarcodeCooldowns(attempts){const state=this.barcodeCooldowns();for(const a of attempts||[]){if(!["UPCitemdb","Open Products Facts"].includes(a.source)||!Number.isFinite(Number(a.retryAfterSeconds))||Number(a.retryAfterSeconds)<1)continue;state[a.source]=Math.max(state[a.source]||0,Date.now()+Math.min(3600,Number(a.retryAfterSeconds))*1000);}try{localStorage.setItem("motornote.barcode-provider-backoff.v1",JSON.stringify(state));}catch{}},
+ rememberBarcodeCooldowns(attempts){const state=this.barcodeCooldowns();for(const a of attempts||[]){if(!["UPCitemdb","Open Products Facts"].includes(a.source)||!Number.isFinite(Number(a.retryAfterSeconds))||Number(a.retryAfterSeconds)<1)continue;state[a.source]=Math.max(state[a.source]||0,Date.now()+Math.min(31536000,Number(a.retryAfterSeconds))*1000);}try{localStorage.setItem("motornote.barcode-provider-backoff.v1",JSON.stringify(state));}catch{}},
  async fetchBarcodeResult(code){
   const cached=this.barcodeLookupCache[code];if(cached&&cached.until>Date.now())return {...cached.data,fromCache:true};
   if(this.barcodeLookupPending[code])return this.barcodeLookupPending[code];

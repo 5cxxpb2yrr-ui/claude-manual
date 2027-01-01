@@ -7,7 +7,7 @@ export function gtin(value){
 }
 const reply=(data,status=200,retryAfter=0)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff",...(retryAfter?{"Retry-After":String(retryAfter)}:{})}});
 const providerSessions=new WeakMap();
-export function providerRetrySeconds(value,now=Date.now()){const raw=String(value||"").trim();const n=/^\d+$/.test(raw)?Number(raw):(raw?Math.ceil((Date.parse(raw)-now)/1000):NaN);return Number.isFinite(n)?Math.max(1,Math.min(3600,n)):60;}
+export function providerRetrySeconds(value,now=Date.now()){const raw=String(value||"").trim();const n=/^\d+$/.test(raw)?Number(raw):(raw?Math.ceil((Date.parse(raw)-now)/1000):NaN);return Number.isFinite(n)?Math.max(1,Math.min(31536000,n)):60;}
 const clean=(v,n=250)=>typeof v==="string"?v.replace(/[\x00-\x1f\x7f]/g," ").trim().slice(0,n):"";
 // Images are optional provider evidence. Do not proxy arbitrary URLs through the Worker.
 export function safeProductImage(value){

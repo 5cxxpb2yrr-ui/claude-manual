@@ -15,7 +15,7 @@ test("factory evidence panel remains in existing Manual tab and uses text bindin
  assert.ok(navigationStart>=0&&panelStart>navigationStart,"Manual navigation precedes technical evidence");
  const panel=manual.slice(panelStart);
  assert.match(panel,/Review required/);assert.match(panel,/x-text="record.evidence"/);assert.doesNotMatch(panel,/x-html|saveToStorage|completeGuidedPhase/);
- assert.match(html,/openProjectDetail\(proj\) \{\s*this.projectDetailView = 'overview';\s*this.resetFactoryReference\(\)/);
+ assert.match(html,/openProjectDetail\(proj\) \{\s*this.releaseGuidedOfflineFigureUrls\(\);\s*this.projectDetailView = 'overview';\s*this.resetFactoryReference\(\)/);
  assert.match(manual,/data-factory-intelligence/);assert.match(manual,/open source \/ cart/);assert.match(manual,/Attached repair procedures/);
 });
 test("project source selection is exact, vehicle-isolated and deduplicated",()=>{

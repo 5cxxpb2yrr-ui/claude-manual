@@ -22,14 +22,9 @@ async function run(replies,authorized=true){
  });
  return {status:response.status,data:await response.json(),urls:calls.map(c=>c.url),calls};
 }
-test("Amazon same-ASIN redirects resolve and preserve canonical product identity",async()=>{
+test("even same-ASIN redirects never initiate outbound Amazon lookup",async()=>{
  const result=await run([redirect("/Fixture-Brake/dp/"+asin+"?ref=example"),redirect("https://amazon.com/gp/product/"+asin,302),listing()]);
- assert.equal(result.status,200);
- assert.deepEqual(result.urls,[canonical,"https://www.amazon.com/Fixture-Brake/dp/"+asin,"https://amazon.com/gp/product/"+asin]);
- assert.equal(result.data.asin,asin);
- assert.equal(result.data.sourceUrl,canonical);
- assert.match(result.data.specText,/Manufacturer Part Number: FIX-123/);
- assert.ok(result.calls.every(c=>c.options.signal===result.calls[0].options.signal));
+ assert.equal(result.status,422);assert.equal(result.data.code,"AMAZON_BROWSER_ONLY");assert.equal(result.data.sourceUrl,canonical);assert.deepEqual(result.urls,[]);
 });
 for(const destination of [
  "https://example.com/dp/"+asin,
@@ -39,25 +34,19 @@ for(const destination of [
  "https://user@www.amazon.com/dp/"+asin,
  "https://www.amazon.com/ap/signin",
  "https://www.amazon.com/dp/B000OTHER1",
- "https://www.amazon.com/errors/validateCaptcha"
+ "https://www.amazon.com/errors/validateCaptcha",
+ null,canonical+"?ref=loop"
 ]){
- test("Reject redirect destination "+destination,async()=>{
+ test("No request or redirect to "+String(destination),async()=>{
   const result=await run([redirect(destination)]);
-  assert.equal(result.status,422);assert.match(result.data.error,/outside the verified product page/);
-  assert.deepEqual(result.urls,[canonical]);
+  assert.equal(result.status,422);assert.equal(result.data.code,"AMAZON_BROWSER_ONLY");
+  assert.deepEqual(result.urls,[]);
  });
 }
-test("Reject missing Location and redirect loops",async()=>{
- const missing=await run([redirect(null)]);assert.equal(missing.status,422);assert.match(missing.data.error,/invalid product redirect/);
- const loop=await run([redirect(canonical+"?ref=loop")]);assert.equal(loop.status,422);assert.match(loop.data.error,/repeating product redirect/);assert.equal(loop.urls.length,1);
-});
-test("Bound redirect chain to three hops",async()=>{
- const result=await run(["A","B","C","D"].map(x=>redirect("/"+x+"/dp/"+asin)));
- assert.equal(result.status,422);assert.match(result.data.error,/limit exceeded/);assert.equal(result.urls.length,4);
-});
-test("Reject mismatched returned ASIN after a permitted redirect",async()=>{
- const result=await run([redirect("/Fixture/dp/"+asin),listing("B000OTHER1")]);
- assert.equal(result.status,422);assert.match(result.data.error,/Could not verify the requested ASIN/);
+test("No outbound request for chains or mismatched listing responses",async()=>{
+ for(const replies of [["A","B","C","D"].map(x=>redirect("/"+x+"/dp/"+asin)),[redirect("/Fixture/dp/"+asin),listing("B000OTHER1")]]){
+  const result=await run(replies);assert.equal(result.status,422);assert.equal(result.data.code,"AMAZON_BROWSER_ONLY");assert.deepEqual(result.urls,[]);
+ }
 });
 test("Authentication failure prevents outbound lookup",async()=>{
  const result=await run([],false);assert.equal(result.status,403);assert.deepEqual(result.urls,[]);

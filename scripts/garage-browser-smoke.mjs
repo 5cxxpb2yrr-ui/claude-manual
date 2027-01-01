@@ -846,6 +846,15 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img").evaluate
   await dealer.getByRole("button",{name:"Check public listing price & stock",exact:true}).click();await dealer.getByText(/Public listing candidate — unit\/fitment review needed/).waitFor({state:"visible"});assert.match(await dealer.innerText(),/Listing price: \$4\.50/);assert.match(await dealer.innerText(),/Available count, tax, shipping and delivery unknown/);assert.match(await sourcing.innerText(),/Best total: unknown\. Fastest delivery: unknown/);assert.equal(await sourcing.locator("[data-sourcing-offer]").count(),0);assert.equal(await quoteForm.getAttribute("open"),null);
   await dealer.getByRole("button",{name:"Review this candidate / save quote",exact:true}).click();assert.equal(await sourcing.getByLabel("Observed USD price per unit").inputValue(),"4.5");assert.equal(await sourcing.getByLabel(/I verified exact manufacturer/).isChecked(),false);await quoteForm.locator("summary").click();
   const advance=sourcing.locator('[data-sourcing-vendor="Advance Auto Parts"]');await advance.getByRole("button",{name:/Advance Auto Parts/}).click();await advance.getByText(/Automated listing lookup is not approved/).waitFor({state:"visible"});assert.equal(await advance.getByRole("button",{name:"Check public listing price & stock",exact:true}).count(),0);assert.match(await advance.innerText(),/Automated listing lookup is not approved/);
+  const amazon=sourcing.locator('[data-sourcing-vendor="Amazon"]');await amazon.getByRole("button",{name:/Amazon/}).click();await amazon.locator("[data-amazon-browser-only]").waitFor({state:"visible"});assert.match(await amazon.getByRole("link",{name:/Check price & stock on Amazon/}).getAttribute("href"),/^https:\/\/www\.amazon\.com\/s\?k=/);assert.equal(await quoteForm.getAttribute("open"),null);
+  await amazon.getByRole("button",{name:/Optional: enter observed Amazon quote/}).click();await sourcing.locator("[data-amazon-manual-quote]").waitFor({state:"visible"});
+  const amazonRaw="https://www.amazon.com/NGK-Spark-Plug-BKR5EYA-Set/dp/B00M5ESME0/ref=mp_s_a_1_1?crid=synthetic-tracking&keywords=fixture&nsdOptOutParam=true&qid=123456&sr=8-1";
+  const amazonRequests=[];const recordAmazon=req=>{if(req.url().includes("/api/product-lookup/amazon/"))amazonRequests.push(req.url());};page.on("request",recordAmazon);
+  await sourcing.getByLabel("Public product URL").fill(amazonRaw);assert.equal(await sourcing.getByRole("button",{name:"Import supported product listing",exact:true}).count(),0);
+  await sourcing.getByRole("button",{name:"Use Amazon product link (no lookup)",exact:true}).click();await sourcing.getByText(/No automated request was sent/).waitFor({state:"visible"});
+  assert.equal(await sourcing.getByLabel("Public product URL").inputValue(),"https://www.amazon.com/dp/B00M5ESME0");assert.equal(await sourcing.getByRole("link",{name:/Open exact Amazon product/}).getAttribute("href"),"https://www.amazon.com/dp/B00M5ESME0");
+  assert.equal(await sourcing.getByLabel("Observed USD price per unit").inputValue(),"");assert.equal(await sourcing.getByLabel("Available quantity confirmed").inputValue(),"");assert.equal(await sourcing.getByLabel("Retailer-confirmed pickup / delivery date").inputValue(),"");assert.equal(await sourcing.getByLabel(/Price and availability apply/).isChecked(),false);
+  await sourcing.getByLabel("Observed USD price per unit").fill("6.25");await sourcing.getByRole("button",{name:"Use Amazon product link (no lookup)",exact:true}).click();assert.equal(await sourcing.getByLabel("Observed USD price per unit").inputValue(),"6.25");assert.equal(amazonRequests.length,0);page.off("request",recordAmazon);await quoteForm.locator("summary").click();
   const rock=sourcing.locator('[data-sourcing-vendor="RockAuto"]');await rock.getByRole("button",{name:/RockAuto/}).click();await rock.locator("[data-sourcing-vendor-detail]").waitFor({state:"visible"});assert.equal(await quoteForm.getAttribute("open"),null);assert.equal(context.pages().length,openPages,"Vendor main card must remain in-app");await rock.getByRole("button",{name:/Optional: import a product URL/}).click();assert.equal(await sourcing.getByLabel("Retailer",{exact:true}).inputValue(),"RockAuto");
   await sourcing.locator("[data-sourcing-external-links] summary").click();assert.match(await sourcing.getByRole("link",{name:/External web search: BKR5EYA/}).getAttribute("href"),/^https:\/\/www\.google\.com\/search/);await sourcing.locator("[data-sourcing-external-links] summary").click();assert.match(await sourcing.innerText(),/Still needed/);
   const quoteBefore=await app(page,a=>JSON.stringify({projects:a.projects,inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders,plan:a.repairPlan}));
@@ -3079,8 +3088,8 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img").evaluate
  assert.ok(!legacyBefore.part.productSpec?.asin);
  const requestsBefore=legacyListingRequests;
  await app(page,async a=>{a.modals.captureMenu=true;a.intakeText="https://www.amazon.com/dp/B000LEG001";await a.parseUniversalDocumentAndLookup();});
- assert.equal(legacyListingRequests,requestsBefore+1);
- assert.equal(await app(page,a=>a.documentReview.items[0].lookupComplete),true);
+ assert.equal(legacyListingRequests,requestsBefore);assert.equal(await app(page,a=>!!a.documentReview.items[0].lookupComplete),false);assert.match(await app(page,a=>a.documentReview.items[0].lookupError),/Amazon is browser-only/);
+ await app(page,a=>{a.intakeText="https://www.amazon.com/dp/B000LEG001\nBrand: Raybestos\nManufacturer Part Number: LEGACY-17387";a.parseUniversalDocument();});
  assert.equal(await app(page,a=>a.documentPartMatches(a.documentReview.items[0])[0]?.id),legacyBefore.part.id);
  await review.getByText("Reference part (no stock)",{exact:true}).click();
  await review.getByRole("button",{name:"Save selected records",exact:true}).click();await saved(page);
@@ -3088,8 +3097,8 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img").evaluate
  const legacyAfter=await app(page,a=>({part:a.inventory.find(p=>p.partNumber==="LEGACY-17387"),count:a.inventory.length,orders:a.vendorOrders.length,logs:a.logs.length}));
  assert.equal(legacyAfter.count,legacyBefore.count);assert.equal(legacyAfter.orders,legacyBefore.orders);assert.equal(legacyAfter.logs,legacyBefore.logs);
  assert.equal(legacyAfter.part.id,legacyBefore.part.id);assert.equal(legacyAfter.part.quantity,2);assert.equal(legacyAfter.part.unitCost,13.9);assert.equal(legacyAfter.part.description,legacyBefore.part.description);
- assert.equal(legacyAfter.part.productSpec.asin,"B000LEG001");assert.equal(legacyAfter.part.productSpec.listingEvidence,"Amazon public product page");
- console.log(name,"Amazon lookup fixture reconciled existing ASIN-free stock and preserved quantity, cost and identity");
+ assert.equal(legacyAfter.part.productSpec.asin,"B000LEG001");assert.ok(!legacyAfter.part.productSpec.listingEvidence);
+ console.log(name,"Amazon copied details reconciled existing ASIN-free stock and preserved quantity, cost and identity");
 
  phase="Amazon product identity conflict protection";
  const conflictResult=await app(page,a=>{
@@ -3129,15 +3138,14 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img").evaluate
  });
  const mixed=await app(page,a=>a.documentReview.items.map(i=>({asin:i.productSpec.asin,complete:!!i.lookupComplete,error:i.lookupError||"",selected:!!i.part,matches:a.documentPartMatches(i).map(p=>p.id)})));
  assert.equal(mixed.length,3);
- assert.equal(mixed[0].complete,true);assert.deepEqual(mixed[0].matches,[legacyAfter.part.id]);
- assert.equal(mixed[1].complete,false);assert.match(mixed[1].error,/Fixture lookup unavailable/);
- assert.equal(mixed[2].complete,false);assert.match(mixed[2].error,/conflicts/);
+ assert.equal(mixed[0].complete,false);assert.deepEqual(mixed[0].matches,[legacyAfter.part.id]);
+ assert.ok(mixed.every(i=>!i.complete&&/Amazon is browser-only/.test(i.error)));
  assert.ok(mixed.every(i=>!i.selected));
  assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,logs:a.logs})),batchBefore);
  await app(page,a=>{a.documentReview.items[0].part=true;a.documentReview.items[1].part=true;});
  assert.equal(await app(page,a=>a.commitUniversalDocument()),false);
  assert.equal(await app(page,a=>JSON.stringify({inventory:a.inventory,orders:a.vendorOrders,ledger:a.inventoryLedger,logs:a.logs})),batchBefore);
- await app(page,a=>{a.documentReview.items[1].part=false;});
+ await app(page,a=>{a.intakeText="https://www.amazon.com/dp/B000LEG001\nBrand: Raybestos\nManufacturer Part Number: LEGACY-17387\nTitle: Reviewed fixture brake hardware";a.parseUniversalDocument();a.documentReview.items[0].part=true;});
  assert.equal(await app(page,a=>a.commitUniversalDocument()),true);await saved(page);
  await page.reload();await saved(page);
  assert.equal(await app(page,a=>a.inventory.length),legacyAfter.count);

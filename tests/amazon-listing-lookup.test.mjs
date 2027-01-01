@@ -35,6 +35,18 @@ test("exact user Amazon URL canonicalizes locally without price, pack or part in
  let calls=0;await assert.rejects(()=>s.retrieveListing(raw,async()=>{calls++;throw Error("never");}),e=>e.code==="AMAZON_BROWSER_ONLY"&&e.sourceUrl==="https://www.amazon.com/dp/B00M5ESME0");assert.equal(calls,0);
 });
 
+test("Amazon link wording and copied product details are separate unverified clues, never a quote",()=>{
+ const s=globalThis.MotorNoteAmazonSpecs,raw="https://www.amazon.com/NGK-Spark-Plug-BKR5EYA-Set/dp/B00M5ESME0/ref=mp_s_a_1_1?keywords=UNRELATED&price=1";
+ const link=s.amazonLinkDraft(raw);assert.deepEqual(link,{asin:"B00M5ESME0",sourceUrl:"https://www.amazon.com/dp/B00M5ESME0",title:"NGK Spark Plug BKR5EYA Set",provenance:"URL wording only — unverified",fitmentStatus:"unverified"});
+ assert.equal(s.amazonLinkDraft(link.sourceUrl+"?keywords=NOT-A-TITLE").title,"");
+ assert.equal(s.amazonLinkDraft("https://www.amazon.com/gp/aw/d/B00M5ESME0").title,"");
+ assert.equal(s.amazonLinkDraft("https://www.amazon.com/%3Cscript%3E/dp/B00M5ESME0").title,"");
+ assert.equal(s.amazonLinkDraft("https://www.amazon.com/%FF/dp/B00M5ESME0").title,"");
+ assert.throws(()=>s.amazonLinkDraft("https://example.com/NGK/dp/B00M5ESME0"));
+ const copied=s.amazonCopiedDraft("Brand: NGK\nManufacturer part number: BKR5EYA\nASIN: B00M5ESME0\nPrice: $7\nPack: 4\nStock: 99",raw);
+ assert.equal(copied.partNumber,"BKR5EYA");assert.equal(copied.brand,"NGK");assert.equal(copied.fitmentStatus,"unverified");for(const k of ["price","unitPrice","pack","quantity","availability","eta","rawText"])assert.equal(copied[k],undefined);
+ assert.throws(()=>s.amazonCopiedDraft("ASIN: B000IYKXDW",raw),/ASIN does not match/);
+});
 test("non-Amazon product URL parses explicit structured identity and preserves metadata",async()=>{
  const url="https://www.powerstop.com/product/fixture",p={"@type":"Product",name:"Fixture brake kit",brand:{name:"PowerStop"},mpn:"KOE109",sku:"RETAIL-SKU",image:"https://www.powerstop.com/fixture.jpg",description:"Fixture product details",additionalProperty:[{name:"Position",value:"Front"}]};
  const markup=p=>'<script type="application/ld+json">'+JSON.stringify(p)+'</script>';

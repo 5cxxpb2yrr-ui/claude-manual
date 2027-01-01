@@ -10,7 +10,7 @@ function amazonAsin(url){
  const s=clean(url);if(!s)return "";
  let u;try{u=new URL(s);}catch{throw Error("Enter an Amazon product URL.");}
  if(u.protocol!=="https:"||!["amazon.com","www.amazon.com","smile.amazon.com","m.amazon.com"].includes(u.hostname)||u.username||u.password||u.port)throw Error("Use a direct HTTPS Amazon.com product link.");
- const m=u.pathname.match(/\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})(?:\/|$)/i);
+ const m=u.pathname.match(/^\/(?:[A-Za-z0-9_%.-]+\/)?(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})(?:\/ref=[A-Za-z0-9_.%=-]+)?\/?$/i);
  if(!m)throw Error("Amazon link does not contain a product ASIN.");
  return m[1].toUpperCase();
 }
@@ -321,17 +321,10 @@ async function retrieveListing(url,fetcher=root.fetch){
   return data;
  }
  const asin=amazonAsin(url);
- let response;
- try{response=await fetcher("/api/product-lookup/amazon/"+asin,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"manual",headers:{"x-motornote-product-lookup":"1","Accept":"application/json"}});}
- catch{throw Error("Product lookup network request failed. Check connection and retry.");}
- if(response.type==="opaqueredirect"||response.redirected)throw Error("Product lookup was redirected. Verify MotorNote preview authentication and retry.");
- const data=await response.json().catch(()=>null);
- if(!data)throw Error("Product lookup endpoint returned an unexpected response (HTTP "+response.status+"; "+(response.headers.get("content-type")||"unknown content type")+"). Verify preview routing and authentication.");
- if(!response.ok)throw Error(data.error||"Product lookup failed (HTTP "+response.status+").");
- if(data.asin!==asin||data.sourceUrl!=="https://www.amazon.com/dp/"+asin||typeof data.specText!=="string")throw Error("Product lookup response did not contain verified identity for "+asin+".");
- const spec=parse(data.specText,data.sourceUrl,data.title);
- if(!spec.partNumber||spec.asin!==asin)throw Error("No reliable listing part number; review manually.");
- return {...spec, imageUrl:typeof data.imageUrl==="string"?data.imageUrl:"",listingRetrievedAt:data.retrievedAt,listingEvidence:"Amazon public product page",listingReference:false,linkOnly:false};
+ // Amazon does not permit automated extraction. Canonical identity is local only;
+ // retain the browser link, and let the owner copy product details or observed terms.
+ const error=Error("Amazon is browser-only. Open the direct product page and copy Product details or enter your observed quote. No automated request was sent.");
+ error.code="AMAZON_BROWSER_ONLY";error.sourceUrl="https://www.amazon.com/dp/"+asin;throw error;
 }
 function matches(spec,parts=[]){return parts.filter(p=>!!matchEvidence(spec,p));}
 function applyToPart(part,spec,{existing=false,retailerConfirmed=false,manualConfirmed=false}={}){
@@ -362,10 +355,10 @@ function applyToPart(part,spec,{existing=false,retailerConfirmed=false,manualCon
  if(existing&&part.productSpec?.asin&&spec.asin&&part.productSpec.asin!==spec.asin)throw Error("ASIN differs from the saved listing. Review identity before replacing.");
  if(existing&&matchEvidence(spec,part).startsWith("Conflicting"))throw Error("Product identity conflicts with the existing record. Verify before linking.");
  const previous=existing?part.productSpec||{}:{};
- const metadata=spec.listingRetrievedAt?{...previous,...Object.fromEntries(Object.entries(spec).filter(([,value])=>value!==""&&value!=null)),listingTitles:previous.listingTitles||spec.listingTitles||[]}:spec;
+ const metadata=existing?{...previous,...Object.fromEntries(Object.entries(spec).filter(([,value])=>value!==""&&value!=null)),listingTitles:previous.listingTitles||spec.listingTitles||[]}:spec;
  const fields={productSpec:{...metadata,importedAt:new Date().toISOString()}};
  if(existing)return {...part,...fields};
  return {...part,...fields,description:spec.description,partNumber:spec.partNumber,vendor:"Amazon",quantity:0,unitCost:0,vehicleCompatibility:""};
 }
-const api={researchedCatalogReference,amazonAsin,parse,parseImport,labelRecognition,photoLabelReview,labelImport,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,isAutomotive,isSetListing,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
+const api={researchedCatalogReference,amazonAsin,amazonBrowserLink:url=>{const asin=amazonAsin(url);if(!asin)throw Error("Use a direct HTTPS Amazon.com product link.");return "https://www.amazon.com/dp/"+asin;},parse,parseImport,labelRecognition,photoLabelReview,labelImport,parseListingLinks,mergeListingReference,matchEvidence,lookupSuggestions,isAutomotive,isSetListing,retrieveListing,matches,applyToPart};root.MotorNoteAmazonSpecs=api;if(typeof module!=="undefined")module.exports=api;
 })(typeof window!=="undefined"?window:globalThis);

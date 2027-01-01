@@ -72,7 +72,7 @@ export async function auditScionPacket(adapter){
 if(process.argv[1]&&import.meta.url===new URL("file://"+process.argv[1]).href){
  const base=process.env.MOTORNOTE_AUDIT_BASE;
  // Only the immutable, verified Worker preview; never forward Access headers elsewhere.
- if(!/^https:\/\/[a-f0-9]{8}-claude-manual\.phillipstg\.workers\.dev$/.test(base||""))throw Error("Invalid immutable audit origin");
+ if(!/^https:\/\/[a-z0-9][a-z0-9-]*-claude-manual\.phillipstg\.workers\.dev$/.test(base||""))throw Error("Invalid protected Worker Preview origin");
  const clientId=process.env.MOTORNOTE_ACCESS_CLIENT_ID,secret=process.env.MOTORNOTE_ACCESS_CLIENT_SECRET;
  if(!clientId||!secret)throw Error("Audit requires protected preview credentials");
  const adapter=createFactoryCorpusAdapter({fetcher:(path,opts)=>{

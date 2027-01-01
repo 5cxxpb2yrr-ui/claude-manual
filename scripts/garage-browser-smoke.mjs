@@ -17,7 +17,7 @@ import {execFileSync} from "node:child_process";
 import {MANUAL_DOCUMENT_CSP} from "../worker.js";
 const require=createRequire(import.meta.url);
 const {chromium,webkit}=require("../.browser-tests/node_modules/playwright");
-const root=resolve("public"),types={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json",".svg":"image/svg+xml"};
+const root=resolve("public"),types={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json",".svg":"image/svg+xml",".png":"image/png",".webmanifest":"application/manifest+json"};
 let networkBlocked=false,blockedRequests=0,rollbackMode=false,documentRollbackMode=false;
 const blockedPaths=[];
 const rollbackCommit="4a2d43c5cdc8e6e98c72e03a57871a0ace4a5334";

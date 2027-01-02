@@ -44,3 +44,10 @@ test("linked inventory needs sufficient forecast allocation to recommend reserva
  assert.equal(app.projectMissionParts(project,{rows:[row]})[0].kind,"reserve");
  assert.equal(app.projectMissionParts(project,{rows:[{...row,onHand:0,shortage:1}]})[0].kind,"shortage");
 });
+
+test("unknown history creates a review action; reviewed skips do not imply a completed service or urgent old work",()=>{
+ const p={id:"spark_plugs",vehicleId:"v",serviceName:"Spark Plug Replacement",vehicleName:"Fixture",hasHistory:false,status:"Review",remainingDays:null};
+ const review=build({today:"2027-01-02",predictions:[p]});assert.equal(review.next.group,"Review");assert.equal(review.next.target.tab,"maintenance");
+ assert.equal(build({today:"2027-01-02",predictions:[{...p,hasReviewedSkip:true,status:"Green"}]}).next,null);
+ assert.equal(build({today:"2027-01-02",predictions:[{...p,hasReviewedSkip:true,status:"Red"}]}).next.group,"Execute");
+});

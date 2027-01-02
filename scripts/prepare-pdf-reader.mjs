@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {verifyGarageIcons} from "./garage-icons.mjs";
+verifyGarageIcons();
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dependency = new URL("../node_modules/pdfjs-dist/", import.meta.url);
 const version = "4.10.38";

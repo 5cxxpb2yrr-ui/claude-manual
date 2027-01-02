@@ -34,7 +34,7 @@ test("Known retailer reference is labeled when both live providers fail",async()
 });
 test("Other barcodes are never assigned the known oil reference; diagnose provider failures",async()=>{
  const r=await serveBarcodeLookup(req("036000291452"),{}, {authorize:async()=>true,fetcher:async()=>{throw Error("network");}});
- assert.equal(r.status,502);const data=await r.json();assert.match(data.error,/connection-failed/);assert.equal(data.items,undefined);
+ assert.equal(r.status,502);const data=await r.json();assert.match(data.error,/connection-failed/);assert.deepEqual(data.items,[]);assert.equal(data.barcode,"036000291452");
 });
 
 test("Worker-compatible fetch rejects unexpected redirects without following Location",async()=>{

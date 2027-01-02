@@ -99,13 +99,14 @@ test("V23 uses only immutable preview while V22 still requires alias verificatio
 
 test("dedicated preview uses preview-scoped credentials only after exact tree and Access preflight",()=>{
  const start=workflow.indexOf("  deploy-dedicated-guided-acceptance:"),end=workflow.indexOf("\n  deploy:\n",start),job=workflow.slice(start,end);
- assert.match(job,/needs: validate/);assert.match(job,/head.repo.full_name == github.repository/);assert.match(job,/head.ref == 'fix\/streamlined-package-coverage-20270101'/);assert.match(job,/environment: preview/);
+ assert.match(job,/needs: validate/);assert.match(job,/head.repo.full_name == github.repository/);assert.match(job,/head.ref == 'feat\/capped-free-repair-research-20270102'/);assert.match(job,/environment: preview/);
  assert.doesNotMatch(job,/MOTORNOTE_PRODUCTION_|GARAGE_PRODUCTION_BACKUPS|GOOGLE_DRIVE_|production-release\//);
- assert.match(job,/APPROVED=e7bd3c245881d2144a0d85ade34cd2880ec684fc/);
+ assert.match(job,/APPROVED=c1280ce2a5b291186232e89f6a3610b78655e949/);
  assert.ok(job.indexOf("Verify exact authorized application tree")<job.indexOf("Verify protective Access"));
  assert.ok(job.indexOf("Verify protective Access")<job.indexOf("Deploy exact dedicated Worker"));
- assert.match(job,/x-motornote-corpus-build: 78eca4f0a88ec9f525a581a12ac22f73e80a94a9/);
+ assert.match(job,/x-motornote-corpus-build: 03bad25c183139302d6494d9b52bccbb3856da45/);
  assert.match(job,/motornote-guided-preview-claude-manual\.phillipstg\.workers\.dev/);
+ assert.match(job,/researchPilot:true/);assert.match(job,/GARAGE_STEP_RESEARCH_PILOT!=="enabled"/);assert.match(job,/x.ai\?\.binding!=="AI"/);assert.match(job,/step-research-context\.mjs/);assert.match(job,/api\/repair-research\/step/);assert.ok(job.includes('--data \'{}\''));assert.match(job,/test "\$research_status" = 400/);assert.match(job,/No external request sent/);assert.match(job,/live provider not called/);assert.doesNotMatch(job,/cleanResearchResult\(body\)/);
  assert.doesNotMatch(job,/curl[^\n]*(?:--location(?:\s|$)| -L(?:\s|$))/);
  const pre=job.slice(job.indexOf("Verify protective Access"),job.indexOf("Deploy exact dedicated Worker"));
  const post=job.slice(job.indexOf("Verify exact authorized assets"));

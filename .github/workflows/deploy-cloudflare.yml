@@ -211,9 +211,9 @@ jobs:
           node -e 'const x=require("./.motornote-reconciliation.fixture.json");if(!/^[a-f0-9]{64}$/.test(x.manifestSha)||!/^[a-f0-9]{64}$/.test(x.bundleSha)||x.files<1||x.total<1)process.exit(1);console.log("Verified bounded asset manifest and exact worker bundle")'
 
   deploy-dedicated-guided-acceptance:
-    name: Publish exact dedicated guided preview (manuals only)
+    name: Publish exact dedicated guided preview (manuals and approved free research pilot)
     needs: validate
-    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.repository == '5cxxpb2yrr-ui/claude-manual' && github.event.pull_request.head.ref == 'fix/streamlined-package-coverage-20270101'
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.repository == '5cxxpb2yrr-ui/claude-manual' && github.event.pull_request.head.ref == 'feat/capped-free-repair-research-20270102'
     runs-on: ubuntu-latest
     environment: preview
     concurrency:
@@ -229,7 +229,7 @@ jobs:
       - name: Verify exact authorized application tree
         run: |
           set -euo pipefail
-          APPROVED=e7bd3c245881d2144a0d85ade34cd2880ec684fc
+          APPROVED=c1280ce2a5b291186232e89f6a3610b78655e949
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = ffb73711f63f84d04650d8e1a9fb1f8876f0e310
           git merge-base --is-ancestor "$APPROVED" HEAD
           test "$(git diff --name-only "$APPROVED" HEAD | sort)" = "$(printf '%s\n' .github/workflows/deploy-cloudflare.yml tests/preview-access-workflow.test.mjs | sort)"
@@ -265,7 +265,7 @@ jobs:
             anonymous=$(curl --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' "$BASE/garage")
             authenticated=$(curl --silent --show-error --max-time 30 -D "$CHECK/headers" -o /dev/null -w '%{http_code}' -H "CF-Access-Client-Id: $MOTORNOTE_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $MOTORNOTE_ACCESS_CLIENT_SECRET" "$BASE/api/factory-corpus/build")
             case "$anonymous" in
-              302|303|307|308|401|403) if [[ "$authenticated" == 204 ]] && tr -d '\r' < "$CHECK/headers" | grep -Fxi 'x-motornote-corpus-build: 78eca4f0a88ec9f525a581a12ac22f73e80a94a9'; then echo "Anonymous denied and exact protected predecessor build verified"; exit 0; fi ;;
+              302|303|307|308|401|403) if [[ "$authenticated" == 204 ]] && tr -d '\r' < "$CHECK/headers" | grep -Fxi 'x-motornote-corpus-build: 03bad25c183139302d6494d9b52bccbb3856da45'; then echo "Anonymous denied and exact protected predecessor build verified"; exit 0; fi ;;
             esac
             sleep 5
           done
@@ -280,7 +280,7 @@ jobs:
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID"
           trap 'rm -f .motornote-dedicated-preview.generated.json' EXIT
-          node --input-type=module -e 'import {readFileSync,writeFileSync} from "node:fs";import {dedicatedPreviewConfig} from "./scripts/prepare-reviewed-preview-reconciliation.mjs";const c=JSON.parse(readFileSync("wrangler.jsonc","utf8").replace(/^\s*\/\/.*$/gm,""));const x=dedicatedPreviewConfig(c,{build:"e7bd3c245881d2144a0d85ade34cd2880ec684fc",audience:"f5c2e4e426d7a3d60576e74f83eab7b8c0fe5e9652417924574f483a40f27e2f",issuer:"https://phoenix-65w-pages.cloudflareaccess.com"});if(x.name!=="motornote-guided-preview-claude-manual"||x.preview_urls!==false||x.r2_buckets.length!==1||x.r2_buckets[0].bucket_name!=="motornote-manual-site"||x.keep_vars!==false)process.exit(1);writeFileSync(".motornote-dedicated-preview.generated.json",JSON.stringify(x),{flag:"wx",mode:0o600});'
+          node --input-type=module -e 'import {readFileSync,writeFileSync} from "node:fs";import {dedicatedPreviewConfig} from "./scripts/prepare-reviewed-preview-reconciliation.mjs";const c=JSON.parse(readFileSync("wrangler.jsonc","utf8").replace(/^\s*\/\/.*$/gm,""));const x=dedicatedPreviewConfig(c,{build:"c1280ce2a5b291186232e89f6a3610b78655e949",audience:"f5c2e4e426d7a3d60576e74f83eab7b8c0fe5e9652417924574f483a40f27e2f",issuer:"https://phoenix-65w-pages.cloudflareaccess.com",researchPilot:true});if(x.ai?.binding!=="AI"||x.vars.GARAGE_STEP_RESEARCH_PILOT!=="enabled"||Object.keys(x.vars).length!==5||x.name!=="motornote-guided-preview-claude-manual"||x.preview_urls!==false||x.r2_buckets.length!==1||x.r2_buckets[0].bucket_name!=="motornote-manual-site"||x.keep_vars!==false)process.exit(1);writeFileSync(".motornote-dedicated-preview.generated.json",JSON.stringify(x),{flag:"wx",mode:0o600});'
           npx --yes wrangler@4.135.0 deploy --config .motornote-dedicated-preview.generated.json --dry-run --outdir .wrangler/dedicated-approved
           npx --yes wrangler@4.135.0 deploy --config .motornote-dedicated-preview.generated.json
       - name: Verify exact authorized assets and protected factory sources
@@ -294,12 +294,12 @@ jobs:
           ACCESS=(-H "CF-Access-Client-Id: $MOTORNOTE_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $MOTORNOTE_ACCESS_CLIENT_SECRET")
           for attempt in 1 2 3 4 5 6; do
             status=$(curl "${ACCESS[@]}" --silent --show-error --max-time 30 -D "$CHECK/headers" -o /dev/null -w '%{http_code}' "$BASE/api/factory-corpus/build")
-            if [[ "$status" == 204 ]] && tr -d '\r' < "$CHECK/headers" | grep -Fxi 'x-motornote-corpus-build: e7bd3c245881d2144a0d85ade34cd2880ec684fc'; then break; fi
+            if [[ "$status" == 204 ]] && tr -d '\r' < "$CHECK/headers" | grep -Fxi 'x-motornote-corpus-build: c1280ce2a5b291186232e89f6a3610b78655e949'; then break; fi
             sleep 5
           done
           test "$status" = 204
-          tr -d '\r' < "$CHECK/headers" | grep -Fxi 'x-motornote-corpus-build: e7bd3c245881d2144a0d85ade34cd2880ec684fc'
-          for asset in garage garage-sw.js garage-ui-v1/garage.css garage-ui-v1/alpine.min.js amazon-product-specs.js inventory-purchasing.js apple-touch-icon.png garage-icon-180.png garage-icon-192.png garage-icon-512.png garage.webmanifest; do
+          tr -d '\r' < "$CHECK/headers" | grep -Fxi 'x-motornote-corpus-build: c1280ce2a5b291186232e89f6a3610b78655e949'
+          for asset in garage garage-sw.js garage-ui-v1/garage.css garage-ui-v1/alpine.min.js amazon-product-specs.js inventory-purchasing.js inventory-capture.js repair-planner.js step-research-context.mjs apple-touch-icon.png garage-icon-180.png garage-icon-192.png garage-icon-512.png garage.webmanifest; do
             expected="public/$asset"; if [[ "$asset" == garage ]]; then expected=public/garage.html; fi
             verified=false
             for attempt in 1 2 3 4 5 6; do
@@ -318,7 +318,7 @@ jobs:
               garage.webmanifest) tr -d '\r' < "$CHECK/asset-headers" | grep -Fi 'content-type: application/manifest+json'; node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(m.start_url!=="/garage"||m.id!=="/garage"||m.scope!=="/"||m.display!=="standalone"||m.icons.map(i=>i.src).join(",")!=="https://raw.githubusercontent.com/5cxxpb2yrr-ui/claude-manual/1a42562d489addb5606c0cea4eaf34bc8b00640f/public/garage-icon-192.png,https://raw.githubusercontent.com/5cxxpb2yrr-ui/claude-manual/1a42562d489addb5606c0cea4eaf34bc8b00640f/public/garage-icon-512.png")process.exit(1)' "$CHECK/asset" ;;
             esac
           done
-          for path in /garage /api/factory-corpus/build /api/garage-backup/status /apple-touch-icon.png /garage-icon-180.png /garage-icon-192.png /garage-icon-512.png /garage.webmanifest /m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/3364.html; do
+          for path in /garage /api/factory-corpus/build /api/repair-research/step /api/garage-backup/status /apple-touch-icon.png /garage-icon-180.png /garage-icon-192.png /garage-icon-512.png /garage.webmanifest /m/scion-service-manual/2006%20Scion%20xB%20Standard/pages/3364.html; do
             status=$(curl --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' "$BASE$path")
             case "$status" in
               302|303|307|308|401|403) echo "Anonymous protected path denied" ;;
@@ -329,7 +329,12 @@ jobs:
           test "$status" = 503
           MOTORNOTE_AUDIT_BASE="$BASE" node scripts/audit-scion-repair-packet.mjs
           MOTORNOTE_AUDIT_BASE="$BASE" node scripts/audit-factory-illustrations.mjs
-          echo "Verified dedicated preview exact build: $BASE/garage" >> "$GITHUB_STEP_SUMMARY"
+          # Verify protected same-origin routing without asking the already-limited external provider.
+          # A separate owner-provisioned capped secret will be configured after code-only verification.
+          research_status=$(curl "${ACCESS[@]}" --silent --show-error --max-time 30 -H "Origin: $BASE" -H 'X-MotorNote-Step-Research: 1' -H 'Content-Type: application/json' --data '{}' -o "$CHECK/research" -w '%{http_code}' "$BASE/api/repair-research/step")
+          test "$research_status" = 400
+          node -e 'const body=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(body.status!=="unavailable"||body.message!=="Unsupported public step context. No external request sent.")process.exit(1)' "$CHECK/research"
+          echo "Verified dedicated preview exact build: $BASE/garage (protected research route rejects unsupported context; live provider not called)" >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
     name: Deploy production Worker

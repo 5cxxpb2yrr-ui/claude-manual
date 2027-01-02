@@ -495,6 +495,39 @@ async function verifyDocumentRecovery(browser,name){
   console.log(name,"document-aware recovery preserved original bytes, links, pending journal and portable export");
  }finally{await ctx.close();}
 }
+async function verifyHistoricalServiceReview(browser,name){
+ const ctx=await browser.newContext({viewport:{width:390,height:844}});
+ try{
+ const p=await ctx.newPage();await p.goto(origin+"/garage");await saved(p);
+ const initial=await app(p,async a=>{
+  const v=a.vehicles.find(v=>v.id==="scion-xb");a.activeVehicleId=v.id;v.odometer=80000;
+  a.logs=[{id:"service-review-fixture-old",vehicleId:v.id,vehicle:v.name,serviceType:"Spark plugs replaced",date:"2022-05-01",mileage:30000,cost:null,attachments:[],history:[]},{id:"service-review-fixture-filter",vehicleId:v.id,vehicle:v.name,serviceType:"Air filter replaced",date:"2023-06-01",mileage:45000,cost:null,attachments:[],history:[]}];
+  a.inventory=[];a.inventoryLedger=[];a.projects=[];a.maintenancePlans=[];a.archivedMaintenance=[];
+  if(!await a.saveToStorage("Historical service fixture"))throw Error(a.lastSaveError);
+  const projection=a.predictiveForVehicle(v),spark=projection.find(x=>x.id==="spark_plugs"),oil=projection.find(x=>x.id==="oil");return {spark:{last:spark.lastPerformedDate,due:spark.nextDueMileage,status:spark.status},oil:{status:oil.status,due:oil.nextDueMileage},logs:JSON.stringify(a.logs),stock:JSON.stringify(a.inventory),ledger:JSON.stringify(a.inventoryLedger)};
+ });await saved(p);assert.deepEqual(initial.spark,{last:"2022-05-01",due:60000,status:"Red"});assert.deepEqual(initial.oil,{status:"Review",due:null});
+ await p.getByRole("navigation",{name:"MotorNote navigation"}).getByRole("button",{name:"Service",exact:true}).click();await tab(p,"service");
+ const workspace=p.locator('[data-garage-tab="service"]');
+ await workspace.getByText("Recorded as: Air filter replaced",{exact:true}).waitFor({state:"visible"});
+ assert.equal(await workspace.getByText("Reminder baseline",{exact:false}).count(),0);
+ await workspace.getByRole("button",{name:"Maintenance planner & reconciliation",exact:true}).click();await tab(p,"maintenance");
+ const row=p.locator('[data-service-review-row="spark_plugs"]');await row.getByText("Last documented service: 2022-05-01",{exact:false}).waitFor({state:"visible"});
+ await row.getByRole("button",{name:"Skip historical occurrence…",exact:true}).click();
+ const d=p.getByRole("dialog",{name:"Review historical service occurrence"});await d.waitFor({state:"visible"});
+ await d.getByRole("button",{name:"Done previously, no completion record",exact:true}).click();
+ await d.getByRole("checkbox").check();await d.getByText("Next planned thresholds: 110,000 mi",{exact:false}).waitFor({state:"visible"});
+ await d.getByRole("button",{name:"Save skipped occurrence",exact:true}).click();await d.waitFor({state:"hidden"});await saved(p);
+ await row.getByText("Skipped historical occurrence — not a service record",{exact:true}).waitFor({state:"visible"});
+ const after=await app(p,a=>{const v=a.vehicles.find(v=>v.id==="scion-xb"),q=a.predictiveForVehicle(v).find(x=>x.id==="spark_plugs");return {last:q.lastPerformedDate,due:q.nextDueMileage,status:q.status,logs:JSON.stringify(a.logs),stock:JSON.stringify(a.inventory),ledger:JSON.stringify(a.inventoryLedger)};});
+ assert.deepEqual(after,{last:"2022-05-01",due:110000,status:"Green",logs:initial.logs,stock:initial.stock,ledger:initial.ledger});
+ await p.reload();await saved(p);await p.getByRole("navigation",{name:"MotorNote navigation"}).getByRole("button",{name:"Service",exact:true}).click();await tab(p,"service");
+ await p.locator('[data-garage-tab="service"]').getByRole("button",{name:"Maintenance planner & reconciliation",exact:true}).click();await tab(p,"maintenance");
+ await row.getByRole("button",{name:"Undo skipped occurrence…",exact:true}).click();await d.waitFor({state:"visible"});await d.getByRole("checkbox").check();await d.getByRole("button",{name:"Confirm undo",exact:true}).click();await d.waitFor({state:"hidden"});await saved(p);
+ assert.equal(await app(p,a=>a.predictiveItems.find(x=>x.id==="spark_plugs").status),"Red");
+ await row.getByRole("button",{name:"Skip historical occurrence…",exact:true}).waitFor({state:"visible"});
+ console.log(name,"all-date history, canonical display, unknown review, non-completion skip, reload and undo passed");
+ }finally{await ctx.close();}
+}
 async function verifyPredictiveInventory(browser,name){
  const ctx=await browser.newContext({viewport:{width:390,height:844}});
  try{
@@ -3570,6 +3603,7 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img[src]").wai
  assert.deepEqual(external,[],"Unexpected external requests");assert.deepEqual(errors,[],"Browser runtime errors");assert.deepEqual(runtimeDetails,[],"Browser runtime diagnostics");
  await verifyDocumentRecovery(browser,name);
  await verifyOwnerNeutralStartup(browser,name);
+ await verifyHistoricalServiceReview(browser,name);
  await verifyPredictiveInventory(browser,name);
  await verifyManualIsolation(browser,name);
  }catch(e){await mkdir("browser-diagnostics",{recursive:true});await page.screenshot({path:"browser-diagnostics/"+name+".png",fullPage:true}).catch(()=>{});await writeFile("browser-diagnostics/"+name+".json",JSON.stringify({error:String(e),errors,runtimeDetails,consoleDetails,navigationRetries,dialogs,external,url:page.url(),state:await app(page,a=>({saveState:a.saveState,lastSaveError:a.lastSaveError,projects:a.projects.map(p=>({id:p.id,title:p.title,attachments:(p.attachments||[]).map(x=>({id:x.id,storageKey:x.storageKey,name:x.name,hydrated:!!x.data}))}))})).catch(()=>null)},null,2));throw e;}

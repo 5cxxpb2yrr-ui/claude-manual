@@ -64,7 +64,8 @@ test("dashboard maintenance indicator reflects overdue and unknown history witho
  const get=Object.getOwnPropertyDescriptor(new Function("return ({"+source+"})")(),"predictiveStatus").get;
  assert.equal(get.call({predictiveItems:[]}).label,"No schedules");
  assert.equal(get.call({predictiveItems:[{status:"Green",hasHistory:true}]}).tone,"bg-emerald-400");
- assert.equal(get.call({predictiveItems:[{status:"Red",hasHistory:true},{status:"Green",hasHistory:false}]}).label,"1 overdue · 1 history unconfirmed");
+ assert.equal(get.call({predictiveItems:[{status:"Red",hasHistory:true},{status:"Review",hasHistory:false}]}).label,"1 overdue · 1 history unconfirmed");
+ assert.equal(get.call({predictiveItems:[{status:"Green",hasHistory:false,hasReviewedSkip:true}]}).label,"On track");
  assert.doesNotMatch(garage,/predictiveItems\.slice\(0, 4\)/);
 });
 

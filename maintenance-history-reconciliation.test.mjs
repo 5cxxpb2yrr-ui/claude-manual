@@ -40,7 +40,9 @@ test("Only usable same-vehicle completion establishes the latest interval",()=>{
  const before=JSON.stringify(rows);
  const r=api.reconcileMaintenance({id:"oil"},rows,scion,vehicles,asOf);
  assert.equal(r.last.id,"recent");
- assert.deepEqual(new Set(r.review.map(x=>x.id)),new Set(["flagged","unknown","future","over"]));
+ assert.deepEqual(new Set(r.review.map(x=>x.id)),new Set(["flagged","future","over"]));
+ assert.ok(r.completed.some(x=>x.id==="unknown"),"A confirmed date-only service may establish calendar history");
+ assert.equal(api.projectMaintenance({id:"oil",intervalMiles:5000,intervalDays:180},scion,rows.find(x=>x.id==="unknown"),asOf).nextDueMileage,null);
  assert.ok(!r.completed.some(x=>["wrong","conflict"].includes(x.id)));
  assert.equal(JSON.stringify(rows),before);
 });

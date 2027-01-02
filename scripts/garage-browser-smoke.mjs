@@ -18,7 +18,7 @@ import {MANUAL_DOCUMENT_CSP} from "../worker.js";
 const require=createRequire(import.meta.url);
 const {chromium,webkit}=require("../.browser-tests/node_modules/playwright");
 async function assertStepHelpIcon(button){
- await button.waitFor({state:"visible"});assert.equal(await button.innerText(),"?");
+ await button.waitFor({state:"visible"});assert.equal((await button.innerText()).trim(),"?");
  assert.equal(await button.getAttribute("aria-label"),"Need help with this step?");
  assert.ok(await button.evaluate(el=>{const r=el.getBoundingClientRect(),head=el.closest(".mn-step-help-heading"),title=head?.querySelector("p,h3"),t=title?.getBoundingClientRect(),h=head?.getBoundingClientRect();return !!h&&!!t&&r.width>=44&&r.width<=48&&r.height>=44&&r.height<=48&&r.left>=t.right-1&&r.right<=h.right+1&&getComputedStyle(el).borderTopLeftRadius==="50%"&&getComputedStyle(el).justifyContent==="center";}),"Question mark must be a 44px circular card-header target without covering its heading");
 }
@@ -2119,12 +2119,12 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img[src]").wai
    await page.setViewportSize({width,height:844});
    const bounds=await durableCurrent.evaluate(card=>{
     const measure=el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,client:el.clientWidth,scroll:el.scrollWidth};};
-    return {viewport:document.documentElement.clientWidth,card:measure(card),headers:[...card.querySelectorAll(".guided-operation-header")].map(h=>({box:measure(h),title:measure(h.querySelector(".guided-operation-title")),})),notes:[...card.querySelectorAll("[data-guided-step-note],[data-guided-substep-note]")].filter(el=>el.getClientRects().length).map(measure),substeps:[...card.querySelectorAll("[data-guided-substep-position]")].map(measure)};
+    return {viewport:document.documentElement.clientWidth,card:measure(card),headers:[...card.querySelectorAll(".guided-operation-header")].map(h=>({box:measure(h),title:measure(h.querySelector(".guided-operation-title")),help:h.querySelector("[data-workshop-step-help]")?measure(h.querySelector("[data-workshop-step-help]")):null,})),notes:[...card.querySelectorAll("[data-guided-step-note],[data-guided-substep-note]")].filter(el=>el.getClientRects().length).map(measure),substeps:[...card.querySelectorAll("[data-guided-substep-position]")].map(measure)};
    });
    assert.ok(bounds.card.left>=-1&&bounds.card.right<=bounds.viewport+1,"Current card fits at "+width);
    for(const box of [bounds.card,...bounds.substeps,...bounds.headers.map(h=>h.box)])assert.ok(box.scroll<=box.client+1,"No operation overflow at "+width+" "+JSON.stringify(box));
    for(const h of bounds.headers){
-    assert.ok(h.title.width>=h.box.width-2,"Heading uses full row at "+width);
+    if(h.help){assert.ok(h.help.width>=44&&h.help.width<=48&&h.title.right<=h.help.left+1&&h.help.right<=h.box.right+1&&h.title.width+h.help.width>=h.box.width-10,"Heading and question mark share row without overlap at "+width);}else assert.ok(h.title.width>=h.box.width-2,"Heading uses full row at "+width);
     assert.ok(h.title.right<=h.box.right+1,"Heading stays inside card at "+width);
    }
    for(const note of bounds.notes)assert.ok(note.width>=44&&note.right<=bounds.card.right+1,"Note target stays within card at "+width);

@@ -19,7 +19,7 @@ test("automatic context emits only standard public enums, no private notes or ma
 test("keyless request and AI only see public context and bounded cited snippets",async()=>{
  let n=0,m=0;
  const env={GARAGE_STEP_RESEARCH_PILOT:"enabled",AI:{run:async(model,payload)=>{m++;assert.equal(model,RESEARCH_MODEL);assert.equal(payload.store,false);assert.match(payload.messages[1].content,/Synthetic public reference/);return {response:JSON.stringify(response)};}}};
- const fetcher=async(url,opts)=>{n++;assert.equal(url,"https://api.tavily.com/search");assert.equal(opts.headers["X-Tavily-Access-Mode"],"keyless");assert.equal(opts.headers.Authorization,undefined);assert.equal(opts.redirect,"manual");assert.equal(JSON.parse(opts.body).query,publicResearchQuery(context));return Response.json({results:[source]});};
+ const fetcher=async(url,opts)=>{n++;assert.equal(url,"https://api.tavily.com/search");assert.equal(opts.headers["X-Tavily-Access-Mode"],"keyless");assert.equal(opts.headers.Authorization,undefined);assert.equal(opts.redirect,"manual");assert.deepEqual(JSON.parse(opts.body),{query:publicResearchQuery(context),search_depth:"basic",auto_parameters:false,max_results:5,include_answer:false,include_raw_content:false});return Response.json({results:[source]});};
  const r=await serveRepairResearch(req(),env,{authorize:async()=>true,fetcher});
  assert.equal(r.status,200);const data=await r.json();assert.equal(data.sources[0].url,source.url);assert.deepEqual(data.answer,response.answer);assert.ok(cleanResearchResult(data));assert.equal(n,1);assert.equal(m,1);
 });
@@ -44,4 +44,14 @@ test("research flag is explicit and dedicated only; no inherited bindings or sec
  assert.equal(dedicatedPreviewConfig(config,opts).ai,undefined);
  const approved=dedicatedPreviewConfig(config,{...opts,researchPilot:true});
  assert.deepEqual(approved.ai,{binding:"AI"});assert.equal(approved.vars.GARAGE_STEP_RESEARCH_PILOT,"enabled");assert.equal(approved.r2_buckets.length,1);assert.equal(approved.name,"motornote-guided-preview-claude-manual");
+});
+
+test("separate free-tier Worker key uses one basic search, never exposes key or retries on refusal",async()=>{
+ const syntheticKey="tvly-fixture-only-not-a-real-key";let calls=0,models=0;
+ const env={GARAGE_STEP_RESEARCH_PILOT:"enabled",GARAGE_RESEARCH_TAVILY_KEY:syntheticKey,AI:{run:async(_model,payload)=>{models++;assert.doesNotMatch(JSON.stringify(payload),/fixture-only-not-a-real-key/);return {response:JSON.stringify(response)};}}};
+ const call=async(status)=>serveRepairResearch(req(),env,{authorize:async()=>true,fetcher:async(url,opts)=>{calls++;assert.equal(url,"https://api.tavily.com/search");assert.equal(opts.headers.Authorization,"Bearer "+syntheticKey);assert.equal(opts.headers["X-Tavily-Access-Mode"],undefined);assert.equal(opts.redirect,"manual");assert.deepEqual(JSON.parse(opts.body),{query:publicResearchQuery(context),search_depth:"basic",auto_parameters:false,max_results:5,include_answer:false,include_raw_content:false});return status===200?Response.json({results:[source]}):new Response("synthetic refusal",{status});}});
+ const good=await call(200);assert.equal(good.status,200);assert.ok(cleanResearchResult(await good.json()));assert.equal(calls,1);assert.equal(models,1);
+ for(const status of [429,432,401,403]){const refused=await call(status);assert.equal(refused.status,[429,432].includes(status)?429:502);assert.equal((await refused.json()).status,"unavailable");}
+ assert.equal(calls,5);assert.equal(models,1);
+ const blocked=await serveRepairResearch(req(),{...env,GARAGE_RESEARCH_TAVILY_KEY:"invalid"},{authorize:async()=>true,fetcher:async()=>{throw Error("must not send malformed credential");}});assert.equal(blocked.status,503);
 });

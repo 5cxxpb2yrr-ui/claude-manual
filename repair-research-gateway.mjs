@@ -14,12 +14,16 @@ export async function serveRepairResearch(request,env,{authorize,fetcher=fetch}=
  let context;try{context=validatePublicResearchContext(await readBounded(request,1024));}catch{}
  if(!context)return reply({status:"unavailable",message:"Unsupported public step context. No external request sent."},400);
  const query=publicResearchQuery(context);
- // Keyless, rate-limited free pilot only. No paid API credential or fallback.
+ // Optional owner-provisioned, capped free-tier key is a Worker secret, never client data.
+ // If absent, retain the keyless pilot; a refused keyed request must never retry keyless or paid.
+ const configured=env.GARAGE_RESEARCH_TAVILY_KEY;
+ if(configured!==undefined&&configured!==null&&(typeof configured!=="string"||!/^tvly-[A-Za-z0-9_-]{12,196}$/.test(configured)))return reply({status:"unavailable",message:"Research credential is unavailable. Local evidence and search links remain available."},503);
+ const headers={"content-type":"application/json",...(configured?{Authorization:"Bearer "+configured}:{"X-Tavily-Access-Mode":"keyless"})};
  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000);
  let sources;
  try{
-  const upstream=await fetcher("https://api.tavily.com/search",{method:"POST",redirect:"manual",headers:{"content-type":"application/json","X-Tavily-Access-Mode":"keyless"},signal:controller.signal,body:JSON.stringify({query,search_depth:"basic",max_results:5,include_answer:false,include_raw_content:false})});
-  if(upstream.status===429){await upstream.body?.cancel();return reply({status:"unavailable",message:"Free search limit reached. Local evidence and manual search links remain available."},429);}
+  const upstream=await fetcher("https://api.tavily.com/search",{method:"POST",redirect:"manual",headers,signal:controller.signal,body:JSON.stringify({query,search_depth:"basic",auto_parameters:false,max_results:5,include_answer:false,include_raw_content:false})});
+  if([429,432].includes(upstream.status)){await upstream.body?.cancel();return reply({status:"unavailable",message:"Free search limit reached. Local evidence and manual search links remain available."},429);}
   if(!upstream.ok){await upstream.body?.cancel();return reply({status:"unavailable",message:"Live search unavailable; no paid fallback."},502);}
   sources=cleanResearchSources((await readBounded(upstream,200000)).results);
  }catch{return reply({status:"unavailable",message:"Live search unavailable; local evidence is retained."},502);}finally{clearTimeout(timeout);}

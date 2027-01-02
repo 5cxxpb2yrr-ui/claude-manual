@@ -10,6 +10,7 @@ const ASSETS = [
   "/garage-ui-v1/zxing.min.js",
   "/repair-workspace.js",
   "/repair-planner.js",
+  "/step-research-context.mjs",
   "/inventory-engine.js",
   "/repair-history.js",
   "/garage-mission.js",
@@ -23,6 +24,7 @@ const ASSETS = [
   "/amazon-product-specs.js",
   "/factory-corpus-adapter.mjs",
   "/factory-candidate-store.mjs",
+  "/factory-figure-store.mjs",
   "/factory-reconciliation.mjs",
   "/garage-live-document-adapter.mjs",
   "/garage-live-document-storage.mjs",
@@ -31,14 +33,17 @@ const ASSETS = [
   "/garage-sync-attachments.mjs"
 ];
 const MODULE_ENTRYPOINTS = [
+  "/step-research-context.mjs",
   "/factory-corpus-adapter.mjs",
   "/factory-candidate-store.mjs",
+  "/factory-figure-store.mjs",
   "/factory-reconciliation.mjs",
   "/garage-live-document-adapter.mjs",
   "/garage-document-vault.mjs"
 ];
 const MODULE_IMPORTS = {
   "/factory-candidate-store.mjs": ["/factory-corpus-adapter.mjs"],
+  "/factory-figure-store.mjs": ["/factory-corpus-adapter.mjs"],
   "/factory-reconciliation.mjs": ["/factory-corpus-adapter.mjs"],
   "/garage-live-document-adapter.mjs": ["/garage-document-vault.mjs", "/garage-live-document-storage.mjs"],
   "/garage-live-document-storage.mjs": ["/garage-document-vault.mjs"],

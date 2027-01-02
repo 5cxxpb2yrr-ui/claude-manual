@@ -1,4 +1,5 @@
 import { serveGarageBackup } from "./garage-backup-gateway.mjs";
+import { serveRepairResearch } from "./repair-research-gateway.mjs";
 import { serveBarcodeLookup } from "./barcode-product-lookup.mjs";
 import { serveAmazonListing, servePublicProduct } from "./amazon-listing-lookup.mjs";
 import { verifyCorpusAccess, serveFactoryCorpus } from "./factory-corpus-gateway.mjs";
@@ -151,6 +152,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (url.pathname.startsWith("/api/repair-research/")) return serveRepairResearch(request,env,{authorize:verifyCorpusAccess});
     if (url.pathname.startsWith("/api/garage-backup/")) return serveGarageBackup(request,env);
     if (url.pathname.startsWith("/api/product-lookup/barcode/")) return serveBarcodeLookup(request,env,{authorize:verifyCorpusAccess});
     if (url.pathname==="/api/product-lookup/url") return servePublicProduct(request,env,{authorize:verifyCorpusAccess});

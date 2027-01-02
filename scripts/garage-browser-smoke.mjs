@@ -20,7 +20,7 @@ const {chromium,webkit}=require("../.browser-tests/node_modules/playwright");
 async function assertStepHelpIcon(button){
  await button.waitFor({state:"visible"});assert.equal(await button.innerText(),"?");
  assert.equal(await button.getAttribute("aria-label"),"Need help with this step?");
- assert.ok(await button.evaluate(el=>{const r=el.getBoundingClientRect(),head=el.closest(".mn-step-help-heading"),title=head?.querySelector("p,h3"),t=title?.getBoundingClientRect(),h=head?.getBoundingClientRect();return !!h&&!!t&&r.width>=44&&r.width<=48&&r.height>=44&&r.height<=48&&r.left>=t.right-1&&r.right<=h.right+1&&getComputedStyle(el).borderTopLeftRadius==="50%";}),"Question mark must be a 44px circular card-header target without covering its heading");
+ assert.ok(await button.evaluate(el=>{const r=el.getBoundingClientRect(),head=el.closest(".mn-step-help-heading"),title=head?.querySelector("p,h3"),t=title?.getBoundingClientRect(),h=head?.getBoundingClientRect();return !!h&&!!t&&r.width>=44&&r.width<=48&&r.height>=44&&r.height<=48&&r.left>=t.right-1&&r.right<=h.right+1&&getComputedStyle(el).borderTopLeftRadius==="50%"&&getComputedStyle(el).justifyContent==="center";}),"Question mark must be a 44px circular card-header target without covering its heading");
 }
 const root=resolve("public"),types={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json",".svg":"image/svg+xml",".png":"image/png",".webmanifest":"application/manifest+json"};
 let networkBlocked=false,blockedRequests=0,rollbackMode=false,documentRollbackMode=false;

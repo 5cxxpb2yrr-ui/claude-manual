@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {serveRepairResearch,RESEARCH_MODEL} from "../repair-research-gateway.mjs";
-import {classifyResearchStep,publicResearchQuery,compareLocalNumbers,cleanResearchResult} from "../public/step-research-context.mjs";
+import {classifyResearchStep,publicResearchQuery,compareLocalNumbers,cleanResearchResult,cleanResearchSourceFallback,researchFailureMessage} from "../public/step-research-context.mjs";
 import {dedicatedPreviewConfig} from "../scripts/prepare-reviewed-preview-reconciliation.mjs";
 const origin="https://motornote-guided-preview-claude-manual.phillipstg.workers.dev";
 const context={vehicleId:"scion-xb",operation:"spark",concept:"cover",action:"remove"};
@@ -54,4 +54,38 @@ test("separate free-tier Worker key uses one basic search, never exposes key or 
  for(const status of [429,432,401,403]){const refused=await call(status);assert.equal(refused.status,[429,432].includes(status)?429:502);assert.equal((await refused.json()).status,"unavailable");}
  assert.equal(calls,5);assert.equal(models,1);
  const blocked=await serveRepairResearch(req(),{...env,GARAGE_RESEARCH_TAVILY_KEY:"invalid"},{authorize:async()=>true,fetcher:async()=>{throw Error("must not send malformed credential");}});assert.equal(blocked.status,503);
+});
+
+
+test("actual Chat Completions shape requests bounded structured citations and validates output",async()=>{
+ let searches=0,inferences=0;
+ const env={GARAGE_STEP_RESEARCH_PILOT:"enabled",AI:{run:async(model,payload)=>{
+  inferences++;assert.equal(model,RESEARCH_MODEL);assert.equal(payload.chat_template_kwargs.enable_thinking,false);
+  assert.equal(payload.response_format.type,"json_schema");const schema=payload.response_format.json_schema;
+  assert.equal(schema.name,"step_research");assert.equal(schema.strict,true);assert.deepEqual(schema.schema.properties.answer.items.properties.refs.items.enum,[1]);
+  assert.equal(payload.max_completion_tokens,650);assert.equal(payload.store,false);
+  return {choices:[{finish_reason:"stop",message:{content:JSON.stringify(response),refusal:null}}]};
+ }}};const result=await serveRepairResearch(req(),env,{authorize:async()=>true,fetcher:async(_url,opts)=>{searches++;assert.match(JSON.parse(opts.body).query,/No. 2 cylinder head cover upper engine cover/);return Response.json({results:[source]});}});
+ assert.equal(result.status,200);assert.deepEqual(cleanResearchResult(await result.json()).answer,response.answer);assert.equal(searches,1);assert.equal(inferences,1);
+});
+
+test("uncited, declined, truncated or failed inference returns safe sources only, not a candidate",async()=>{
+ const variants=[
+  {model:{choices:[{finish_reason:"stop",message:{content:JSON.stringify({answer:[{text:"Unsupported",refs:[9]}]})}}]},status:422,reason:"insufficient_citations"},
+  {model:{choices:[{finish_reason:"stop",message:{content:JSON.stringify({answer:[]})}}]},status:422,reason:"insufficient_citations"},
+  {model:{choices:[{finish_reason:"length",message:{content:JSON.stringify(response)}}]},status:503,reason:"inference_unavailable"},
+  {model:{choices:[{finish_reason:"stop",message:{content:JSON.stringify(response),refusal:"declined"}}]},status:503,reason:"inference_unavailable"},
+  {model:{choices:[{finish_reason:"stop",message:{content:"bad JSON"}}]},status:503,reason:"inference_unavailable"}
+ ];
+ for(const variant of variants){
+  let searches=0,inferences=0;
+  const r=await serveRepairResearch(req(),{GARAGE_STEP_RESEARCH_PILOT:"enabled",AI:{run:async()=>{inferences++;return variant.model;}}},{authorize:async()=>true,fetcher:async()=>{searches++;return Response.json({results:[source]});}});
+  const data=await r.json();assert.equal(r.status,variant.status);assert.equal(data.reason,variant.reason);assert.equal(cleanResearchResult(data),null);assert.equal(data.answer,undefined);
+  assert.equal(cleanResearchSourceFallback(data)[0].url,source.url);assert.match(researchFailureMessage(r.status,data),/Public sources found/);
+  assert.equal(searches,1);assert.equal(inferences,1);
+  assert.deepEqual(cleanResearchSourceFallback({...data,sources:[{...data.sources[0],url:"javascript:alert(1)"}]}),[]);
+  assert.deepEqual(cleanResearchSourceFallback({...data,sources:[{...data.sources[0],id:9}]}),[]);
+ }
+ assert.match(researchFailureMessage(429,{}),/limit reached/);
+ assert.match(researchFailureMessage(502,{}),/search provider/);
 });

@@ -11,7 +11,7 @@ export function validatePublicResearchContext(value){
  return {vehicleId:value.vehicleId,operation:value.operation,concept:value.concept,action:value.action};
 }
 export function publicResearchQuery(value){
- const v=validatePublicResearchContext(value);return v?[vehicles[v.vehicleId],operations[v.operation],actions[v.action],concepts[v.concept],"factory repair procedure tool illustration"].join(" "):null;
+ const v=validatePublicResearchContext(value);return v?[vehicles[v.vehicleId],operations[v.operation],actions[v.action],v.concept==="cover"?"No. 2 cylinder head cover upper engine cover":concepts[v.concept],"repair guide"].join(" "):null;
 }
 const normalized=s=>String(s??"").toLowerCase().replace(/[^a-z0-9 ]+/g," ").replace(/\s+/g," ").trim();
 export function classifyResearchStep(plan,doc,step){
@@ -59,4 +59,17 @@ export function cleanResearchResult(raw){
  const sources=cleanResearchSources(raw.sources);if(sources.length!==raw.sources.length||sources.some((s,i)=>s.id!==raw.sources[i].id))return null;
  const answer=cleanResearchAnswer(raw,sources);return answer?{status:"candidate",sources,...answer}:null;
 }
-if(typeof window!=="undefined")window.MotorNoteStepResearch={classifyResearchStep,publicResearchQuery,exactLocalStepText,compareLocalNumbers,localResearchKey,cleanResearchResult};
+// A sources-only response is never a verified answer or an offline saved explanation.
+export function cleanResearchSourceFallback(raw){
+ if(!raw||raw.status!=="unavailable"||!["insufficient_citations","inference_unavailable"].includes(raw.reason)||!Array.isArray(raw.sources)||!raw.sources.length||raw.sources.length>5)return [];
+ const sources=cleanResearchSources(raw.sources);
+ return sources.length===raw.sources.length&&sources.every((s,i)=>s.id===raw.sources[i].id)?sources:[];
+}
+export function researchFailureMessage(status,raw){
+ if(status===429)return "Free research limit reached. Local evidence and search links still work.";
+ if(status===422&&raw?.reason==="insufficient_citations")return "Public sources found, but no cited explanation passed verification. Review the links below.";
+ if(status===503&&raw?.reason==="inference_unavailable")return "Public sources found, but the AI explanation could not finish. Review the links below.";
+ if(status===502)return "The public search provider is unavailable. Local evidence and search links still work.";
+ return "Live research is unavailable. Local evidence and search links still work.";
+}
+if(typeof window!=="undefined")window.MotorNoteStepResearch={classifyResearchStep,publicResearchQuery,exactLocalStepText,compareLocalNumbers,localResearchKey,cleanResearchResult,cleanResearchSourceFallback,researchFailureMessage};

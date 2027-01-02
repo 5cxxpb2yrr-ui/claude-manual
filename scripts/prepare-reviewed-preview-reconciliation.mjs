@@ -58,11 +58,12 @@ export function verifyReconciledPublication(proof,read,candidateId){
  if(after.version!==candidateId||after.deployment===proof.reviewed.activeDeployment||!same(after.bindings,proof.bindings)||!same(after.runtime,proof.runtime))fail("production-postflight-unverified");
  return after.version;
 }
-export function dedicatedPreviewConfig(config,{build,audience,issuer}){
+export function dedicatedPreviewConfig(config,{build,audience,issuer,researchPilot=false}){
  if(!SHA.test(build)||!/^[a-f0-9]{64}$/.test(audience)||!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer))fail("dedicated-access-pins-required");
  if(config.name!=="claude-manual"||config.main!=="worker.js"||config.compatibility_date!=="2026-11-01"||config.assets?.binding!=="ASSETS"||config.assets.directory!=="./public"||config.r2_buckets?.length!==1||config.r2_buckets[0].binding!=="MANUALS"||config.r2_buckets[0].bucket_name!=="motornote-manual-site")fail("source-config-unverified");
+ if(typeof researchPilot!=="boolean")fail("dedicated-research-pilot-invalid");
  // Allowlist only; no spread of arbitrary source vars/secrets/other bindings.
- return {name:dedicatedName,main:config.main,compatibility_date:config.compatibility_date,build:config.build,assets:config.assets,workers_dev:true,preview_urls:false,keep_vars:false,r2_buckets:[{binding:"MANUALS",bucket_name:"motornote-manual-site"}],vars:{FACTORY_ACCESS_AUD:audience,FACTORY_ACCESS_ISSUER:issuer,FACTORY_ACCESS_DIAGNOSTICS:"true",FACTORY_BUILD_ID:build}};
+ return {name:dedicatedName,main:config.main,compatibility_date:config.compatibility_date,build:config.build,assets:config.assets,workers_dev:true,preview_urls:false,keep_vars:false,r2_buckets:[{binding:"MANUALS",bucket_name:"motornote-manual-site"}],vars:{FACTORY_ACCESS_AUD:audience,FACTORY_ACCESS_ISSUER:issuer,FACTORY_ACCESS_DIAGNOSTICS:"true",FACTORY_BUILD_ID:build,...(researchPilot?{GARAGE_STEP_RESEARCH_PILOT:"enabled"}:{})},...(researchPilot?{ai:{binding:"AI"}}:{})};
 }
 export function verifyDedicatedAccess(app,policies,{ownerEmail,serviceTokenId,audience}){
  if(app?.domain!==dedicatedHost||app.aud!==audience||app.type!=="self_hosted"||app.destinations?.length!==1||app.destinations[0].uri!==dedicatedHost||policies?.length!==2)fail("dedicated-access-app-unverified");

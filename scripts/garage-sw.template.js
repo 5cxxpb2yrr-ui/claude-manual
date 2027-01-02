@@ -10,6 +10,7 @@ const ASSETS = [
   "/garage-ui-v1/zxing.min.js",
   "/repair-workspace.js",
   "/repair-planner.js",
+  "/step-research-context.mjs",
   "/inventory-engine.js",
   "/repair-history.js",
   "/garage-mission.js",
@@ -32,6 +33,7 @@ const ASSETS = [
   "/garage-sync-attachments.mjs"
 ];
 const MODULE_ENTRYPOINTS = [
+  "/step-research-context.mjs",
   "/factory-corpus-adapter.mjs",
   "/factory-candidate-store.mjs",
   "/factory-figure-store.mjs",

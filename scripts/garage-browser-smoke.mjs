@@ -944,6 +944,26 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img[src]").wai
   try{
    const projectPrint=page.locator("[data-project-print-review]");await projectPrint.waitFor({state:"visible"});const savedDownload=await Promise.all([page.waitForEvent("download"),projectPrint.getByRole("button",{name:/Download repair review/}).click()]);assert.match(await readFile(await savedDownload[0].path(),"utf8"),/90919-01176/);
    assert.equal(await app(page,a=>JSON.stringify(a.selectedProject)),await app(page,a=>window.__freshPrintState));
+   // Open the existing saved project audit independently of a proposal and before scope/readiness.
+   const savedAuditBefore=await app(page,a=>JSON.stringify({project:a.selectedProject,projects:a.projects,inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders,logs:a.logs,maintenance:a.maintenancePlans}));
+   await app(page,a=>{window.__priorAuditProposal=a.repairPlan;a.repairPlan=null;});
+   try{
+    await page.locator("[data-saved-audit-launch]").getByRole("button",{name:/Audit full repair guide/}).click();
+    await audit.getByText("Preparation & source gaps",{exact:true}).waitFor({state:"visible"});
+    assert.match(await audit.innerText(),/Still needed/);
+    const savedCount=await app(page,a=>a.guideAuditRows().length);assert.ok(savedCount>2);
+    await audit.getByRole("button",{name:"Next review step",exact:true}).click();
+    const savedAuditHeading=await audit.locator("article h3").innerText();
+    await audit.getByRole("button",{name:"Need help with this step?",exact:true}).click();
+    await help.waitFor({state:"visible"});assert.match(await help.getByLabel("Public search terms").inputValue(),/2006 Scion xB 1NZ-FE spark plug replacement/);
+    for(const label of ["Search web","Search images","Search YouTube"])assert.equal(await help.getByRole("link",{name:new RegExp(label)}).count(),1);
+    await help.getByRole("button",{name:"Close",exact:true}).click();assert.equal(await audit.locator("article h3").innerText(),savedAuditHeading);
+    for(let k=1;k<savedCount;k++)await audit.getByRole("button",{name:"Next review step",exact:true}).click();
+    await audit.getByText("End of review",{exact:true}).waitFor({state:"visible"});
+    await audit.getByRole("button",{name:"Return to saved project",exact:true}).click();
+    assert.equal(await app(page,a=>a.repairPlan),null,"Saved audit must not populate or overwrite the proposal");
+    assert.equal(await app(page,a=>JSON.stringify({project:a.selectedProject,projects:a.projects,inventory:a.inventory,ledger:a.inventoryLedger,orders:a.vendorOrders,logs:a.logs,maintenance:a.maintenancePlans})),savedAuditBefore);
+   }finally{await app(page,a=>{a.repairPlan=window.__priorAuditProposal;delete window.__priorAuditProposal;});}
    await page.getByRole("button",{name:"Open guided preparation & repair →",exact:true}).click();
    const scopePrint=page.locator("[data-guided-scope-print-review]");await scopePrint.waitFor({state:"visible"});const scopeDownload=await Promise.all([page.waitForEvent("download"),scopePrint.getByRole("button",{name:/Download repair review/}).click()]);assert.match(await readFile(await scopeDownload[0].path(),"utf8"),/18 N·m/);
    assert.equal(await app(page,a=>JSON.stringify(a.selectedProject)),await app(page,a=>window.__freshPrintState),"Opening/printing before scope does not start project");
@@ -1988,6 +2008,17 @@ await imageCard.scrollIntoViewIfNeeded();await imageCard.locator("img[src]").wai
  assert.equal(await overview.getByRole("button",{name:/Synthetic cross-reference operation/}).count(),1);
  await overview.getByRole("button",{name:/Synthetic durable step three/}).click();
  await overview.getByRole("heading",{name:"Synthetic durable step three",exact:true}).waitFor();
+ await overview.locator("[data-overview-step-help]").click();
+ const overviewHelp=page.getByRole("dialog",{name:"Contextual step help"});await overviewHelp.waitFor({state:"visible"});
+ assert.match(await overviewHelp.getByLabel("Public search terms").inputValue(),/Synthetic durable step three/);
+ for(const label of ["Search web","Search images","Search YouTube"]){const link=overviewHelp.getByRole("link",{name:new RegExp(label)});assert.equal(await link.count(),1);assert.equal(await link.getAttribute("referrerpolicy"),"no-referrer");}
+ await overviewHelp.getByRole("button",{name:"Close",exact:true}).click();
+ await overview.getByRole("heading",{name:"Synthetic durable step three",exact:true}).waitFor();
+ await overview.getByRole("button",{name:"Audit full repair guide",exact:true}).click();
+ const overviewAudit=page.getByRole("dialog",{name:"Review full repair guide"});await overviewAudit.waitFor({state:"visible"});
+ await overviewAudit.getByRole("button",{name:"Exit review",exact:true}).click();
+ await overview.getByRole("heading",{name:"Synthetic durable step three",exact:true}).waitFor();
+
  await overview.getByRole("button",{name:"Close ✕",exact:true}).click();
  await durableCurrent.getByText("2. Synthetic durable step two",{exact:true}).waitFor();
  assert.equal(await app(page,a=>JSON.stringify(a.selectedProject.guidedExecution)),recordedBeforeReview);

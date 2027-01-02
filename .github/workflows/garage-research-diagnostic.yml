@@ -1,0 +1,33 @@
+name: Diagnose exact GarageNote preview research once
+on:
+  push:
+    branches: [diagnostic/garage-research-20270102]
+    paths: [.github/workflows/garage-research-diagnostic.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == '5cxxpb2yrr-ui/claude-manual' && github.ref == 'refs/heads/diagnostic/garage-research-20270102' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    environment: preview
+    timeout-minutes: 3
+    steps:
+      - name: Verify exact protected Worker then test one standardized public context
+        env:
+          MOTORNOTE_ACCESS_CLIENT_ID: ${{ secrets.MOTORNOTE_ACCESS_CLIENT_ID }}
+          MOTORNOTE_ACCESS_CLIENT_SECRET: ${{ secrets.MOTORNOTE_ACCESS_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$MOTORNOTE_ACCESS_CLIENT_ID" && test -n "$MOTORNOTE_ACCESS_CLIENT_SECRET"
+          BASE=https://motornote-guided-preview-claude-manual.phillipstg.workers.dev
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          chmod 700 "$TMP"
+          ACCESS=(-H "CF-Access-Client-Id: $MOTORNOTE_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $MOTORNOTE_ACCESS_CLIENT_SECRET")
+          anonymous=$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' "$BASE/garage")
+          case "$anonymous" in 302|303|307|308|401|403) ;; *) exit 1 ;; esac
+          status=$(curl "${ACCESS[@]}" --silent --show-error --max-time 20 -D "$TMP/headers" -o /dev/null -w '%{http_code}' "$BASE/api/factory-corpus/build")
+          test "$status" = 204
+          tr -d '\r' < "$TMP/headers" | grep -Fxi 'x-motornote-corpus-build: c1280ce2a5b291186232e89f6a3610b78655e949'
+          status=$(curl "${ACCESS[@]}" --silent --show-error --max-time 70 -H "Origin: $BASE" -H 'X-MotorNote-Step-Research: 1' -H 'Content-Type: application/json' --data '{"vehicleId":"scion-xb","operation":"spark","concept":"cover","action":"remove"}' -o "$TMP/response" -w '%{http_code}' "$BASE/api/repair-research/step")
+          node -e 'const body=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const status=Number(process.argv[2]);const allow=new Set(["Research credential is unavailable. Local evidence and search links remain available.","Free search limit reached. Local evidence and manual search links remain available.","Live search unavailable; no paid fallback.","Live search unavailable; local evidence is retained.","No attributable public results. Check the factory source.","Free AI inference unavailable or quota reached. Use source links and the factory manual.","Insufficient cited evidence for a responsible explanation.","Live research is not enabled in this build. Local evidence and search links remain available.","Protected same-origin research required.","Unsupported public step context. No external request sent."]);console.log("HTTP",status,"stage:",body.status==="candidate"&&status===200?"cited candidate returned":allow.has(body.message)?body.message:"Unexpected response shape");if(status===200&&body.status!=="candidate")process.exit(1)' "$TMP/response" "$status"

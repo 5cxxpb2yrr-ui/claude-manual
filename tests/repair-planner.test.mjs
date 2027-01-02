@@ -21,7 +21,7 @@ test("missing supporting sources do not produce a prescriptive oxygen sensor seq
 });
 test("Garage guided phases persist, lock later phases and roll back failed saves",async()=>{
  const code=garage.slice(garage.indexOf("inventoryMatchKey(value) {"),garage.indexOf("guidedRepairProgress(entry) {"));
- const mock={...new Function("window","return ({"+code+"})")({MotorNoteRepairPlanner:planner}),selectedProject:{repairPlan:plan},modals:{},guidedSaving:false,saveToStorage:async()=>true};
+ const mock={...new Function("window","return ({"+code+"})")({MotorNoteRepairPlanner:planner}),selectedProject:{repairPlan:plan},modals:{},closeProjectDetail(){this.modals.projectDetail=false;},guidedSaving:false,saveToStorage:async()=>true};
  const offlineRefreshes=[];
  // The guided-method fixture excludes the IndexedDB reference helpers; verify the handoff without opening browser storage.
  mock.refreshOfflineFactorySaved=project=>{offlineRefreshes.push(project);};
@@ -141,6 +141,37 @@ test("owned tool editing keeps its ID and rejects duplicate names",async()=>{
  const incomplete=await planner.generate({vehicleId:"scion-xb",scope:"Replace rear brakes",fetcher,engine});assert.ok(incomplete.unavailable.some(x=>x.page===1272));
  });
 
+test("Spark Plug replacement selects actual removal and installation side pages, not inspection references",async()=>{
+ const makeSparkPlug=pages=>({n:"Spark Plug",c:[
+  {n:"Removal",c:[{n:"RH Side",p:pages[0]},{n:"LH Side",p:pages[1]}]},
+  {n:"Installation",c:[{n:"RH Side",p:pages[2]},{n:"LH Side",p:pages[3]}]},
+  {n:"Inspection",p:pages[4]}
+ ]});
+ const tree={c:[
+  {n:"Engine Performance",c:[
+   {n:"Engine Ignition System",c:[makeSparkPlug([8368,8369,8370,8371,8372])]},
+   {n:"Tune-Up",c:[{n:"Engine Ignition System",c:[makeSparkPlug([10492,10493,10494,10495,10496])]}]}
+  ]},
+  {n:"General Information",c:[{n:"OEM General Information",c:[{n:"General Information & Specifications",c:[{n:"Periodic Maintenance Services",c:[{n:"Spark Plug",c:[{n:"Replacement",p:11945}]}]}]}]}]}
+ ]};
+ const titles={8368:"Spark Plug: Removal RH Side",8369:"Spark Plug: Removal LH Side",8370:"Spark Plug: Installation RH Side",8371:"Spark Plug: Installation LH Side"};
+ const fetcher=async url=>{
+  if(url==="/api/navigation/subaru-repair.json")return {ok:true,json:async()=>tree};
+  const page=Number(url.match(/(\d+)\.html$/)?.[1]);
+  if(!titles[page])return {ok:false,text:async()=>""};
+  return {ok:true,text:async()=>`<div class="main"><h1>${titles[page]}</h1><img src="images/G${page}.png"></div>`};
+ };
+ const engine={
+  extractProcedure:html=>({title:html.match(/<h1>(.*?)<\/h1>/)?.[1]||"Manual procedure"}),
+  extractFactoryListSteps:()=>[{id:"factory-step-1",number:1,title:"Spark plug operation",detail:"Follow the page-specific factory instruction."}]
+ };
+ const result=await planner.generate({vehicleId:"subaru-crosstrek",scope:"Spark plug replacement",fetcher,engine});
+ assert.deepEqual(result.documents.map(d=>Number(d.sourcePath.split("/").at(-1))),[8368,8369,8370,8371]);
+ assert.ok(result.documents.every(d=>d.role==="component"&&d.structuredSteps.length===1));
+ assert.ok(result.documents.every(d=>d.pageIllustrations.length===1&&d.pageIllustrations[0].startsWith("images/")));
+ assert.deepEqual(planner.resolveSections(tree,"Spark plug inspection")[0].pages.map(p=>p.page),[8372]);
+});
+
 test("resolver keeps both explicitly requested front and rear oxygen sensors",()=>{
  const tree={c:["Front Oxygen (A/F) Sensor","Rear Oxygen Sensor"].map(n=>({n,c:[{n:"Removal",p:n.startsWith("Front")?1:2}]}))};
  assert.deepEqual(planner.resolveSections(tree,"Replace front and rear oxygen sensors").map(s=>s.component).sort(),["Front Oxygen (A/F) Sensor","Rear Oxygen Sensor"]);
@@ -198,4 +229,33 @@ test("focused work references omit background pages without changing original ph
  assert.equal(planner.guidedPrimaryDocumentSequence(plan,{id:"manual-work",documents:[doc(9,"Unknown source")]}).length,1);
  const brake={id:"manual-work",documents:[doc(10,"Rear brake: Disassembly"),doc(11,"Rear brake: Reassembly")]};
  assert.deepEqual(planner.guidedPrimaryDocumentSequence(plan,brake).map(r=>r.doc.id),[10,11]);
+});
+
+test("Scion replacement selects exact 1NZ-FE access and bounded plug subsection; repeated inspection aliases are reference-only",async()=>{
+ const tree={c:[{n:"Engine Performance",c:[{n:"Ignition System",c:[{n:"Ignition (1NZ-FE)",c:[{n:"Ignition System",c:[{n:"On-Vehicle Inspection",p:3364},{n:"On-Vehicle Inspection",p:12346}]},{n:"Ignition Coil",c:[{n:"Ignition Coil: Removal",p:3366},{n:"Ignition Coil: Installation",p:3367}]}]},{n:"Ignition System - Service Specifications",c:[{n:"Ignition System (1NZ-FE)",c:[{n:"Service Data",p:3368},{n:"Torque Specifications",p:3369}]}]}]}]},{n:"General Information",c:[{n:"Map - Engine Performance & Maintenance",c:[{n:"Spark Plugs",p:3737},{n:"Spark Plugs",p:4851},{n:"Spark Plugs",p:9054},{n:"Spark Plugs",p:9394}]}]}]};
+ const page=(title,body)=>'<div class="main"><h1>'+title+'</h1>'+body+'</div>';
+ const criteria=page("Spark Plugs","<p>Condition code; replace if damaged. Inspect only.</p>");
+ const pages={3364:page("On-Vehicle Inspection",'<ol><li>Diagnostic spark test — NOT replacement</li><li><span class="clsEmphBOLD">INSPECT SPARK PLUG</span><ol class="LOWERALPHA"><li>Using a 16 mm plug wrench, remove the 4 spark plugs.<img src="../images/fixture-remove.gif"></li><li>Clean the old plugs.</li><li>Recommended DENSO K16R-U and NGK BKR5EYA.</li><li>Standard gap 0.7 to 0.8 mm.<img src="../images/fixture-gap.gif"></li><li>Using a 16 mm plug wrench, install the 4 spark plugs. Torque: 18 N*m.</li></ol></li></ol>'),3366:page("Ignition Coil: Removal","Remove 4 ignition coils. <img src='../images/fixture-coil.gif'>"),3367:page("Ignition Coil: Installation","Install 4 ignition coils. Torque 9.0 N*m and cover 7.0 N*m."),3368:page("Service Data","Reference gap."),3369:page("Torque Specifications","Reference torque."),3737:criteria,4851:criteria,9054:criteria,9394:criteria};
+ const engine={extractProcedure:html=>({title:/<h1>(.*?)<\/h1>/.exec(html)?.[1],pageText:html.replace(/<[^>]+>/g," ")}),extractFactoryListSteps:html=>[{id:"fixture",number:1,title:"Factory access",detail:html.replace(/<[^>]+>/g," ")}]};
+ const generate=async(nav=tree,files=pages)=>planner.generate({vehicleId:"scion-xb",scope:"Spark plug replacement",engine,fetcher:async url=>url==="/api/navigation/scion-repair.json"?{ok:true,json:async()=>nav}:{ok:!!files[/\d+\.html$/.exec(url)?.[0].split(".")[0]],text:async()=>files[/\d+\.html$/.exec(url)?.[0].split(".")[0]]}});
+ const p=await generate(),phase=planner.buildGuidedPhases(p).find(x=>x.id==="manual-work"),work=planner.guidedPrimaryDocumentSequence(p,phase);
+ assert.deepEqual(work.map(x=>x.doc.sourcePath),["/v/1/0/3366","/v/1/0/3364","/v/1/0/3367"]);
+ assert.equal(p.documents.filter(x=>x.title==="Spark Plugs").length,1);assert.equal(p.documents.find(x=>x.title==="Spark Plugs").alternateSources.length,3);
+ assert.equal(p.documents.find(x=>x.title==="Spark Plugs").role,"support");assert.equal(p.documents.find(x=>x.title==="Spark Plugs").structuredSteps.length,0);
+ const plug=work[1].doc;assert.equal(plug.structuredSteps.length,3);assert.ok(plug.structuredSteps.every(x=>x.source.route===plug.route));assert.ok(!JSON.stringify(plug.structuredSteps).includes("Diagnostic spark test"));assert.equal(plug.pageIllustrations.length,2);
+ assert.equal(p.parts[0].quantity,4);assert.ok(p.parts[0].partNumberCandidates.includes("90919-01176"));assert.ok(p.tools.some(t=>t.name.includes("16 mm")));assert.ok(p.tools.some(t=>t.name.includes("10 mm")&&t.source.includes("candidate")));assert.ok(p.specs.some(s=>s.text.includes("18 N·m")));
+ const bad=await generate(tree,{...pages,3364:criteria}),badPhase=planner.buildGuidedPhases(bad).find(x=>x.id==="manual-work");assert.match(badPhase.title,/unavailable/i);assert.deepEqual(planner.guidedPrimaryDocumentSequence(bad,badPhase),[]);assert.equal(bad.parts.length,0);
+ const criteriaOnly=await generate({c:[tree.c[1]]});assert.equal(criteriaOnly.documents.length,1);assert.equal(criteriaOnly.documents[0].alternateSources.length,3);assert.match(planner.buildGuidedPhases(criteriaOnly).find(x=>x.id==="manual-work").title,/unavailable/i);
+ const old={vehicleId:"scion-xb",scope:"Spark plug replacement",documents:[{id:"old",title:"Spark Plugs",role:"component",steps:[{number:1,title:"Condition criteria"}]}]};const oldPhase=planner.buildGuidedPhases(old).find(x=>x.id==="manual-work");assert.match(oldPhase.title,/unavailable/i);assert.deepEqual(planner.guidedPrimaryDocumentSequence(old,oldPhase),[]);await assert.rejects(planner.refreshSavedFactorySteps(old,{engine,fetcher:()=>{throw Error("Old inspection plan must not fetch")}}),/newly reviewed replacement plan/);
+
+ const oldSaved={...old,title:"Spark Plugs Replacement",documents:[3737,4851,9054,9394].map(n=>({id:"factory-1-"+n,title:"Spark Plugs",sourcePath:"/v/1/0/"+n,route:"#/v/1/0/"+n,sourceLabel:"Factory manual #"+n,role:"component",steps:[],structuredSteps:[],pageIllustrations:[]})),parts:[{name:"Spark Plugs",quantity:1,source:"User scope; confirm diagnosis and VIN fitment",relationship:"candidate"}],tools:[],specs:[]};
+ const project={id:"saved-project",vehicleId:"scion-xb",status:"Planned",repairPlan:oldSaved,partRequirements:[{id:"saved-project-plan-part-0",description:"Spark Plugs",quantity:1,source:oldSaved.parts[0].source,status:"Needs review"}],guidedExecution:{notes:[{text:"Retain historical notes"}],completed:{scope:"fixture"}},readinessChecks:{scope:true}};
+ const original=JSON.stringify(project),fetcher=async url=>url==="/api/navigation/scion-repair.json"?{ok:true,json:async()=>tree}:{ok:!!pages[/\d+\.html$/.exec(url)?.[0].split(".")[0]],text:async()=>pages[/\d+\.html$/.exec(url)?.[0].split(".")[0]]};
+ const review=await planner.reviewSparkRegeneration(project,{engine,fetcher,at:"fixture-time"});assert.equal(JSON.stringify(project),original);assert.equal(review.parts[0].quantity,4);assert.equal(review.plan.parts[0].requirementId,project.partRequirements[0].id);assert.deepEqual(review.execution.factoryReconciliationHistory[0].plan,oldSaved);assert.deepEqual(review.execution.notes,project.guidedExecution.notes);
+ const used={...project,partRequirements:[{...project.partRequirements[0],used:true,consumedQuantity:1,inventoryId:"stock"}],guidedExecution:{...project.guidedExecution,completed:{scope:"fixture","manual-work":"done"},factoryStepChecks:{one:{title:"Old confirmation"}}}};
+ const usedReview=await planner.reviewSparkRegeneration(used,{engine,fetcher});assert.deepEqual(usedReview.parts,used.partRequirements);assert.equal(usedReview.placeholderCorrected,false);assert.equal(usedReview.physicalReview,true);assert.deepEqual(usedReview.execution.factoryReconciliationHistory[0].factoryStepChecks,used.guidedExecution.factoryStepChecks);assert.equal(usedReview.execution.completed["manual-work"],undefined);
+ const staleHtml=planner.renderRepairPacketHtml(planner.buildPreparationPacket(oldSaved));assert.match(staleHtml,/OUTDATED SAVED PLAN/);assert.doesNotMatch(staleHtml,/Spark Plugs · 1|Factory manual #4851|Factory manual #9054|Factory manual #9394/);
+ const packet=planner.buildPreparationPacket(review.plan),images=Object.fromEntries(packet.references.flatMap(r=>r.figures.map(f=>[JSON.stringify([r.id,f.src]),"data:image/gif;base64,R0lGODlhAQABAIAAAAUEBA=="]))),print=planner.renderRepairPacketHtml(packet,images);
+ assert.match(print,/Spark plugs .* · 4/);assert.match(print,/90919-01176/);assert.match(print,/16 mm/);assert.match(print,/18 N·m/);assert.match(print,/data:image\/gif;base64/);assert.doesNotMatch(print,/OUTDATED SAVED PLAN|Diagnostic spark test|Factory manual #4851/);
+ await assert.rejects(planner.reviewSparkRegeneration(project,{engine,fetcher:async()=>({ok:false})}),/Source unavailable/);assert.equal(JSON.stringify(project),original);
 });

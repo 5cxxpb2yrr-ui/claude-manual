@@ -196,5 +196,21 @@ export function createFactoryCorpusAdapter({fetcher=(url,opts)=>globalThis.fetch
   const m=await manifest(),entry=m.vehicles[vehicle].files.find(f=>f.path===found.shard);
   return {schemaVersion:1,corpusRevision:CORPUS_REVISION,vehicleId:vehicle,sourceId:id,shard:found.shard,shardSha256:entry.sha256,row:copy(found.row),status:"review-required",executionEnabled:false};
  }
- return Object.freeze({manifest:async()=>copy(await manifest()),lookupScope:(vehicle,scope)=>lookup(vehicle,"scope",scope),lookupDtc:(vehicle,code)=>lookup(vehicle,"dtc",code),loadScopeIndex:async vehicle=>copy(await file(vehicle,"component-scope-index.json")),loadSource,prepareOfflineSource,loadRelationships});
+ // Prepare only the selected source's original raster illustrations for explicit local download.
+ async function prepareOfflineFigures(vehicle,id){
+  const found=await findSource(vehicle,id);if(!found)return null;
+  const ref=buildCandidateReference(vehicle,found.row),root="/m/"+ROOTS[vehicle].split("/").map(encodeURIComponent).join("/")+"/images/";
+  const diagrams=ref.diagrams||[];
+  if(!diagrams.length)return {schemaVersion:1,corpusRevision:CORPUS_REVISION,vehicleId:vehicle,sourceId:id,figures:[]};
+  const figures=diagrams.map(d=>{
+   assert(d.assetExists===true&&typeof d.path==="string"&&safePath(d.path)&&d.path.startsWith("images/"),"Factory illustration asset unavailable");
+   assert(typeof d.url==="string"&&d.url.startsWith(root)&&!/[?#]/.test(d.url),"Invalid factory illustration URL");
+   const ext=d.path.split(".").at(-1).toLowerCase();
+   assert(["gif","png","jpg","jpeg","webp"].includes(ext),"Unsupported factory illustration format");
+   return {id:String(d.id||d.path),label:String(d.label||"Factory illustration"),path:d.path,url:d.url,extension:ext};
+  });
+  assert(new Set(figures.map(f=>f.path)).size===figures.length,"Duplicate factory illustration path");
+  return {schemaVersion:1,corpusRevision:CORPUS_REVISION,vehicleId:vehicle,sourceId:id,figures};
+ }
+ return Object.freeze({manifest:async()=>copy(await manifest()),lookupScope:(vehicle,scope)=>lookup(vehicle,"scope",scope),lookupDtc:(vehicle,code)=>lookup(vehicle,"dtc",code),loadScopeIndex:async vehicle=>copy(await file(vehicle,"component-scope-index.json")),loadSource,prepareOfflineSource,prepareOfflineFigures,loadRelationships});
 }

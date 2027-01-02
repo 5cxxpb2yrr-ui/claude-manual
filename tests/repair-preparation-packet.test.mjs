@@ -30,7 +30,7 @@ test("curated guide findings are scoped and never become executable requirements
  assert.ok(oxygen.externalReview.findings.every(f=>f.executionEnabled===false));
  const oil=buildPreparationPacket({...plan,scope:"Engine oil change"});
  assert.ok(oil.externalReview.findings.some(f=>f.kind==="conflict"));
- assert.ok(!oil.externalReview.findings.some(f=>f.kind==="manufacturer-bulletin"));
+ assert.ok(oil.externalReview.findings.some(f=>f.title.includes("02-189-22")));assert.ok(!oil.externalReview.findings.some(f=>f.title.includes("09-115-24R")));
  assert.equal(buildPreparationPacket({...plan,scope:"CVT oil change"}).externalReview.findings.length,0);
  assert.equal(buildPreparationPacket({...plan,vehicleId:"scion-xb"}).externalReview.findings.length,0);
 });
@@ -51,7 +51,7 @@ test("Scion oil mission is vehicle and scope bound, with reference-only specific
  assert.match(packet.jobProfile.specs.find(s=>s.label==="Oil grade").value,/5W-30/);
  assert.match(packet.jobProfile.specs.find(s=>s.label==="Filter").value,/90915-YZZN1/);
  assert.match(packet.jobProfile.specs.find(s=>s.label==="Drain plug").value,/28 ft-lb/);
- assert.equal(packet.externalReview.findings.length,4);
+ assert.equal(packet.externalReview.findings.length,5);assert.ok(packet.externalReview.findings.some(f=>f.kind==="conflict"&&f.summary.includes("three-quarter")));
  assert.ok(packet.externalReview.findings.every(f=>f.executionEnabled===false));
  assert.match(planner.renderRepairPacketHtml(packet),/Vehicle-specific job review/);
  assert.match(planner.renderRepairPacketHtml(packet),/5W-30/);
